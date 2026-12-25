@@ -194,17 +194,15 @@ describe('Host connection supervisor acceptance (ADR 0008)', () => {
       expect(peer.opens).toBe(1);
     });
 
-    for (const cause of ['online', 'focus'] as const) {
-      it(`${cause} revalidates a previously ready attachment`, async () => {
-        peer.current.dropReplies = true;
-        peer.setOffline(true);
+    it('online revalidates a previously ready attachment', async () => {
+      peer.current.dropReplies = true;
+      peer.setOffline(true);
 
-        host.revalidate(cause);
-        await vi.advanceTimersByTimeAsync(30_001);
+      host.revalidate('online');
+      await vi.advanceTimersByTimeAsync(30_001);
 
-        expect(host.state.kind).not.toBe('ready');
-      });
-    }
+      expect(host.state.kind).not.toBe('ready');
+    });
 
     it('injects a lost response without producing a transport disconnect', async () => {
       const attachment = await host.getAttachment();
@@ -275,17 +273,17 @@ describe('Host connection supervisor acceptance (ADR 0008)', () => {
       expect(host.state.kind).not.toBe('ready');
     });
 
-    it('preserves logical identity across an outage longer than the old retry budgets', async () => {
+    it('recovers by itself after an outage longer than the old retry budgets', async () => {
       const attachment = await host.getAttachment();
       peer.setOffline(true);
       peer.current.disconnect();
 
       await vi.advanceTimersByTimeAsync(600_000);
       peer.setOffline(false);
-      host.retry();
       await vi.advanceTimersByTimeAsync(30_000);
 
       expect((await host.getAttachment()) === attachment, 'logical attachment identity').toBe(true);
+      expect(host.state.kind).toBe('ready');
     });
 
     it('resynchronizes a retained subscription after reconnecting to a new daemon', async () => {

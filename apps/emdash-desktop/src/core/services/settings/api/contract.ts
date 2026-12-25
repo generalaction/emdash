@@ -9,7 +9,6 @@ export const appSettingsContract = defineContract({
     input: z.object({ key: z.custom<AppSettingsKey>() }),
     output: z.custom<AppSettings[AppSettingsKey]>(),
   }),
-  getAll: procedure({ input: z.void(), output: z.custom<AppSettings>() }),
   getWithMeta: procedure({
     input: z.object({ key: z.custom<AppSettingsKey>() }),
     output: z.custom<SettingsMeta<AppSettings[AppSettingsKey]>>(),

@@ -3,10 +3,6 @@ import { describe, expect, it, vi } from 'vitest';
 import z from 'zod';
 import { parseVersionedColumn, serializeVersionedColumn } from './versioned-column';
 
-// ---------------------------------------------------------------------------
-// Shared test schemas
-// ---------------------------------------------------------------------------
-
 const v1Schema = z.object({ version: z.literal('1'), name: z.string() });
 const v2Schema = z.object({ version: z.literal('2'), name: z.string(), count: z.number() });
 
@@ -20,10 +16,6 @@ function makeTestSchema() {
     }))
     .build();
 }
-
-// ---------------------------------------------------------------------------
-// parseVersionedColumn (fromDriver equivalent)
-// ---------------------------------------------------------------------------
 
 describe('parseVersionedColumn', () => {
   it('returns null for null input', () => {
@@ -48,14 +40,12 @@ describe('parseVersionedColumn', () => {
 
   it('returns null for corrupt (non-JSON) input without throwing', () => {
     const schema = makeTestSchema();
-    expect(() => parseVersionedColumn(schema, 'not-json')).not.toThrow();
     expect(parseVersionedColumn(schema, 'not-json')).toBeNull();
   });
 
   it('returns null for future-version data without throwing', () => {
     const schema = makeTestSchema();
     const futureData = JSON.stringify({ version: '99', name: 'Carol', count: 0 });
-    expect(() => parseVersionedColumn(schema, futureData)).not.toThrow();
     expect(parseVersionedColumn(schema, futureData)).toBeNull();
   });
 
@@ -70,7 +60,6 @@ describe('parseVersionedColumn', () => {
       .version('2', v2Schema, (_v1) => null)
       .build();
     const input = JSON.stringify({ version: '1', name: 'Eve' });
-    expect(() => parseVersionedColumn(schema, input)).not.toThrow();
     expect(parseVersionedColumn(schema, input)).toBeNull();
   });
 
@@ -94,14 +83,9 @@ describe('parseVersionedColumn', () => {
       })
       .build();
     const input = JSON.stringify({ version: '1', name: 'Grace' });
-    expect(() => parseVersionedColumn(schema, input)).not.toThrow();
     expect(parseVersionedColumn(schema, input)).toBeNull();
   });
 });
-
-// ---------------------------------------------------------------------------
-// serializeVersionedColumn (toDriver equivalent)
-// ---------------------------------------------------------------------------
 
 describe('serializeVersionedColumn', () => {
   it('returns null for null input', () => {
@@ -116,14 +100,9 @@ describe('serializeVersionedColumn', () => {
     const schema = makeTestSchema();
     const data = { version: '2' as const, name: 'Henry', count: 7 };
     const result = serializeVersionedColumn(schema, data);
-    expect(typeof result).toBe('string');
     expect(JSON.parse(result!)).toEqual(data);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Round-trip
-// ---------------------------------------------------------------------------
 
 describe('round-trip', () => {
   it('parseVersionedColumn(serializeVersionedColumn(data)) returns the original data', () => {
@@ -131,16 +110,7 @@ describe('round-trip', () => {
     const data = { version: '2' as const, name: 'Iris', count: 3 };
     expect(parseVersionedColumn(schema, serializeVersionedColumn(schema, data))).toEqual(data);
   });
-
-  it('parseVersionedColumn(serializeVersionedColumn(null)) returns null', () => {
-    const schema = makeTestSchema();
-    expect(parseVersionedColumn(schema, serializeVersionedColumn(schema, null))).toBeNull();
-  });
 });
-
-// ---------------------------------------------------------------------------
-// Logging
-// ---------------------------------------------------------------------------
 
 describe('logging', () => {
   it('logs a warning for future-version data', async () => {

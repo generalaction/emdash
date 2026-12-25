@@ -1,4 +1,5 @@
 import type { SoundEvent } from '@core/primitives/agents/api';
+import { log } from '@core/primitives/logging/browser/logger';
 import { runNotificationOpenHandler } from '@core/primitives/notifications/browser/open-handlers';
 import { getNotificationsClient } from '@core/services/notifications/api/client';
 
@@ -23,8 +24,9 @@ export function initNotificationDeliveryListener(playSound: PlayNotificationSoun
             runNotificationOpenHandler(event.target, event.notificationId);
           }
         },
-        onGap() {},
-        onError() {},
+        onError(error) {
+          log.error('Notification delivery subscription failed', { error });
+        },
       })
     )
     .then((nextUnsubscribe) => {
@@ -34,7 +36,7 @@ export function initNotificationDeliveryListener(playSound: PlayNotificationSoun
       }
       unsubscribe = nextUnsubscribe;
     })
-    .catch(() => {});
+    .catch((error) => log.error('Notification delivery subscription failed', { error }));
 
   cleanup = () => {
     disposed = true;

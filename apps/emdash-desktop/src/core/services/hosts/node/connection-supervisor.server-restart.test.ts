@@ -3,7 +3,7 @@ import { createScope } from '@emdash/shared/concurrency';
 import { deferred } from '@emdash/shared/testing';
 import { cell } from '@emdash/wire/state';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
-import { createHostAvailability } from './availability';
+import { HostAvailabilityService } from './availability';
 import { createFaultPeer, createSupervisorDriver } from './testing/connection-supervisor-fixture';
 import { WorkspaceServerProvisionError } from './workspace-server/provision/provisioner';
 
@@ -140,7 +140,7 @@ describe('Host supervisor when the workspace server stops', () => {
       if (action === 'Connect') await driver.managed.pin();
       else {
         const scope = createScope({ label: 'availability-test' });
-        const availability = createHostAvailability({
+        const availability = new HostAvailabilityService({
           scope,
           local: {} as never,
           remote: () => ({

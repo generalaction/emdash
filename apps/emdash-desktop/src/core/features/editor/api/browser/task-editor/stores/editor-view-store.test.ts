@@ -6,6 +6,7 @@ import type { TreeMutationError } from '@core/features/editor/browser/task-edito
 import type { TaskEditorTreeState } from '@core/features/tasks/contributions/mementos';
 import { hostFileRefFromNativePath } from '@core/primitives/desktop-runtime/api';
 import type { MementoHandle } from '@core/primitives/mementos/browser';
+import { handle } from '@core/primitives/mementos/browser/testing';
 import type { PaneLayoutStore } from '@core/primitives/workbench-shell/browser/tabs/pane-layout-store';
 import { dismissWhenFileCloses, EditorViewStore } from './editor-view-store';
 
@@ -22,23 +23,7 @@ vi.mock('@core/features/editor/api/browser/open-file-store/open-file-store', () 
 const isTreeExcluded = (path: string) => path.split('/').includes('dist');
 
 function mementoHandle(initial: TaskEditorTreeState): MementoHandle<TaskEditorTreeState> {
-  let value = initial;
-  return {
-    get value() {
-      return value;
-    },
-    ready: Promise.resolve(),
-    isPending: false,
-    hasStoredValue: true,
-    read: () => value,
-    update: (next) => {
-      value = typeof next === 'function' ? next(value) : next;
-    },
-    reset: async () => {},
-    flush: async () => {},
-    autoPersist: () => (() => {}) as ReturnType<MementoHandle<TaskEditorTreeState>['autoPersist']>,
-    dispose: async () => {},
-  };
+  return handle(initial);
 }
 
 describe('EditorViewStore file reveal', () => {

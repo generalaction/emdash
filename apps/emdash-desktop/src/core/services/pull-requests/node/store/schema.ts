@@ -178,12 +178,3 @@ export const pullRequestCommentState = sqliteTable('pull_request_comment_state',
   etag: text('etag'),
   lastFetchedAt: integer('last_fetched_at').notNull(),
 });
-
-export type RegisteredRepositoryRow = typeof registeredRepositories.$inferSelect;
-export type SyncCursorRow = typeof syncCursors.$inferSelect;
-export type PullRequestRow = typeof pullRequests.$inferSelect;
-export type PullRequestUserRow = typeof pullRequestUsers.$inferSelect;
-export type PullRequestLabelRow = typeof pullRequestLabels.$inferSelect;
-export type PullRequestCheckRow = typeof pullRequestChecks.$inferSelect;
-export type PullRequestCommentRow = typeof pullRequestComments.$inferSelect;
-export type PullRequestCommentStateRow = typeof pullRequestCommentState.$inferSelect;

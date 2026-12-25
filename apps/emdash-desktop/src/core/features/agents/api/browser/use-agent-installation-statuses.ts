@@ -29,7 +29,7 @@ import {
   type DependencyOperationFailure,
   useDependencyOperationFailures,
 } from '@core/primitives/host-dependencies/browser/use-dependency-operation-failures';
-import { runDesktopLiveJob } from '@core/primitives/wire/browser/run-live-job';
+import { runLiveJob } from '@core/primitives/wire/api/run-live-job';
 import { agentsContract } from '../contract';
 
 function statusQueryKey(host: HostRef) {
@@ -100,7 +100,7 @@ export function useAgentInstallationStatuses(host: HostRef) {
     mutationKey: installKey(host),
     mutationFn: async ({ id, method, elevate }) => {
       const client = await getAgentsClient();
-      const result = await runDesktopLiveJob(agentsContract.install, client.install, {
+      const result = await runLiveJob(agentsContract.install, client.install, {
         host,
         id,
         method,

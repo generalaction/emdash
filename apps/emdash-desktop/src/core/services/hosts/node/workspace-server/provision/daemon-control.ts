@@ -24,10 +24,6 @@ export class RemoteWorkspaceServerDaemon {
     return this.run(connectionId, layout, 'stop', signal);
   }
 
-  status(connectionId: string, layout: WorkspaceServerLayout, signal?: AbortSignal): Promise<void> {
-    return this.run(connectionId, layout, 'status', signal);
-  }
-
   async restart(
     connectionId: string,
     layout: WorkspaceServerLayout,
@@ -41,7 +37,7 @@ export class RemoteWorkspaceServerDaemon {
   private async run(
     connectionId: string,
     layout: WorkspaceServerLayout,
-    action: 'start' | 'stop' | 'status',
+    action: 'start' | 'stop',
     signal?: AbortSignal
   ): Promise<void> {
     const proxy = await this.ssh.ensureProxy(connectionId);

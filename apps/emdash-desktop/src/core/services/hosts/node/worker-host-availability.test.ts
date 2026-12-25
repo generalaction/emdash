@@ -243,7 +243,7 @@ describe('WorkerHostAvailability', () => {
     await scope.dispose();
   });
 
-  it('suppresses SSH, online, and focus wakeups while explicitly suspended', async () => {
+  it('suppresses online and focus wakeups while explicitly suspended', async () => {
     const scope = createScope({ label: 'host-availability-test' });
     const project = createScope({ label: 'project' });
     const host = hostRef('remote', 'ssh-1');
@@ -256,7 +256,7 @@ describe('WorkerHostAvailability', () => {
     const ensureReady = vi.spyOn(availability, 'ensureReady');
     ensureReady.mockClear();
 
-    availability.wake(host, 'ssh-edge');
+    availability.wake(host, 'online');
     availability.wakeDemanded('online');
     availability.wakeDemanded('focus');
 
@@ -574,7 +574,7 @@ describe('WorkerHostAvailability', () => {
 
     availability.suspend(host);
     availability.invalidate(host);
-    await expect(availability.ensureReady(host, 'ssh-edge')).resolves.toMatchObject({
+    await expect(availability.ensureReady(host, 'online')).resolves.toMatchObject({
       success: false,
       error: { type: 'host-unavailable', reason: 'offline' },
     });

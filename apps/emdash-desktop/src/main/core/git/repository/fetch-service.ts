@@ -4,8 +4,8 @@ import {
   type RepositorySelector,
 } from '@emdash/core/runtimes/git/api';
 import { err, ok, type Result } from '@emdash/shared';
+import { runLiveJob } from '@core/primitives/wire/api/run-live-job';
 import { gitErrorMessage } from '@core/services/runtime-broker/node/git';
-import { runRuntimeLiveJob } from '@core/services/runtime-clients/node/live-job';
 import type { GitRuntimeClient } from '@main/gateway/desktop-workers';
 import { log } from '@main/lib/logger';
 
@@ -71,7 +71,7 @@ export class GitRepositoryFetchService {
       .then(async (remote) => {
         // No remotes resolved — nothing to fetch (never a literal fallback).
         if (remote === null) return ok(undefined);
-        return runRuntimeLiveJob(gitContract.repository.fetch, this.git.repository.fetch, {
+        return runLiveJob(gitContract.repository.fetch, this.git.repository.fetch, {
           ...this.repository,
           remote,
         });

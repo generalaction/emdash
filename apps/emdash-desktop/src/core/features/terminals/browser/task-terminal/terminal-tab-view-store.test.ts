@@ -9,11 +9,8 @@ import type {
 } from '@core/features/terminals/api/browser/task-terminal/terminal-manager';
 import { TerminalTabViewStore } from '@core/features/terminals/api/browser/task-terminal/terminal-tab-view-store';
 import type { MementoHandle } from '@core/primitives/mementos/browser';
+import { handle } from '@core/primitives/mementos/browser/testing';
 import type { Terminal } from '@core/primitives/terminals/api';
-
-vi.mock('./terminal-manager', () => ({
-  TerminalManagerStore: class {},
-}));
 
 function makeTerminal(id: string, name = 'Terminal 1'): TerminalStore {
   return {
@@ -44,28 +41,12 @@ function makeLoadingManager(terminals: TerminalManagerStore['terminals']): Termi
 function makeHandle(
   initial: Partial<TaskTerminalSelectionState> = {}
 ): MementoHandle<TaskTerminalSelectionState> {
-  let value: TaskTerminalSelectionState = {
+  const value: TaskTerminalSelectionState = {
     version: '1',
     tabOrder: [],
     ...initial,
   };
-  return {
-    get value() {
-      return value;
-    },
-    ready: Promise.resolve(),
-    isPending: false,
-    hasStoredValue: true,
-    read: () => value,
-    update: (next) => {
-      value = typeof next === 'function' ? next(value) : next;
-    },
-    reset: async () => {},
-    flush: async () => {},
-    autoPersist: () =>
-      (() => {}) as ReturnType<MementoHandle<TaskTerminalSelectionState>['autoPersist']>,
-    dispose: async () => {},
-  };
+  return handle(value);
 }
 
 function registryEntries(): {

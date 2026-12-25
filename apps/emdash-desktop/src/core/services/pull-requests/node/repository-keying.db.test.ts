@@ -16,7 +16,7 @@ import { ok } from '@emdash/shared';
 import { createScope, type Scope } from '@emdash/shared/concurrency';
 import { createStubLogger } from '@emdash/shared/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PullRequestEngine } from './engine';
+import { PullRequestEngine } from './engine/pull-request-engine';
 import { PullRequestService } from './pull-request-service';
 import { PullRequestStore, pullRequestSqliteStore } from './store';
 

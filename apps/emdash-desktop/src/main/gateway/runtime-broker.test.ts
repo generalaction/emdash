@@ -2,7 +2,7 @@ import { hostRef } from '@emdash/core/primitives/host/api';
 import type { HostRuntimesClient } from '@emdash/core/services/runtime-broker/api';
 import { describe, expect, it, vi } from 'vitest';
 import type { Hosts } from '@core/services/hosts/node/hosts';
-import { WorkspaceServerProvisionError } from '@core/services/hosts/node/workspace-server';
+import { WorkspaceServerProvisionError } from '@core/services/hosts/node/workspace-server/provision/provisioner';
 import { createDesktopRuntimeBroker } from './runtime-broker';
 
 describe('desktop runtime broker remote sessions', () => {

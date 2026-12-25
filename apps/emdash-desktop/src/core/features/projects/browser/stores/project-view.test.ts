@@ -130,7 +130,6 @@ function createHandle(): MementoHandle<ProjectViewState> {
       return value;
     },
     ready: Promise.resolve(),
-    isPending: false,
     hasStoredValue: true,
     read: () => value,
     update: (next) => {

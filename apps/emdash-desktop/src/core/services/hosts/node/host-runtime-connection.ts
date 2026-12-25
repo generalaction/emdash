@@ -69,9 +69,8 @@ type ObservedChannel = {
  * Owns Wire resources and single attempts. Recovery policy belongs to the supervisor.
  *
  * Each installed physical channel is observed directly, before the replaceable wrapper, with its
- * own liveness evidence (ADR 0008). A second channel to the Host (PR #3448's interactive lane)
- * must be observed the same way and stay under the supervisor; rebasing #3448 by taking its
- * `HostRuntimeConnection` wholesale would remove this liveness policy.
+ * own liveness evidence (ADR 0008). Any second channel to the Host must be observed the same way
+ * and stay under the supervisor.
  */
 export class HostRuntimeConnection {
   readonly connection: Connection;
@@ -243,10 +242,7 @@ export class HostRuntimeConnection {
       candidate = opened;
       const handshake = await runWithTimeout(
         (inner) =>
-          waitWithSignal(
-            initializeWorkspaceServerTransport(opened, undefined, this.options.client),
-            inner
-          ),
+          waitWithSignal(initializeWorkspaceServerTransport(opened, this.options.client), inner),
         { signal, clock: this.options.clock, timeoutMs: this.options.initializeTimeoutMs }
       );
       signal.throwIfAborted();

@@ -15,7 +15,7 @@ import { err, ok, type Result } from '@emdash/shared';
 import type { ContractClient } from '@emdash/wire/rpc';
 import type { InstallMethod } from '@core/primitives/agents/api';
 import type { ProviderCustomConfig } from '@core/primitives/app-settings/api';
-import { runRuntimeLiveJob } from '@core/services/runtime-clients/node/live-job';
+import { runLiveJob } from '@core/primitives/wire/api/run-live-job';
 import type { ProviderOverrideSettings } from '@core/services/settings/node/provider-settings-service';
 import { toAgentUpdateError } from './agent-error-mapping';
 import {
@@ -74,14 +74,14 @@ export function createAgentOperations(dependencies: {
     ) => {
       const mgr = await resolveDependencyManager(getDependencyManager, connectionId, manager);
       const result = method
-        ? await runRuntimeLiveJob(
+        ? await runLiveJob(
             hostDependenciesContract.runInstallCommand,
             mgr.runInstallCommand,
             { id, method, elevate, commandKind: 'update' },
             context.progress,
             { signal: context.signal }
           )
-        : await runRuntimeLiveJob(
+        : await runLiveJob(
             hostDependenciesContract.runSelfUpdateCommand,
             mgr.runSelfUpdateCommand,
             { id },
@@ -103,7 +103,7 @@ export function createAgentOperations(dependencies: {
       context: AgentOperationContext = {}
     ) => {
       const mgr = await resolveDependencyManager(getDependencyManager, connectionId, manager);
-      const result = await runRuntimeLiveJob(
+      const result = await runLiveJob(
         hostDependenciesContract.runInstallCommand,
         mgr.runInstallCommand,
         { id, method, elevate },

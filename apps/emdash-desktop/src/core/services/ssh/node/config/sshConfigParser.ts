@@ -27,7 +27,7 @@ function normalizeSeparator(line: string): string {
 /**
  * Drops a trailing comment the way ssh does: a `#` that starts a word
  * outside quotes ends the line, and a backslash keeps the next character in the
- * word. ProxyCommand keeps the rest of its line.
+ * word. ProxyCommand lines are left intact for the resolved ssh -G path.
  */
 function stripTrailingComment(line: string): string {
   if (/^ProxyCommand\s/i.test(line)) return line;
@@ -200,47 +200,6 @@ export function parseSshConfigContent(content: string): SshConfigHost[] {
       currentConfig.port = parseInt(portMatch[1], 10);
       continue;
     }
-
-    // Match IdentityFile
-    const identityMatch = trimmed.match(/^IdentityFile\s+(.+)$/i);
-    if (identityMatch && currentConfig) {
-      const identityFile = expandTilde(stripQuotes(identityMatch[1].trim()));
-      currentConfig.identityFile = identityFile;
-      continue;
-    }
-
-    // Match IdentityAgent
-    const identityAgentMatch = trimmed.match(/^IdentityAgent\s+(.+)$/i);
-    if (identityAgentMatch && currentConfig) {
-      const identityAgent = expandTilde(stripQuotes(identityAgentMatch[1].trim()));
-      currentConfig.identityAgent = identityAgent;
-      continue;
-    }
-
-    // Match ProxyJump
-    const proxyJumpMatch = trimmed.match(/^ProxyJump\s+(.+)$/i);
-    if (proxyJumpMatch && currentConfig) {
-      const proxyJump = stripQuotes(proxyJumpMatch[1].trim());
-      currentConfig.proxyJump = proxyJump.toLowerCase() === 'none' ? undefined : proxyJump;
-      continue;
-    }
-
-    // Match ProxyCommand
-    const proxyCommandMatch = trimmed.match(/^ProxyCommand\s+(.+)$/i);
-    if (proxyCommandMatch && currentConfig) {
-      const proxyCommand = proxyCommandMatch[1].trim();
-      currentConfig.proxyCommand = proxyCommand.toLowerCase() === 'none' ? undefined : proxyCommand;
-      continue;
-    }
-
-    // Match ForwardAgent
-    const forwardAgentMatch = trimmed.match(/^ForwardAgent\s+(.+)$/i);
-    if (forwardAgentMatch && currentConfig) {
-      const value = stripQuotes(forwardAgentMatch[1].trim());
-      const normalizedValue = value.toLowerCase();
-      currentConfig.forwardAgent = normalizedValue !== 'no';
-      continue;
-    }
   }
 
   // Don't forget the last host
@@ -256,11 +215,3 @@ export function findSshConfigHostByHostName(
   const normalizedHostname = hostname.toLowerCase();
   return hosts.find((host) => host.hostname?.toLowerCase() === normalizedHostname);
 }
-
-/**
- * Resolves the IdentityAgent socket path for a given hostname.
- *
- * Parses ~/.ssh/config and finds a matching host entry by checking
- * both the Host alias and the HostName value. Returns the expanded
- * IdentityAgent path if found, or undefined.
- */

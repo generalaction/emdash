@@ -35,25 +35,6 @@ export class HostStateModel {
     );
   }
 
-  markConnectionLost(connectionId: string): void {
-    this.runtime.set(
-      produce(peek(this.runtime), (runtime) => {
-        const current = runtime[connectionId];
-        if (current?.status !== 'healthy') return;
-        runtime[connectionId] = {
-          status: 'stopped',
-          version: current.version,
-          latestVersion: current.latestVersion,
-          updateAvailable: current.updateAvailable,
-        };
-      })
-    );
-  }
-
-  snapshot(): HostServerRuntime {
-    return peek(this.runtime);
-  }
-
   dispose(): void {
     void this.host.dispose();
   }

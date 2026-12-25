@@ -3,16 +3,16 @@ import { err, ok } from '@emdash/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAgentOperations } from './controller';
 
-const runRuntimeLiveJob = vi.hoisted(() => vi.fn());
+const runLiveJob = vi.hoisted(() => vi.fn());
 
-vi.mock('@core/services/runtime-clients/node/live-job', () => ({
-  runRuntimeLiveJob,
+vi.mock('@core/primitives/wire/api/run-live-job', () => ({
+  runLiveJob,
 }));
 
 describe('createAgentOperations update routing', () => {
   beforeEach(() => {
-    runRuntimeLiveJob.mockReset();
-    runRuntimeLiveJob.mockResolvedValue(err({ type: 'no-update-command', id: 'codex' }));
+    runLiveJob.mockReset();
+    runLiveJob.mockResolvedValue(err({ type: 'no-update-command', id: 'codex' }));
   });
 
   it('routes package-manager updates through the install command job', async () => {
@@ -22,7 +22,7 @@ describe('createAgentOperations update routing', () => {
 
     await operations.update('codex', undefined, 'npm', true, manager as never);
 
-    expect(runRuntimeLiveJob).toHaveBeenCalledWith(
+    expect(runLiveJob).toHaveBeenCalledWith(
       hostDependenciesContract.runInstallCommand,
       runInstallCommand,
       {
@@ -43,7 +43,7 @@ describe('createAgentOperations update routing', () => {
 
     await operations.update('claude', undefined, undefined, undefined, manager as never);
 
-    expect(runRuntimeLiveJob).toHaveBeenCalledWith(
+    expect(runLiveJob).toHaveBeenCalledWith(
       hostDependenciesContract.runSelfUpdateCommand,
       runSelfUpdateCommand,
       { id: 'claude' },
@@ -64,7 +64,7 @@ describe('createAgentOperations update routing', () => {
       progress,
     });
 
-    expect(runRuntimeLiveJob).toHaveBeenCalledWith(
+    expect(runLiveJob).toHaveBeenCalledWith(
       hostDependenciesContract.runInstallCommand,
       runInstallCommand,
       { id: 'codex', method: 'npm', elevate: false },

@@ -113,6 +113,13 @@ export type HostConnectionSupervisorOptions = {
 
 /** A capped retry delay is drawn uniformly from [cap * (1 - this), cap]. */
 const CAPPED_RETRY_JITTER = 0.2;
+const DEFAULT_HEALTH_TIMEOUT_MS = 5_000;
+const DEFAULT_HEALTH_INTERVAL_MS = 15_000;
+const DEFAULT_SLOW_AFTER_MS = 9_000;
+const DEFAULT_LIVE_LINK_RETRY_CAP_MS = 10_000;
+const DEFAULT_EARLY_OUTAGE_RETRY_CAP_MS = 10_000;
+const DEFAULT_EARLY_OUTAGE_WINDOW_MS = 120_000;
+const DEFAULT_PREPARATION_TIMEOUT_MS = 120_000;
 
 /** Per-sample debug lines are rate-limited to one per this interval unless the verdict changes. */
 const SAMPLE_LOG_INTERVAL_MS = 5_000;
@@ -188,7 +195,7 @@ export class HostConnectionSupervisor {
       open: (target, signal) => options.runtime.open(target, signal),
       openTimeoutMs: options.openTimeoutMs ?? 10_000,
       initializeTimeoutMs: options.initializeTimeoutMs ?? 10_000,
-      healthTimeoutMs: options.healthTimeoutMs ?? 5_000,
+      healthTimeoutMs: options.healthTimeoutMs ?? DEFAULT_HEALTH_TIMEOUT_MS,
       client: options.client,
       onRequestTimeout: () => this.revalidate('rpc-timeout'),
       // Data arrived: a slow indication clears at once, without waiting for the next sample.
@@ -423,7 +430,7 @@ export class HostConnectionSupervisor {
     return runWithTimeout((inner) => this.options.ssh.probe(inner), {
       signal,
       clock: this.clock,
-      timeoutMs: this.options.healthTimeoutMs ?? 5_000,
+      timeoutMs: this.options.healthTimeoutMs ?? DEFAULT_HEALTH_TIMEOUT_MS,
     }).then(
       () => ({ healthy: true, elapsedMs: elapsed() }),
       () => ({ healthy: false, elapsedMs: elapsed() })
@@ -636,7 +643,7 @@ export class HostConnectionSupervisor {
    * deadline later.
    */
   private sampleDeadlineMs(): number {
-    const deadline = this.options.healthTimeoutMs ?? 5_000;
+    const deadline = this.options.healthTimeoutMs ?? DEFAULT_HEALTH_TIMEOUT_MS;
     const verdict = this.runtimeConnection.liveness(this.budgets);
     if (verdict === undefined || verdict.kind === 'idle') return deadline;
     // A budget is already spent: conclude now instead of waiting a full deadline.
@@ -678,7 +685,7 @@ export class HostConnectionSupervisor {
   }
 
   private get slowAfterMs(): number {
-    return this.options.slowAfterMs ?? 9_000;
+    return this.options.slowAfterMs ?? DEFAULT_SLOW_AFTER_MS;
   }
 
   private get slow(): boolean {
@@ -706,7 +713,8 @@ export class HostConnectionSupervisor {
     return (
       this.timer?.active === true &&
       this.timerDueAt !== undefined &&
-      this.clock.now() - this.timerDueAt > (this.options.healthTimeoutMs ?? 5_000)
+      this.clock.now() - this.timerDueAt >
+        (this.options.healthTimeoutMs ?? DEFAULT_HEALTH_TIMEOUT_MS)
     );
   }
 
@@ -925,7 +933,7 @@ export class HostConnectionSupervisor {
           (await runWithTimeout((inner) => this.options.runtime.prepare(inner, { explicit }), {
             signal,
             clock: this.clock,
-            timeoutMs: this.options.preparationTimeoutMs ?? 120_000,
+            timeoutMs: this.options.preparationTimeoutMs ?? DEFAULT_PREPARATION_TIMEOUT_MS,
           }));
         if (!this.isCurrent(attemptScope, epoch)) return;
         this.target = target;
@@ -995,15 +1003,10 @@ export class HostConnectionSupervisor {
         // workspace server is slow to answer (e.g. after a wedge): retry it sooner.
         let linkAlive = false;
         if (phase !== 'connecting' && this.options.ssh.connected()) {
-          try {
-            await runWithTimeout((inner) => this.options.ssh.probe(inner), {
-              signal,
-              clock: this.clock,
-              timeoutMs: this.options.healthTimeoutMs ?? 5_000,
-            });
-            linkAlive = true;
-          } catch {
-            if (!this.isCurrent(attemptScope, epoch)) return;
+          const probe = await this.probeSsh(signal);
+          linkAlive = probe.healthy;
+          if (!this.isCurrent(attemptScope, epoch)) return;
+          if (!linkAlive) {
             this.info('Host SSH connection reset', {
               reason: 'channel-establishment-failed',
               phase,
@@ -1016,10 +1019,15 @@ export class HostConnectionSupervisor {
         if (this.explicitRequested) continue;
         const scheduled = this.retrySchedule.delayFor(attempt - 1);
         const outageMs = this.clock.now() - (this.episode?.startedAt ?? startedAt);
-        const early = outageMs < (this.options.earlyOutageWindowMs ?? 120_000);
+        const early =
+          outageMs < (this.options.earlyOutageWindowMs ?? DEFAULT_EARLY_OUTAGE_WINDOW_MS);
         const cap = Math.min(
-          linkAlive ? (this.options.liveLinkRetryCapMs ?? 10_000) : Infinity,
-          early ? (this.options.earlyOutageRetryCapMs ?? 10_000) : Infinity
+          linkAlive
+            ? (this.options.liveLinkRetryCapMs ?? DEFAULT_LIVE_LINK_RETRY_CAP_MS)
+            : Infinity,
+          early
+            ? (this.options.earlyOutageRetryCapMs ?? DEFAULT_EARLY_OUTAGE_RETRY_CAP_MS)
+            : Infinity
         );
         // A capped delay keeps its own jitter below the cap, so Hosts that lose access together
         // do not all retry in lockstep at exactly the cap.
@@ -1059,7 +1067,7 @@ export class HostConnectionSupervisor {
       return;
     // While a sample is unanswered within budget, sample again at once: the budgets, not the
     // interval, decide how long the channel may stay in doubt.
-    const delay = this.suspect ? 0 : (this.options.healthIntervalMs ?? 15_000);
+    const delay = this.suspect ? 0 : (this.options.healthIntervalMs ?? DEFAULT_HEALTH_INTERVAL_MS);
     const dueAt = this.clock.now() + delay;
     this.timerDueAt = dueAt;
     this.timer = this.clock.schedule(
@@ -1068,7 +1076,10 @@ export class HostConnectionSupervisor {
         this.timer = undefined;
         this.timerDueAt = undefined;
         // Firing far past due means the event loop was paused (sleep): treat as resume.
-        if (this.clock.now() - dueAt > (this.options.healthTimeoutMs ?? 5_000)) {
+        if (
+          this.clock.now() - dueAt >
+          (this.options.healthTimeoutMs ?? DEFAULT_HEALTH_TIMEOUT_MS)
+        ) {
           this.resume();
         } else this.revalidate('timer');
       },

@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFaultPeer } from '../../testing/connection-supervisor-fixture';
-import { workspaceServerTargetKey } from '../targets';
 import { createWorkspaceServerDialer } from './wire-connection-manager';
 
 describe('bounded workspace-server dialer', () => {
@@ -13,15 +12,6 @@ describe('bounded workspace-server dialer', () => {
   afterEach(async () => {
     await peer.dispose();
     vi.useRealTimers();
-  });
-
-  it('keys targets by destination identity and socket', () => {
-    expect(workspaceServerTargetKey(target)).not.toBe(
-      workspaceServerTargetKey({ ...target, sshConnectionId: 'other' })
-    );
-    expect(workspaceServerTargetKey(target)).not.toBe(
-      workspaceServerTargetKey({ ...target, socketPath: '/other.sock' })
-    );
   });
 
   it('dials once, initializes, and closes without retaining a connection', async () => {

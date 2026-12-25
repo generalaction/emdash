@@ -324,15 +324,15 @@ At worker startup, sweep removes:
 `deleteBySubject(subject)` removes every persisted and transient value for one
 domain identity and publishes `null` to currently acquired live models.
 
-`deleteOrphans(kind, validKeys)` removes values whose subject key no longer
-exists in the owning domain. Pass encoded subject keys, normally during
-application cleanup after the authoritative domain store has loaded:
+The mementos wire procedure `deleteOrphans({ kind, validKeys })` removes values
+whose subject key no longer exists in the owning domain. Pass encoded subject
+keys during application cleanup after the authoritative domain store has loaded:
 
 ```ts
-await mementoClient.deleteOrphans(
-  taskSubject.kind,
-  tasks.map(({ id }) => taskSubject.encode({ taskId: id }))
-);
+await mementos.deleteOrphans({
+  kind: taskSubject.kind,
+  validKeys: tasks.map(({ id }) => taskSubject.encode({ taskId: id })),
+});
 ```
 
 The persistence service diffs keys outside SQL and deletes in bounded chunks,

@@ -7,11 +7,7 @@ import { findSshConfigHostByHostName, parseSshConfigFile } from '../config/sshCo
 import type { SshCredentialService } from '../credentials/ssh-credential-service';
 import { spawnProxyCommand, spawnProxyJump } from '../transport/transports';
 import { fileKnownHostsStore } from './known-hosts';
-import {
-  createSshConnectConfigResolver,
-  type SshConnectInput,
-  type SshConnectResult,
-} from './resolve-ssh-connect-config';
+import { createSshConnectConfigResolver } from './resolve-ssh-connect-config';
 
 const { createAgent } = ssh2;
 
@@ -43,13 +39,3 @@ export function createProductionSshConnectConfigResolver(
     ...(options.log ? { log: options.log } : {}),
   });
 }
-
-export async function resolveProductionSshConnectConfig(
-  input: SshConnectInput,
-  credentials: ConnectCredentials,
-  options: ProductionConnectOptions = {}
-): Promise<SshConnectResult> {
-  return await createProductionSshConnectConfigResolver(credentials, options)(input);
-}
-
-export type { SshConnectInput, SshConnectResult };

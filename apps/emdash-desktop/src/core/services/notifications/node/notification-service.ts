@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { err, ok } from '@emdash/shared';
 import type { Logger } from '@emdash/shared/logger';
+import { systemClock, type Clock, type TimerHandle } from '@emdash/shared/scheduling';
 import { createEventStreamHost, type EventStreamHost } from '@emdash/wire/live';
 import { type LeasedLiveModelProvider } from '@emdash/wire/rpc';
 import { cell, expose, peek, produce, revisionOf, type Cell } from '@emdash/wire/state';
@@ -12,9 +13,8 @@ import {
   type PublishNotification,
 } from '../api';
 import { reduceDismiss, reduceMarkAllRead, reduceMarkRead } from '../api/optimistic';
-import type { Clock, NotificationSink, NotificationStore, TimerHandle } from '../api/ports';
-import { systemClock } from '../api/ports';
-import type { RoutingContext, RoutingPolicy } from '../api/routing';
+import type { NotificationSink, NotificationStore } from '../api/ports';
+import type { RoutingContext } from '../api/routing';
 import { defaultRoutingPolicy } from '../api/routing';
 
 const DEFAULT_BATCH_WINDOW_MS = 2_000;
@@ -24,11 +24,8 @@ const DEFAULT_MAX_ROWS = 500;
 export type NotificationServiceDeps = {
   store: NotificationStore;
   routingContext: () => Promise<RoutingContext> | RoutingContext;
-  routingPolicy?: RoutingPolicy;
   clock?: Clock;
   logger?: Pick<Logger, 'warn'>;
-  batchWindowMs?: number;
-  retentionMs?: number;
   maxRows?: number;
 };
 
@@ -39,7 +36,6 @@ type PendingBatch = {
 
 export class NotificationService {
   private readonly clock: Clock;
-  private readonly routingPolicy: RoutingPolicy;
   private readonly feed: LeasedLiveModelProvider<typeof notificationsContract.feed>;
   private readonly delivery: EventStreamHost<typeof notificationsContract.delivery>;
   private readonly list: Cell<NotificationList>;
@@ -51,7 +47,6 @@ export class NotificationService {
 
   constructor(private readonly deps: NotificationServiceDeps) {
     this.clock = deps.clock ?? systemClock;
-    this.routingPolicy = deps.routingPolicy ?? defaultRoutingPolicy;
     this.list = cell<NotificationList>({});
     this.feed = expose(
       notificationsContract.feed,
@@ -103,7 +98,7 @@ export class NotificationService {
 
   private async initializeOnce(): Promise<void> {
     const now = this.clock.now();
-    const retentionMs = this.deps.retentionMs ?? DEFAULT_RETENTION_MS;
+    const retentionMs = DEFAULT_RETENTION_MS;
     const maxRows = this.deps.maxRows ?? DEFAULT_MAX_ROWS;
 
     await this.prune({ olderThan: now - retentionMs, maxRows });
@@ -172,7 +167,7 @@ export class NotificationService {
   dispose(): void {
     for (const disposer of this.disposers) disposer();
     this.disposers.clear();
-    for (const pending of this.pendingBatches.values()) this.clock.clearTimeout(pending.timer);
+    for (const pending of this.pendingBatches.values()) pending.timer.dispose();
     this.pendingBatches.clear();
     this.sinks.clear();
     void this.feed.dispose();
@@ -199,9 +194,9 @@ export class NotificationService {
       return;
     }
 
-    const timer = this.clock.setTimeout(
-      () => void this.flush(notification.groupKey),
-      this.deps.batchWindowMs ?? DEFAULT_BATCH_WINDOW_MS
+    const timer = this.clock.schedule(
+      DEFAULT_BATCH_WINDOW_MS,
+      () => void this.flush(notification.groupKey)
     );
     this.pendingBatches.set(notification.groupKey, { items: [notification], timer });
   }
@@ -215,8 +210,8 @@ export class NotificationService {
     if (!notification) return;
 
     const context = await this.deps.routingContext();
-    const decision = this.routingPolicy(notification, context);
-    const summary = summarize(batch.items);
+    const decision = defaultRoutingPolicy(notification, context);
+    const summary = summarize(notification, batch.items);
     const deliveryBatch = { notification, items: batch.items, summary };
 
     if (decision.system) {
@@ -249,10 +244,7 @@ export class NotificationService {
   }
 }
 
-function summarize(items: AppNotification[]) {
-  const latest = items[items.length - 1];
-  if (!latest) return { title: '', body: '' };
-
+function summarize(latest: AppNotification, items: AppNotification[]) {
   // Each delivery batch is independent, even though publish() folds unread entries in the feed.
   const count = items.length;
   if (count <= 1) return { title: latest.title, body: latest.body };
@@ -260,8 +252,4 @@ function summarize(items: AppNotification[]) {
     title: latest.title,
     body: `${latest.body} (${count} notifications)`,
   };
-}
-
-export function notificationIds(list: NotificationList): string[] {
-  return Object.keys(list);
 }

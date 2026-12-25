@@ -10,10 +10,6 @@ describe('pull-request error boundaries', () => {
   it.each([
     {
       operation: 'refreshRepository',
-      error: { type: 'remote_not_ready', status: 'disconnected' },
-    },
-    {
-      operation: 'getPullRequestFiles',
       error: { type: 'unsupported_provider', host: 'example.com', reason: 'No PR plugin' },
     },
     {

@@ -62,7 +62,7 @@ export class HostAvailabilityService implements HostAvailability {
 
   wake(host: HostRef, cause: HostWakeCause): void {
     const id = sshConnectionIdOf(host);
-    if (id) this.options.revalidateRemote(id, cause === 'ssh-edge' ? 'online' : cause);
+    if (id) this.options.revalidateRemote(id, cause);
     else this.options.local.wake(host, cause);
   }
 
@@ -101,10 +101,4 @@ export class HostAvailabilityService implements HostAvailability {
     if (id) void this.options.remote(id).connection.disconnect();
     else this.options.local.suspend(host);
   }
-}
-
-export function createHostAvailability(
-  options: CreateHostAvailabilityOptions
-): HostAvailabilityService {
-  return new HostAvailabilityService(options);
 }
