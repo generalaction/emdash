@@ -6,8 +6,6 @@ import {
   measureTerminalCell,
 } from '@core/features/terminals/api/browser/pty/pty-dimensions';
 
-// ── measureDimensions (node-safe, uses mock window/getComputedStyle) ──────────
-
 describe('measureDimensions', () => {
   it('returns null when cellWidth is 0', () => {
     const el = { style: {} } as unknown as HTMLElement;
@@ -50,8 +48,6 @@ describe('computeGridDimensions', () => {
     ).toBeNull();
   });
 });
-
-// ── measureTerminalCell — guard conditions (no real DOM in node env) ──────────
 
 describe('measureTerminalCell', () => {
   afterEach(() => {
@@ -164,7 +160,7 @@ describe('measureTerminalCell', () => {
       createElement: () => ({ getContext: () => mockCtx }),
     });
     vi.stubGlobal('window', { devicePixelRatio: 1 });
-    // When ascent+descent = 0, falls back to fontSize (13), ceil(13) = 13.
+    // When ascent+descent = 0, falls back to fontSize (13).
     const result = measureTerminalCell('monospace', 13);
     expect(result!.height).toBe(13);
   });

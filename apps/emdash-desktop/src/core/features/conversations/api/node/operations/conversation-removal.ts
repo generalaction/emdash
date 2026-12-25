@@ -82,8 +82,7 @@ export function tombstoneConversationForRemoval(
 }
 
 /**
- * The idempotent conversation removal verb, ported from the retired
- * `host.deleteConversation` operation handler: kill any live session — never a
+ * The idempotent conversation removal verb: kill any live session — never a
  * separate desktop-ordered step — then delete the host conversation index row.
  * Safe to re-issue (the index delete no-ops on absent ids) and dangling-tolerant:
  * it needs no workspace row, so a conversation whose workspace is already gone

@@ -139,8 +139,6 @@ export function usePtyPaneResize(
     // Fire immediately if we already have dimensions.
     if (sink.dimensions) recomputeRef.current();
     return dispose;
-    // `sink` identity only changes when PaneSizingContextProvider re-mounts.
-    // eslint-disable-next-line react/exhaustive-deps
   }, [sink]);
 
   // ── Recompute when bottomPadding changes ────────────────────────────────────

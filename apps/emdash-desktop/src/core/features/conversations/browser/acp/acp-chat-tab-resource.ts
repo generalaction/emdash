@@ -11,9 +11,7 @@ import { closeSubagentTabs } from './acp-subagent-tabs';
 /**
  * Domain resource for a single open ACP-chat tab.
  *
- * Thin wrapper over AcpChatStore that implements TabResource.
  * The store's lifecycle is managed by AcpChatResourceManager (retain/release).
- * This resource simply exposes the store and bootstraps it on activate.
  */
 export class AcpChatTabResource implements TabResource {
   private readonly stopWatchingMembership: () => void;

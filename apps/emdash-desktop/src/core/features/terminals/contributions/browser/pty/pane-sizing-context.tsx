@@ -4,12 +4,6 @@
  * Reads the nearest PaneDimensionProvider (mounted by SplitPane) and drives a
  * single per-pane resize controller shared across all terminals in the pane.
  * Consumed by use-pty.ts via usePaneSizingContext().
- *
- * The controller (usePtyPaneResize) owns:
- *   - Converting pane pixel dimensions → cols/rows
- *   - Broadcasting runtime resize calls to ALL sessions (active + background)
- *   - Exposing an observable controllerDims box so mounted terminals can call
- *     term.resize() reactively without re-measuring themselves
  */
 
 import type { IObservableValue } from 'mobx';
