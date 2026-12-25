@@ -5,11 +5,6 @@ export const card = style({
   flexDirection: 'column',
 });
 
-export const body = style({
-  display: 'flex',
-  flexDirection: 'column',
-});
-
 export const section = style({
   display: 'flex',
   flexDirection: 'column',

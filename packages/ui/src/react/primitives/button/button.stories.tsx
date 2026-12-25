@@ -47,7 +47,6 @@ export const TextAction: Story = {
   },
 };
 
-/** Public button variants. */
 export const VariantMatrix: Story = {
   render: () => (
     <Box display="flex" flexWrap="wrap" alignItems="center" gap="2">
@@ -97,7 +96,6 @@ export const Sizes: Story = {
   ),
 };
 
-/** Icon-only icon buttons. */
 export const IconButtons: Story = {
   render: () => (
     <Box display="flex" flexWrap="wrap" alignItems="center" gap="2">
@@ -117,7 +115,6 @@ export const IconButtons: Story = {
   ),
 };
 
-/** Disabled state. */
 export const Disabled: Story = {
   render: () => (
     <Box display="flex" flexWrap="wrap" alignItems="center" gap="2">

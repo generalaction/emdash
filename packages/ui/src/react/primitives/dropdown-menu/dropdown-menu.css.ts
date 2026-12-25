@@ -116,7 +116,6 @@ export const menuSubTrigger = style({
     '&:focus': { backgroundColor: vars.surfaceHover, color: vars.foreground },
     '&[data-inset]': { paddingLeft: '2rem' },
     '&[data-popup-open]': { backgroundColor: vars.surfaceHover, color: vars.foreground },
-    '&[data-open]': { backgroundColor: vars.surfaceHover, color: vars.foreground },
   },
 });
 globalStyle(`${menuSubTrigger} svg`, { pointerEvents: 'none', flexShrink: 0 });

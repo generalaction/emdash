@@ -61,17 +61,9 @@
       "types": "./dist/src/styles/recipes/input.d.ts",
       "default": "./dist/styles/recipes/input.js"
     },
-    "./styles/recipes/surface": {
-      "types": "./dist/src/styles/recipes/surface.css.d.ts",
-      "default": "./dist/styles/recipes/surface.js"
-    },
     "./styles/recipes/card": {
       "types": "./dist/src/styles/recipes/card.css.d.ts",
       "default": "./dist/styles/recipes/card.js"
-    },
-    "./styles/recipes/box": {
-      "types": "./dist/src/styles/recipes/box.d.ts",
-      "default": "./dist/styles/recipes/box.js"
     },
     "./styles/recipes/menu-item": {
       "types": "./dist/src/styles/recipes/menu-item.css.d.ts",
@@ -109,7 +101,6 @@
     "@shikijs/langs": "^4.2.0",
     "@tiptap/core": "^3.34.0",
     "@tiptap/extension-mention": "^3.34.0",
-    "@tiptap/extension-placeholder": "^3.34.0",
     "@tiptap/pm": "^3.34.0",
     "@tiptap/react": "^3.34.0",
     "@tiptap/starter-kit": "^3.34.0",
@@ -139,11 +130,9 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vanilla-extract/css": "^1.20.1",
-    "@vanilla-extract/dynamic": "^2.1.5",
     "@vanilla-extract/recipes": "^0.5.7",
     "@vanilla-extract/sprinkles": "^1.6.5",
     "@vanilla-extract/vite-plugin": "^5.2.6",
-    "@vitejs/plugin-react": "^6.3.0",
     "devicon": "^2.17.0",
     "fast-check": "^4.11.0",
     "jsdom": "^31.0.1",
@@ -154,7 +143,6 @@
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "storybook": "^10.6.7",
-    "tsx": "^4.22.4",
     "typescript": "^6.0.2",
     "vite": "^8.3.8",
     "vite-plugin-dts": "5.0.2",

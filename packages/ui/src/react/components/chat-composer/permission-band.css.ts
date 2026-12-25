@@ -61,11 +61,6 @@ globalStyle(`${bandAction} button:hover`, {
   color: vars.foreground,
 });
 
-globalStyle(`${bandAction} button[aria-expanded="true"]`, {
-  backgroundColor: vars.surfaceElevatedSelected,
-  color: vars.foreground,
-});
-
 globalStyle(`${bandAction} button[data-popup-open]`, {
   backgroundColor: vars.surfaceElevatedSelected,
   color: vars.foreground,

@@ -64,7 +64,6 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function Button(
       data-slot="button"
       data-variant={controlVariant.variant}
       data-tone={controlVariant.tone}
-      data-kbd={kbd ? '' : undefined}
       className={cx(
         controlVariants({ ...controlVariant, icon, kbd: Boolean(kbd) }),
         buttonStyles.kbdHost,

@@ -1,4 +1,4 @@
-import { globalStyle, style } from '@vanilla-extract/css';
+import { style } from '@vanilla-extract/css';
 import { vars } from '@theme/core/contract/contract.css';
 
 export const radioGroup = style({
@@ -54,14 +54,4 @@ export const radioIndicatorDot = style({
   height: '0.375rem',
   borderRadius: '9999px',
   backgroundColor: vars.foregroundInverse,
-});
-
-globalStyle(`${radioItem} input[type="radio"]`, {
-  position: 'absolute',
-  width: 1,
-  height: 1,
-  overflow: 'hidden',
-  clip: 'rect(0,0,0,0)',
-  whiteSpace: 'nowrap',
-  border: 0,
 });

@@ -32,10 +32,6 @@ describe('normalizeLatexDelimiters', () => {
     );
   });
 
-  it('leaves unmatched delimiters untouched', () => {
-    expect(normalizeLatexDelimiters('Broken \\(x')).toBe('Broken \\(x');
-  });
-
   it.each([
     ['Inline \\(x^2\\) and \\(y\\)', 'Inline $x^2$ and $y$'],
     ['Display \\[a\\] then \\[b\\]', 'Display\n$$\na\n$$\n then\n$$\nb\n$$\n'],

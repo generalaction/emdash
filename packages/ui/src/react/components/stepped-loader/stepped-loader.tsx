@@ -191,9 +191,7 @@ function SteppedLoader({ steps, activeStepId, status, actions, className }: Step
           <span className={styles.stepName}>{displayedStep.name}</span>
         </div>
       </div>
-      {displayedStep.children && (
-        <div className={styles.stepChildren}>{displayedStep.children}</div>
-      )}
+      {displayedStep.children && <div>{displayedStep.children}</div>}
       {(steps.length > 1 || actions) && (
         <div className={styles.footer}>
           <span className={styles.footerProgress}>

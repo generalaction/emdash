@@ -7,7 +7,6 @@ type HeadingLevel = 1 | 2 | 3 | 4;
 export type HeadingProps = React.HTMLAttributes<HTMLHeadingElement> & {
   level: HeadingLevel;
   tone?: TextVariantProps['tone'];
-  className?: string;
 };
 
 const levelToVariant: Record<HeadingLevel, TextVariantProps['variant']> = {

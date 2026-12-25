@@ -361,9 +361,7 @@ const WORKTREE_COLUMNS: CollectionViewColumn<WorktreeFixture>[] = [
   {
     id: 'icon',
     width: '2.25rem',
-    cell: (row) => (
-      <WorkspaceIcon type="worktree" status={row.status === 'error' ? 'error' : row.status} />
-    ),
+    cell: (row) => <WorkspaceIcon type="worktree" status={row.status} />,
   },
   {
     id: 'branch',

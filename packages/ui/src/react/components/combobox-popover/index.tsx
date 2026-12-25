@@ -62,7 +62,7 @@ export interface ComboboxPopoverProps<T> {
    * Visual appearance of the trigger button.
    * - `control` (default): ghost button — matches dropdowns and toolbar triggers.
    * - `input`: matches Input/Textarea — border, surfaceInput background, focus ring.
-   *   Use in form contexts via ComboboxSelectField.
+   *   Use in form contexts.
    */
   appearance?: 'control' | 'input';
 }

@@ -106,7 +106,6 @@ Use the shared helpers from `@styles/effects/svg-helpers.css` instead of hand-ro
 | `svgContainer` | `svg { pointer-events: none; flex-shrink: 0 }` |
 | `svgDefaultSize` | `svg:not([class*='size-']) { width: 1rem; height: 1rem }` |
 | `svgSmSize` | `svg:not([class*='size-']) { width: 0.75rem; height: 0.75rem }` |
-| `svgTextSize` | same as default (alias for inline text contexts) |
 
 ```ts
 export const menuItem = style([svgContainer, svgDefaultSize, { /* ... */ }]);

@@ -24,9 +24,7 @@ export const tab = style({
 });
 
 globalStyle(`${tab}:hover`, { backgroundColor: 'transparent' });
-globalStyle(`${tab}[data-selected]`, { backgroundColor: 'transparent' });
 globalStyle(`${tab}[aria-selected='true']`, { backgroundColor: 'transparent' });
-globalStyle(`${tab}[data-active='true']`, { backgroundColor: 'transparent' });
 
 /** TabsPanel — only needs outline:none (focus). */
 export const tabsPanel = style({

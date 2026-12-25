@@ -102,7 +102,7 @@ export type SurfaceLevel = {
   selected: string;
 };
 
-/** Named elevation levels, ordered from darkest to lightest. */
+/** Named elevation levels, ordered from lowest to highest elevation. */
 export type SurfaceLevelName =
   | 'sunken'
   | 'base'
@@ -110,7 +110,7 @@ export type SurfaceLevelName =
   | 'elevated'
   | 'elevated-emphasis';
 
-/** Canonical ordered list of all surface levels (darkest → lightest). */
+/** Canonical ordered list of all surface levels, ordered from lowest to highest elevation. */
 export const SURFACE_LEVELS = [
   'sunken',
   'base',
@@ -121,12 +121,12 @@ export const SURFACE_LEVELS = [
 
 /**
  * Semantic surface roles that are generated like elevation levels (from neutral
- * L targets) but intentionally do NOT belong to the darkest→lightest ladder.
+ * L targets) but intentionally do NOT belong to the elevation ladder.
  *
  * `paper` is the primary content/tab background: white-ish in light mode (like
  * `elevated`) but flat with `base` in dark mode. Because its light/dark mappings
- * are decoupled, it is kept out of SURFACE_LEVELS so the elevation ladder (and
- * the swatch grids that visualize it) stays an honest monotonic ramp.
+ * are decoupled, it is kept out of SURFACE_LEVELS (the elevation ladder) and of the
+ * swatch grids that visualize it.
  */
 export type SurfaceRoleName = 'paper';
 

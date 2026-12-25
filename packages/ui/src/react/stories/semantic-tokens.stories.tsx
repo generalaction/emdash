@@ -105,16 +105,10 @@ function categorize(vars: readonly string[]): Array<{ title: string; tokens: str
   return groups.filter((g) => g.tokens.length > 0);
 }
 
-type TokenKind = 'foreground' | 'background' | 'border' | 'mixed';
+type TokenKind = 'foreground' | 'background' | 'border';
 
 function detectKind(varName: string): TokenKind {
   if (varName.startsWith('--foreground') || varName.startsWith('--status')) return 'foreground';
-  if (
-    varName.startsWith('--background') ||
-    varName === '--selection' ||
-    varName.startsWith('--primary-button-background')
-  )
-    return 'background';
   if (varName.startsWith('--border')) return 'border';
   return 'background';
 }
@@ -181,7 +175,7 @@ function TokenRow({ varName }: { varName: string }) {
     <Box display="flex" alignItems="center" gap="3" py="1.5">
       {preview}
       <Box display="flex" minWidth="0" flexDirection="column" gap="0.5">
-        <span className={cx(sx({ fontFamily: 'mono', fontSize: 'xs', color: 'foreground' }))}>
+        <span className={sx({ fontFamily: 'mono', fontSize: 'xs', color: 'foreground' })}>
           {varName}
         </span>
         <span
@@ -227,8 +221,8 @@ function SemanticTokenGrid() {
   return (
     <Box display="flex" flexDirection="column" gap="8" background="background" padding="6">
       <Box>
-        <h2 className={cx(sx({ fontSize: 'sm', color: 'foreground' }))}>Semantic Color Tokens</h2>
-        <p className={cx(sx({ marginTop: '1', fontSize: 'xs', color: 'foregroundMuted' }))}>
+        <h2 className={sx({ fontSize: 'sm', color: 'foreground' })}>Semantic Color Tokens</h2>
+        <p className={sx({ marginTop: '1', fontSize: 'xs', color: 'foregroundMuted' })}>
           Every semantic CSS custom property defined in{' '}
           <code
             className={cx(
@@ -266,7 +260,7 @@ export const SemanticTokens: Story = {
 export const BothModes: Story = {
   render: () => (
     <Box display="flex" className={s.minHScreen}>
-      <ThemeProvider defaultTheme="light" className={cx(sx({ flex: '1', overflow: 'auto' }))}>
+      <ThemeProvider defaultTheme="light" className={sx({ flex: '1', overflow: 'auto' })}>
         <Box
           borderBottomWidth="1"
           borderStyle="solid"
@@ -281,7 +275,7 @@ export const BothModes: Story = {
         </Box>
         <SemanticTokenGrid />
       </ThemeProvider>
-      <ThemeProvider defaultTheme="dark" className={cx(sx({ flex: '1', overflow: 'auto' }))}>
+      <ThemeProvider defaultTheme="dark" className={sx({ flex: '1', overflow: 'auto' })}>
         <Box
           borderBottomWidth="1"
           borderStyle="solid"

@@ -97,7 +97,7 @@ const TEXT_ZONE_APCA: Record<Polarity, readonly number[]> = {
  * OKLab L endpoints for the background zone boundary (step 6's target L).
  * Step 1 is at bgL; step 6 linearly interpolates toward this boundary.
  *
- * Light: bg ≈ 0.97, bg zone ends ≈ 0.83 (subtle border territory)
+ * Light: bg ≈ 0.99, bg zone ends ≈ 0.82 (subtle border territory)
  * Dark:  bg ≈ 0.18, bg zone ends ≈ 0.34 (just below APCA threshold)
  */
 const BG_ZONE_END_L: Record<Polarity, number> = {

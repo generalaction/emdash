@@ -1,6 +1,5 @@
 import { style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
-import type { RecipeVariants } from '@vanilla-extract/recipes';
 import { vars } from '@theme/core/contract/contract.css';
 import { tokenVars } from '@theme/tokens.css';
 
@@ -44,8 +43,6 @@ export const row = recipe({
     divider: 'default',
   },
 });
-
-export type RowVariants = NonNullable<RecipeVariants<typeof row>>;
 
 /** Inner content padding for a standard Row. */
 export const rowInner = style({

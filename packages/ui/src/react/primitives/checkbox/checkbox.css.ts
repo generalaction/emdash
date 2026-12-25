@@ -36,8 +36,7 @@ export const root = style({
       color: vars.foregroundNeutral,
     },
     // base-ui sets data-disabled both for a direct `disabled` prop and when the
-    // checkbox sits inside a disabled Field — this covers the legacy
-    // group-has-disabled/field dimming.
+    // checkbox sits inside a disabled Field.
     '&[data-disabled]': {
       cursor: 'not-allowed',
       opacity: 0.5,

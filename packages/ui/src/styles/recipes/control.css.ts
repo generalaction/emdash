@@ -1,11 +1,5 @@
 /**
- * controlVariants — Vanilla Extract recipe replacing the CVA controlVariants.
- *
- * Public API is identical: call controlVariants({ variant, tone, size, icon })
- * and receive a class-name string. Consumers (Button, Toggle, Tabs, etc.) import
- * the re-exported wrapper at recipes/control so no import path changes are needed.
- *
- * RecipeVariants<typeof controlVariants> replaces VariantProps<typeof controlVariants>.
+ * controlVariants — Vanilla Extract recipe for the control primitives (Button, Toggle, Tabs, etc.).
  */
 
 import { globalStyle, style } from '@vanilla-extract/css';
@@ -206,11 +200,9 @@ export const controlVariants = recipe({
 
     icon: {
       true: {},
-      false: {},
     },
     kbd: {
       true: {},
-      false: {},
     },
   },
 

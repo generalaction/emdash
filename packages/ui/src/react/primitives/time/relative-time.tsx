@@ -37,7 +37,7 @@ export function RelativeTime({ value, className, compact, ago }: RelativeTimePro
     return () => clearInterval(timer);
   }, []);
 
-  const date = React.useMemo(() => parseTimestamp(value), [value]);
+  const date = parseTimestamp(value);
   if (!date) {
     return <span className={className}>—</span>;
   }

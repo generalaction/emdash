@@ -1,6 +1,5 @@
 import { Box } from '@react/primitives/box';
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { cx } from '@styles/utilities/cx';
 import { Tabs } from './tabs';
 import { sx } from '@styles/utilities/sprinkles.css';
 
@@ -22,19 +21,19 @@ export const Default: Story = {
       </Tabs.List>
       <Tabs.Panel
         value="overview"
-        className={cx(sx({ marginTop: '3', fontSize: 'sm', color: 'foregroundMuted' }))}
+        className={sx({ marginTop: '3', fontSize: 'sm', color: 'foregroundMuted' })}
       >
         Overview content
       </Tabs.Panel>
       <Tabs.Panel
         value="details"
-        className={cx(sx({ marginTop: '3', fontSize: 'sm', color: 'foregroundMuted' }))}
+        className={sx({ marginTop: '3', fontSize: 'sm', color: 'foregroundMuted' })}
       >
         Details content
       </Tabs.Panel>
       <Tabs.Panel
         value="history"
-        className={cx(sx({ marginTop: '3', fontSize: 'sm', color: 'foregroundMuted' }))}
+        className={sx({ marginTop: '3', fontSize: 'sm', color: 'foregroundMuted' })}
       >
         History content
       </Tabs.Panel>
