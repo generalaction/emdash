@@ -58,6 +58,8 @@ export type TerminalSourceClosedInput = PreviewTargetTransport & {
 type PreviewMetadata = {
   identity: string;
   tunnelId?: string;
+  /** The local port the user asked for; absent when the remote port number is only a default. */
+  chosenLocalPort?: number;
 };
 
 type PreviewSshRuntime = {
@@ -155,7 +157,11 @@ export class PreviewServerService {
       connectionId: request.connectionId,
       remotePort: request.remotePort,
     };
-    this.addServer(id, server, { identity: id, tunnelId });
+    this.addServer(id, server, {
+      identity: id,
+      tunnelId,
+      chosenLocalPort: request.preferredLocalPort,
+    });
 
     const proxyResult = await this.resolveManualSshProxy(request.connectionId);
     if (!proxyResult.success) {
@@ -176,6 +182,7 @@ export class PreviewServerService {
       proxy: proxyResult.data,
       remotePort: request.remotePort,
       preferredLocalPort: request.preferredLocalPort ?? request.remotePort,
+      localPortIsDefault: request.preferredLocalPort === undefined,
       probe: this.probeFor(request.connectionId),
     });
     if (!forwardResult.success) {
@@ -310,7 +317,8 @@ export class PreviewServerService {
         connectionId: server.connectionId,
         proxy,
         remotePort: server.remotePort,
-        preferredLocalPort: server.localPort ?? server.remotePort,
+        preferredLocalPort: server.localPort ?? metadata.chosenLocalPort ?? server.remotePort,
+        localPortIsDefault: metadata.chosenLocalPort === undefined,
         probe: this.probeFor(server.connectionId),
       });
       const current = this.servers.get(id);
@@ -426,6 +434,7 @@ export class PreviewServerService {
         proxy,
         remotePort: target.port,
         preferredLocalPort: target.port,
+        localPortIsDefault: true,
         probe: this.probeFor(target.connectionId),
       });
       const current = this.servers.get(server.id);
@@ -580,6 +589,7 @@ export class PreviewServerService {
     proxy: Pick<SshClientProxy, 'openTcpChannel' | 'isConnected'>;
     remotePort: number;
     preferredLocalPort: number;
+    localPortIsDefault: boolean;
     probe?: PortForwardProbe;
   }): Promise<Result<PortForwardRecord, ManualPreviewServerError>> {
     try {
