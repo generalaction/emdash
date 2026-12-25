@@ -15,7 +15,7 @@ import type { AppDb } from '@core/services/app-db/node/db';
 import { appDbPokes, matchProject } from '@core/services/app-db/node/pokes';
 import { tasks } from '@core/services/app-db/node/schema';
 import { createTaskOperations } from './controller';
-import type { TaskListOperations } from './task-list-service';
+import type { TaskListService } from './task-list-service';
 
 type ContractDefinitionsOf<TContract> = TContract extends Contract<infer Defs> ? Defs : never;
 type TasksWireImpl = ContractImpl<ContractDefinitionsOf<typeof tasksWireContract>>;
@@ -28,7 +28,7 @@ export type TasksWireController = {
 export function createTasksWireController(options: {
   db: AppDb;
   service: TaskService;
-  taskList: TaskListOperations;
+  taskList: Pick<TaskListService, 'load'>;
   telemetry: TelemetryService;
 }): TasksWireController {
   const taskOperations = createTaskOperations(options);
@@ -159,8 +159,6 @@ export function createTasksWireController(options: {
       generateTaskName: (input) => taskOperations.generateTaskName(input),
       taskList: taskListProvider,
       taskStats: taskStatsProvider,
-      // Plain deletion (no kernel submit); the contract's mutation-result shape stays
-      // for wire compatibility, with no operation id to report.
       delete: async (input) => {
         const result = await options.service.delete(input);
         return result.success ? ok({}) : err(result.error);

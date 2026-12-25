@@ -4,20 +4,18 @@ import { TaskComposition } from '@core/features/workbench/api/browser/task-compo
 function createTaskCompositionHarness() {
   const open = vi.fn();
   const revealFile = vi.fn();
-  const focusRegion = vi.fn();
   const openSidebarTab = vi.fn();
   const taskView = Object.create(TaskComposition.prototype) as TaskComposition;
 
   Object.defineProperties(taskView, {
     editorView: { value: { revealFile } },
     paneLayout: { value: { open } },
-    chrome: { value: { commands: { focusRegion, openSidebarTab } } },
+    chrome: { value: { commands: { openSidebarTab } } },
   });
 
   return {
     open,
     revealFile,
-    focusRegion,
     openSidebarTab,
     taskView,
   };

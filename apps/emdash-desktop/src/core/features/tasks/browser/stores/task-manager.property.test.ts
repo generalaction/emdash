@@ -97,7 +97,6 @@ type Model = {
   server: Set<string>;
   /** id → params of the first attempt, for local creations not (yet) on the server */
   failed: Map<string, CreateTaskParams>;
-  createCalls: number;
 };
 type Real = {
   manager: TaskManagerStore;
@@ -158,7 +157,6 @@ class Create implements fc.AsyncCommand<Model, Real> {
     if (JSON.stringify(calls[0]![0]) !== JSON.stringify(original)) {
       fail(`${this.id}: sent ${JSON.stringify(calls[0]![0])}, first attempt was different`);
     }
-    m.createCalls += 1;
     if (this.answer === 'ok') {
       m.failed.delete(this.id);
       m.server.add(this.id);
@@ -296,7 +294,7 @@ describe('TaskManagerStore (property)', () => {
           disposition: 'activated',
         });
         const real: Real = { manager, seen: new Set(), disposals };
-        const model: Model = { server: new Set(), failed: new Map(), createCalls: 0 };
+        const model: Model = { server: new Set(), failed: new Map() };
         try {
           await fc.asyncModelRun(() => ({ model, real }), cmds);
         } finally {

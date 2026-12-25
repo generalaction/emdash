@@ -792,7 +792,7 @@ export async function bootServices(
   setBrowserCorsRelaxationSettings(await appSettingsService.get('browser'));
   await step('services:prompt-library-init', () => promptLibraryService.initialize());
   // Plain project deletion (spec §3): the cascade reuses the task session cleanup and
-  // the workspace removal verbs; nothing submits to the operations kernel.
+  // the workspace removal verbs.
   const projectDeletion: ProjectDeletionDependencies = {
     db,
     runtimes,

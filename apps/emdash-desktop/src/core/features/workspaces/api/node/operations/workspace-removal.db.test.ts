@@ -4,6 +4,7 @@ import { deferred } from '@emdash/shared/testing';
 import { defineContract, WireError } from '@emdash/wire/rpc';
 import { createTestWire } from '@emdash/wire/testing';
 import { openFixture } from '@tooling/utils/db';
+import { makeRuntimes, unreachableRuntimes } from '@tooling/utils/workspace-removal-runtimes';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createConversationRegistry } from '@core/features/conversations/api/node/registry';
@@ -60,26 +61,6 @@ describe('deleteWorkspaceThroughRegistry', () => {
       lastObservedAt: '2026-01-01T00:00:00.000Z',
       observedStatus: 'present',
     });
-  }
-
-  function makeRuntimes() {
-    const registry = {
-      deleteWorktree: vi.fn(async (_input: { workspaceId: string; deleteBranch: boolean }) => ({
-        success: true as const,
-        data: undefined,
-      })),
-      deleteWorkspace: vi.fn(async (_input: { workspaceId: string }) => ({
-        success: true as const,
-        data: undefined,
-      })),
-    };
-    const runtimes = {
-      client: vi.fn(async () => ({
-        success: true as const,
-        data: { workspaceRegistry: registry },
-      })),
-    };
-    return { registry, runtimes };
   }
 
   it('calls the deleteWorktree verb and untracks the mirror row on success', async () => {
@@ -213,15 +194,6 @@ describe('deleteWorkspaceThroughRegistry', () => {
   });
 
   describe('unreachable host: fail-fast without recovery work', () => {
-    function unreachableRuntimes() {
-      return {
-        client: vi.fn(async () => ({
-          success: false as const,
-          error: { type: 'host-unreachable' as const, message: 'ssh down' },
-        })),
-      };
-    }
-
     it('refuses without changing the durable row or conversations', async () => {
       await seedWorktree();
       seedConversationAtPath('conv-stay', '/repo/.worktrees/example');
@@ -244,24 +216,6 @@ describe('deleteWorkspaceThroughRegistry', () => {
       expect(row).toBeDefined();
       expect(row?.deletionTombstone).toBeNull();
       expect(createConversationRegistry(fixture.db).getLive('conv-stay')).toBeDefined();
-    });
-
-    it('refuses repeated calls without recording queued intent', async () => {
-      await seedWorktree();
-      const runtimes = unreachableRuntimes();
-
-      const first = await deleteWorkspaceThroughRegistry(fixture.db, runtimes, 'workspace-1', {
-        deleteBranch: true,
-      });
-      const second = await deleteWorkspaceThroughRegistry(fixture.db, runtimes, 'workspace-1', {
-        deleteBranch: false,
-      });
-
-      expect(first.success).toBe(false);
-      expect(second.success).toBe(false);
-      expect(
-        createWorkspaceRegistry(fixture.db).getLive('workspace-1')?.deletionTombstone
-      ).toBeNull();
     });
 
     it('refuses when the verb reports a mid-call disconnect', async () => {

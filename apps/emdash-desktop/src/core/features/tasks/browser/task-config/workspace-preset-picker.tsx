@@ -13,10 +13,6 @@ import { cn } from '@core/primitives/styling/browser/cn';
 import type { WorkspacePresetId, WorkspacePresetMeta } from '@core/primitives/workspaces/api';
 import { WORKSPACE_PRESETS } from '@core/primitives/workspaces/api';
 
-// ---------------------------------------------------------------------------
-// Icons
-// ---------------------------------------------------------------------------
-
 const PRESET_ICONS: Record<WorkspacePresetId, React.ReactNode> = {
   'new-worktree': <GitBranch className="size-3.5 shrink-0" />,
   'repo-root': <FolderGit2 className="size-3.5 shrink-0" />,
@@ -24,10 +20,6 @@ const PRESET_ICONS: Record<WorkspacePresetId, React.ReactNode> = {
   'checkout-pr': <GitPullRequest className="size-3.5 shrink-0" />,
   'pr-new-branch': <GitPullRequestArrow className="size-3.5 shrink-0" />,
 };
-
-// ---------------------------------------------------------------------------
-// Component
-// ---------------------------------------------------------------------------
 
 type PresetOption = WorkspacePresetMeta & {
   disabled: boolean;

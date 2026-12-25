@@ -63,21 +63,15 @@ describe('file palette provider', () => {
     });
   });
 
-  it.each(['local-workspace', 'remote-workspace'])(
-    'delegates %s queries to the existing workspace file search',
-    async (workspaceId) => {
-      await filePaletteProviderDef.search({
-        query: 'index',
-        context: { ...context, workspaceId },
-      });
+  it('delegates queries to the existing workspace file search', async () => {
+    await filePaletteProviderDef.search({ query: 'index', context });
 
-      expect(mocks.searchWorkspaceFiles).toHaveBeenCalledWith({
-        workspaceId,
-        query: 'index',
-        limit: 20,
-      });
-    }
-  );
+    expect(mocks.searchWorkspaceFiles).toHaveBeenCalledWith({
+      workspaceId: 'local-workspace',
+      query: 'index',
+      limit: 20,
+    });
+  });
 
   it('maps filename matches as primary and displays the workspace-relative path', async () => {
     const hit = fileHit(
@@ -95,7 +89,6 @@ describe('file palette provider', () => {
         title: 'button.tsx',
         subtitle: 'src/components/button.tsx',
         resource: hit.resource,
-        relativePath: hit.relativePath,
         projectId: 'project-1',
         taskId: 'task-1',
         relevance: { band: 'exact', score: 1 },

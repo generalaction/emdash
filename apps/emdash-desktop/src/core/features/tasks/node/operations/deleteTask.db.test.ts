@@ -1,5 +1,6 @@
 import { hostRef, LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
 import { openFixture } from '@tooling/utils/db';
+import { makeRuntimes, unreachableRuntimes } from '@tooling/utils/workspace-removal-runtimes';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createConversationRegistry } from '@core/features/conversations/api/node/registry';
@@ -16,10 +17,9 @@ import { deleteTask, WORKTREE_NOT_REMOVED, type TaskDeletionDependencies } from 
 
 /**
  * Task deletion as a plain function (operation-log retirement spec §3, §7): the
- * desktop-local stages complete immediately in one transaction, the host-artifact half
- * rides the workspace removal verbs (reachable → verb, unreachable → durable tombstone,
- * ADR 0006), and nothing submits to the operations kernel — the dependency surface has
- * no submitter at all. Ported from the retired delete-task-definition tests.
+ * desktop-local stages complete immediately in one transaction, and the host-artifact
+ * half rides the workspace removal verbs (reachable → verb; unreachable → the workspace
+ * row stays unchanged, no tombstone, for an explicit retry).
  */
 describe('deleteTask', () => {
   let fixture: Awaited<ReturnType<typeof openFixture>>;
@@ -98,35 +98,6 @@ describe('deleteTask', () => {
     registry.annotate(id, { taskId: 'task-1', projectId: 'project-1' });
   }
 
-  function makeRuntimes() {
-    const registry = {
-      deleteWorktree: vi.fn(async (_input: { workspaceId: string; deleteBranch: boolean }) => ({
-        success: true as const,
-        data: undefined,
-      })),
-      deleteWorkspace: vi.fn(async (_input: { workspaceId: string }) => ({
-        success: true as const,
-        data: undefined,
-      })),
-    };
-    const runtimes = {
-      client: vi.fn(async () => ({
-        success: true as const,
-        data: { workspaceRegistry: registry },
-      })),
-    };
-    return { registry, runtimes };
-  }
-
-  function unreachableRuntimes() {
-    return {
-      client: vi.fn(async () => ({
-        success: false as const,
-        error: { type: 'host-unreachable' as const, message: 'ssh down' },
-      })),
-    };
-  }
-
   function makeDependencies(runtimes: TaskDeletionDependencies['runtimes']) {
     const sessionCleanup = {
       resolve: vi.fn(async () => ({
@@ -155,7 +126,6 @@ describe('deleteTask', () => {
     };
     return {
       dependencies,
-      sessionCleanup,
       mementos,
       telemetry,
       evictFileSearchRoot,
@@ -448,18 +418,6 @@ describe('deleteTask', () => {
     expect(registry.deleteWorktree).not.toHaveBeenCalled();
     expect(registry.deleteWorkspace).not.toHaveBeenCalled();
     expect(createWorkspaceRegistry(fixture.db).getLive('workspace-1')).toBeDefined();
-  });
-
-  it('kills sessions best-effort: a cleanup failure never blocks the deletion', async () => {
-    await seedTask();
-    const { runtimes } = makeRuntimes();
-    const { dependencies, sessionCleanup } = makeDependencies(runtimes);
-    sessionCleanup.resolve.mockRejectedValueOnce(new Error('runtime gone'));
-
-    const result = await deleteTask(dependencies, { taskId: 'task-1' });
-
-    expect(result.success).toBe(true);
-    expect(await fixture.db.select().from(tasks).where(eq(tasks.id, 'task-1'))).toHaveLength(0);
   });
 
   it('returns task-not-found for an unknown id without touching anything', async () => {

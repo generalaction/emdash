@@ -101,7 +101,7 @@ class Conversations {
   }
 }
 
-type Session = { layout: SeedLayout; composition: TaskComposition };
+type Session = { layout: SeedLayout };
 
 type SeedWorld = {
   conversations: SeedConversation[];
@@ -142,7 +142,7 @@ async function openSession(world: SeedWorld): Promise<void> {
   ).hydrateAndSeedPaneLayout();
   // initializeReadyWorkspace starts persistence after the seed.
   layout.startPersistence();
-  world.session = { layout, composition };
+  world.session = { layout };
 }
 
 /** Reopens the task (app restart or a fresh task view): a new composition hydrates and seeds. */
@@ -181,12 +181,9 @@ class OpenConversationCommand implements fc.AsyncCommand<SeedModel, SeedWorld> {
 }
 
 class CloseTabCommand implements fc.AsyncCommand<SeedModel, SeedWorld> {
-  constructor(
-    readonly index: number,
-    readonly minimumTabs: number
-  ) {}
+  constructor(readonly index: number) {}
   check(model: SeedModel): boolean {
-    return model.open !== null && model.open.length >= this.minimumTabs;
+    return model.open !== null && model.open.length >= 2;
   }
   async run(model: SeedModel, world: SeedWorld): Promise<void> {
     const pane = world.session!.layout.focusedPane;
@@ -219,10 +216,10 @@ const conversationsArb: fc.Arbitrary<SeedConversation[]> = fc
 
 /**
  * Sessions of one task: the first command always opens it; later commands open and close
- * conversation tabs and reopen the task. `minimumTabsToClose` 2 keeps every persisted layout
- * non-empty; 1 lets the user close the last tab.
+ * conversation tabs and reopen the task. The last tab is never closed, so every persisted layout
+ * is non-empty.
  */
-function paneSeedScenarioArb(minimumTabsToClose: 1 | 2) {
+function paneSeedScenarioArb() {
   return fc.record({
     conversations: conversationsArb,
     preloaded: fc.boolean(),
@@ -230,7 +227,7 @@ function paneSeedScenarioArb(minimumTabsToClose: 1 | 2) {
       [
         fc.constant(new ReopenCommand()),
         fc.nat().map((i) => new OpenConversationCommand(i)),
-        fc.nat().map((i) => new CloseTabCommand(i, minimumTabsToClose)),
+        fc.nat().map((i) => new CloseTabCommand(i)),
       ],
       { maxCommands: 12 }
     ),
@@ -259,6 +256,6 @@ async function runPaneSeedScenario(scenario: {
 
 describe('TaskComposition pane seeding (property)', () => {
   it('reopens persisted tabs and seeds only the initial conversation of a fresh task', async () => {
-    await fc.assert(fc.asyncProperty(paneSeedScenarioArb(2), runPaneSeedScenario));
+    await fc.assert(fc.asyncProperty(paneSeedScenarioArb(), runPaneSeedScenario));
   });
 });
