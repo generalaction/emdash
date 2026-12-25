@@ -533,6 +533,21 @@ describe('TaskManagerStore lifecycle', () => {
     manager.dispose();
   });
 
+  it('stops following the task list once disposed', async () => {
+    const disposed = makeTaskManager();
+    const open = makeTaskManager();
+    await disposed.loadTasks();
+    await open.loadTasks();
+
+    disposed.dispose();
+    const { prs: _prs, ...taskRow } = makeTask();
+    taskListState.set({ tasks: [taskRow] });
+
+    await vi.waitFor(() => expect(open.tasks.has('task-1')).toBe(true));
+    expect(disposed.tasks.size).toBe(0);
+    open.dispose();
+  });
+
   it('reports never-observed Task stats as unavailable', async () => {
     const manager = makeTaskManager();
     taskListState.set({ tasks: [makeTask()] });

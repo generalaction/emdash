@@ -84,6 +84,26 @@ describe('executeTeardown', () => {
     expect(hostDeactivate).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'workspace-1' });
   });
 
+  it('announces a registered task with its project', async () => {
+    const { task } = makeTask();
+    const manager = new TaskSessionManager(dependencies);
+    const provisioned = vi.fn();
+    manager.hooks.on('task:provisioned', provisioned);
+
+    await manager.registerTask(
+      task.taskId,
+      { taskProvider: task, persistData: { workspaceId: 'workspace-1' } },
+      'project-1'
+    );
+
+    await vi.waitFor(() =>
+      expect(provisioned).toHaveBeenCalledExactlyOnceWith({
+        projectId: 'project-1',
+        taskId: 'task-1',
+      })
+    );
+  });
+
   it('leaves the workspace active on the host when detaching', async () => {
     const { task } = makeTask();
     const manager = new TaskSessionManager(dependencies);
