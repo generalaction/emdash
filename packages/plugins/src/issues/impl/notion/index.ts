@@ -115,7 +115,29 @@ export async function getIssue(
       startCursor = response.has_more ? response.next_cursor : null;
     } while (startCursor);
 
-    return ok({ ...toIssueData(page), context: formatNotionContext(blocks) });
+    return ok({
+      ...toIssueData(page),
+      context: await formatNotionContext(blocks, {
+        fetchChildren: async (blockId, maxBlocks = Number.POSITIVE_INFINITY) => {
+          const children: Array<BlockObjectResponse | PartialBlockObjectResponse> = [];
+          let childCursor: string | null | undefined;
+          const readLimit = Number.isFinite(maxBlocks) ? maxBlocks + 1 : maxBlocks;
+
+          do {
+            const response = await client.blocks.children.list({
+              block_id: blockId,
+              page_size: NOTION_PAGE_SIZE,
+              ...(childCursor ? { start_cursor: childCursor } : {}),
+            });
+            children.push(...response.results.slice(0, readLimit - children.length));
+            if (children.length >= readLimit) break;
+            childCursor = response.has_more ? response.next_cursor : null;
+          } while (childCursor);
+
+          return children;
+        },
+      }),
+    });
   } catch (error) {
     host.log.warn('Notion getIssue failed', { error });
     return err(toNotionIntegrationError(error, 'Unable to fetch Notion page context.'));

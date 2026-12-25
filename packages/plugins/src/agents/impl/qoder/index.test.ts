@@ -87,7 +87,11 @@ describe('qoder provider', () => {
     expect(settings.hooks.Notification).toEqual([
       buildNestedEntry(makeStdinHookCommand('notification')),
     ]);
+    expect(settings.hooks.PostToolUseFailure).toEqual([
+      buildNestedEntry(makeStdinHookCommand('start')),
+    ]);
     expect(settings.hooks.Stop).toEqual([buildNestedEntry(makeStdinHookCommand('stop'))]);
+    expect(settings.hooks.StopFailure).toEqual([buildNestedEntry(makeStdinHookCommand('error'))]);
 
     const hooksJson = withDecodedHookScripts(JSON.stringify(settings.hooks));
     expect(hooksJson).toContain('EMDASH_HOOK_NONCE');

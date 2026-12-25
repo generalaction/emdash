@@ -1,7 +1,14 @@
 import { err, ok, type Result } from '@emdash/shared';
 import type { IntegrationError } from '../types';
 
-const NETWORK_ERROR_CODES = new Set(['ENOTFOUND', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN']);
+const NETWORK_ERROR_CODES = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'EAI_AGAIN',
+  'ENETUNREACH',
+  'ENOTFOUND',
+  'ETIMEDOUT',
+]);
 
 export function normalizeHostedInstanceUrl(instanceUrl: string): string | null {
   const trimmed = instanceUrl.trim();
@@ -26,8 +33,20 @@ export function normalizeHostedInstanceUrl(instanceUrl: string): string | null {
 }
 
 export function hasKnownNetworkErrorCode(error: unknown): boolean {
-  const code = (error as { code?: unknown })?.code;
-  return typeof code === 'string' && NETWORK_ERROR_CODES.has(code);
+  const seen = new Set<object>();
+  let current: unknown = error;
+
+  for (let depth = 0; depth <= 3; depth += 1) {
+    if (typeof current !== 'object' || current === null || seen.has(current)) return false;
+    seen.add(current);
+
+    const code = (current as { code?: unknown }).code;
+    if (typeof code === 'string' && NETWORK_ERROR_CODES.has(code)) return true;
+
+    current = (current as { cause?: unknown }).cause;
+  }
+
+  return false;
 }
 
 function defaultPortForProtocol(protocol: string): string | null {

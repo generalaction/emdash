@@ -376,7 +376,9 @@ export class AgentPluginHost {
     const root = await this.resolveMcpRoot(behavior, env);
     const paths = this.platform === 'windows' ? path.win32 : path.posix;
     // The home root keeps the injected fs; only an overridden root opens a local fs there.
-    return paths.relative(this.homeDir, root) === '' ? this.fs : createLocalPluginFs(root);
+    return paths.relative(this.homeDir, root) === ''
+      ? this.fs
+      : createLocalPluginFs(root, { followLinks: true });
   }
 
   private resolveMcpBehavior(
