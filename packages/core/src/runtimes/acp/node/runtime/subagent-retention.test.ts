@@ -613,9 +613,9 @@ describe('capping subagent transcripts with the ACP router', () => {
           uncapped.transcripts.runningNestedCount()
         );
         expect(
-          [...running].filter(
-            (id) => capped.router.childTranscriptRoute(owner, CONVERSATION, id)?.active
-          ).sort(),
+          [...running]
+            .filter((id) => capped.router.childTranscriptRoute(owner, CONVERSATION, id)?.active)
+            .sort(),
           message
         ).toEqual([...running].sort());
         const needed = new Set<string>();

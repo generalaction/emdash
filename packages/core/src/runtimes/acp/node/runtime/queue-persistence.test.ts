@@ -22,8 +22,8 @@ import {
   type SessionIntentStore,
 } from '#services/session-intents/api';
 import { createFileSessionIntentStore } from '#services/session-intents/node';
-import { persistedHeldPromptSchema } from './session-intent-schemas';
 import { AcpRuntime } from './runtime';
+import { persistedHeldPromptSchema } from './session-intent-schemas';
 
 const CONVERSATION = 'conv-persisted';
 
