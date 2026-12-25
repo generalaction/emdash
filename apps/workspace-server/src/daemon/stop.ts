@@ -11,7 +11,7 @@ export type StopDaemonResult = {
 };
 
 export type StopDaemonError = {
-  type: 'signal' | 'timeout' | 'identity';
+  type: 'signal' | 'timeout' | 'identity' | 'io';
   message: string;
 };
 
@@ -36,8 +36,11 @@ export async function stopDaemon(
   const pid = await readPidFile(paths.pidPath);
 
   if (!pid.success) {
-    await removePidFile(paths.pidPath);
-    return ok({ status: 'not-running' as const, paths });
+    if (pid.error.type === 'missing' || pid.error.type === 'invalid') {
+      await removePidFile(paths.pidPath);
+      return ok({ status: 'not-running' as const, paths });
+    }
+    return err({ type: 'io', message: pid.error.message });
   }
 
   const notRunning = async () => {

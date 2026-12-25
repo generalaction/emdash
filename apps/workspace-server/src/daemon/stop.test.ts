@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -80,6 +80,17 @@ describe('stopDaemon', () => {
       },
     });
     await expect(readFile(paths.pidPath, 'utf8')).rejects.toThrow();
+  });
+
+  it('keeps the pid file and fails when it cannot be read', async () => {
+    const socketPath = await tempSocketPath();
+    const paths = daemonPaths(socketPath);
+    await mkdir(paths.pidPath);
+
+    const result = await stopDaemon({ socketPath });
+
+    expect(result).toMatchObject({ success: false, error: { type: 'io' } });
+    await expect(readFile(paths.pidPath)).rejects.toMatchObject({ code: 'EISDIR' });
   });
 
   it.each([

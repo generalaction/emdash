@@ -100,6 +100,32 @@ function findExistingWorktreeWorkspace(
   return rows.length === 1 ? rows[0]?.id : undefined;
 }
 
+function hasLiveWorkspaceAtPath(
+  tx: DrizzleTx,
+  location: 'local' | 'remote',
+  sshConnectionId: string | null,
+  path: string
+): boolean {
+  const hostCondition =
+    location === 'remote' && sshConnectionId
+      ? eq(workspaces.sshConnectionId, sshConnectionId)
+      : isNull(workspaces.sshConnectionId);
+  const [workspace] = tx
+    .select({ id: workspaces.id })
+    .from(workspaces)
+    .where(
+      and(
+        eq(workspaces.location, location),
+        hostCondition,
+        isNull(workspaces.untrackedAt),
+        eq(workspaces.path, path)
+      )
+    )
+    .limit(1)
+    .all();
+  return workspace !== undefined;
+}
+
 /**
  * Backfills the workspace model for v0-imported tasks.
  *
@@ -155,6 +181,12 @@ export function ensureImportedTaskWorkspaces(
         workspaceId = existingWorkspaceId ?? randomUUID();
 
         if (!existingWorkspaceId) {
+          const importedPath = workspacePaths.get(row.taskId) ?? null;
+          const path =
+            importedPath &&
+            hasLiveWorkspaceAtPath(tx, host.location, host.sshConnectionId, importedPath)
+              ? null
+              : importedPath;
           tx.insert(workspaces)
             .values({
               id: workspaceId,
@@ -163,7 +195,7 @@ export function ensureImportedTaskWorkspaces(
               location: host.location,
               sshConnectionId: host.sshConnectionId,
               parentId: repositoryWorkspaceId,
-              path: workspacePaths.get(row.taskId) ?? null,
+              path,
               config: buildImportedWorktreeConfig(row.taskBranch),
             })
             .run();

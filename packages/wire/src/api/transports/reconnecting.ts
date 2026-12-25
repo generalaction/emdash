@@ -200,9 +200,11 @@ export function reconnectingTransport(
       try {
         current.post(message);
       } catch (error) {
+        if (error instanceof WireError && error.code === 'TOO_LARGE') throw error;
         if (inner === current) {
           inner = null;
           resetReadiness();
+          current.close?.();
           for (const listener of disconnectListeners) listener();
           if (!closed) void reconnect();
         }

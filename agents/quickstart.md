@@ -18,6 +18,7 @@ aggregates that run through Nx in dependency order):
 ```bash
 pnpm run dev
 pnpm run dev:main
+pnpm run build:main   # required once before renderer-only watch
 pnpm run dev:renderer
 pnpm run build
 pnpm run rebuild
@@ -38,4 +39,6 @@ pnpm run test
 ## Important Notes
 
 - After native dependency changes (`better-sqlite3`, `node-pty`), run `pnpm run rebuild`.
+- `pnpm run dev:renderer` assumes the main-process bundle already exists. Run `pnpm run build:main`
+  first when starting renderer-only development from a clean checkout.
 - There are no pre-commit hooks; run the validation commands before opening or merging a PR.

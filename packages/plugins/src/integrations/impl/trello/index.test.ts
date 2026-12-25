@@ -119,7 +119,7 @@ describe('trello integration verify', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('surfaces the underlying error when Trello rejects the credentials', async () => {
+  it('maps a 401 from Trello to auth failure', async () => {
     routeFetch({ '/1/members/me': errorResponse(401, 'invalid token') });
 
     const result = await auth.verify(host, {
@@ -129,7 +129,7 @@ describe('trello integration verify', () => {
 
     expect(result).toEqual({
       connected: false,
-      error: 'Request failed: 401  - invalid token',
+      error: 'Trello authentication failed. Check your credentials.',
     });
   });
 });
