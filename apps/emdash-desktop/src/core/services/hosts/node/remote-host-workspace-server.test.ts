@@ -129,7 +129,7 @@ describe('RemoteHostWorkspaceServer', () => {
     const fixture = createFixture();
     fixture.wire.dialOnce.mockRejectedValueOnce(error);
 
-    await expect(fixture.operations.refresh()).rejects.toBe(error);
+    await expect(fixture.operations.refresh()).resolves.toBeUndefined();
 
     expect(fixture.status('ssh-1')).toMatchObject({ status: 'failed' });
     expect(fixture.status('ssh-1')?.status).not.toBe('stopped');

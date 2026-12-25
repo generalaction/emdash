@@ -1,8 +1,7 @@
 import { inspect } from 'node:util';
 import { REDACTED, secret, type Secret } from '@emdash/shared';
 import { log } from '@emdash/shared/logger';
-import { describe, expect, it } from 'vitest';
-import { vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { SecretStore } from '@core/primitives/secrets/api/secret-store';
 import { SshCredentialService } from './ssh-credential-service';
 

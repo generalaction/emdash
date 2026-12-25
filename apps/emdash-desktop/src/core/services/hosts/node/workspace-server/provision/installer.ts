@@ -299,7 +299,9 @@ export function buildWorkspaceServerChannelPointerCommand(
 const INSTALL_SCRIPT =
   'set -eu; f=${TMPDIR:-/tmp}/emdash-workspace-server-install-$$.sh; ' +
   'cleanup() { rm -f -- "$f"; }; trap cleanup EXIT HUP INT TERM; ' +
-  'curl -fsSL --output "$f" -- "$1" || exit 41; sh "$f" --base-url "$2" --version "$3"';
+  'if command -v curl >/dev/null 2>&1; then curl -fsSL --output "$f" -- "$1"; ' +
+  'elif command -v wget >/dev/null 2>&1; then wget -qO "$f" -- "$1"; ' +
+  'else exit 41; fi; sh "$f" --base-url "$2" --version "$3"';
 
 export function buildWorkspaceServerInstallCommand(
   baseUrl: string,

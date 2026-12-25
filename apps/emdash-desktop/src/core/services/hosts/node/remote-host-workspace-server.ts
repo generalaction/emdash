@@ -10,6 +10,7 @@ import type { HostStateModel } from './state-model';
 import { WorkspaceServerProtocolError } from './workspace-server/connect/protocol';
 import type { WorkspaceServerDialer } from './workspace-server/connect/wire-connection-manager';
 import { workspaceServerLayout, type WorkspaceServerLayout } from './workspace-server/layout';
+import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
 import {
   WorkspaceServerDaemonError,
   rethrowSshFailure,
@@ -247,12 +248,14 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
         this.deps.provision.drop();
         if (error instanceof WorkspaceServerProtocolError) {
           this.publishFailure(connectionId, error, { version, latestVersion });
-        } else {
+        } else if (isMissingWorkspaceServerDialError(error)) {
           this.deps.state.set(connectionId, {
             status: 'stopped',
             version,
             ...latestVersionState(latestVersion, version),
           });
+        } else {
+          this.publishFailure(connectionId, error, { version, latestVersion });
         }
       }
     } catch (error) {
@@ -464,6 +467,14 @@ function operationFailure(error: unknown): { code: string; message: string } {
     code: 'connection-failed',
     message: error instanceof Error ? error.message : String(error),
   };
+}
+
+function isMissingWorkspaceServerDialError(error: unknown): boolean {
+  if (error instanceof SshConnectionFailure) return false;
+  const message = error instanceof Error ? error.message : String(error);
+  return /(?:socket missing|socket not listening|connection refused|ECONNREFUSED|ENOENT)/i.test(
+    message
+  );
 }
 
 function isProtocolFailure(code: string): boolean {

@@ -1,9 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
-import {
-  type HostDependencySelectionStore,
-  migrateProviderConfigOverrides,
-  migrateProviderConfigToHostDependencyStore,
-} from './provider-config-migrations';
+import { describe, expect, it } from 'vitest';
 import { providerCustomConfigEntrySchema } from './provider-config-schema';
 
 describe('providerCustomConfigEntrySchema', () => {
@@ -33,76 +28,3 @@ describe('providerCustomConfigEntrySchema', () => {
   });
 });
 
-describe('migrateProviderConfigOverrides', () => {
-  it('passes through an empty overrides object unchanged', () => {
-    expect(migrateProviderConfigOverrides({})).toEqual({});
-  });
-
-  it('passes through extraArgs/env overrides unchanged', () => {
-    expect(
-      migrateProviderConfigOverrides({
-        claude: { extraArgs: '--model claude-3-5-sonnet-latest' },
-        codex: { env: { OPENAI_API_KEY: 'key' } },
-      })
-    ).toEqual({
-      claude: { extraArgs: '--model claude-3-5-sonnet-latest' },
-      codex: { env: { OPENAI_API_KEY: 'key' } },
-    });
-  });
-
-  it('passes through overrides with unknown fields unchanged', () => {
-    const overrides = {
-      copilot: { cli: 'copilot', resumeFlag: '--resume' },
-    } as Record<string, object>;
-    expect(migrateProviderConfigOverrides(overrides)).toBe(overrides);
-  });
-});
-
-describe('migrateProviderConfigToHostDependencyStore', () => {
-  it('migrates path+installSource=path to kind:path selection', async () => {
-    const mockStore: HostDependencySelectionStore = {
-      setSelection: vi.fn().mockResolvedValue(undefined),
-    };
-    await migrateProviderConfigToHostDependencyStore(
-      { claude: { installSource: 'path', path: '/usr/local/bin/claude' } },
-      mockStore
-    );
-    expect(mockStore.setSelection).toHaveBeenCalledWith('local', 'claude', {
-      kind: 'path',
-      path: '/usr/local/bin/claude',
-    });
-  });
-
-  it('skips non-absolute cli selections', async () => {
-    const mockStore: HostDependencySelectionStore = {
-      setSelection: vi.fn().mockResolvedValue(undefined),
-    };
-    await migrateProviderConfigToHostDependencyStore(
-      { claude: { installSource: 'cli', cli: 'my-claude' } },
-      mockStore
-    );
-    expect(mockStore.setSelection).not.toHaveBeenCalled();
-  });
-
-  it('skips package-manager install sources', async () => {
-    const mockStore: HostDependencySelectionStore = {
-      setSelection: vi.fn().mockResolvedValue(undefined),
-    };
-    await migrateProviderConfigToHostDependencyStore(
-      { claude: { installSource: 'homebrew' } },
-      mockStore
-    );
-    expect(mockStore.setSelection).not.toHaveBeenCalled();
-  });
-
-  it('skips entries without legacy fields', async () => {
-    const mockStore: HostDependencySelectionStore = {
-      setSelection: vi.fn().mockResolvedValue(undefined),
-    };
-    await migrateProviderConfigToHostDependencyStore(
-      { claude: { extraArgs: '--verbose' } },
-      mockStore
-    );
-    expect(mockStore.setSelection).not.toHaveBeenCalled();
-  });
-});

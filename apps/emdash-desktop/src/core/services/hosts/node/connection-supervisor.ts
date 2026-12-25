@@ -167,6 +167,8 @@ export class HostConnectionSupervisor {
   private resettingSsh = false;
   /** A Connect or Retry not yet answered by an attempt of its own, or by a usable channel. */
   private explicitRequested = false;
+  /** The SSH block currently reflects a failed persisted-intent read. */
+  private intentReadFailed = false;
 
   constructor(private readonly options: HostConnectionSupervisorOptions) {
     this.scope = options.scope.child('host-connection');
@@ -281,10 +283,17 @@ export class HostConnectionSupervisor {
   restoreIntent(): void {
     if (this.scope.disposed) return;
     if (this.options.intent.enabled() === false) this.publish({ kind: 'stopped' });
-    else if (this.options.intent.enabled()) this.start();
+    else if (this.options.intent.enabled()) {
+      if (this.intentReadFailed && this.sshBlocked) {
+        this.intentReadFailed = false;
+        this.publish({ kind: 'idle' });
+      }
+      this.start();
+    }
   }
 
   intentFailed(error: unknown): void {
+    this.intentReadFailed = true;
     this.publish({
       kind: 'blocked',
       layer: 'ssh',

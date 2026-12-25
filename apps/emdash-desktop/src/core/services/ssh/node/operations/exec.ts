@@ -1,3 +1,4 @@
+import { constants } from 'node:os';
 import type { Client, ClientChannel } from 'ssh2';
 import type { SshExecOptions, SshExecResult } from '@core/primitives/ssh/api/node/ssh-client-proxy';
 import { channelFailure, transportFailure } from './transport-error';
@@ -86,14 +87,15 @@ export function execOnClient(
       }
       stderr.push(buffer);
     };
-    const handleChannelClose = (code: number | undefined) => {
+    const handleChannelClose = (code: number | null | undefined, signal?: string) => {
       if (settled) return;
       settled = true;
       cleanup();
+      const signalNumber = signal ? constants.signals[signal] : undefined;
       resolve({
         stdout: Buffer.concat(stdout).toString('utf8'),
         stderr: Buffer.concat(stderr).toString('utf8'),
-        exitCode: code ?? 0,
+        exitCode: code ?? (signalNumber === undefined ? 255 : 128 + signalNumber),
       });
     };
 

@@ -1,5 +1,6 @@
 import { createScope } from '@emdash/shared/concurrency';
 import { deferred } from '@emdash/shared/testing';
+import { peek } from '@emdash/wire/state';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
 import {
@@ -286,11 +287,11 @@ describe('Host supervisor lifecycle policy', () => {
     });
 
     await expect(driver.managed.restore()).rejects.toThrow('intent unavailable');
-    expect(driver.supervisor.state).toMatchObject({ kind: 'blocked', layer: 'ssh' });
+    expect(peek(driver.supervisor.state)).toMatchObject({ kind: 'blocked', layer: 'ssh' });
 
     await expect(driver.managed.restore()).resolves.toBeUndefined();
     await vi.advanceTimersByTimeAsync(0);
-    expect(driver.supervisor.state.kind).not.toBe('blocked');
+    expect(peek(driver.supervisor.state).kind).not.toBe('blocked');
   });
 
   it('serializes intent writes so a delayed Connect cannot reverse Disconnect', async () => {

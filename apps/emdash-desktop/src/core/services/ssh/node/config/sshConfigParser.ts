@@ -81,7 +81,8 @@ export async function parseSshConfigFileAt(configPath: string): Promise<SshConfi
 
 async function readSshConfigWithIncludes(
   configPath: string,
-  includeStack: Set<string>
+  includeStack: Set<string>,
+  rootConfigDir?: string
 ): Promise<string> {
   const absoluteConfigPath = resolve(configPath);
   if (includeStack.has(absoluteConfigPath)) return '';
@@ -89,7 +90,7 @@ async function readSshConfigWithIncludes(
   const nextIncludeStack = new Set(includeStack);
   nextIncludeStack.add(absoluteConfigPath);
 
-  const configDir = dirname(absoluteConfigPath);
+  const configDir = rootConfigDir ?? dirname(absoluteConfigPath);
   const content = await readFile(configPath, 'utf-8').catch(() => '');
   const expandedLines: string[] = [];
 
@@ -104,7 +105,9 @@ async function readSshConfigWithIncludes(
 
     const includeFiles = await resolveIncludePaths(includeMatch[1], configDir);
     for (const includeFile of includeFiles) {
-      expandedLines.push(await readSshConfigWithIncludes(includeFile, nextIncludeStack));
+      expandedLines.push(
+        await readSshConfigWithIncludes(includeFile, nextIncludeStack, configDir)
+      );
     }
   }
 
@@ -181,21 +184,21 @@ export function parseSshConfigContent(content: string): SshConfigHost[] {
 
     // Match HostName
     const hostnameMatch = trimmed.match(/^HostName\s+(.+)$/i);
-    if (hostnameMatch && currentConfig) {
+    if (hostnameMatch && currentConfig && currentConfig.hostname === undefined) {
       currentConfig.hostname = stripQuotes(hostnameMatch[1].trim());
       continue;
     }
 
     // Match User
     const userMatch = trimmed.match(/^User\s+(.+)$/i);
-    if (userMatch && currentConfig) {
+    if (userMatch && currentConfig && currentConfig.user === undefined) {
       currentConfig.user = stripQuotes(userMatch[1].trim());
       continue;
     }
 
     // Match Port
     const portMatch = trimmed.match(/^Port\s+(\d+)$/i);
-    if (portMatch && currentConfig) {
+    if (portMatch && currentConfig && currentConfig.port === undefined) {
       currentConfig.port = parseInt(portMatch[1], 10);
       continue;
     }

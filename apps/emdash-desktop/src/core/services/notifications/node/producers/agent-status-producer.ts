@@ -1,4 +1,5 @@
 import { eq } from 'drizzle-orm';
+import { log } from '@emdash/shared/logger';
 import type { AgentEvent } from '@core/primitives/agents/api';
 import type { AppDb } from '@core/services/app-db/node/db';
 import { tasks } from '@core/services/app-db/node/schema';
@@ -14,7 +15,12 @@ export function installAgentStatusNotificationProducer(
   }
 ): () => void {
   return deps.onAgentEvent((event) => {
-    void publishAgentNotification(service, event, deps.db, deps.resolveProviderName);
+    void publishAgentNotification(service, event, deps.db, deps.resolveProviderName).catch((error) => {
+      log.warn('AgentStatusNotificationProducer: failed to publish notification', {
+        taskId: event.taskId,
+        error: String(error),
+      });
+    });
   });
 }
 

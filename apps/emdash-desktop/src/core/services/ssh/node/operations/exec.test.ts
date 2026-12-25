@@ -24,7 +24,8 @@ describe('execOnClient', () => {
 
     channel.emit('close', undefined, 'TERM');
 
-    await expect(result).resolves.toMatchObject({ exitCode: expect.not.toBe(0) });
+    const output = await result;
+    expect(output.exitCode).not.toBe(0);
   });
 
   it('rejects and destroys the channel when output exceeds its bound', async () => {

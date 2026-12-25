@@ -1,4 +1,5 @@
 import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
+import { waitWithSignal } from '@emdash/shared/scheduling';
 import type { WorkspaceServerSshPort } from '../ports';
 import { readFramed } from './installer';
 
@@ -21,14 +22,14 @@ export class RemoteHostProbe {
   ) {}
 
   probe(signal?: AbortSignal): Promise<RemoteHostInfo> {
-    if (this.cached) return this.cached;
+    if (this.cached) return signal ? waitWithSignal(this.cached, signal) : this.cached;
 
-    const pending = this.probeUncached(signal).catch((error: unknown) => {
+    const pending = this.probeUncached().catch((error: unknown) => {
       if (this.cached === pending) this.cached = undefined;
       throw error;
     });
     this.cached = pending;
-    return pending;
+    return signal ? waitWithSignal(pending, signal) : pending;
   }
 
   drop(): void {
