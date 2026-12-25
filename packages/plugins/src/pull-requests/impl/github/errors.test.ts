@@ -56,6 +56,19 @@ describe('mapApiError', () => {
     });
   });
 
+  it('maps an exhausted rate limit to rate_limited for HTTP 429 and typed GraphQL errors', () => {
+    const graphQlError = Object.assign(new Error('API rate limit exceeded'), {
+      errors: [{ type: 'RATE_LIMITED', message: 'API rate limit exceeded' }],
+    });
+    for (const error of [httpError(429), graphQlError]) {
+      expect(mapApiError(error, 'fallback', 'github.com')).toEqual({
+        type: 'rate_limited',
+        host: 'github.com',
+        message: error.message,
+      });
+    }
+  });
+
   it('maps any other 403 to forbidden', () => {
     expect(mapApiError(httpError(403), 'fallback', 'github.com')).toEqual({
       type: 'forbidden',

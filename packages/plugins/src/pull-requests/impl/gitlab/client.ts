@@ -268,41 +268,47 @@ export class GitLabPullRequestClient implements PullRequestClient {
     priority: number = requestPriorities.interactive
   ): Promise<Result<Observed<PullRequestMetadata>, PullRequestError>> {
     const fetchedAt = Date.now();
+    let mr: Page<MergeRequest>;
     try {
-      const [mr, approvals] = await Promise.all([
-        this.request<MergeRequest>(
-          repo,
-          `projects/${repo.projectId}/merge_requests/${number}`,
-          signal,
-          priority
-        ),
+      mr = await this.request<MergeRequest>(
+        repo,
+        `projects/${repo.projectId}/merge_requests/${number}`,
+        signal,
+        priority
+      );
+    } catch (error) {
+      return err(mapError(error, repo.host, 'Unable to read merge request', 'refresh_failed'));
+    }
+    // One failed detail read fails the whole read, so the others must not keep fetching pages.
+    const detailAbort = new AbortController();
+    const detailSignal = AbortSignal.any([signal, detailAbort.signal]);
+    try {
+      const [approvals, commits, diffs, source] = await Promise.all([
         this.request<Approval>(
           repo,
           `projects/${repo.projectId}/merge_requests/${number}/approvals`,
-          signal,
+          detailSignal,
           priority
         ),
-      ]);
-      const [commits, diffs, source] = await Promise.all([
         this.collectPages<{ id: string }>(
           repo,
           `projects/${repo.projectId}/merge_requests/${number}/commits?per_page=100`,
-          signal,
+          detailSignal,
           priority
         ),
         this.collectPages<Diff>(
           repo,
           `projects/${repo.projectId}/merge_requests/${number}/diffs?per_page=100`,
-          signal,
+          detailSignal,
           priority
         ),
-        this.sourceRepositoryUrl(repo, mr.data.source_project_id, signal, priority),
+        this.sourceRepositoryUrl(repo, mr.data.source_project_id, detailSignal, priority),
       ]);
       if (mr.data.labels?.some((label) => typeof label === 'string')) {
         const labels = await this.request<MergeRequest[]>(
           repo,
           `projects/${repo.projectId}/merge_requests?iids[]=${number}&with_labels_details=true`,
-          signal,
+          detailSignal,
           priority
         );
         const listed = labels.data.find((item) => item.iid === number);
@@ -335,7 +341,20 @@ export class GitLabPullRequestClient implements PullRequestClient {
       metadata.headRepositoryUrl = source;
       return ok({ fetchedAt, data: metadata });
     } catch (error) {
-      return err(mapError(error, repo.host, 'Unable to read merge request', 'refresh_failed'));
+      const mapped = mapError(
+        error,
+        repo.host,
+        'Unable to read merge request details',
+        'refresh_failed'
+      );
+      // The MR was just read, so a missing sub-resource never means the MR itself is missing.
+      return err(
+        mapped.type === 'not_found_or_no_access'
+          ? { type: 'refresh_failed', message: mapped.message }
+          : mapped
+      );
+    } finally {
+      detailAbort.abort();
     }
   }
 

@@ -31,7 +31,7 @@ import type {
   PullRequestPage,
   PullRequestRepositoryClient,
 } from '../../types';
-import { mapApiError, mapGitHubAuthError } from './errors';
+import { isPullRequestNotFound, mapApiError, mapGitHubAuthError } from './errors';
 import {
   GET_PR_BY_NUMBER_QUERY,
   GET_PR_CHECK_RUNS_BY_URL_QUERY,
@@ -292,9 +292,12 @@ export class GitHubPullRequestClient implements PullRequestClient {
             number,
             request: { signal: requestSignal },
           })
-      );
-      lane.gates.graphql.observe(graphQlRateFeedback(response.rateLimit));
-      const rawNode = response.repository.pullRequest;
+      ).catch((error: unknown) => {
+        if (isPullRequestNotFound(error)) return null;
+        throw error;
+      });
+      lane.gates.graphql.observe(graphQlRateFeedback(response?.rateLimit));
+      const rawNode = response?.repository.pullRequest;
       if (!rawNode)
         return err({
           type: 'not_found_or_no_access',
@@ -306,7 +309,19 @@ export class GitHubPullRequestClient implements PullRequestClient {
       signal.throwIfAborted();
       return ok({ fetchedAt, data: this.mapNode(repository.repositoryUrl, node) });
     } catch (error) {
-      return this.handleError(error, repository, 'Unable to read pull request', 'refresh_failed');
+      const mapped = mapApiError(
+        error,
+        'Unable to read pull request',
+        repository.host,
+        repository.nameWithOwner,
+        'refresh_failed'
+      );
+      // Only the primary query above can prove that the PR itself is missing.
+      return err(
+        mapped.type === 'not_found_or_no_access'
+          ? { type: 'refresh_failed', message: mapped.message }
+          : mapped
+      );
     }
   }
 
