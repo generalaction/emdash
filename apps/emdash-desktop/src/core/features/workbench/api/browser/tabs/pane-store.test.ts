@@ -97,22 +97,19 @@ function browserResource(tab: ResolvedTab | undefined): BrowserTabResource | und
 class FakeTerminalManagerStore {
   terminals = observable.map<string, TerminalStore>();
   sessions = observable.map();
-  isLoaded: boolean;
+  isLoaded = true;
   dispose = vi.fn();
 
-  constructor({ terminalIds, isLoaded }: { terminalIds: string[]; isLoaded: boolean }) {
-    this.isLoaded = isLoaded;
-    for (const id of terminalIds) {
-      this.terminals.set(id, {
-        data: {
-          id,
-          projectId: 'project-1',
-          taskId: 'task-1',
-          shellId: 'system',
-          name: 'Terminal 1',
-        },
-      } as TerminalStore);
-    }
+  constructor() {
+    this.terminals.set('terminal-1', {
+      data: {
+        id: 'terminal-1',
+        projectId: 'project-1',
+        taskId: 'task-1',
+        shellId: 'system',
+        name: 'Terminal 1',
+      },
+    } as TerminalStore);
     makeObservable(this, {
       terminals: observable,
       sessions: observable,
@@ -123,13 +120,11 @@ class FakeTerminalManagerStore {
 
 function terminalRegistryEntries(): {
   set(taskId: string, manager: TerminalManagerStore): void;
-  delete(taskId: string): boolean;
 } {
   return (
     terminalRegistry as unknown as {
       entries: {
         set(taskId: string, manager: TerminalManagerStore): void;
-        delete(taskId: string): boolean;
       };
     }
   ).entries;
@@ -139,11 +134,6 @@ describe('PaneStore browser tabs', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     browserSessionStore.clear();
-  });
-
-  afterEach(() => {
-    terminalRegistry.release('task-1');
-    terminalRegistryEntries().delete('task-1');
   });
 
   it('opens browser tabs backed by the default browser profile session', () => {
@@ -262,16 +252,12 @@ describe('PaneStore terminal tabs', () => {
     vi.clearAllMocks();
     terminalRegistryEntries().set(
       'task-1',
-      new FakeTerminalManagerStore({
-        terminalIds: ['terminal-1'],
-        isLoaded: true,
-      }) as unknown as TerminalManagerStore
+      new FakeTerminalManagerStore() as unknown as TerminalManagerStore
     );
   });
 
   afterEach(() => {
     terminalRegistry.release('task-1');
-    terminalRegistryEntries().delete('task-1');
   });
 
   it('opens and snapshots an existing terminal as a task tab', () => {
