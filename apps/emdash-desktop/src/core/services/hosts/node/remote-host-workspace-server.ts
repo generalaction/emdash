@@ -1,10 +1,10 @@
+import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
 import { isNewerRelease, type WireInitializeResult } from '@emdash/core/workspace-server';
 import { ok, err, type Result } from '@emdash/shared';
 import type { Scope } from '@emdash/shared/concurrency';
 import { throwIfAborted } from '@emdash/shared/scheduling';
 import { runWithTimeout, systemClock, TimeoutError } from '@emdash/shared/scheduling';
 import { cell, derived, snapshot, type Readable } from '@emdash/wire/state';
-import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
 import type { HostServerState } from '../api/contract';
 import type { HostWorkspaceServer } from '../api/node/host-workspace-server';
 import type { HostStateModel } from './state-model';
@@ -105,7 +105,11 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
         status: 'booting',
         detail: 'Installing workspace server',
       });
-      const version = await this.deps.installer.install({ connectionId: this.connectionId, layout, signal });
+      const version = await this.deps.installer.install({
+        connectionId: this.connectionId,
+        layout,
+        signal,
+      });
       throwIfAborted(signal);
       this.deps.state.set(this.connectionId, {
         status: 'booting',
@@ -183,7 +187,11 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
         status: 'booting',
         detail: 'Updating workspace server',
       });
-      const version = await this.deps.installer.install({ connectionId: this.connectionId, layout, signal });
+      const version = await this.deps.installer.install({
+        connectionId: this.connectionId,
+        layout,
+        signal,
+      });
       throwIfAborted(signal);
       this.deps.state.set(this.connectionId, {
         status: 'shutting-down',
@@ -201,10 +209,7 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
     });
   }
 
-  private async refreshUnserialized(
-    signal: AbortSignal,
-    options: RefreshOptions
-  ): Promise<void> {
+  private async refreshUnserialized(signal: AbortSignal, options: RefreshOptions): Promise<void> {
     // Do not clear the current entry first: every branch below ends with a
     // full set(), and blanking the state would flicker the UI on each refresh.
     try {

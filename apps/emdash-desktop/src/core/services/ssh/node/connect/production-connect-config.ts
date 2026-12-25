@@ -29,18 +29,18 @@ export function createProductionSshConnectConfigResolver(
   options: ProductionConnectOptions = {}
 ) {
   return createSshConnectConfigResolver({
-      readFile,
-      getPassword: (connectionId, identity) => credentials.getPassword(connectionId, identity),
-      getPassphrase: (connectionId, identity) => credentials.getPassphrase(connectionId, identity),
-      resolveSshConfig,
-      findSshConfigByHostName,
-      spawnProxyCommand,
-      spawnProxyJump,
-      createAgent,
-      env: process.env,
-      knownHosts: fileKnownHostsStore,
-      homeDir: homedir,
-      ...(options.log ? { log: options.log } : {}),
+    readFile,
+    getPassword: (connectionId, identity) => credentials.getPassword(connectionId, identity),
+    getPassphrase: (connectionId, identity) => credentials.getPassphrase(connectionId, identity),
+    resolveSshConfig,
+    findSshConfigByHostName,
+    spawnProxyCommand,
+    spawnProxyJump,
+    createAgent,
+    env: process.env,
+    knownHosts: fileKnownHostsStore,
+    homeDir: homedir,
+    ...(options.log ? { log: options.log } : {}),
   });
 }
 

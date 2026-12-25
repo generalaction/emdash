@@ -65,11 +65,7 @@ async function dialOnce(
         const candidate = await waitWithSignal(openPromise, timeoutSignal);
         transport = candidate;
         return await waitWithSignal(
-          initializeWorkspaceServerTransport(
-            candidate,
-            PROTOCOL_VERSION,
-            managerOptions.client
-          ),
+          initializeWorkspaceServerTransport(candidate, PROTOCOL_VERSION, managerOptions.client),
           timeoutSignal
         );
       },

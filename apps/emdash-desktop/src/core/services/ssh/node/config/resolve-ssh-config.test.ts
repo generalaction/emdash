@@ -336,9 +336,9 @@ Host corp-dev
         stdout: `hostname dev.internal\nuser alice\nport 22\n${setting}\n`,
         stderr: '',
       });
-      expect(resolveAgentSocketFromResolved(await resolveSshConfig('corp-dev', { runner }), env)).toEqual(
-        expected
-      );
+      expect(
+        resolveAgentSocketFromResolved(await resolveSshConfig('corp-dev', { runner }), env)
+      ).toEqual(expected);
     }
   });
 });

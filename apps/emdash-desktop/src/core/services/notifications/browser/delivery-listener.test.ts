@@ -35,10 +35,9 @@ describe('notification delivery listener', () => {
     const error = new Error('delivery failed');
     options.onError(error, { retrying: false });
 
-    expect(mocks.logError).toHaveBeenCalledWith(
-      'Notification delivery subscription failed',
-      { error }
-    );
+    expect(mocks.logError).toHaveBeenCalledWith('Notification delivery subscription failed', {
+      error,
+    });
     cleanup();
   });
 });
