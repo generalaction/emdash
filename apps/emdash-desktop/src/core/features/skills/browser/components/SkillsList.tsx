@@ -47,6 +47,16 @@ export const SkillsList: React.FC<SkillsListProps> = ({ skills, onOpenTerminal }
     });
   };
 
+  const renderCard = (skill: CatalogSkill) => (
+    <SkillCard
+      key={skill.id}
+      skill={skill}
+      onInstall={skills.install}
+      onUninstall={handleUninstallRequest}
+      onClick={() => handleOpenDetail(skill)}
+    />
+  );
+
   if (skills.isLoading) {
     return (
       <div className="flex min-h-64 items-center justify-center text-foreground">
@@ -60,46 +70,19 @@ export const SkillsList: React.FC<SkillsListProps> = ({ skills, onOpenTerminal }
       <div className="flex flex-col gap-8 pt-3 pb-8">
         {skills.installedSkills.length > 0 && (
           <CardGridSection title="Installed">
-            {skills.installedSkills.map((skill) => (
-              <SkillCard
-                key={skill.id}
-                skill={skill}
-                isInstalled={true}
-                onInstall={skills.install}
-                onUninstall={handleUninstallRequest}
-                onClick={() => handleOpenDetail(skill)}
-              />
-            ))}
+            {skills.installedSkills.map(renderCard)}
           </CardGridSection>
         )}
         {skills.recommendedSkills.length > 0 && (
           <CardGridSection title="Recommended">
-            {skills.recommendedSkills.map((skill) => (
-              <SkillCard
-                key={skill.id}
-                skill={skill}
-                isInstalled={false}
-                onInstall={skills.install}
-                onUninstall={handleUninstallRequest}
-                onClick={() => handleOpenDetail(skill)}
-              />
-            ))}
+            {skills.recommendedSkills.map(renderCard)}
           </CardGridSection>
         )}
         {(skills.isSearchingSkillSh || skills.skillShSearchSkills.length > 0) && (
           <CardGridSection
             title={skills.isSearchingSkillSh ? 'Searching Skills.sh...' : 'Skills.sh'}
           >
-            {skills.skillShSearchSkills.map((skill) => (
-              <SkillCard
-                key={skill.id}
-                skill={skill}
-                isInstalled={false}
-                onInstall={skills.install}
-                onUninstall={handleUninstallRequest}
-                onClick={() => handleOpenDetail(skill)}
-              />
-            ))}
+            {skills.skillShSearchSkills.map(renderCard)}
           </CardGridSection>
         )}
       </div>
