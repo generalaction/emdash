@@ -120,8 +120,8 @@ describe('deleteProject ends the deleted project’s sessions in workspaces it k
           db: fixture.db,
           sessionCleanup: {
             resolve: async () => targets,
-            killAcp: (db, scope, nextTargets) =>
-              killLifecycleAcpSessions(sessions, db, scope, nextTargets),
+            killAcp: (_db, scope, nextTargets) =>
+              killLifecycleAcpSessions(sessions, scope, nextTargets),
             killTerminals: async () => {
               throw new Error('should not run after the host lookup fails');
             },
@@ -259,11 +259,10 @@ describe('deleteProject ends the deleted project’s sessions in workspaces it k
       projects: { invalidate: options.invalidate },
       pullRequests: { deleteProjectData: async () => {} },
       sessionCleanup: {
-        resolve: (db, scope, context) =>
-          resolveLifecycleSessionTargets(sessions, db, scope, context),
-        killAcp: (db, scope, targets) => killLifecycleAcpSessions(sessions, db, scope, targets),
-        killTerminals: (db, scope, context, targets) =>
-          killLifecycleTerminalSessions(sessions, db, scope, context, targets),
+        resolve: (db, scope) => resolveLifecycleSessionTargets(db, scope),
+        killAcp: (_db, scope, targets) => killLifecycleAcpSessions(sessions, scope, targets),
+        killTerminals: (_db, scope, context, targets) =>
+          killLifecycleTerminalSessions(sessions, scope, context, targets),
       },
       telemetry: { capture: vi.fn() },
     };

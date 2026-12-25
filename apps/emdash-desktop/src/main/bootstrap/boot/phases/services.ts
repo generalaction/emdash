@@ -416,12 +416,11 @@ export async function bootServices(
     getTuiAgentsRuntimeClient: async (host) => (await getHostRuntimeClient(host)).tuiAgents,
   };
   const lifecycleSessions: TaskSessionCleanup = {
-    resolve: (database, scope, context) =>
-      resolveLifecycleSessionTargets(sessionCleanupDependencies, database, scope, context),
-    killAcp: (database, scope, targets) =>
-      killLifecycleAcpSessions(sessionCleanupDependencies, database, scope, targets),
-    killTerminals: (database, scope, context, targets) =>
-      killLifecycleTerminalSessions(sessionCleanupDependencies, database, scope, context, targets),
+    resolve: (database, scope) => resolveLifecycleSessionTargets(database, scope),
+    killAcp: (_database, scope, targets) =>
+      killLifecycleAcpSessions(sessionCleanupDependencies, scope, targets),
+    killTerminals: (_database, scope, context, targets) =>
+      killLifecycleTerminalSessions(sessionCleanupDependencies, scope, context, targets),
   };
   // Legacy consumers still read raw SSH reachability. Task/workspace mutations use
   // ProjectAttachmentManager.requireAttached instead.

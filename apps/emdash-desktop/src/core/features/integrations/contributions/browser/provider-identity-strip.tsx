@@ -148,9 +148,7 @@ export function ProviderIdentityStrip<Account extends ProviderAccountSummary>({
             <span
               className={cn(
                 'size-2 shrink-0 rounded-full',
-                provenanceDotClass(
-                  account && view.kind === 'account' ? view.provenance : resolved.provenance
-                )
+                provenanceDotClass(view.kind === 'account' ? view.provenance : resolved.provenance)
               )}
               title={provenanceExplanation(resolved, override)}
             />

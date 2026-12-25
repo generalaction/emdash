@@ -32,8 +32,9 @@ for (const f of files) {
         `Write-Host \\"Status: $($sig.Status)\\"; Write-Host \\"Subject: $($sig.SignerCertificate.Subject)\\""`
     );
     info(output);
-  } catch {
-    console.error(`Signature invalid on ${f}`);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    console.error(`Signature invalid on ${f}: ${reason}`);
     failed = true;
   }
 }

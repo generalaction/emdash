@@ -1,14 +1,8 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  DEFAULT_BOUNDARY_ALLOWLIST_PATH,
-  DEFAULT_REPO_ROOT,
-  isBoundaryFileAllowlisted,
-  loadBoundaryAllowlists,
-} from '../boundary-allowlists.js';
 
 const MODULE_TYPES = new Set(['runtimes', 'services', 'primitives', 'features']);
-const SHARED_INFRA_SERVICES = new Set(['app-db', 'operations']);
+const SHARED_INFRA_SERVICES = new Set(['app-db']);
 const ALIAS_PREFIXES = {
   '#runtimes/': 'runtimes',
   '#services/': 'services',
@@ -34,6 +28,20 @@ function normalizeAbsolute(value) {
   return normalizePath(path.resolve(normalizePath(value)));
 }
 
+function classifySegments(type, moduleName, surface, nestedSurface) {
+  if (!MODULE_TYPES.has(type) || !moduleName) return undefined;
+  const platform =
+    surface === 'api' && (nestedSurface === 'browser' || nestedSurface === 'node')
+      ? nestedSurface
+      : undefined;
+  return {
+    type,
+    moduleName,
+    ...(surface ? { surface } : {}),
+    ...(platform ? { platform } : {}),
+  };
+}
+
 export function classifyCorePath(filePath, coreSrcRoot = DEFAULT_CORE_SRC_ROOT) {
   const normalizedFile = normalizeAbsolute(filePath);
   const normalizedRoot = normalizeAbsolute(coreSrcRoot);
@@ -43,17 +51,7 @@ export function classifyCorePath(filePath, coreSrcRoot = DEFAULT_CORE_SRC_ROOT) 
 
   const relative = normalizePath(path.relative(normalizedRoot, normalizedFile));
   const [type, moduleName, surface, nestedSurface] = relative.split('/');
-  const platform =
-    surface === 'api' && (nestedSurface === 'browser' || nestedSurface === 'node')
-      ? nestedSurface
-      : undefined;
-  if (!MODULE_TYPES.has(type) || !moduleName) return undefined;
-  return {
-    type,
-    moduleName,
-    ...(surface ? { surface } : {}),
-    ...(platform ? { platform } : {}),
-  };
+  return classifySegments(type, moduleName, surface, nestedSurface);
 }
 
 export function classifyImportSpecifier(specifier, fromFile, coreSrcRoot = DEFAULT_CORE_SRC_ROOT) {
@@ -63,33 +61,13 @@ export function classifyImportSpecifier(specifier, fromFile, coreSrcRoot = DEFAU
     if (!specifier.startsWith(prefix)) continue;
     const rest = specifier.slice(prefix.length);
     const [moduleName, surface, nestedSurface] = rest.split('/');
-    const platform =
-      surface === 'api' && (nestedSurface === 'browser' || nestedSurface === 'node')
-        ? nestedSurface
-        : undefined;
-    if (!moduleName) return undefined;
-    return {
-      type,
-      moduleName,
-      ...(surface ? { surface } : {}),
-      ...(platform ? { platform } : {}),
-    };
+    return classifySegments(type, moduleName, surface, nestedSurface);
   }
 
   if (specifier.startsWith(CORE_PACKAGE_PREFIX)) {
     const rest = specifier.slice(CORE_PACKAGE_PREFIX.length);
     const [type, moduleName, surface, nestedSurface] = rest.split('/');
-    const platform =
-      surface === 'api' && (nestedSurface === 'browser' || nestedSurface === 'node')
-        ? nestedSurface
-        : undefined;
-    if (!MODULE_TYPES.has(type) || !moduleName) return undefined;
-    return {
-      type,
-      moduleName,
-      ...(surface ? { surface } : {}),
-      ...(platform ? { platform } : {}),
-    };
+    return classifySegments(type, moduleName, surface, nestedSurface);
   }
 
   if (specifier.startsWith('.')) {
@@ -172,7 +150,7 @@ export function isAllowedCoreModuleDependency(source, target) {
 export function dependencyMessage(source, target, specifier) {
   return `${source.type}/${source.moduleName} must not import ${target.type}/${
     target.moduleName
-  } via '${specifier}'. Allowed Core module dependencies are: any module -> named shared-infra services (app-db/operations), runtime-broker -> runtime/host-dependency APIs and primitives, session-lifecycle -> session-intents/conversation-reports and primitives, runtimes -> services/primitives, services -> primitives, features -> other feature api/contributions surfaces, runtime APIs, and primitives, feature node surfaces -> service APIs/node surfaces, primitives -> primitives.`;
+  } via '${specifier}'. Allowed Core module dependencies are: any module -> named shared-infra services (app-db), runtime-broker -> runtime/host-dependency APIs and primitives, session-lifecycle -> session-intents/conversation-reports and primitives, runtimes -> services/primitives, services -> primitives, features -> other feature api/contributions surfaces, runtime APIs, and primitives, feature node surfaces -> service APIs/node surfaces, primitives -> primitives.`;
 }
 
 
@@ -184,10 +162,6 @@ function getOptions(context) {
 function literalValue(node) {
   const value = node?.value;
   return typeof value === 'string' ? value : undefined;
-}
-
-function importExpressionSource(node) {
-  return literalValue(node.source) ?? literalValue(node.arguments?.[0]);
 }
 
 function checkImport(context, node, specifier, sourceModule, coreSrcRoot) {
@@ -219,12 +193,6 @@ export const coreModuleBoundariesRule = {
           coreSrcRoot: {
             type: 'string',
           },
-          allowlistPath: {
-            type: 'string',
-          },
-          repoRoot: {
-            type: 'string',
-          },
         },
         additionalProperties: false,
       },
@@ -247,19 +215,6 @@ export const coreModuleBoundariesRule = {
     if (!source?.module) return {};
     const { coreSrcRoot, module: sourceModule } = source;
 
-    const allowlists = loadBoundaryAllowlists(
-      options.allowlistPath ?? DEFAULT_BOUNDARY_ALLOWLIST_PATH
-    );
-    // A missing crossSlice key means "no exceptions": skip the allowlist
-    // lookup entirely and report every cross-module violation as an error.
-    const crossSliceAllowlist = allowlists.crossSlice;
-    if (
-      crossSliceAllowlist !== undefined &&
-      isBoundaryFileAllowlisted(filename, crossSliceAllowlist, options.repoRoot ?? DEFAULT_REPO_ROOT)
-    ) {
-      return {};
-    }
-
     return {
       ImportDeclaration(node) {
         checkImport(context, node, literalValue(node.source), sourceModule, coreSrcRoot);
@@ -271,7 +226,7 @@ export const coreModuleBoundariesRule = {
         checkImport(context, node, literalValue(node.source), sourceModule, coreSrcRoot);
       },
       ImportExpression(node) {
-        checkImport(context, node, importExpressionSource(node), sourceModule, coreSrcRoot);
+        checkImport(context, node, literalValue(node.source), sourceModule, coreSrcRoot);
       },
     };
   },

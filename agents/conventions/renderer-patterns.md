@@ -10,8 +10,7 @@ A feature slice's `api/` directory is its contract with other slices, nothing mo
 - Cross-slice UI flows through the contributions registries (`contributions/browser.ts`,
   aggregated by `src/core/manifests/browser/browser-contributions.ts`), never through `api/`
 - React components never live under `api/`; they belong in `browser/`
-  (enforced by the `emdash/no-tsx-in-api` lint rule; the shrink-only allowlist at repo-root
-  `tooling/oxlint/allowlists/api-surfaces.json` is empty and must stay that way)
+  (enforced by the `emdash/no-tsx-in-api` lint rule, without exceptions)
 
 ## Modal System
 

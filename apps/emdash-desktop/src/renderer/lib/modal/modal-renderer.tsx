@@ -125,10 +125,6 @@ const ModalDialog = observer(function ModalDialog({
   );
 
   useEffect(() => {
-    ignoreNextOutsidePressRef.current = false;
-  }, [entry.key]);
-
-  useEffect(() => {
     const handleWindowBlur = () => {
       if (isTop && runtimeEntry?.ignoreOutsidePressAfterWindowBlur) {
         ignoreNextOutsidePressRef.current = true;

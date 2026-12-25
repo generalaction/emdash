@@ -14,6 +14,7 @@ import { nativePathFromHost, resolveRelativePath } from '@core/primitives/deskto
 import {
   getAppById,
   getResolvedLabel,
+  type OpenInAppConfig,
   type OpenInAppId,
   type PlatformConfig,
   type PlatformKey,
@@ -348,7 +349,7 @@ class AppService implements Disposable {
     const appConfig = getAppById(appId);
     if (!appConfig) throw new Error('Invalid app ID');
 
-    const platformConfig = appConfig.platforms?.[platform];
+    const platformConfig = appConfig.platforms[platform];
     const label = getResolvedLabel(appConfig, platform);
 
     if (!platformConfig && !appConfig.alwaysAvailable) {
@@ -365,7 +366,7 @@ class AppService implements Disposable {
 
   private async openInRemote(args: {
     appId: OpenInAppId;
-    appConfig: ReturnType<typeof getAppById>;
+    appConfig: OpenInAppConfig;
     label: string;
     target: string;
     platform: PlatformKey;
@@ -499,7 +500,7 @@ class AppService implements Disposable {
       return;
     }
 
-    if (appConfig?.supportsRemote) {
+    if (appConfig.supportsRemote) {
       throw new Error(`Remote SSH not yet implemented for ${label}`);
     }
   }

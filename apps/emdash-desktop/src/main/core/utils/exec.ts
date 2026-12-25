@@ -7,15 +7,15 @@ import {
   withWindowsSafeExeSearchEnv,
 } from '@emdash/core/primitives/exec/node';
 import { classifySpawnPurpose, recordSpawn } from '@emdash/shared/perf';
+import type { CommandRunner } from '@core/primitives/command-runner/api/command-runner';
 
-function getWindowsEnvValue(env: NodeJS.ProcessEnv, key: string): string | undefined {
+export function getWindowsEnvValue(env: NodeJS.ProcessEnv, key: string): string | undefined {
   if (env[key] !== undefined) return env[key];
   const lower = key.toLowerCase();
   return Object.entries(env).find(
     ([name, value]) => name.toLowerCase() === lower && value !== undefined
   )?.[1];
 }
-import type { CommandRunner } from '@core/primitives/command-runner/api/command-runner';
 
 const execFileAsync = promisify(execFile);
 

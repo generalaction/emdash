@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GitRepositoryFetchService, nextBackgroundFetchDelay } from './fetch-service';
 
-const runtime = vi.hoisted(() => ({ runGitJob: vi.fn() }));
+const runtime = vi.hoisted(() => ({ runRuntimeLiveJob: vi.fn() }));
 
-vi.mock('@main/core/git/runtime-client', async (importOriginal) => ({
+vi.mock('@core/services/runtime-clients/node/live-job', async (importOriginal) => ({
   ...(await importOriginal()),
-  runGitJob: runtime.runGitJob,
+  runRuntimeLiveJob: runtime.runRuntimeLiveJob,
 }));
 
 const INTERVAL_MS = 2 * 60 * 1000;
@@ -29,7 +29,7 @@ function createService() {
 
 /** Each background fetch resolves after `durationMs` of (fake) wall time. */
 function fetchesTaking(durationMs: number) {
-  runtime.runGitJob.mockImplementation(
+  runtime.runRuntimeLiveJob.mockImplementation(
     () =>
       new Promise((resolve) =>
         setTimeout(() => resolve({ success: true, data: undefined }), durationMs)
@@ -39,18 +39,18 @@ function fetchesTaking(durationMs: number) {
 
 afterEach(() => {
   vi.useRealTimers();
-  runtime.runGitJob.mockReset();
+  runtime.runRuntimeLiveJob.mockReset();
 });
 
 describe('GitRepositoryFetchService', () => {
   it('attempts background fetches for SSH remotes using system git credentials', async () => {
-    runtime.runGitJob.mockResolvedValue({ success: true, data: undefined });
+    runtime.runRuntimeLiveJob.mockResolvedValue({ success: true, data: undefined });
     const { service, fetch } = createService();
 
     service.start();
 
     await vi.waitFor(() =>
-      expect(runtime.runGitJob).toHaveBeenCalledWith(
+      expect(runtime.runRuntimeLiveJob).toHaveBeenCalledWith(
         expect.anything(),
         fetch,
         expect.objectContaining({ remote: 'origin' })
@@ -66,9 +66,9 @@ describe('GitRepositoryFetchService', () => {
 
     service.start();
     await vi.advanceTimersByTimeAsync(1_000 + INTERVAL_MS - 1);
-    expect(runtime.runGitJob).toHaveBeenCalledTimes(1);
+    expect(runtime.runRuntimeLiveJob).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(2);
-    expect(runtime.runGitJob).toHaveBeenCalledTimes(2);
+    expect(runtime.runRuntimeLiveJob).toHaveBeenCalledTimes(2);
     service.stop();
   });
 
@@ -82,9 +82,9 @@ describe('GitRepositoryFetchService', () => {
     const nextFetchAt = slowFetchMs + nextBackgroundFetchDelay(slowFetchMs);
     // A fixed 2-minute cadence would start the next fetch seconds after this one ends.
     await vi.advanceTimersByTimeAsync(nextFetchAt - 1);
-    expect(runtime.runGitJob).toHaveBeenCalledTimes(1);
+    expect(runtime.runRuntimeLiveJob).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(2);
-    expect(runtime.runGitJob).toHaveBeenCalledTimes(2);
+    expect(runtime.runRuntimeLiveJob).toHaveBeenCalledTimes(2);
     service.stop();
   });
 
@@ -97,7 +97,7 @@ describe('GitRepositoryFetchService', () => {
     await vi.advanceTimersByTimeAsync(5_000);
     service.stop();
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
-    expect(runtime.runGitJob).toHaveBeenCalledTimes(1);
+    expect(runtime.runRuntimeLiveJob).toHaveBeenCalledTimes(1);
   });
 
   it('runs a single loop when restarted during an in-flight fetch', async () => {
@@ -111,9 +111,9 @@ describe('GitRepositoryFetchService', () => {
     service.start();
     // The restarted loop joins the in-flight fetch; only one follow-up is scheduled.
     await vi.advanceTimersByTimeAsync(5_000 + INTERVAL_MS + 1);
-    expect(runtime.runGitJob).toHaveBeenCalledTimes(2);
+    expect(runtime.runRuntimeLiveJob).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(10_000 + INTERVAL_MS);
-    expect(runtime.runGitJob).toHaveBeenCalledTimes(3);
+    expect(runtime.runRuntimeLiveJob).toHaveBeenCalledTimes(3);
     service.stop();
   });
 });

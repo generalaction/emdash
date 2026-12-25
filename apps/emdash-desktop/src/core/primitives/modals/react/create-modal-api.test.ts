@@ -51,12 +51,4 @@ describe('createModalApi', () => {
     await outcome;
     expect(open).toHaveBeenCalledWith('feedbackModal', {});
   });
-
-  it('fails clearly before the engine supplies a transport', () => {
-    const api = createModalApi<typeof catalog>();
-
-    expect(() => api.openModal('feedbackModal')).toThrow(
-      "Modal API is not connected; cannot open 'feedbackModal'"
-    );
-  });
 });

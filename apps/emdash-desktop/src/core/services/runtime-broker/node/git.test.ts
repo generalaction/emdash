@@ -1,11 +1,6 @@
 import { err, ok } from '@emdash/shared';
 import { describe, expect, it } from 'vitest';
-import {
-  checkoutSelector,
-  gitFilePath,
-  mutationResult,
-  repositorySelector,
-} from './runtime-client';
+import { checkoutSelector, gitFilePath, mutationResult, repositorySelector } from './git';
 
 describe('Git runtime client inputs', () => {
   it('creates structured selectors and portable file paths', () => {

@@ -37,14 +37,8 @@ export interface ModalApi<TCatalog extends AnyModalCatalog> {
   useModalController<TId extends ModalIdOf<TCatalog>>(id: TId): ModalController<TCatalog, TId>;
 }
 
-const unavailableTransport: ModalApiTransport = {
-  open(id): never {
-    throw new Error(`Modal API is not connected; cannot open '${id}'`);
-  },
-};
-
 export function createModalApi<TCatalog extends AnyModalCatalog>(
-  transport: ModalApiTransport = unavailableTransport
+  transport: ModalApiTransport
 ): ModalApi<TCatalog> {
   const openModal = ((id: string, ...props: [props?: unknown]) =>
     transport.open(id, props[0] ?? {})) as ModalApi<TCatalog>['openModal'];

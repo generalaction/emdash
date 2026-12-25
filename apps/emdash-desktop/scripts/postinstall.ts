@@ -111,8 +111,7 @@ function runElectronRebuild(onlyModules: string[]) {
 // so this rebuild compiles nothing where one matches the platform; it still
 // builds from source elsewhere. node-pty is a pure N-API
 // addon — its one install-time binary serves both the Node and Electron
-// runtimes — so it is never rebuilt here, and EMDASH_DISABLE_PTY needs no
-// postinstall handling anymore.
+// runtimes — so it is never rebuilt here.
 const disableNativeDb = process.env.EMDASH_DISABLE_NATIVE_DB === '1';
 
 if (disableNativeDb) {

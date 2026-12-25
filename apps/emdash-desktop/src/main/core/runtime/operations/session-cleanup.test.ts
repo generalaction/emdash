@@ -44,10 +44,9 @@ describe('session cleanup runtime routing', () => {
       getTerminalsRuntimeClient,
     } as unknown as SessionCleanupDependencies;
 
-    await killLifecycleAcpSessions(dependencies, {} as never, operation, targets);
+    await killLifecycleAcpSessions(dependencies, operation, targets);
     await killLifecycleTerminalSessions(
       dependencies,
-      {} as never,
       operation,
       { workspacePath: '/workspace/task' },
       targets

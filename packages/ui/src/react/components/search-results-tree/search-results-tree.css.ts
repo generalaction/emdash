@@ -73,7 +73,7 @@ export const highlight = style({
   backgroundColor: 'rgb(253 224 71 / 0.6)',
   color: 'inherit',
   selectors: {
-    '[data-theme="dark"] &': {
+    '.emdark &': {
       backgroundColor: 'rgb(234 179 8 / 0.35)',
     },
   },
