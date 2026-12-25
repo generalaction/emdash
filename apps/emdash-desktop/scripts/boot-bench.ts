@@ -7,7 +7,7 @@
  *   launch → window visible   (target ≤ 1.5 s)
  *   launch → usable workspace (target ≤ 5 s)
  *
- * Measurement conditions (see .scratch/boot-time/issues/03-choose-metric-and-target.md):
+ * Measurement conditions:
  * packaged build, isolated profile with 8 local projects, cold-app/warm-OS,
  * median of N runs. This script is the release-checklist boot check — run it
  * before releases and when touching boot code.
