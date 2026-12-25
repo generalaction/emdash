@@ -21,7 +21,7 @@ import { getBrowserClient } from './client';
  * handle.open('browser', { initialUrl }).
  *
  * Maintains a MobX reaction to keep entry.state.session current so that
- * snapshots always reflect the live URL/title — no `getSerializablePayload` needed.
+ * snapshots always reflect the live URL/title.
  */
 export class BrowserTabResource implements TabResource {
   readonly browserId: string;

@@ -26,7 +26,6 @@ type OpenInAppConfigShape = {
   iconPath: (typeof ICON_PATHS)[keyof typeof ICON_PATHS];
   invertInDark?: boolean;
   alwaysAvailable?: boolean;
-  autoInstall?: boolean;
   supportsRemote?: boolean;
   platforms: Partial<Record<PlatformKey, PlatformConfig>>;
 };
@@ -89,7 +88,6 @@ const _OPEN_IN_APPS = {
     label: 'Cursor',
     iconPath: ICON_PATHS.cursor,
     invertInDark: true,
-    autoInstall: true,
     supportsRemote: true,
     platforms: {
       darwin: {
@@ -111,7 +109,6 @@ const _OPEN_IN_APPS = {
     id: 'vscode',
     label: 'VS Code',
     iconPath: ICON_PATHS.vscode,
-    autoInstall: true,
     supportsRemote: true,
     platforms: {
       darwin: {
@@ -138,7 +135,6 @@ const _OPEN_IN_APPS = {
     id: 'vscodium',
     label: 'VSCodium',
     iconPath: ICON_PATHS.vscodium,
-    autoInstall: true,
     supportsRemote: true,
     platforms: {
       darwin: {
@@ -165,7 +161,6 @@ const _OPEN_IN_APPS = {
     id: 'windsurf',
     label: 'Windsurf',
     iconPath: ICON_PATHS.windsurf,
-    autoInstall: true,
     platforms: {
       darwin: {
         openCommands: [
@@ -396,7 +391,6 @@ const _OPEN_IN_APPS = {
     id: 'zed',
     label: 'Zed',
     iconPath: ICON_PATHS.zed,
-    autoInstall: true,
     supportsRemote: true,
     platforms: {
       darwin: {
@@ -418,7 +412,6 @@ const _OPEN_IN_APPS = {
     id: 'athas',
     label: 'Athas',
     iconPath: ICON_PATHS.athas,
-    autoInstall: true,
     platforms: {
       darwin: {
         openCommands: [
@@ -444,7 +437,6 @@ const _OPEN_IN_APPS = {
     id: 'kiro',
     label: 'Kiro',
     iconPath: ICON_PATHS.kiro,
-    autoInstall: true,
     platforms: {
       darwin: {
         openCommands: [
@@ -468,7 +460,6 @@ const _OPEN_IN_APPS = {
     id: 'antigravity',
     label: 'Antigravity',
     iconPath: ICON_PATHS.antigravity,
-    autoInstall: true,
     platforms: {
       darwin: {
         openCommands: [
@@ -492,7 +483,6 @@ const _OPEN_IN_APPS = {
     id: 'trae',
     label: 'Trae',
     iconPath: ICON_PATHS.trae,
-    autoInstall: true,
     platforms: {
       darwin: {
         openCommands: [
@@ -516,7 +506,6 @@ const _OPEN_IN_APPS = {
     id: 'trae-solo',
     label: 'Trae Solo',
     iconPath: ICON_PATHS.trae,
-    autoInstall: true,
     platforms: {
       darwin: {
         openCommands: [

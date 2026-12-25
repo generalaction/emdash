@@ -195,21 +195,6 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
     return this.entries.get(this.resolvedActiveTabId ?? '');
   }
 
-  /** All entries of the given kind, in tab-order. */
-  entriesOfKind<E extends TabEntry>(kind: string): E[] {
-    const result: E[] = [];
-    for (const id of this.tabOrder) {
-      const entry = this.entries.get(id);
-      if (entry?.kind === kind) result.push(entry as unknown as E);
-    }
-    return result;
-  }
-
-  activeEntryOfKind<E extends TabEntry>(kind: string): E | undefined {
-    const entry = this.activeEntry;
-    return entry?.kind === kind ? (entry as unknown as E) : undefined;
-  }
-
   /** All resources of the given kind, in tab-order. */
   resourcesOfKind<T extends TabResource>(kind: string): T[] {
     const result: T[] = [];
@@ -310,12 +295,13 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
   }
 
   /**
-   * Open a tab in THIS pane. Skips single-mount cardinality (that is enforced by
-   * the layout store before routing here). Handles preview retarget within the pane.
+   * Open a tab in THIS pane. Cross-pane single-mount cardinality is enforced by the
+   * layout store before routing here; this handles the in-pane single-mount match and
+   * preview retarget.
    *
    * `initialState` is the already-computed state from the layout store.
    * `isPreview` comes from the caller's `preview` flag.
-   * `overrideState` applies when the layout found a single-mount match in this pane.
+   * `overrideState` replaces the state of an existing single-mount tab in this pane.
    */
   openWithState(
     kind: string,
@@ -382,7 +368,7 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
   }
 
   /**
-   * Typed open for direct PaneStore consumers (e.g. PaneLayoutStore routing into a pane).
+   * Typed open for direct PaneStore consumers.
    */
   open<K extends KindOf<R>>(kind: K, args: OpenArgsOf<R, K>, config?: TabOpenOptions): void {
     this.openKind(kind as string, args, config);
@@ -729,13 +715,7 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
         pane._removeTab(entry.tabId);
         if (wasActive) otherPane.setActiveTab(other.tabId);
       }),
-      open: (
-        kind: string,
-        args: Record<string, unknown>,
-        config?: { target?: unknown; preview?: boolean; overrideState?: boolean }
-      ) => {
-        this.openKind(kind, args, config as TabOpenOptions | undefined);
-      },
+      open: (kind, args, config) => this.openKind(kind, args, config),
     };
   }
 }

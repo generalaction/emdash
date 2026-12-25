@@ -14,7 +14,6 @@ export interface TabEntry<S = unknown> {
   /**
    * Reactive, serializable domain state for this tab.
    * Mutated in-place; the snapshot serializer reads it directly (no per-kind hook).
-   * Replaces the old readonly `payload` + `getSerializablePayload` escape hatch.
    */
   state: S;
 }
@@ -167,8 +166,7 @@ export interface TabProvider<
    * (e.g. create a browser session), and return the initial serializable state.
    * Return null to abort the open.
    *
-   * If absent, the engine strips `preview`, `overrideState`, and `target` from
-   * args and uses the rest as the initial state.
+   * If absent, args are used as the initial state.
    */
   onBeforeOpen?(args: OpenArgs, ctx: TabViewContext): S | null;
 
