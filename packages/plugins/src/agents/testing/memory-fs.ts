@@ -13,7 +13,7 @@ export function createMemoryFs(initial: Map<string, string> | Record<string, str
       files.delete(path);
     },
     exists: async (path) => files.has(path),
-    list: async () => [],
+    list: async (prefix) => [...files.keys()].filter((path) => path.startsWith(prefix)),
   };
   return Object.assign(fs, { fs, files, writes });
 }
