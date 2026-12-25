@@ -31,9 +31,6 @@ export type PortForwardRecord = {
 };
 
 type PortForwardEntry = {
-  id: string;
-  projectId: string;
-  workspaceId: string;
   scope: Scope;
   ready: Promise<PortForwardRecord>;
 };
@@ -88,9 +85,6 @@ export class PortForwardService {
 
     const scope = createScope({ label: `port-forward:${request.id}` });
     const entry: PortForwardEntry = {
-      id: request.id,
-      projectId: request.projectId,
-      workspaceId: request.workspaceId,
       scope,
       ready: Promise.resolve().then(async () => {
         scope.signal.throwIfAborted();
@@ -147,20 +141,6 @@ export class PortForwardService {
     this.tunnels.delete(id);
     await entry.scope.dispose();
     this.onTunnelClosed?.(id);
-  }
-
-  async stopForWorkspace(projectId: string, workspaceId: string): Promise<void> {
-    const ids = Array.from(this.tunnels.values())
-      .filter((entry) => entry.projectId === projectId && entry.workspaceId === workspaceId)
-      .map((entry) => entry.id);
-    await Promise.all(ids.map((id) => this.stop(id)));
-  }
-
-  async stopForProject(projectId: string): Promise<void> {
-    const ids = Array.from(this.tunnels.values())
-      .filter((entry) => entry.projectId === projectId)
-      .map((entry) => entry.id);
-    await Promise.all(ids.map((id) => this.stop(id)));
   }
 
   private emitConnectionError(id: string, error: Error): void {

@@ -160,21 +160,6 @@ class StopCommand implements Cmd {
   toString = () => `stop(${this.id})`;
 }
 
-class StopWorkspaceCommand implements Cmd {
-  constructor(readonly workspaceId: 'w1' | 'w2') {}
-  check = () => true;
-  async run(model: Model, real: Real): Promise<void> {
-    for (const id of forwardIds) {
-      if (workspaceOf(id) === this.workspaceId) model.owners.delete(id);
-    }
-    real.running.push(real.service.stopForWorkspace('p', this.workspaceId));
-    await drainMicrotasks();
-    observeSettled(model, real);
-    checkAgainstModel(model, real);
-  }
-  toString = () => `stopForWorkspace(${this.workspaceId})`;
-}
-
 /** Completes one pending tunnel (the scheduler picks which), or all of them. */
 class SettleCommand implements Cmd {
   constructor(readonly all: boolean) {}
@@ -201,7 +186,6 @@ const commands = fc.commands(
     fc.constantFrom(...forwardIds).map((id) => new OpenCommand(id, false)),
     fc.constantFrom(...forwardIds).map((id) => new StopCommand(id)),
     fc.constantFrom(...forwardIds).map((id) => new StopCommand(id)),
-    fc.constantFrom('w1' as const, 'w2' as const).map((w) => new StopWorkspaceCommand(w)),
     fc.constant(new SettleCommand(false)),
     fc.constant(new SettleCommand(false)),
   ],
@@ -264,9 +248,7 @@ describe('PortForwardService (property)', () => {
         ).toBe(true);
 
         // Cleanup so the next run starts from nothing.
-        await s.waitFor(
-          Promise.all([service.stopForWorkspace('p', 'w1'), service.stopForWorkspace('p', 'w2')])
-        );
+        await s.waitFor(Promise.all(forwardIds.map((id) => service.stop(id))));
       })
     );
   });
