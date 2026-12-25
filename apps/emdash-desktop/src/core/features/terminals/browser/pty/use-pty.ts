@@ -13,7 +13,6 @@ import { log } from '@core/primitives/logging/browser/logger';
 import { TERMINAL_FONT_SIZE_DEFAULT } from '@core/primitives/terminals/api';
 import type { AppSettings } from '@core/services/settings/api';
 import { getAppSettingsClient } from '@core/services/settings/api/client';
-import { isRealTaskInput, SubmittedInputBuffer } from './pty-input-buffer';
 import {
   CTRL_J_ASCII,
   CTRL_U_ASCII,
@@ -53,9 +52,6 @@ export interface UsePtyOptions {
   inputContext?: 'shell' | 'agent';
   mapShiftEnterToCtrlJ?: boolean;
   readOnly?: boolean;
-  onActivity?: () => void;
-  onFirstMessage?: (message: string) => void;
-  onEnterPress?: (message: string) => void;
   onInterruptPress?: () => void;
   onPasteFromClipboard?: PasteFromClipboardHandler;
 }
@@ -94,20 +90,11 @@ export function usePty(
     inputContext = 'shell',
     mapShiftEnterToCtrlJ,
     readOnly = false,
-    onActivity,
-    onFirstMessage,
-    onEnterPress,
     onInterruptPress,
     onPasteFromClipboard,
   } = options;
 
   // Stable refs for callbacks so the effect doesn't re-run on every render.
-  const onActivityRef = useRef(onActivity);
-  onActivityRef.current = onActivity;
-  const onFirstMessageRef = useRef(onFirstMessage);
-  onFirstMessageRef.current = onFirstMessage;
-  const onEnterPressRef = useRef(onEnterPress);
-  onEnterPressRef.current = onEnterPress;
   const onInterruptPressRef = useRef(onInterruptPress);
   onInterruptPressRef.current = onInterruptPress;
   const onPasteFromClipboardRef = useRef(onPasteFromClipboard);
@@ -132,13 +119,6 @@ export function usePty(
 
   // Core xterm.js reference, kept alive across renders.
   const termRef = useRef<Terminal | null>(null);
-
-  // First-message capture state.
-  const firstMessageSentRef = useRef(false);
-  const inputBufferRef = useRef('');
-
-  // Tracks submitted user input while filtering terminal control traffic.
-  const submittedInputBufferRef = useRef(new SubmittedInputBuffer());
 
   // Auto-copy on selection
   const autoCopyOnSelectionRef = useRef(false);
@@ -221,15 +201,6 @@ export function usePty(
           pty.reportDroppedInput(data);
         }
         return;
-      }
-      const shouldTrack = options?.track ?? true;
-      if (shouldTrack) {
-        const submittedMessages = submittedInputBufferRef.current.feed(data);
-        for (const message of submittedMessages) {
-          if (isRealTaskInput(message)) {
-            onEnterPressRef.current?.(message);
-          }
-        }
       }
       pty.sendInput(data);
     },
@@ -468,26 +439,9 @@ export function usePty(
       });
 
       // ── Handle terminal input ──────────────────────────────────────────────
-      const handleTerminalInput = (data: string) => {
-        onActivityRef.current?.();
-
-        if (!data) return;
-
-        // First-message capture
-        if (!firstMessageSentRef.current && onFirstMessageRef.current) {
-          inputBufferRef.current += data;
-          const newlineIndex = inputBufferRef.current.indexOf('\r');
-          if (newlineIndex !== -1) {
-            const message = inputBufferRef.current.slice(0, newlineIndex);
-            onFirstMessageRef.current(message);
-            firstMessageSentRef.current = true;
-          }
-        }
-
-        sendInput(data);
-      };
-
-      const inputDisposable = terminal.onData((data) => handleTerminalInput(data));
+      const inputDisposable = terminal.onData((data) => {
+        if (data) sendInput(data);
+      });
       cleanups.push(() => inputDisposable.dispose());
 
       // ── Auto-copy on selection ─────────────────────────────────────────────
@@ -649,9 +603,6 @@ export function usePty(
         pty.unmount();
       }
       termRef.current = null;
-      firstMessageSentRef.current = false;
-      inputBufferRef.current = '';
-      submittedInputBufferRef.current = new SubmittedInputBuffer();
     };
     // oxlint-disable-next-line react/exhaustive-deps
   }, [sessionId, pty]); // Re-run only when the session changes

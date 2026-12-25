@@ -58,10 +58,7 @@ type Props = {
   themeOverride?: SessionTheme['override'];
   /** Overrides only the bottom of xterm's otherwise uniform internal padding. */
   paddingBottom?: number;
-  onActivity?: () => void;
   onExit?: (info: { exitCode: number | undefined; signal?: number }) => void;
-  onFirstMessage?: (message: string) => void;
-  onEnterPress?: (message: string) => void;
   onInterruptPress?: () => void;
   onFind?: () => void;
 };
@@ -175,9 +172,6 @@ const PtyPaneInner = forwardRef<{ focus: () => void }, Props>(
       workspaceId,
       themeOverride,
       paddingBottom,
-      onActivity,
-      onFirstMessage,
-      onEnterPress,
       onInterruptPress,
       onFind,
     },
@@ -284,9 +278,6 @@ const PtyPaneInner = forwardRef<{ focus: () => void }, Props>(
         inputContext,
         mapShiftEnterToCtrlJ,
         readOnly,
-        onActivity,
-        onFirstMessage,
-        onEnterPress,
         onInterruptPress,
         onPasteFromClipboard: readOnly ? undefined : handleSystemPaste,
       },

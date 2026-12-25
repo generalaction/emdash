@@ -19,7 +19,6 @@ export interface TerminalPtyContentProps {
   allSessionIds: string[];
   autoFocus?: boolean;
   onFocusChange?: (focused: boolean) => void;
-  onEnterPress?: () => void;
   onInterruptPress?: () => void;
   mapShiftEnterToCtrlJ?: boolean;
   emptyState: ReactNode;
@@ -36,7 +35,6 @@ export const TerminalPtyContent = observer(function TerminalPtyContent({
   allSessionIds,
   autoFocus,
   onFocusChange,
-  onEnterPress,
   onInterruptPress,
   mapShiftEnterToCtrlJ,
   emptyState,
@@ -156,7 +154,6 @@ export const TerminalPtyContent = observer(function TerminalPtyContent({
                         background: 'var(--em-surface-paper)',
                       }}
                       paddingBottom={terminalPaddingBottom}
-                      onEnterPress={onEnterPress}
                       onInterruptPress={onInterruptPress}
                       mapShiftEnterToCtrlJ={mapShiftEnterToCtrlJ}
                       readOnly={Boolean(disabledReason)}
