@@ -681,10 +681,7 @@ export function serve(
       case 'detach':
         {
           const attachment = attached.get(message.topic);
-          if (
-            attachment &&
-            (message.attachId === undefined || message.attachId === attachment.attachId)
-          ) {
+          if (attachment && message.attachId === attachment.attachId) {
             attached.delete(message.topic);
             disposeAttachment(attachment);
             instrumentation?.topicDetach?.({
@@ -699,7 +696,18 @@ export function serve(
         calls.get(message.id)?.abort();
         break;
       case 'blob-pull':
-        blobProducers.get(message.channel)?.grant(message.credit);
+        {
+          const producer = blobProducers.get(message.channel);
+          if (producer) {
+            producer.grant(message.credit);
+          } else {
+            post({
+              kind: 'blob-error',
+              channel: message.channel,
+              error: { code: 'DISCONNECTED', message: 'Unknown blob channel' },
+            });
+          }
+        }
         break;
       case 'blob-chunk':
         blobConsumers.get(message.channel)?.push(message.seq, message.data);

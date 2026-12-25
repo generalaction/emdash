@@ -211,7 +211,11 @@ export abstract class StateNode<T> {
     try {
       observer(snapshot);
     } catch (error) {
-      this.options.instrumentation?.observerError?.(error, this.options.name);
+      if (this.options.instrumentation?.observerError) {
+        this.options.instrumentation.observerError(error, this.options.name);
+      } else {
+        console.error('State observer failed', error);
+      }
     }
   }
 }

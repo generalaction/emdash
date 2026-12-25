@@ -12,6 +12,7 @@ import type {
 } from '../api/client';
 import type { Contract, ContractDefinitions } from '../api/define';
 import { isEndpointDef } from '../api/define';
+import { WireError } from '../api/protocol';
 import { encodeTopic } from '../api/topics';
 
 /**
@@ -70,19 +71,20 @@ function buildQueuedContractClient(
       continue;
     }
 
-    const leaf = (): Promise<unknown> => ready().then((client) => resolvePath(client, entryPath));
+    const leaf = (callOptions?: QueueCallOptions): Promise<unknown> =>
+      waitForReady(ready, callOptions).then((client) => resolvePath(client, entryPath));
 
     switch (def.kind) {
       case 'procedure':
       case 'downloadFile':
         result[name] = (input: unknown, options?: ProcedureCallOptions) =>
-          leaf().then((fn) =>
+          leaf(options).then((fn) =>
             (fn as (i: unknown, o?: ProcedureCallOptions) => unknown)(input, options)
           );
         break;
       case 'uploadFile':
         result[name] = (input: unknown, file: unknown, options?: FileUploadCallOptions) =>
-          leaf().then((fn) =>
+          leaf(options).then((fn) =>
             (fn as (i: unknown, f: unknown, o?: FileUploadCallOptions) => unknown)(
               input,
               file,
@@ -95,8 +97,8 @@ function buildQueuedContractClient(
           kind: 'liveLogClientHandle',
           def,
           handle: (key) =>
-            queuedLiveHandle(encodeTopic(def.id, key), async () =>
-              ((await leaf()) as LiveLogClientHandle).handle(key)
+            queuedLiveHandle(encodeTopic(def.id, key), async (signal) =>
+              ((await leaf({ signal })) as LiveLogClientHandle).handle(key)
             ),
         };
         result[name] = handle;
@@ -107,11 +109,11 @@ function buildQueuedContractClient(
           kind: 'eventStreamClientHandle',
           def,
           handle: (key) =>
-            queuedLiveHandle(encodeTopic(def.id, key), async () =>
-              ((await leaf()) as EventStreamClientHandle).handle(key)
+            queuedLiveHandle(encodeTopic(def.id, key), async (signal) =>
+              ((await leaf({ signal })) as EventStreamClientHandle).handle(key)
             ),
           subscribe: async (key, options: EventStreamSubscribeOptions) =>
-            await ((await leaf()) as EventStreamClientHandle).subscribe(key, options),
+            await ((await leaf(options)) as EventStreamClientHandle).subscribe(key, options),
         };
         result[name] = handle;
         break;
@@ -125,8 +127,8 @@ function buildQueuedContractClient(
             await ((await leaf()) as LiveJobClientHandle).cancel(jobId);
           },
           handle: (jobId) =>
-            queuedLiveHandle(encodeTopic(def.id, { jobId }), async () =>
-              ((await leaf()) as LiveJobClientHandle).handle(jobId)
+            queuedLiveHandle(encodeTopic(def.id, { jobId }), async (signal) =>
+              ((await leaf({ signal })) as LiveJobClientHandle).handle(jobId)
             ),
         };
         result[name] = handle;
@@ -137,9 +139,9 @@ function buildQueuedContractClient(
           kind: 'liveModelClientHandle',
           def,
           state: (key: unknown, stateName: string) =>
-            queuedLiveHandle(encodeTopic(def.states[stateName].id, key), async () =>
+            queuedLiveHandle(encodeTopic(def.states[stateName].id, key), async (signal) =>
               (
-                (await leaf()) as {
+                (await leaf({ signal })) as {
                   state(key: unknown, name: string): LiveClientHandle;
                 }
               ).state(key, stateName)
@@ -150,7 +152,7 @@ function buildQueuedContractClient(
             options?: MutationCallOptions
           ) =>
             await (
-              (await leaf()) as {
+              (await leaf(options)) as {
                 mutate(
                   name: string,
                   envelope: { key: unknown; input: unknown; mutationId?: string },
@@ -169,20 +171,64 @@ function buildQueuedContractClient(
 
 function queuedLiveHandle<T>(
   topic: string,
-  getHandle: () => Promise<LiveClientHandle<T>>
+  getHandle: (signal?: AbortSignal) => Promise<LiveClientHandle<T>>
 ): LiveClientHandle<T> {
   return {
     topic,
     snapshot: async () => await (await getHandle()).snapshot(),
-    attach: async (push, options) => await (await getHandle()).attach(push, options),
+    attach: async (push, options) => await (await getHandle(options?.signal)).attach(push, options),
     asLiveSource() {
       return {
         snapshot: async () => await (await getHandle()).snapshot(),
         subscribe: async (cb, options) =>
-          await (await getHandle()).asLiveSource().subscribe(cb, options),
+          await (await getHandle(options?.signal)).asLiveSource().subscribe(cb, options),
       };
     },
   };
+}
+
+type QueueCallOptions = { signal?: AbortSignal; timeoutMs?: number };
+
+function waitForReady(
+  ready: () => Promise<unknown>,
+  options: QueueCallOptions | undefined
+): Promise<unknown> {
+  let pending: Promise<unknown>;
+  try {
+    pending = ready();
+  } catch (error) {
+    pending = Promise.reject(error);
+  }
+  pending.catch(() => {});
+  const timeoutMs = options?.timeoutMs;
+  if (!options?.signal && !(timeoutMs !== undefined && timeoutMs > 0)) return pending;
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (callback: () => void): void => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      options?.signal?.removeEventListener('abort', abort);
+      callback();
+    };
+    const abort = (): void =>
+      finish(() => reject(new WireError('CANCELLED', 'Queued call cancelled before readiness')));
+    if (options?.signal?.aborted) return abort();
+    options?.signal?.addEventListener('abort', abort, { once: true });
+    if (timeoutMs !== undefined && timeoutMs > 0) {
+      timer = setTimeout(
+        () =>
+          finish(() => reject(new WireError('TIMEOUT', 'Queued call timed out before readiness'))),
+        timeoutMs
+      );
+    }
+    pending.then(
+      (value) => finish(() => resolve(value)),
+      (error) => finish(() => reject(error))
+    );
+  });
 }
 
 function resolvePath(client: unknown, path: string[]): unknown {
