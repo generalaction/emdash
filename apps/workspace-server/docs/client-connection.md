@@ -9,7 +9,6 @@ Only macOS and Linux remotes are in scope for this design.
 flowchart LR
   subgraph desktop [Desktop Main Process]
     reconnecting[reconnectingTransport]
-    local[Local Unix socket connector]
     sshManager[SshConnectionManager]
     proxy[SshClientProxy]
   end
@@ -19,8 +18,6 @@ flowchart LR
     controller[workspaceWireContract controller]
     runtimes["required core runtime subprocesses"]
   end
-  reconnecting --> local
-  local --> socket
   reconnecting --> sshManager
   sshManager --> proxy
   proxy -->|"openssh_forwardOutStreamLocal"| socket

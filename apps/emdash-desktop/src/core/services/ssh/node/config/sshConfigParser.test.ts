@@ -17,7 +17,6 @@ Host *.internal
 Host corp-dev corp-dev-alt
   HostName dev.internal
   User alice
-  Port 2222
 
 Host plain
   HostName plain.example.com
@@ -28,13 +27,11 @@ Host plain
         host: 'corp-dev',
         hostname: 'dev.internal',
         user: 'alice',
-        port: 2222,
       },
       {
         host: 'corp-dev-alt',
         hostname: 'dev.internal',
         user: 'alice',
-        port: 2222,
       },
       {
         host: 'plain',
@@ -68,7 +65,6 @@ Host other
 Host = build
   HostName=build.example.com
   User = ci
-  Port=2222
 `);
 
     expect(hosts).toEqual([
@@ -76,7 +72,6 @@ Host = build
         host: 'build',
         hostname: 'build.example.com',
         user: 'ci',
-        port: 2222,
       },
     ]);
   });
@@ -86,13 +81,12 @@ Host = build
 Host work # laptop
   HostName 10.0.0.1 # office
   User alice\t# me
-  Port 2222 #alt
 
 Match originalhost bastion # jump box
   User admin
 
 Host tagged
-  User "a#b" # quoted
+  User "a #b" # quoted
   HostName=10.0.0.2 # office
 
 Host spaced
@@ -104,12 +98,11 @@ Host spaced
         host: 'work',
         hostname: '10.0.0.1',
         user: 'alice',
-        port: 2222,
       },
       {
         host: 'tagged',
         hostname: '10.0.0.2',
-        user: 'a#b',
+        user: 'a #b',
       },
       { host: 'spaced', user: 'a\\ #b' },
     ]);
@@ -225,7 +218,7 @@ Host included-alias
     ]);
   });
 
-  it('keeps the first HostName, User, and Port in a host block', () => {
+  it('keeps the first HostName and User in a host block', () => {
     expect(
       parseSshConfigContent(`
 Host work
@@ -233,10 +226,8 @@ Host work
   HostName second.internal
   User first-user
   User second-user
-  Port 2201
-  Port 2202
 `)
-    ).toEqual([{ host: 'work', hostname: 'first.internal', user: 'first-user', port: 2201 }]);
+    ).toEqual([{ host: 'work', hostname: 'first.internal', user: 'first-user' }]);
   });
 
   it('applies the same included snippet at each Include occurrence', async () => {

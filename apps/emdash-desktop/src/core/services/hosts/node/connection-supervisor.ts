@@ -83,23 +83,6 @@ export type HostConnectionSupervisorOptions = {
   silenceBudgetMs?: number;
   /** Re-initialize Wire when no request is answered for this long, even while bytes arrive. */
   unansweredBudgetMs?: number;
-  /** Display only: flag a ready Host as slow after this much silence with a request outstanding. */
-  slowAfterMs?: number;
-  /**
-   * Longest retry delay while the link is demonstrably alive (SSH answered after the attempt
-   * failed), as when only the workspace server is unresponsive. Defaults to 10 s.
-   */
-  liveLinkRetryCapMs?: number;
-  /**
-   * Longest retry delay during the first `earlyOutageWindowMs` of an outage (defaults: 10 s for
-   * 2 min). Most outages are short and the user is waiting; after the window the schedule grows
-   * as usual so a long outage is not hammered.
-   */
-  earlyOutageRetryCapMs?: number;
-  earlyOutageWindowMs?: number;
-  openTimeoutMs?: number;
-  initializeTimeoutMs?: number;
-  preparationTimeoutMs?: number;
   client?: { id: string; appVersion: string };
   onReady?(attachment: WorkspaceServerConnection): void;
   log?(state: HostConnectionState, detail: Record<string, unknown>): void;
@@ -193,8 +176,8 @@ export class HostConnectionSupervisor {
       scope: this.scope,
       clock: this.clock,
       open: (target, signal) => options.runtime.open(target, signal),
-      openTimeoutMs: options.openTimeoutMs ?? 10_000,
-      initializeTimeoutMs: options.initializeTimeoutMs ?? 10_000,
+      openTimeoutMs: 10_000,
+      initializeTimeoutMs: 10_000,
       healthTimeoutMs: options.healthTimeoutMs ?? DEFAULT_HEALTH_TIMEOUT_MS,
       client: options.client,
       onRequestTimeout: () => this.revalidate('rpc-timeout'),
@@ -341,10 +324,6 @@ export class HostConnectionSupervisor {
       ? waitWithSignal(this.options.intent.restore(), signal)
       : this.options.intent.restore());
     await this.wait('ssh', signal);
-  }
-
-  getAttachment(): WorkspaceServerConnection {
-    return this.attachment;
   }
 
   async awaitUsable(signal?: AbortSignal): Promise<number> {
@@ -685,7 +664,7 @@ export class HostConnectionSupervisor {
   }
 
   private get slowAfterMs(): number {
-    return this.options.slowAfterMs ?? DEFAULT_SLOW_AFTER_MS;
+    return DEFAULT_SLOW_AFTER_MS;
   }
 
   private get slow(): boolean {
@@ -933,7 +912,7 @@ export class HostConnectionSupervisor {
           (await runWithTimeout((inner) => this.options.runtime.prepare(inner, { explicit }), {
             signal,
             clock: this.clock,
-            timeoutMs: this.options.preparationTimeoutMs ?? DEFAULT_PREPARATION_TIMEOUT_MS,
+            timeoutMs: DEFAULT_PREPARATION_TIMEOUT_MS,
           }));
         if (!this.isCurrent(attemptScope, epoch)) return;
         this.target = target;
@@ -1020,13 +999,13 @@ export class HostConnectionSupervisor {
         const scheduled = this.retrySchedule.delayFor(attempt - 1);
         const outageMs = this.clock.now() - (this.episode?.startedAt ?? startedAt);
         const early =
-          outageMs < (this.options.earlyOutageWindowMs ?? DEFAULT_EARLY_OUTAGE_WINDOW_MS);
+          outageMs < DEFAULT_EARLY_OUTAGE_WINDOW_MS;
         const cap = Math.min(
           linkAlive
-            ? (this.options.liveLinkRetryCapMs ?? DEFAULT_LIVE_LINK_RETRY_CAP_MS)
+            ? DEFAULT_LIVE_LINK_RETRY_CAP_MS
             : Infinity,
           early
-            ? (this.options.earlyOutageRetryCapMs ?? DEFAULT_EARLY_OUTAGE_RETRY_CAP_MS)
+            ? DEFAULT_EARLY_OUTAGE_RETRY_CAP_MS
             : Infinity
         );
         // A capped delay keeps its own jitter below the cap, so Hosts that lose access together
