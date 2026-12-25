@@ -282,7 +282,6 @@ const _OPEN_IN_APPS = {
     id: 'hyper',
     label: 'Hyper',
     iconPath: ICON_PATHS.hyper,
-    supportsRemote: true,
     // Hyper has no cwd flag (vercel/hyper#1213); a path arg is ignored. Best-effort
     // via exec cwd on linux/win32; macOS opens in Hyper's default dir.
     platforms: {
@@ -420,7 +419,6 @@ const _OPEN_IN_APPS = {
     label: 'Athas',
     iconPath: ICON_PATHS.athas,
     autoInstall: true,
-    supportsRemote: true,
     platforms: {
       darwin: {
         openCommands: [

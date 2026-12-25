@@ -18,7 +18,12 @@ export function getUpdaterErrorDetails(error: unknown): string {
     statusMessage?: string;
     description?: string;
   };
-  const status = err?.statusCode || err?.code || err?.status;
+  const status =
+    typeof err?.statusCode === 'number'
+      ? err.statusCode
+      : typeof err?.status === 'number'
+        ? err.status
+        : undefined;
   const statusText = err?.statusMessage || err?.description;
   const message = stripMarkup(
     error instanceof Error ? error.message : String(error ?? 'Unknown update error')

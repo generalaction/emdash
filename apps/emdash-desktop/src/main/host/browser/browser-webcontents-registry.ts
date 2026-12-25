@@ -189,6 +189,7 @@ export class BrowserWebContentsRegistry {
     switch (kind) {
       case 'storage':
         await partitionSession.clearStorageData();
+        await partitionSession.clearCache();
         break;
       case 'cookies':
         await partitionSession.clearStorageData({ storages: ['cookies'] });

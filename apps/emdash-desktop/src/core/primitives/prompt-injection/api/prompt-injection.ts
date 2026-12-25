@@ -3,7 +3,10 @@ export function buildPromptInjectionPayload(args: {
   text: string;
   forceBracketedPaste?: boolean;
 }): string {
-  const trimmed = args.text.trim();
+  const normalized = args.text
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\x00-\x08\x0b-\x1f\x7f\x80-\x9f]/g, '');
+  const trimmed = normalized.trim();
   const hasMultilinePayload = trimmed.includes('\n');
   const shouldUseBracketedPaste =
     args.forceBracketedPaste || (args.providerId !== 'claude' && hasMultilinePayload);

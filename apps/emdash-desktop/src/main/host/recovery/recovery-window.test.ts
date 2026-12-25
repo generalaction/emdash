@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
   quitAndInstall: vi.fn(),
   relaunch: vi.fn(),
   setWindowOpenHandler: vi.fn(),
+  show: vi.fn(),
+  focus: vi.fn(),
   showItemInFolder: vi.fn(),
   subscribe: vi.fn(() => vi.fn()),
 }));
@@ -35,9 +37,13 @@ vi.mock('electron', () => {
       return false;
     }
 
-    show(): void {}
+    show(): void {
+      mocks.show();
+    }
 
-    focus(): void {}
+    focus(): void {
+      mocks.focus();
+    }
 
     on(): void {}
 
@@ -87,7 +93,7 @@ vi.mock('@main/lib/logger', () => ({
   log: { warn: vi.fn() },
 }));
 
-import { showRecoveryWindow } from './recovery-window';
+import { focusRecoveryWindow, showRecoveryWindow } from './recovery-window';
 
 it('dispatches every recovery navigation action in the main process', async () => {
   await showRecoveryWindow({ errorMessage: 'forced failure' });
@@ -120,4 +126,15 @@ it('dispatches every recovery navigation action in the main process', async () =
 
   await navigate('quit');
   await vi.waitFor(() => expect(mocks.quit).toHaveBeenCalledOnce());
+});
+
+it('focuses an existing recovery window without creating another one', async () => {
+  await showRecoveryWindow({ errorMessage: 'forced failure' });
+  mocks.show.mockClear();
+  mocks.focus.mockClear();
+
+  focusRecoveryWindow();
+
+  expect(mocks.show).toHaveBeenCalledOnce();
+  expect(mocks.focus).toHaveBeenCalledOnce();
 });

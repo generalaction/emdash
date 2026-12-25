@@ -24,6 +24,13 @@ describe('updater diagnostics', () => {
       expect(output).not.toContain('secret-value');
     }
   });
+  it('does not show updater error codes as HTTP statuses', () => {
+    expect(
+      formatUpdaterError(
+        Object.assign(new Error('bad sig'), { code: 'ERR_UPDATER_INVALID_SIGNATURE' })
+      )
+    ).toBe('bad sig');
+  });
   it('preserves the underlying HTTP diagnostic as well as the status summary', () => {
     const error = Object.assign(new Error('Cannot download archive.zip?token=secret-value'), {
       statusCode: 502,

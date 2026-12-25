@@ -42,6 +42,7 @@ export async function main(): Promise<void> {
       const { enterSafeMode } = await import('./core/recovery');
       const crashLoop = new Error(describeCrashLoop(previousBoot));
       if (previousBoot.lastFailureTimedOut) crashLoop.name = 'TimeoutError';
+      signals.windowPhaseReady = false;
       await enterSafeMode(crashLoop);
       return;
     }
@@ -57,7 +58,7 @@ export async function main(): Promise<void> {
     });
     onBootSettled(watchdog.disarm);
     onBootSettled(notifyBootSettledForReport);
-    registerBootEscapeHandler();
+    registerBootEscapeHandler(signals);
     registerBootReportChannel();
 
     try {
@@ -71,7 +72,7 @@ export async function main(): Promise<void> {
       await finishBoot(config);
     } catch (error) {
       watchdog.disarm();
-      if (!isBootAborted(error)) await observeBackendBootFailure(config, error);
+      if (!isBootAborted(error)) await observeBackendBootFailure(config, error, signals);
       throw error;
     }
     reportBootSuccessSignal('backend');
@@ -88,8 +89,13 @@ export async function main(): Promise<void> {
  * The recovery module itself stays independent of the boot graph — window
  * teardown happens here, on the boot side.
  */
-async function observeBackendBootFailure(config: AppConfig, error: unknown): Promise<void> {
+async function observeBackendBootFailure(
+  config: AppConfig,
+  error: unknown,
+  signals: BootSignals
+): Promise<void> {
   recordBootFailure(config, error);
+  signals.windowPhaseReady = false;
   await destroyMainWindowBeforeRecovery('boot failure', { bootError: error });
   try {
     // Idempotent: finishBoot's own failure path already disposed the scope; a
@@ -107,7 +113,7 @@ async function observeBackendBootFailure(config: AppConfig, error: unknown): Pro
  * reaches them through a direct invoke channel registered before the window
  * exists.
  */
-function registerBootEscapeHandler(): void {
+function registerBootEscapeHandler(signals: BootSignals): void {
   ipcMain.handle('emdash:boot-escape', async (_event, action: unknown) => {
     log.warn('boot escape hatch requested', { action });
     if (action === 'restart') {
@@ -118,6 +124,7 @@ function registerBootEscapeHandler(): void {
       return;
     }
     if (action === 'open-recovery') {
+      signals.windowPhaseReady = false;
       await destroyMainWindowBeforeRecovery('boot escape hatch');
       const { enterSafeMode } = await import('./core/recovery');
       await enterSafeMode(new Error('Recovery was requested from the boot escape hatch'));
