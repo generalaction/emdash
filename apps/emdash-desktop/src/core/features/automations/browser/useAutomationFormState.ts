@@ -319,7 +319,6 @@ export function useAutomationFormState(
   return {
     name,
     setName,
-    projectId,
     setProjectId,
     effectiveProjectId,
     cronExpr,
@@ -329,7 +328,6 @@ export function useAutomationFormState(
     workspaceConfig,
     isUnborn,
     hasRepository,
-    currentBranch,
     prompt,
     provider,
     model,

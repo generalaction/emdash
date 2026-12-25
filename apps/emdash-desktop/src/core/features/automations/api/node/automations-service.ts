@@ -44,9 +44,7 @@ type DefinitionResult<T> = Result<T, AutomationDefinitionError>;
 
 export type AutomationsServiceHooks = {
   'automation:created': (automation: Automation) => void | Promise<void>;
-  'automation:updated': (automation: Automation) => void | Promise<void>;
   'automation:enabled': (automation: Automation) => void | Promise<void>;
-  'automation:deleted': (id: string) => void | Promise<void>;
   'run:step-completed': (run: AutomationRun) => void | Promise<void>;
 };
 
@@ -86,10 +84,6 @@ export class AutomationsService implements Hookable<AutomationsServiceHooks> {
 
   getTargetAvailability(projectId?: string) {
     return getAutomationRuntimeAvailability(this.dependencies.runtime, projectId);
-  }
-
-  notifyDeleted(id: string): void {
-    this.hooks.callHookBackground('automation:deleted', id);
   }
 
   async create(params: CreateAutomationParams): Promise<DefinitionResult<Automation>> {
@@ -165,11 +159,9 @@ export class AutomationsService implements Hookable<AutomationsServiceHooks> {
           revision: existing.data.revision + 1,
           updatedAt: Date.now(),
         });
-        const hook =
-          patch.enabled !== undefined && patch.enabled !== existing.data.enabled
-            ? 'automation:enabled'
-            : 'automation:updated';
-        return this.replaceDeployedDefinition(existing.data, updated, hook);
+        const enabledChanged =
+          patch.enabled !== undefined && patch.enabled !== existing.data.enabled;
+        return this.replaceDeployedDefinition(existing.data, updated, enabledChanged);
       });
     } catch (error) {
       return err(runtimeUnavailable(error));
@@ -303,7 +295,7 @@ export class AutomationsService implements Hookable<AutomationsServiceHooks> {
   private async replaceDeployedDefinition(
     existing: Automation,
     updated: Automation,
-    hook: 'automation:updated' | 'automation:enabled'
+    enabledChanged: boolean
   ): Promise<DefinitionResult<Automation>> {
     const valid = validateDefinition(updated);
     if (!valid.success) return valid;
@@ -360,7 +352,7 @@ export class AutomationsService implements Hookable<AutomationsServiceHooks> {
       }
 
       if (!saved) return err(automationConflict(existing.id));
-      this.hooks.callHookBackground(hook, saved);
+      if (enabledChanged) this.hooks.callHookBackground('automation:enabled', saved);
       return ok(saved);
     } catch (error) {
       return err(runtimeUnavailable(error));

@@ -28,8 +28,7 @@ const ACTIVE_RUN_STATUSES = [
  * rows intact. An unreachable host never discards the deletion intent (ADR 0006): the
  * automation row keeps its `deletedAt` tombstone — hidden from every live query, so the
  * caller sees success — and `sweepAutomationDeletionTombstones` finishes the host
- * cleanup and purges the rows once the host is reachable again. Nothing submits to the
- * operations kernel.
+ * cleanup and purges the rows once the host is reachable again.
  */
 
 export type AutomationDeletionResult = Result<void, MutationError>;

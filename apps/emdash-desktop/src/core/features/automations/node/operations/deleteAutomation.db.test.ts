@@ -18,8 +18,7 @@ type AutomationsClient = HostRuntimesClient['automations'];
  * cleanup first — cancel active runs, remove the deployment — then the desktop rows
  * purge. An unreachable host never discards the intent (ADR 0006): the automation row
  * keeps its `deletedAt` tombstone and the sweep converges the host-artifact half once
- * the host is reachable again. Nothing submits to the operations kernel. Ported from
- * the retired delete-automation-definition tests.
+ * the host is reachable again.
  */
 describe('deleteAutomation', () => {
   let fixture: Awaited<ReturnType<typeof openFixture>>;

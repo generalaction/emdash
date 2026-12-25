@@ -1,11 +1,7 @@
 import {
   automationIdSchema,
-  cancelRunErrorSchema,
-  cancelRunInputSchema,
-  getRunInputSchema,
   getRunOverviewInputSchema,
   getRunOverviewResultSchema,
-  getRunResultSchema,
   listChangedRunsInputSchema,
   listChangedRunsResultSchema,
   listRunsInputSchema,
@@ -66,16 +62,6 @@ export const automationsContract = defineContract({
     data: startRunResultSchema,
     error: startRunErrorSchema,
   }),
-  cancelRun: fallible({
-    input: cancelRunInputSchema.merge(projectIdField),
-    data: z.void(),
-    error: cancelRunErrorSchema,
-  }),
-  getRun: fallible({
-    input: getRunInputSchema.merge(projectIdField),
-    data: getRunResultSchema,
-    error: runReadErrorSchema,
-  }),
   listRuns: fallible({
     input: listRunsInputSchema.merge(projectIdField),
     data: listRunsResultSchema,
@@ -96,5 +82,3 @@ export const automationsContract = defineContract({
     event: runEventsEventSchema,
   }),
 });
-
-export type AutomationsContract = typeof automationsContract;
