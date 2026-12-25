@@ -604,6 +604,19 @@ describe('TuiAgentsRuntime', () => {
     expect(invocation.argv[1]).toContain('hello world');
   });
 
+  it('publishes tmux-backed sessions with tmux state', async () => {
+    const { runtime } = createRuntime();
+    const input = startInput({ tmux: { identity: 'project:task:conversation-1' } });
+    try {
+      await expect(runtime.startSession(input)).resolves.toMatchObject({ success: true });
+      expect(peek(runtime.sessionsLiveModel.get(undefined)!.states.list)).toMatchObject({
+        'conversation-1': { tmux: true },
+      });
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
   it('resolves a readable metadata-backed tmux session from its stable identity', async () => {
     const { runtime, spawner, exec } = createRuntime();
 

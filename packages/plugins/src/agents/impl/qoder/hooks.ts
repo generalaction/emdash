@@ -35,7 +35,7 @@ export function buildQoderHookConfig() {
       { hookKey: 'UserPromptSubmit', command: makeStdinHookCommand('start') },
       { hookKey: 'PreToolUse', command: makeStdinHookCommand('start') },
       { hookKey: 'PostToolUse', command: makeStdinHookCommand('tool-use') },
-      { hookKey: 'PostToolUseFailure', command: makeStdinHookCommand('error') },
+      { hookKey: 'PostToolUseFailure', command: makeStdinHookCommand('start') },
       { hookKey: 'PermissionRequest', command: makeStdinHookCommand('notification') },
       { hookKey: 'Notification', command: makeStdinHookCommand('notification') },
       { hookKey: 'Stop', command: makeStdinHookCommand('stop') },
