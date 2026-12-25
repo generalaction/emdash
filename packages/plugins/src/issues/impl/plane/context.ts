@@ -5,7 +5,7 @@ export function formatPlaneContext(item: PlaneWorkItemDetail): string | undefine
   const lines: string[] = [];
   if (item.priority) lines.push(`Priority: ${item.priority}`);
 
-  const description = item.description_stripped ?? stripHtml(item.description_html);
+  const description = item.description_stripped || stripHtml(item.description_html);
   if (description) {
     lines.push('');
     lines.push(description);
