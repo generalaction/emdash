@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -10,14 +8,9 @@ import {
   classifyImportSpecifier,
   isAllowedCoreModuleDependency,
 } from './core-module-boundaries.js';
+import { runOxlint } from './run-oxlint.js';
 
 const repoRoot = path.resolve(import.meta.dirname, '../../..');
-// Run the oxlint bin script with the current Node binary. Spawning `pnpm` directly fails on
-// Windows, where pnpm is a .cmd shim that spawn() cannot run without a shell.
-const oxlintBin = path.join(
-  path.dirname(createRequire(import.meta.url).resolve('oxlint/package.json')),
-  'bin/oxlint',
-);
 const coreSrcRoot = path.join(repoRoot, 'packages/core/src');
 const desktopCoreSrcRoot = path.join(repoRoot, 'apps/emdash-desktop/src/core');
 
@@ -94,6 +87,22 @@ test('classifies alias, package, and relative imports', () => {
     }
   );
   assert.equal(classifyImportSpecifier('@emdash/shared', fromFile, coreSrcRoot), undefined);
+  assert.deepEqual(classifyImportSpecifier('@core/features/x/api/node', fromFile, coreSrcRoot), {
+    type: 'features',
+    moduleName: 'x',
+    surface: 'api',
+    platform: 'node',
+  });
+  assert.deepEqual(
+    classifyImportSpecifier('@emdash/core/services/x/api/browser', fromFile, coreSrcRoot),
+    {
+      type: 'services',
+      moduleName: 'x',
+      surface: 'api',
+      platform: 'browser',
+    }
+  );
+  assert.equal(classifyImportSpecifier('@core/features/', fromFile, coreSrcRoot), undefined);
   assert.deepEqual(
     classifyImportSpecifier(
       '@core/primitives/mementos/api',
@@ -115,7 +124,6 @@ test('allows only the core module dependency graph', () => {
   const servicePty = { type: 'services', moduleName: 'pty' };
   const serviceRuntimeBroker = { type: 'services', moduleName: 'runtime-broker' };
   const serviceAppDb = { type: 'services', moduleName: 'app-db', surface: 'node' };
-  const serviceOperations = { type: 'services', moduleName: 'operations', surface: 'node' };
   const serviceHostDependenciesApi = {
     type: 'services',
     moduleName: 'host-dependencies',
@@ -146,7 +154,6 @@ test('allows only the core module dependency graph', () => {
   assert.equal(isAllowedCoreModuleDependency(serviceExec, primitivePath), true);
   assert.equal(isAllowedCoreModuleDependency(serviceExec, servicePty), false);
   assert.equal(isAllowedCoreModuleDependency(serviceExec, serviceAppDb), true);
-  assert.equal(isAllowedCoreModuleDependency(featureTasksNode, serviceOperations), true);
   assert.equal(isAllowedCoreModuleDependency(serviceExec, runtimeGit), false);
   assert.equal(isAllowedCoreModuleDependency(serviceRuntimeBroker, runtimeGitApi), true);
   assert.equal(isAllowedCoreModuleDependency(serviceRuntimeBroker, runtimeGitNode), false);
@@ -269,69 +276,3 @@ test('oxlint visitor reports imports, re-exports, and dynamic imports', async ()
     await rm(tempRoot, { recursive: true, force: true });
   }
 });
-
-test('a missing crossSlice allowlist key is valid and means no exceptions', async () => {
-  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'emdash-core-boundaries-allowlist-'));
-  try {
-    const fixtureCoreRoot = path.join(tempRoot, 'packages/core/src');
-    const featureDir = path.join(fixtureCoreRoot, 'features/tasks/browser');
-    await mkdir(featureDir, { recursive: true });
-    const violatingPath = path.join(featureDir, 'invalid.ts');
-    await writeFile(
-      violatingPath,
-      "import { project } from '@core/features/projects/browser/project';\n"
-    );
-    const allowlistPath = path.join(tempRoot, 'allowlists.json');
-    const configPath = path.join(tempRoot, '.oxlintrc.json');
-    await writeFile(
-      configPath,
-      JSON.stringify(
-        {
-          plugins: ['eslint', 'typescript'],
-          jsPlugins: [path.join(repoRoot, 'tooling/oxlint/index.js')],
-          env: { node: true, es2020: true },
-          rules: {
-            'emdash/core-module-boundaries': [
-              'error',
-              { coreSrcRoot: fixtureCoreRoot, allowlistPath, repoRoot: tempRoot },
-            ],
-          },
-        },
-        null,
-        2
-      )
-    );
-
-    await writeFile(
-      allowlistPath,
-      JSON.stringify({ crossSlice: [path.relative(tempRoot, violatingPath)] })
-    );
-    const allowlisted = await runOxlint(configPath, violatingPath);
-    assert.equal(allowlisted.code, 0, allowlisted.output);
-
-    await writeFile(allowlistPath, JSON.stringify({ coreToHost: [] }));
-    const strict = await runOxlint(configPath, violatingPath);
-    assert.notEqual(strict.code, 0);
-    assert.match(strict.output, /features\/tasks must not import features\/projects/);
-  } finally {
-    await rm(tempRoot, { recursive: true, force: true });
-  }
-});
-
-function runOxlint(config, file) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [oxlintBin, '--config', config, file], {
-      cwd: repoRoot,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let output = '';
-    child.stdout.on('data', (chunk) => {
-      output += chunk;
-    });
-    child.stderr.on('data', (chunk) => {
-      output += chunk;
-    });
-    child.on('error', reject);
-    child.on('close', (code) => resolve({ code, output }));
-  });
-}

@@ -135,7 +135,6 @@ running (doctor reports it). See
 | Packaged language-server regression check | `EMDASH_TEST_PACKAGED_LSP=1 pnpm exec vitest run --project scripts scripts/release/lib/packaged-language-servers.test.ts` | `apps/emdash-desktop/` |
 | Packaged SSH regression check | `EMDASH_TEST_PACKAGED_SSH=1 pnpm exec vitest run --project scripts scripts/release/lib/packaged-ssh.test.ts` | `apps/emdash-desktop/` |
 | Rebuild native deps | `pnpm run rebuild` | `apps/emdash-desktop/` |
-| Lint-infra allowlists | `pnpm run prune:boundary-allowlists` | root |
 | Task graph | `pnpm run graph` | root |
 | Releases (maintainers) | `gh workflow run release-prod.yml` / `release-canary.yml` / `release-workspace-server.yml` | — |
 
@@ -170,10 +169,6 @@ running (doctor reports it). See
   Node and Electron both load, it compiles nothing there; it only removes a stale
   compiled `build/` and compiles on other platforms. node-pty is never rebuilt —
   its N-API prebuild serves both runtimes.
-- Run `prune:boundary-allowlists` after fixing boundary violations; root lint
-  fails while the allowlists carry stale entries. The allowlists are
-  shrink-only — the script removes entries that no longer violate and never
-  adds new ones.
 - Releases are maintainer-only and run only when explicitly asked
   (see AGENTS.md guardrails).
 

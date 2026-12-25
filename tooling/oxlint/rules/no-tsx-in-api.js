@@ -1,11 +1,5 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  DEFAULT_API_SURFACE_ALLOWLIST_PATH,
-  DEFAULT_REPO_ROOT,
-  isBoundaryFileAllowlisted,
-  loadBoundaryAllowlists,
-} from '../boundary-allowlists.js';
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -51,8 +45,6 @@ export const noTsxInApiRule = {
         type: 'object',
         properties: {
           coreSrcRoot: { type: 'string' },
-          allowlistPath: { type: 'string' },
-          repoRoot: { type: 'string' },
         },
         additionalProperties: false,
       },
@@ -62,19 +54,6 @@ export const noTsxInApiRule = {
     const options = getOptions(context);
     const filename = context.filename;
     if (!isTsxInApiFile(filename, options.coreSrcRoot ?? DEFAULT_DESKTOP_CORE_SRC_ROOT)) {
-      return {};
-    }
-
-    const allowlists = loadBoundaryAllowlists(
-      options.allowlistPath ?? DEFAULT_API_SURFACE_ALLOWLIST_PATH
-    );
-    if (
-      isBoundaryFileAllowlisted(
-        filename,
-        allowlists.tsxInApi,
-        options.repoRoot ?? DEFAULT_REPO_ROOT
-      )
-    ) {
       return {};
     }
 

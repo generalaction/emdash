@@ -1,18 +1,11 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { runOxlint } from './run-oxlint.js';
 
 const repoRoot = path.resolve(import.meta.dirname, '../../..');
-// Run the oxlint bin script with the current Node binary. Spawning `pnpm` directly fails on
-// Windows, where pnpm is a .cmd shim that spawn() cannot run without a shell.
-const oxlintBin = path.join(
-  path.dirname(createRequire(import.meta.url).resolve('oxlint/package.json')),
-  'bin/oxlint',
-);
 
 test('reports dynamic imports and allows static imports', async () => {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'emdash-no-dynamic-imports-'));
@@ -42,21 +35,3 @@ test('reports dynamic imports and allows static imports', async () => {
     await rm(tempRoot, { recursive: true, force: true });
   }
 });
-
-function runOxlint(config, file) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [oxlintBin, '--config', config, file], {
-      cwd: repoRoot,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let output = '';
-    child.stdout.on('data', (chunk) => {
-      output += chunk;
-    });
-    child.stderr.on('data', (chunk) => {
-      output += chunk;
-    });
-    child.on('error', reject);
-    child.on('close', (code) => resolve({ code, output }));
-  });
-}
