@@ -5,7 +5,7 @@ import { tokenVars } from '@theme/tokens.css';
 /**
  * Input-appearance layout for TriggerButton.
  * Provides the structural (non-visual) properties when appearance="input".
- * fieldShellBase (imported at runtime in trigger-button.tsx) handles border/bg/focus.
+ * fieldShellBase (imported at runtime in index.tsx) handles border/bg/focus.
  */
 export const triggerInputLayoutBase = style({
   display: 'flex',
@@ -28,7 +28,6 @@ export const triggerInputLayoutSm = style({
   fontSize: tokenVars.textXs,
 });
 
-/** Trailing chevron icon inside TriggerButton. */
 export const triggerButtonChevron = style({
   pointerEvents: 'none',
   flexShrink: 0,

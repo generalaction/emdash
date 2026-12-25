@@ -99,8 +99,3 @@ export const kfSlideOutToBottom = keyframes({
   from: { transform: 'translateY(0)' },
   to: { transform: 'translateY(100%)' },
 });
-
-// ── Convenience: selectors blocks for positioner popups ───────────────────────
-// Import the individual keyframe constants above and compose into style() calls.
-// The per-side selectors use higher specificity ([data-open][data-side=*]) so
-// they override the fallback [data-open] animation without !important.

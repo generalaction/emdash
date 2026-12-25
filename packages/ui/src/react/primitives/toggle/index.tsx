@@ -32,10 +32,7 @@ export const Toggle = React.forwardRef<HTMLButtonElement, ToggleProps>(function 
 
 // ── ToggleGroup ───────────────────────────────────────────────────────────────
 
-export interface ToggleGroupProps extends ToggleGroupPrimitive.Props {
-  size?: ControlVariantProps['size'];
-  tone?: ControlVariantProps['tone'];
-}
+export type ToggleGroupProps = ToggleGroupPrimitive.Props;
 
 function ToggleGroupRoot({ className, ...props }: ToggleGroupProps) {
   return (
@@ -47,25 +44,11 @@ function ToggleGroupRoot({ className, ...props }: ToggleGroupProps) {
   );
 }
 
-const ToggleGroupItem = React.forwardRef<
-  HTMLButtonElement,
-  TogglePrimitive.Props & {
-    size?: ControlVariantProps['size'];
-    tone?: ControlVariantProps['tone'];
-    icon?: boolean;
-  }
->(function ToggleGroupItem(
-  { className, size = 'xs', tone = 'neutral', icon = false, ...props },
+const ToggleGroupItem = React.forwardRef<HTMLButtonElement, ToggleProps>(function ToggleGroupItem(
+  { size = 'xs', ...props },
   ref
 ) {
-  return (
-    <TogglePrimitive
-      ref={ref}
-      data-slot="toggle-group-item"
-      className={cx(controlVariants({ variant: 'ghost', tone, size, icon }), className)}
-      {...props}
-    />
-  );
+  return <Toggle ref={ref} data-slot="toggle-group-item" size={size} {...props} />;
 });
 
 export const ToggleGroup = {
