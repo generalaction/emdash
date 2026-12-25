@@ -262,6 +262,6 @@ function stripSurroundingDoubleQuotes(value: string): string {
     : trimmed;
 }
 
-function wrapCmdExeCommandLine(commandLine: string): string {
+export function wrapCmdExeCommandLine(commandLine: string): string {
   return commandLine.startsWith('"') ? `"${commandLine}"` : commandLine;
 }

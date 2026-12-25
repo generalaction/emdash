@@ -20,8 +20,6 @@ export type ResolvedShellProfile = {
   interactiveArgs: string[];
   commandArgs: string[];
   envCaptureArgs?: string[];
-  capturedEnv?: Record<string, string>;
-  remotePathLookup?: boolean;
 };
 
 export type ShellFallbackEvent = {

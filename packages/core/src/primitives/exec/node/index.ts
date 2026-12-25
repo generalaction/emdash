@@ -1,6 +1,7 @@
 export {
   planExecutableLaunch,
   resolveCmdExecutable,
+  wrapCmdExeCommandLine,
   toChildProcessLaunch,
   isFullyQualifiedWindowsPath,
   withWindowsSafeExeSearchEnv,

@@ -279,16 +279,12 @@ function buildProfile({
   resolvedShellId,
   executable,
   resolvedFromSystem,
-  capturedEnv,
-  remotePathLookup,
   shellForArgs = resolvedShellId,
 }: {
   id: RuntimeTerminalShellId | 'target-default';
   resolvedShellId: RuntimeTerminalShellId;
   executable: string;
   resolvedFromSystem: boolean;
-  capturedEnv?: Record<string, string>;
-  remotePathLookup?: boolean;
   shellForArgs?: string;
 }): ResolvedShellProfile {
   const family = terminalShellFamily(shellForArgs);
@@ -302,8 +298,6 @@ function buildProfile({
     interactiveArgs: terminalInteractiveShellArgs(shellForArgs),
     commandArgs: terminalCommandArgs(shellForArgs),
     envCaptureArgs: terminalEnvCaptureArgs(shellForArgs),
-    capturedEnv,
-    remotePathLookup,
   };
 }
 
