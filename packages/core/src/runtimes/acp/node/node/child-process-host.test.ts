@@ -128,6 +128,32 @@ describe('ChildAcpProcessHost', () => {
     expect(onError).toHaveBeenCalledWith(error);
   });
 
+  it('reports a spawn error when stdio is missing without an uncaught exception', async () => {
+    const child = fakeChild();
+    (child as { stdout: PassThrough | null }).stdout = null;
+    spawnMock.mockImplementationOnce(() => {
+      queueMicrotask(() =>
+        child.emit('error', Object.assign(new Error('too many files'), { code: 'EMFILE' }))
+      );
+      return child;
+    });
+    const uncaught = vi.fn();
+    process.once('uncaughtException', uncaught);
+    try {
+      await expect(
+        new ChildAcpProcessHost().spawn({
+          command: 'node',
+          args: [],
+          cwd: '/tmp',
+          env: {},
+        })
+      ).rejects.toThrow('EMFILE');
+      expect(uncaught).not.toHaveBeenCalled();
+    } finally {
+      process.removeListener('uncaughtException', uncaught);
+    }
+  });
+
   it('waits for stdio closure and retains completion for late subscribers', async () => {
     const terminal = await new ChildAcpProcessHost().spawnTerminal({
       command: { kind: 'argv', command: 'node', args: [] },

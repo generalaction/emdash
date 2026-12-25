@@ -104,7 +104,10 @@ async function main(): Promise<void> {
   const adapterAssets = await readBuiltAdapterAssets();
 
   process.stdout.write('Building platform-independent workspace-server bundles...\n');
-  await runCommand('pnpm', ['run', 'build'], { cwd: appDirectory });
+  await runCommand('pnpm', ['run', 'build'], {
+    cwd: appDirectory,
+    env: { ...process.env, EMDASH_WS_RELEASE: '1' },
+  });
   const bundleNames = await inspectBundles(join(appDirectory, 'dist'), expectedEntryBundleNames);
 
   await mkdir(artifactsDirectory, { recursive: true });
