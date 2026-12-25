@@ -163,6 +163,7 @@ function hasChildren(block: NotionBlock): boolean {
 
 function canDescend(block: NotionBlock): boolean {
   if (!hasChildren(block)) return false;
+  if (!('type' in block)) return false;
   return block.type !== 'child_page' && block.type !== 'child_database';
 }
 

@@ -346,10 +346,11 @@ describe('notion issues plugin', () => {
         toggle: { rich_text: richText('Toggle') },
       },
     ] as unknown as Parameters<typeof formatNotionContext>[0];
+    const nestedBlocks = [paragraphBlock('nested-cap', 'Nested')] as unknown as typeof blocks;
     await expect(
       formatNotionContext(blocks, {
         maxBlocks: 1,
-        fetchChildren: async () => [paragraphBlock('nested-cap', 'Nested')],
+        fetchChildren: async () => nestedBlocks,
       })
     ).resolves.toContain('Some Notion content was omitted');
   });
