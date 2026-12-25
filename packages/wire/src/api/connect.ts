@@ -169,7 +169,16 @@ export function connect(transport: WireTransport, options: ConnectOptions = {}):
     }
 
     if (message.kind === 'blob-pull') {
-      blobProducers.get(message.channel)?.grant(message.credit);
+      const producer = blobProducers.get(message.channel);
+      if (producer) {
+        producer.grant(message.credit);
+      } else {
+        postBlobMessage({
+          kind: 'blob-error',
+          channel: message.channel,
+          error: { code: 'DISCONNECTED', message: 'Unknown blob channel' },
+        });
+      }
       return;
     }
 

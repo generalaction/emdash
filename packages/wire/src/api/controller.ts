@@ -278,6 +278,16 @@ function limitUploadFile(file: WireFile, maxSize: number | undefined): WireFile 
       }
       return out;
     },
+    async file() {
+      const data = await this.bytes();
+      return {
+        ...file,
+        stream: async function* () {
+          yield data;
+        },
+        arrayBuffer: async () => data.slice().buffer,
+      };
+    },
   };
 }
 

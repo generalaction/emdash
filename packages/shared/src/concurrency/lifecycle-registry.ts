@@ -72,6 +72,7 @@ type RegistryEntry<Value, StartError, StopError> = {
   stopPromise: Promise<Result<void, StopError>> | undefined;
   leaseCount: number;
   leaseWaiters: Set<() => void>;
+  restartOnStart: boolean;
 };
 
 export interface LifecycleRegistry<
@@ -180,10 +181,13 @@ class LifecycleRegistryImpl<
     if (entry.startPromise) return entry.startPromise;
     if (entry.stopPromise) return entry.stopPromise.then(() => this.start(input));
 
+    const restartAfterStopFailure = entry.restartOnStart && entry.state.kind === 'stop-failed';
     const existing = valueFromState(entry.state);
-    if (existing !== undefined) return Promise.resolve(ok(existing));
+    if (existing !== undefined && !restartAfterStopFailure) return Promise.resolve(ok(existing));
 
-    const promise = this.enqueue(entry, () => this.startEntry(entry, input)).finally(() => {
+    const promise = this.enqueue(entry, () =>
+      this.startEntry(entry, input, restartAfterStopFailure)
+    ).finally(() => {
       if (entry.startPromise === promise) entry.startPromise = undefined;
     });
 
@@ -253,7 +257,7 @@ class LifecycleRegistryImpl<
     if (entry.stopPromise) return entry.stopPromise;
 
     const promise = this.enqueue(entry, async () => {
-      let value = valueFromState(entry.state);
+      const value = valueFromState(entry.state);
       if (value === undefined) {
         await this.removeEntry(entry, 'stop without value');
         return ok<void>();
@@ -263,31 +267,44 @@ class LifecycleRegistryImpl<
       if (!scope) return ok<void>();
 
       this.transition(entry, { kind: 'stopping', value });
-      if (this._options.interrupt) {
-        const interruptedValue = value;
-        await scope
-          .run('interrupt', (signal) =>
-            this._options.interrupt!(key, interruptedValue, context, signal)
-          )
+      const stoppingValue: Value = value;
+      try {
+        if (this._options.interrupt) {
+          const interruptedValue = value;
+          await scope
+            .run('interrupt', (signal) =>
+              this._options.interrupt!(key, interruptedValue, context, signal)
+            )
+            .value();
+        }
+        await this.waitForLeases(entry);
+        const valueAfterWait = valueFromState(entry.state);
+        if (valueAfterWait === undefined) {
+          await this.removeEntry(entry, 'stop without value');
+          return ok<void>();
+        }
+        const stopValue: Value = valueAfterWait;
+        const result = await scope
+          .run('stop', (signal) => this._options.stop(key, stopValue, context, scope, signal))
           .value();
-      }
-      await this.waitForLeases(entry);
-      value = valueFromState(entry.state);
-      if (value === undefined) {
-        await this.removeEntry(entry, 'stop without value');
+
+        if (!result.success) {
+          entry.restartOnStart = false;
+          this.transition(entry, { kind: 'stop-failed', value: stopValue, error: result.error });
+          return err(result.error);
+        }
+
+        await this.removeEntry(entry, 'stop');
         return ok<void>();
+      } catch (error) {
+        entry.restartOnStart = true;
+        this.transition(entry, {
+          kind: 'stop-failed',
+          value: stoppingValue,
+          error: error as StopError,
+        });
+        return err(error as StopError);
       }
-      const result = await scope
-        .run('stop', (signal) => this._options.stop(key, value, context, scope, signal))
-        .value();
-
-      if (!result.success) {
-        this.transition(entry, { kind: 'stop-failed', value, error: result.error });
-        return err(result.error);
-      }
-
-      await this.removeEntry(entry, 'stop');
-      return ok<void>();
     }).finally(() => {
       if (entry.stopPromise === promise) entry.stopPromise = undefined;
     });
@@ -345,6 +362,7 @@ class LifecycleRegistryImpl<
         stopPromise: undefined,
         leaseCount: 0,
         leaseWaiters: new Set(),
+        restartOnStart: false,
       };
       this._entries.set(key, entry);
     }
@@ -378,15 +396,26 @@ class LifecycleRegistryImpl<
     input: StartInput
   ): Promise<Result<Value, StartError>> {
     const current = valueFromState(entry.state);
-    return current === undefined ? this.startEntry(entry, input) : Promise.resolve(ok(current));
+    const restartAfterStopFailure = entry.restartOnStart && entry.state.kind === 'stop-failed';
+    return current === undefined || restartAfterStopFailure
+      ? this.startEntry(entry, input, restartAfterStopFailure)
+      : Promise.resolve(ok(current));
   }
 
   private async startEntry(
     entry: RegistryEntry<Value, StartError, StopError>,
-    input: StartInput
+    input: StartInput,
+    restartAfterStopFailure = false
   ): Promise<Result<Value, StartError>> {
     const current = valueFromState(entry.state);
-    if (current !== undefined) return ok(current);
+    if (current !== undefined && !restartAfterStopFailure) return ok(current);
+
+    if (restartAfterStopFailure && entry.scope) {
+      const oldScope = entry.scope;
+      entry.scope = undefined;
+      await oldScope.dispose(new Error('Restarting lifecycle resource after stop failure'));
+      entry.restartOnStart = false;
+    }
 
     const scope = this._scope.child(entry.key);
     entry.scope = scope;
