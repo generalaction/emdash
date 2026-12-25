@@ -68,4 +68,23 @@ describe.skipIf(process.platform === 'win32')('captureShellEnv with a real shell
     expect(env).toMatchObject({ HOME: home, ONE: '1', DEPLOY_KEY: '-----BEGIN KEY-----' });
     expect(env).not.toHaveProperty('TIP');
   });
+
+  it('settles on timeout when a startup process keeps stdout open', async () => {
+    await writeFile(path.join(home, '.profile'), 'sleep 12 &\n');
+    const started = Date.now();
+    const result = await captureShellEnv({
+      baseEnv: { HOME: home, PATH: process.env.PATH, SHELL: '/bin/sh' },
+      timeoutMs: 1000,
+    });
+
+    expect(result).toEqual({
+      success: false,
+      error: {
+        type: 'capture-failed',
+        shell: '/bin/sh',
+        message: 'Timed out after 1000ms',
+      },
+    });
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
 });

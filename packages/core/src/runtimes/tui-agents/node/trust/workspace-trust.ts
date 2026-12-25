@@ -41,7 +41,7 @@ export class TuiWorkspaceTrust {
       await behavior.trustWorkspace(
         createLocalPluginFs(this.options.agentHost.homeDir, { followLinks: true }),
         {
-        workspacePath,
+          workspacePath,
         }
       );
     } catch (error) {

@@ -23,9 +23,15 @@ vi.mock('node:os', () => ({
 const { captureShellEnv, parseEnvOutput, resolveLoginShell } = await import('./capture');
 
 class FakeChild extends EventEmitter {
-  readonly stdout = Object.assign(new EventEmitter(), { setEncoding: vi.fn() });
-  readonly stderr = Object.assign(new EventEmitter(), { setEncoding: vi.fn() });
-  readonly pid = process.pid;
+  readonly stdout = Object.assign(new EventEmitter(), {
+    setEncoding: vi.fn(),
+    destroy: vi.fn(),
+  });
+  readonly stderr = Object.assign(new EventEmitter(), {
+    setEncoding: vi.fn(),
+    destroy: vi.fn(),
+  });
+  readonly pid = 999_999;
   exitCode: number | null = null;
   signalCode: NodeJS.Signals | null = null;
   kill = vi.fn();
@@ -158,5 +164,20 @@ describe('captureShellEnv', () => {
       success: false,
       error: { type: 'capture-failed', shell: '/bin/bash', message: error.message },
     });
+  });
+
+  it('returns a timeout failure before process-group termination finishes', async () => {
+    userInfoMock.mockReturnValueOnce({ shell: '/bin/bash' });
+    existsSyncMock.mockReturnValue(true);
+    const child = new FakeChild();
+    spawnMock.mockReturnValueOnce(child);
+
+    await expect(
+      captureShellEnv({ baseEnv: { SHELL: '/bin/bash' }, timeoutMs: 1 })
+    ).resolves.toEqual({
+      success: false,
+      error: { type: 'capture-failed', shell: '/bin/bash', message: 'Timed out after 1ms' },
+    });
+    expect(child.kill).toHaveBeenCalledWith('SIGKILL');
   });
 });
