@@ -3,6 +3,7 @@ import { Info } from 'lucide-react';
 import React from 'react';
 import { useAppSettingsKey } from '@core/features/settings/api/browser/use-app-settings-key';
 import { useTaskSettings } from '@core/features/tasks/api/browser/hooks/useTaskSettings';
+import type { TaskSettings } from '@core/primitives/app-settings/api';
 import { detectPlatformContext } from '@core/primitives/keybindings/api';
 import { ResetToDefaultButton } from './ResetToDefaultButton';
 import { SettingRow } from './SettingRow';
@@ -30,169 +31,104 @@ function InfoTooltip({ label, content }: { label: string; content: React.ReactNo
   );
 }
 
-export const AutoGenerateTaskNamesRow: React.FC = () => {
+function TaskSettingToggleRow({
+  field,
+  title,
+  description,
+  defaultLabel,
+}: {
+  field: keyof TaskSettings;
+  title: React.ReactNode;
+  description: string;
+  defaultLabel: 'on' | 'off';
+}) {
   const taskSettings = useTaskSettings();
+  const disabled = taskSettings.loading || taskSettings.saving;
 
   return (
     <SettingRow
-      title="Auto-generate task names"
-      description="Automatically suggests a task name when creating a new task."
+      title={title}
+      description={description}
       control={
         <>
           <ResetToDefaultButton
-            visible={taskSettings.isFieldOverridden('autoGenerateName')}
-            defaultLabel="on"
-            onReset={taskSettings.resetAutoGenerateName}
-            disabled={taskSettings.loading || taskSettings.saving}
+            visible={taskSettings.isFieldOverridden(field)}
+            defaultLabel={defaultLabel}
+            onReset={() => taskSettings.resetField(field)}
+            disabled={disabled}
           />
           <Switch
-            checked={taskSettings.autoGenerateName}
-            disabled={taskSettings.loading || taskSettings.saving}
-            onCheckedChange={taskSettings.updateAutoGenerateName}
+            checked={taskSettings[field]}
+            disabled={disabled}
+            onCheckedChange={(next) => taskSettings.update({ [field]: next })}
           />
         </>
       }
     />
   );
-};
+}
 
-export const AutoTrustWorktreesRow: React.FC = () => {
-  const taskSettings = useTaskSettings();
+export const AutoGenerateTaskNamesRow: React.FC = () => (
+  <TaskSettingToggleRow
+    field="autoGenerateName"
+    title="Auto-generate task names"
+    description="Automatically suggests a task name when creating a new task."
+    defaultLabel="on"
+  />
+);
 
-  return (
-    <SettingRow
-      title={
-        <div className="flex items-center gap-1.5">
-          Auto-trust worktree directories
-          <InfoTooltip
-            label="More info about auto-trust worktrees"
-            content="For agents that support workspace trust, Emdash writes trust entries before launching."
-          />
-        </div>
-      }
-      description="Skip the folder trust prompt in supported CLIs for new tasks."
-      control={
-        <>
-          <ResetToDefaultButton
-            visible={taskSettings.isFieldOverridden('autoTrustWorktrees')}
-            defaultLabel="on"
-            onReset={taskSettings.resetAutoTrustWorktrees}
-            disabled={taskSettings.loading || taskSettings.saving}
-          />
-          <Switch
-            checked={taskSettings.autoTrustWorktrees}
-            disabled={taskSettings.loading || taskSettings.saving}
-            onCheckedChange={taskSettings.updateAutoTrustWorktrees}
-          />
-        </>
-      }
-    />
-  );
-};
+export const AutoTrustWorktreesRow: React.FC = () => (
+  <TaskSettingToggleRow
+    field="autoTrustWorktrees"
+    title={
+      <div className="flex items-center gap-1.5">
+        Auto-trust worktree directories
+        <InfoTooltip
+          label="More info about auto-trust worktrees"
+          content="For agents that support workspace trust, Emdash writes trust entries before launching."
+        />
+      </div>
+    }
+    description="Skip the folder trust prompt in supported CLIs for new tasks."
+    defaultLabel="on"
+  />
+);
 
-export const CreateBranchAndWorktreeRow: React.FC = () => {
-  const taskSettings = useTaskSettings();
+export const CreateBranchAndWorktreeRow: React.FC = () => (
+  <TaskSettingToggleRow
+    field="createBranchAndWorktree"
+    title="Create branch and worktree by default"
+    description="Start new From Branch tasks in a dedicated task branch and worktree unless changed in the task modal."
+    defaultLabel="on"
+  />
+);
 
-  return (
-    <SettingRow
-      title="Create branch and worktree by default"
-      description="Start new From Branch tasks in a dedicated task branch and worktree unless changed in the task modal."
-      control={
-        <>
-          <ResetToDefaultButton
-            visible={taskSettings.isFieldOverridden('createBranchAndWorktree')}
-            defaultLabel="on"
-            onReset={taskSettings.resetCreateBranchAndWorktree}
-            disabled={taskSettings.loading || taskSettings.saving}
-          />
-          <Switch
-            checked={taskSettings.createBranchAndWorktree}
-            disabled={taskSettings.loading || taskSettings.saving}
-            onCheckedChange={taskSettings.updateCreateBranchAndWorktree}
-          />
-        </>
-      }
-    />
-  );
-};
+export const DeleteBranchByDefaultRow: React.FC = () => (
+  <TaskSettingToggleRow
+    field="deleteBranchByDefault"
+    title="Delete branch by default"
+    description="Preselect the delete branch option when deleting tasks with a deletable task branch."
+    defaultLabel="off"
+  />
+);
 
-export const DeleteBranchByDefaultRow: React.FC = () => {
-  const taskSettings = useTaskSettings();
+export const PreserveTaskNameCapitalizationRow: React.FC = () => (
+  <TaskSettingToggleRow
+    field="preserveNameCapitalization"
+    title="Preserve task name capitalization"
+    description="Keep uppercase letters in generated and manually entered task names. Defaults to lowercase."
+    defaultLabel="off"
+  />
+);
 
-  return (
-    <SettingRow
-      title="Delete branch by default"
-      description="Preselect the delete branch option when deleting tasks with a deletable task branch."
-      control={
-        <>
-          <ResetToDefaultButton
-            visible={taskSettings.isFieldOverridden('deleteBranchByDefault')}
-            defaultLabel="off"
-            onReset={taskSettings.resetDeleteBranchByDefault}
-            disabled={taskSettings.loading || taskSettings.saving}
-          />
-          <Switch
-            checked={taskSettings.deleteBranchByDefault}
-            disabled={taskSettings.loading || taskSettings.saving}
-            onCheckedChange={taskSettings.updateDeleteBranchByDefault}
-          />
-        </>
-      }
-    />
-  );
-};
-
-export const PreserveTaskNameCapitalizationRow: React.FC = () => {
-  const taskSettings = useTaskSettings();
-
-  return (
-    <SettingRow
-      title="Preserve task name capitalization"
-      description="Keep uppercase letters in generated and manually entered task names. Defaults to lowercase."
-      control={
-        <>
-          <ResetToDefaultButton
-            visible={taskSettings.isFieldOverridden('preserveNameCapitalization')}
-            defaultLabel="off"
-            onReset={taskSettings.resetPreserveNameCapitalization}
-            disabled={taskSettings.loading || taskSettings.saving}
-          />
-          <Switch
-            checked={taskSettings.preserveNameCapitalization}
-            disabled={taskSettings.loading || taskSettings.saving}
-            onCheckedChange={taskSettings.updatePreserveNameCapitalization}
-          />
-        </>
-      }
-    />
-  );
-};
-
-export const IncludeIssueContextByDefaultRow: React.FC = () => {
-  const taskSettings = useTaskSettings();
-
-  return (
-    <SettingRow
-      title="Include issue context by default"
-      description="Add the selected issue to the initial agent prompt when creating a task from an issue."
-      control={
-        <>
-          <ResetToDefaultButton
-            visible={taskSettings.isFieldOverridden('includeIssueContextByDefault')}
-            defaultLabel="on"
-            onReset={taskSettings.resetIncludeIssueContextByDefault}
-            disabled={taskSettings.loading || taskSettings.saving}
-          />
-          <Switch
-            checked={taskSettings.includeIssueContextByDefault}
-            disabled={taskSettings.loading || taskSettings.saving}
-            onCheckedChange={taskSettings.updateIncludeIssueContextByDefault}
-          />
-        </>
-      }
-    />
-  );
-};
+export const IncludeIssueContextByDefaultRow: React.FC = () => (
+  <TaskSettingToggleRow
+    field="includeIssueContextByDefault"
+    title="Include issue context by default"
+    description="Add the selected issue to the initial agent prompt when creating a task from an issue."
+    defaultLabel="on"
+  />
+);
 
 export const EnableTmuxRow: React.FC = () => {
   const {
