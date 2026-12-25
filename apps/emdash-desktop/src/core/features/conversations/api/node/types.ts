@@ -25,7 +25,6 @@ export interface ConversationProvider {
   ): Promise<EnsureConversationSessionResult>;
   detachSession(conversationId: string): Promise<void>;
   stopSession(conversationId: string): Promise<void>;
-  deleteSession(conversationId: string): Promise<void>;
   destroyAll(): Promise<void>;
   detachAll(): Promise<void>;
 }
