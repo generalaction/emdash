@@ -77,11 +77,13 @@ export class GitHubCliAccountImportService {
         unverifiedCount += 1;
         continue;
       }
-      if (typeof entry.token !== 'string' || entry.token.trim().length === 0) continue;
+      const token = typeof entry.token === 'string' ? entry.token.trim() : '';
       const host = typeof entry.host === 'string' ? normalizeRepositoryHost(entry.host) : '';
-      if (!host) continue;
+      if (!token || !host) {
+        unverifiedCount += 1;
+        continue;
+      }
 
-      const token = entry.token.trim();
       const user = await this.identityClient.getAuthenticatedUser(token, host);
       if (!user) {
         unverifiedCount += 1;

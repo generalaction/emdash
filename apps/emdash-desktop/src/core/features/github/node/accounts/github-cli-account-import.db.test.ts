@@ -179,6 +179,33 @@ describe('GitHubCliAccountImportService', () => {
     await expect(fixture.registry.listAccounts(GITHUB_PROVIDER_ID)).resolves.toHaveLength(1);
   });
 
+  describe.each([
+    ['an empty token', 'github.com', { state: 'success', login: 'octocat', token: ' ' }],
+    ['a blank host', ' ', { state: 'success', login: 'octocat', token: 'gho_octocat' }],
+  ])('with an account that has %s', (_name, host, unusable) => {
+    it('imports the other accounts and counts it as unverified', async () => {
+      const usable = { state: 'success', login: 'monalisa', token: 'gho_monalisa' };
+      const hosts: Record<string, unknown[]> = { 'github.com': [usable] };
+      hosts[host] = [...(hosts[host] ?? []), unusable];
+
+      const { accounts, unverifiedCount } = unwrap(
+        await makeService(JSON.stringify({ hosts })).importAccounts()
+      );
+
+      expect(accounts.map((account) => account.accountId)).toEqual(['github.com:42']);
+      expect(unverifiedCount).toBe(1);
+    });
+
+    it('reports identity-lookup-failed when there are no others', async () => {
+      const service = makeService(JSON.stringify({ hosts: { [host]: [unusable] } }));
+
+      await expect(service.importAccounts()).resolves.toEqual({
+        success: false,
+        error: { type: 'identity-lookup-failed' },
+      });
+    });
+  });
+
   it('imports GitHub Enterprise accounts reported by GitHub CLI', async () => {
     const service = makeService(
       JSON.stringify({
