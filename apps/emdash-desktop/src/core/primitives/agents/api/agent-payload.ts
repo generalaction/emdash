@@ -25,8 +25,6 @@ export type InstallOption = {
   command: string;
   label?: string;
   recommended?: boolean;
-  updateCommand?: string;
-  uninstallCommand?: string;
 };
 
 // ---------------------------------------------------------------------------

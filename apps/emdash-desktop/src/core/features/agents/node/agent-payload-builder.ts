@@ -13,6 +13,7 @@ import type {
   AgentMetadata,
   AgentPayload,
   Installation,
+  InstallOption,
   SelectedSource,
 } from '@core/primitives/agents/api';
 import type { ProviderOverrideSettings } from '@core/services/settings/node/provider-settings-service';
@@ -81,7 +82,7 @@ async function buildOne(
     version: null,
     command: view?.resolved?.path ?? null,
     settings: settingsMeta,
-    installOptions: view?.installOptions ?? [],
+    installOptions: installOptionsFromView(view),
     installations: view ? installationsFromView(view) : [],
     used,
   };
@@ -127,8 +128,15 @@ export function toAgentInstallationStatus(
     command: view?.resolved?.path ?? null,
     installations: view ? installationsFromView(view) : [],
     used,
-    installOptions: view?.installOptions ?? [],
+    installOptions: installOptionsFromView(view),
   };
+}
+
+/** Update and uninstall commands stay with the host runtime, which runs them. */
+function installOptionsFromView(view: HostDependencyView | undefined): InstallOption[] {
+  return (view?.installOptions ?? []).map(
+    ({ updateCommand: _updateCommand, uninstallCommand: _uninstallCommand, ...option }) => option
+  );
 }
 
 function installationsFromView(view: HostDependencyView): Installation[] {
