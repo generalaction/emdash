@@ -430,6 +430,7 @@ function runIndependentRouterSeed(
         const ownerConv = getConv(ch.ownerConv);
         const smId = `sm-${seq++}`;
         ownerConv.nextCallNo++;
+        const smNo = ownerConv.nextCallNo - 1;
         ownerConv.callNo.set(smId, smNo);
         router.onSessionUpdate(conn, toolNotif(ownerConv.rootId, 'tool_call', smId), {
           kind: 'tool_call',

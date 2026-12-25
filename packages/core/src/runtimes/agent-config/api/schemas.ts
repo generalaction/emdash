@@ -1,11 +1,6 @@
 import { z } from 'zod';
 import { mcpServerSchema } from '#primitives/mcp/api';
-import {
-  catalogSkillSchema,
-  createSkillInputSchema,
-  skillFolderNameSchema,
-  skillInstallPayloadSchema,
-} from '#primitives/skills/api';
+import { catalogSkillSchema } from '#primitives/skills/api';
 import { agentAuthStatusSchema } from '#services/agent-plugins/api/plugins/capabilities/auth';
 import { runtimeUnavailableErrorSchema } from '#workspace-server/shared/schemas';
 
