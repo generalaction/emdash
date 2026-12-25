@@ -68,8 +68,7 @@ export const SidebarProjectItem = observer(function SidebarProjectItem({
 
   const prefetchRepository = useCallback(() => {
     const repo = getGitRepositoryStore(projectId);
-    void repo?.localData.load();
-    void repo?.remoteData.load();
+    repo?.refreshLocal();
   }, [projectId]);
 
   const currentProjectId =

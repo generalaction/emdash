@@ -5,11 +5,9 @@ import {
   asAvailableProject,
   getProjectStore,
 } from '@core/features/projects/api/browser/stores/project-selectors';
+import type { BranchLabelRemoteMode } from '@core/features/source-control/api/browser/components/branch-selector-utils';
 import { getGitRepositoryStore } from '@core/features/source-control/api/browser/stores/source-control-selectors';
-import {
-  BranchSelector,
-  type BranchLabelRemoteMode,
-} from '@core/features/source-control/browser/components/branch-selector';
+import { BranchSelector } from '@core/features/source-control/browser/components/branch-selector';
 import { projectAvailabilityUi } from '@core/manifests/browser/project-availability-ui';
 
 export interface ProjectBranchSelectorProps {
@@ -43,8 +41,7 @@ export const ProjectBranchSelector = observer(function ProjectBranchSelector({
   const selectedRemoteName =
     remoteName ??
     (value?.type === 'remote' ? value.remote.name : undefined) ??
-    repo?.baseRemote?.name ??
-    undefined;
+    repo?.baseRemote?.name;
 
   const branches: GitBranchRef[] = repo?.branchRefs ?? [];
   const canSelectRemote = showRemoteSelectorFooter && remoteName === undefined;
@@ -57,7 +54,7 @@ export const ProjectBranchSelector = observer(function ProjectBranchSelector({
       remoteOnly={remoteOnly}
       branchLabelRemote={branchLabelRemote}
       trigger={trigger}
-      onRefresh={() => repo?.refresh()}
+      onRefresh={() => repo?.refreshRemote()}
       refreshDisabledReason={refreshDisabledReason}
       observationKind={repo?.refsObservation.kind ?? 'unavailable'}
       isRefreshing={repo?.loading ?? false}

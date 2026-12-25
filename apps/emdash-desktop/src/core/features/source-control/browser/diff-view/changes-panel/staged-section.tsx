@@ -8,8 +8,7 @@ import {
   useTaskComposition,
   useWorkspace,
 } from '@core/features/workbench/api/browser/task-composition-context';
-import { HEAD_REF } from '@core/primitives/git/api';
-import { commitRef } from '@core/primitives/git/api';
+import { HEAD_REF, commitRef } from '@core/primitives/git/api';
 import { activeDiffResource } from '../pane-selectors';
 import { ActionCard } from './components/action-card';
 import { ChangesListOrTree } from './components/changes-list-or-tree';
@@ -63,7 +62,7 @@ export const StagedSectionBody = observer(function StagedSectionBody() {
 
   if (!diffView || !changesView) return null;
 
-  const handleSelectChange = (change: GitChange) => {
+  const openChange = (change: GitChange, preview: boolean) => {
     taskView.activePane.open(
       'diff',
       {
@@ -75,23 +74,7 @@ export const StagedSectionBody = observer(function StagedSectionBody() {
         },
         status: change.status,
       },
-      { preview: true }
-    );
-  };
-
-  const handleDoubleClickChange = (change: GitChange) => {
-    taskView.activePane.open(
-      'diff',
-      {
-        activeFile: {
-          path: change.path,
-          type: 'git',
-          group: 'staged',
-          originalRef: commitRef('HEAD'),
-        },
-        status: change.status,
-      },
-      { preview: false }
+      { preview }
     );
   };
 
@@ -135,7 +118,6 @@ export const StagedSectionBody = observer(function StagedSectionBody() {
               <Button
                 variant="ghost"
                 size="xs"
-                disabled={!hasChanges}
                 onClick={handleUnstageAll}
                 title="Unstage all files"
               >
@@ -153,8 +135,8 @@ export const StagedSectionBody = observer(function StagedSectionBody() {
             isSelected={(path) => changesView.stagedSelection.has(path)}
             onToggleSelect={(path) => changesView.toggleStagedItem(path)}
             activePath={activePath}
-            onSelectChange={handleSelectChange}
-            onDoubleClickChange={handleDoubleClickChange}
+            onSelectChange={(change) => openChange(change, true)}
+            onDoubleClickChange={(change) => openChange(change, false)}
             onPrefetch={(change) => prefetch(change.path)}
           />
         </div>

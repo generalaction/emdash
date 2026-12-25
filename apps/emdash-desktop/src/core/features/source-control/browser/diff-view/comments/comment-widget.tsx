@@ -55,7 +55,7 @@ export const CommentWidget: React.FC<CommentWidgetProps> = ({ comment, onEdit, o
       <Comment.Header>
         <Comment.Title>
           {isEditing ? 'Edit comment' : 'Comment'}
-          <Comment.Meta className="ml-2">(Line {comment.lineNumber})</Comment.Meta>
+          <Comment.Meta>(Line {comment.lineNumber})</Comment.Meta>
         </Comment.Title>
         <Comment.Actions>
           {isEditing ? (

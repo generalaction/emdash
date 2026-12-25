@@ -110,7 +110,7 @@ async function mountComments(
 it.each([false, true])(
   'restores comments after reopening with delayed models (split: %s)',
   async (split) => {
-    const store = new DraftCommentsStore('task');
+    const store = new DraftCommentsStore();
     const addComment = async (content: string) => {
       await act(async () => {
         store.addComment({
@@ -137,7 +137,7 @@ it.each([false, true])(
 );
 
 it.each([false, true])('restores comments after model replacement (split: %s)', async (split) => {
-  const store = new DraftCommentsStore('task');
+  const store = new DraftCommentsStore();
   const mounted = await mountComments(store, split);
   await mounted.attachModels();
   await act(async () => {
@@ -154,7 +154,7 @@ it.each([false, true])('restores comments after model replacement (split: %s)', 
 });
 
 it('tracks edits, deletions and target changes without a React render', async () => {
-  const store = new DraftCommentsStore('task');
+  const store = new DraftCommentsStore();
   const selected = observable.box<DraftCommentTarget>(target);
   const staged = { ...target, group: 'staged' } as const;
   const firstId = store.addComment({ target, lineNumber: 2, content: 'Working tree' })!;
@@ -187,7 +187,7 @@ it('tracks edits, deletions and target changes without a React render', async ()
 });
 
 it('stops observing drafts when the editor binding is disposed', async () => {
-  const store = new DraftCommentsStore('task');
+  const store = new DraftCommentsStore();
   const getTarget = vi.fn(() => target);
   const mounted = await mountComments(store, false, getTarget);
   await mounted.attachModels();
@@ -200,7 +200,7 @@ it('stops observing drafts when the editor binding is disposed', async () => {
 });
 
 it('keeps the text of a refused comment in its input', async () => {
-  const store = new DraftCommentsStore('task');
+  const store = new DraftCommentsStore();
   // Another file's comments use up the task's limit.
   const elsewhere = { ...target, path: 'b.ts' };
   const ids = Array.from({ length: 200 }, () =>

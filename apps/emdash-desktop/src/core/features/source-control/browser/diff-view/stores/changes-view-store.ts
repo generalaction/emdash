@@ -135,42 +135,18 @@ export class ChangesViewStore {
           const next = { ...this.expandedSections };
           let changed = false;
 
-          if (curr.unstaged === 0 && prev.unstaged > 0) {
-            next.unstaged = false;
-            changed = true;
-          } else if (curr.unstaged > 0 && prev.unstaged === 0) {
-            if (this._suppressAutoExpand.has('unstaged')) {
-              this._suppressAutoExpand.delete('unstaged');
-            } else {
-              next.unstaged = true;
+          for (const key of ['unstaged', 'staged', 'pullRequests'] as const) {
+            if (curr[key] === 0 && prev[key] > 0) {
+              next[key] = false;
               changed = true;
+            } else if (curr[key] > 0 && prev[key] === 0) {
+              if (this._suppressAutoExpand.has(key)) this._suppressAutoExpand.delete(key);
+              else {
+                next[key] = true;
+                changed = true;
+              }
             }
           }
-
-          if (curr.staged === 0 && prev.staged > 0) {
-            next.staged = false;
-            changed = true;
-          } else if (curr.staged > 0 && prev.staged === 0) {
-            if (this._suppressAutoExpand.has('staged')) {
-              this._suppressAutoExpand.delete('staged');
-            } else {
-              next.staged = true;
-              changed = true;
-            }
-          }
-
-          if (curr.pullRequests === 0 && prev.pullRequests > 0) {
-            next.pullRequests = false;
-            changed = true;
-          } else if (curr.pullRequests > 0 && prev.pullRequests === 0) {
-            if (this._suppressAutoExpand.has('pullRequests')) {
-              this._suppressAutoExpand.delete('pullRequests');
-            } else {
-              next.pullRequests = true;
-              changed = true;
-            }
-          }
-
           if (changed) this.setSections(next);
         }
       )

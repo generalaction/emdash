@@ -22,30 +22,15 @@ export function filterBranchesForPicker(
   );
 }
 
-export function prioritizeExactBranchMatches(
-  branches: ReadonlyArray<GitBranchRef>,
-  query: string,
-  branchLabelRemote: BranchLabelRemoteMode = 'full'
-): GitBranchRef[] {
-  return prioritizeExactBranchItems(
-    branches,
-    query,
-    (branch) => branch,
-    (branch) => getBranchLabel(branch, { remote: branchLabelRemote }),
-    true
-  );
-}
-
 export function prioritizeExactBranchItems<T>(
   items: ReadonlyArray<T>,
   query: string,
   getBranch: (item: T) => GitBranchRef,
-  getLabel: (item: T) => string,
-  alwaysCopy = false
+  getLabel: (item: T) => string
 ): T[] {
   const normalizedQuery = query.trim().toLocaleLowerCase();
   if (!normalizedQuery || items.length <= 1) {
-    return alwaysCopy ? [...items] : (items as T[]);
+    return items as T[];
   }
 
   let rank0: T[] | undefined;
@@ -60,7 +45,7 @@ export function prioritizeExactBranchItems<T>(
     }
   }
   if (!rank0 && !rank1) {
-    return alwaysCopy ? [...items] : (items as T[]);
+    return items as T[];
   }
 
   const ordered: T[] = [];

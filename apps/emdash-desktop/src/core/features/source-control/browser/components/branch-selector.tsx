@@ -14,10 +14,6 @@ import type { GitBranchRef, GitRemote } from '@core/primitives/git/api';
 import { cn } from '@core/primitives/styling/browser/cn';
 
 type BranchSelectorTab = 'local' | 'remote';
-export {
-  getBranchLabel,
-  type BranchLabelRemoteMode,
-} from '@core/features/source-control/api/browser/components/branch-selector-utils';
 
 const VIRTUALIZE_THRESHOLD = 100;
 const DEFAULT_VIEWPORT_RECT = { width: 320, height: 288 };
@@ -435,9 +431,6 @@ export function BranchSelector({
   const showRemoteFooter = selectedRemoteName !== undefined;
   const activeRemoteName =
     showRemoteFooter && open ? (draftRemoteName ?? selectedRemoteName) : selectedRemoteName;
-  // Defined exactly when the footer renders (selectedRemoteName is set).
-  const footerRemoteName = activeRemoteName ?? selectedRemoteName;
-
   const localCount = useMemo(() => branches.filter((b) => b.type === 'local').length, [branches]);
   const remoteCount = useMemo(
     () =>
@@ -448,8 +441,8 @@ export function BranchSelector({
   );
 
   const pickerBranches = useMemo(
-    () => filterBranchesForPicker(branches, tab, showRemoteFooter ? activeRemoteName : undefined),
-    [activeRemoteName, branches, showRemoteFooter, tab]
+    () => filterBranchesForPicker(branches, tab, activeRemoteName),
+    [activeRemoteName, branches, tab]
   );
   const shouldVirtualize = pickerBranches.length > VIRTUALIZE_THRESHOLD;
 
@@ -649,11 +642,11 @@ export function BranchSelector({
               ? 'no branches exist'
               : 'no results'}
         </Combobox.Empty>
-        {footerRemoteName !== undefined && (
+        {activeRemoteName !== undefined && (
           <div className="border-t border-border">
             <RemoteSelector
               remotes={remotes ?? []}
-              value={footerRemoteName}
+              value={activeRemoteName}
               onOpenChange={(nextOpen) => {
                 keepOpenForRemoteSelectRef.current = true;
                 if (nextOpen) {

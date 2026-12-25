@@ -10,10 +10,7 @@ import {
   getProjectStore,
 } from '@core/features/projects/api/browser/stores/project-selectors';
 import type { ProjectHostObservation } from '@core/features/projects/api/host-observation';
-import {
-  checkoutSelector,
-  getSourceControlClient,
-} from '@core/features/source-control/api/browser/client';
+import { getSourceControlClient } from '@core/features/source-control/api/browser/client';
 import type { GitRepositoryStore } from '@core/features/source-control/api/browser/stores/git-repository-store';
 import type { TaskPrAssociationStore } from '@core/features/source-control/api/browser/stores/task-pr-association-store';
 import { formatFetchErrorDetail } from '@core/features/source-control/api/git-error-messages';
@@ -325,16 +322,17 @@ export class PrStore {
   }
 
   async mergePr(id: string, options: PullRequestMergeOptions): Promise<MergeResult> {
-    const pr = this.pullRequests.find((p) => p.url === id);
-    if (!pr) {
+    const track = (outcome: { success: boolean; error_type?: string }) =>
       captureTelemetry('pr_merged', {
         strategy: options.strategy,
         bypass_requirements: options.bypassRequirements ?? false,
-        success: false,
-        error_type: 'pr_not_found',
         project_id: this.projectId,
         task_id: this.workspaceId,
+        ...outcome,
       });
+    const pr = this.pullRequests.find((p) => p.url === id);
+    if (!pr) {
+      track({ success: false, error_type: 'pr_not_found' });
       return { success: false, error: 'Pull request not found' };
     }
 
@@ -355,24 +353,11 @@ export class PrStore {
       options,
     });
     if (result.success) {
-      captureTelemetry('pr_merged', {
-        strategy: options.strategy,
-        bypass_requirements: options.bypassRequirements ?? false,
-        success: true,
-        project_id: this.projectId,
-        task_id: this.workspaceId,
-      });
+      track({ success: true });
       return { success: true };
     }
 
-    captureTelemetry('pr_merged', {
-      strategy: options.strategy,
-      bypass_requirements: options.bypassRequirements ?? false,
-      success: false,
-      error_type: 'merge_failed',
-      project_id: this.projectId,
-      task_id: this.workspaceId,
-    });
+    track({ success: false, error_type: 'merge_failed' });
     return { success: false, error: pullRequestErrorMessage(result.error) };
   }
 
@@ -387,26 +372,6 @@ export class PrStore {
       number: prNumber,
     });
     if (!result.success) throw new Error(pullRequestErrorMessage(result.error));
-  }
-
-  /** Refresh request metadata and checks from its provider. */
-  refresh(id: string): void {
-    const pr = this.pullRequests.find((p) => p.url === id);
-    if (!pr) return;
-
-    const prNumber = getPrNumber(pr);
-    if (prNumber) {
-      void getPullRequestsRuntimeClient()
-        .then(async (client) => {
-          await client.refreshPullRequest({
-            repositoryUrl: pr.repositoryUrl,
-            number: prNumber,
-            comments: true,
-            policy: 'force',
-          });
-        })
-        .catch(() => {});
-    }
   }
 
   dispose(): void {
@@ -425,7 +390,7 @@ export class PrStore {
     const tryRange = async (): Promise<PrFiles | null> => {
       const client = await getSourceControlClient();
       const result = await client.checkout.getChangedFiles({
-        ...checkoutSelector(this.workspaceId),
+        workspaceId: this.workspaceId,
         target: normalizeDiffTarget(range),
       });
       if (!result.success) return null;

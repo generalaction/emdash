@@ -6,17 +6,14 @@ export type TargetRemote = {
   repository: RepositoryRef;
 };
 
-export function getTargetRemotes(
-  remotes: ReadonlyArray<GitRemote>,
-  options: { host?: string } = {}
-): TargetRemote[] {
+export function getTargetRemotes(remotes: ReadonlyArray<GitRemote>, host: string): TargetRemote[] {
   return remotes
     .map((remote) => {
       const repository = parseRepositoryRef(remote.url);
       return repository ? { remote, repository } : null;
     })
     .filter((option): option is TargetRemote => option !== null)
-    .filter((option) => !options.host || option.repository.host === options.host);
+    .filter((option) => option.repository.host === host);
 }
 
 export function resolveCreatePrTargetRemote({

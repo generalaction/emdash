@@ -1,3 +1,10 @@
+import { gitContract } from '@emdash/core/runtimes/git/api';
+import {
+  runtimeResolveErrorAsError,
+  type HostRuntimesClient,
+  type RuntimeBroker,
+  type RuntimeResolveError,
+} from '@emdash/core/services/runtime-broker/api';
 import { err, ok, type Result } from '@emdash/shared';
 import {
   createLiveJobReplicaCache,
@@ -30,18 +37,13 @@ import { hostPathFromNative } from '@core/primitives/desktop-runtime/api';
 import type { ProviderAccountRef } from '@core/primitives/provider-accounts/api';
 import { forwardModelMutation } from '@core/services/runtime-clients/node/forward-live-model';
 import { sourceControlContract } from '../api';
-import {
-  sourceControlGitRuntimeContract as gitContract,
-  throwSourceControlRuntimeResolveError,
-  type SourceControlHostRuntimesClient as HostRuntimesClient,
-  type SourceControlRuntimeBroker,
-  type SourceControlRuntimeResolveError as RuntimeResolveError,
-  type SourceControlWorkspaceIdentity as WorkspaceIdentity,
-  type SourceControlWorkspaceIdentityResolver,
+import type {
+  SourceControlWorkspaceIdentity as WorkspaceIdentity,
+  SourceControlWorkspaceIdentityResolver,
 } from '../api/runtime-adapter';
 
 export type CreateSourceControlWireControllerOptions = Readonly<{
-  runtimes: SourceControlRuntimeBroker;
+  runtimes: Pick<RuntimeBroker, 'client'>;
   workspaceIdentity: SourceControlWorkspaceIdentityResolver;
   projects: Pick<ProjectAttachmentManager, 'requireAttached'>;
   /**
@@ -58,7 +60,6 @@ export type CreateSourceControlWireControllerOptions = Readonly<{
 }>;
 
 export type PushRemoteDecision =
-  | { kind: 'pass' }
   | { kind: 'force'; remote: string }
   | { kind: 'refuse'; remote: string };
 
@@ -69,10 +70,9 @@ export type PushRemoteDecision =
  * pin never reaches any of this.
  */
 export function decidePushRemote(
-  storedPin: string | undefined,
+  storedPin: string,
   remoteNames: readonly string[] | null
 ): PushRemoteDecision {
-  if (!storedPin) return { kind: 'pass' };
   if (remoteNames === null) return { kind: 'force', remote: storedPin };
   return remoteNames.includes(storedPin)
     ? { kind: 'force', remote: storedPin }
@@ -290,7 +290,7 @@ async function withCheckoutRuntime<T extends { workspaceId: string }, R, E>(
 }
 
 async function withIdentityRuntime<T, E>(
-  runtimes: SourceControlRuntimeBroker,
+  runtimes: Pick<RuntimeBroker, 'client'>,
   identityPromise: Promise<WorkspaceIdentity | null>,
   work: (client: HostRuntimesClient, identity: WorkspaceIdentity) => Promise<Result<T, E>>
 ): Promise<Result<T, E | RuntimeResolveError>> {
@@ -301,13 +301,13 @@ async function withIdentityRuntime<T, E>(
 }
 
 async function resolveRuntimeSource(
-  runtimes: SourceControlRuntimeBroker,
+  runtimes: Pick<RuntimeBroker, 'client'>,
   identityPromise: Promise<WorkspaceIdentity | null>,
   source: (client: HostRuntimesClient, identity: WorkspaceIdentity) => LiveSource
 ): Promise<LiveSource> {
   const identity = await requireIdentity(identityPromise);
   const runtime = await runtimes.client(identity.host);
-  if (!runtime.success) throwSourceControlRuntimeResolveError(runtime.error);
+  if (!runtime.success) throw runtimeResolveErrorAsError(runtime.error);
   return source(runtime.data, identity);
 }
 
@@ -387,7 +387,6 @@ export async function pinnedPushRemotePatch<Rest extends object>(
       message: `Pinned push remote "${decision.remote}" no longer exists.`,
     });
   }
-  if (decision.kind === 'pass') return ok(rest);
   return ok(
     guard === 'publish'
       ? { ...rest, remote: decision.remote }

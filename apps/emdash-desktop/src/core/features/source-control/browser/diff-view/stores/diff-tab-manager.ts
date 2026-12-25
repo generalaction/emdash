@@ -15,7 +15,7 @@ interface DiffSession {
 /**
  * Persistent, workspace-scoped manager for diff tab resources.
  *
- * Replaces DiffTabLifecycleStore. Manages two concerns:
+ * Manages two concerns:
  *
  * 1. **acquire/release** — tracks the live set of DiffTabResources. Resources call
  *    acquire() in their constructor and release() in dispose(). Because restored diff

@@ -13,7 +13,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { shouldShowBranchCommits, type CommitRange } from './use-commits';
 
 vi.mock('@core/features/source-control/api/browser/client', () => ({
-  checkoutSelector: (workspaceId: string) => ({ workspaceId }),
   getSourceControlClient: async () => ({}),
 }));
 

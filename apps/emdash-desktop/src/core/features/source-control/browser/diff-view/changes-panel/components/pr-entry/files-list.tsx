@@ -36,7 +36,7 @@ export const PrFilesList = observer(function PrFilesList({ pr }: { pr: PullReque
       ? _activeDiff.path
       : undefined;
 
-  const handleSelectChange = (change: GitChange) => {
+  const openChange = (change: GitChange, preview: boolean) => {
     taskView.activePane.open(
       'diff',
       {
@@ -52,27 +52,7 @@ export const PrFilesList = observer(function PrFilesList({ pr }: { pr: PullReque
         },
         status: change.status,
       },
-      { preview: true }
-    );
-  };
-
-  const handleDoubleClickChange = (change: GitChange) => {
-    taskView.activePane.open(
-      'diff',
-      {
-        activeFile: {
-          path: change.path,
-          type: 'git',
-          group: 'pr',
-          originalRef: baseRef,
-          modifiedRef,
-          prNumber,
-          prBaseOid: pr.baseRefOid,
-          prHeadOid: pr.headRefOid,
-        },
-        status: change.status,
-      },
-      { preview: false }
+      { preview }
     );
   };
 
@@ -93,8 +73,8 @@ export const PrFilesList = observer(function PrFilesList({ pr }: { pr: PullReque
       changes={prFiles}
       rootPath={workspace.path}
       activePath={activePath}
-      onSelectChange={handleSelectChange}
-      onDoubleClickChange={handleDoubleClickChange}
+      onSelectChange={(change) => openChange(change, true)}
+      onDoubleClickChange={(change) => openChange(change, false)}
       onPrefetch={(change) => prefetchPrDiff(change.path)}
     />
   );

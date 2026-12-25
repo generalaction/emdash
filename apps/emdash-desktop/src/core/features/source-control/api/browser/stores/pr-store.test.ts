@@ -10,10 +10,14 @@ import { TaskPrAssociationStore } from './task-pr-association-store';
 
 const mocks = vi.hoisted(() => ({
   getPullRequestsRuntimeClient: vi.fn(),
+  captureTelemetry: vi.fn(),
 }));
 
 vi.mock('@core/services/pull-requests/api/client', () => ({
   getPullRequestsRuntimeClient: mocks.getPullRequestsRuntimeClient,
+}));
+vi.mock('@core/primitives/telemetry/browser/telemetry-client', () => ({
+  captureTelemetry: mocks.captureTelemetry,
 }));
 
 const pullRequest = {
@@ -27,6 +31,7 @@ const pullRequest = {
 describe('PrStore Host observations', () => {
   beforeEach(() => {
     mocks.getPullRequestsRuntimeClient.mockReset();
+    mocks.captureTelemetry.mockReset();
   });
 
   it('retains observed PRs as stale and distinguishes never-observed data', () => {
@@ -113,6 +118,72 @@ describe('PrStore Host observations', () => {
     expect(mergePullRequest).toHaveBeenCalledTimes(1);
     expect(markReadyForReview).toHaveBeenCalledTimes(1);
     expect(refreshPullRequest).not.toHaveBeenCalled();
+    store.dispose();
+  });
+
+  it('tracks the shared fields for missing, successful, and failed merges', async () => {
+    const association = new TaskPrAssociationStore();
+    association.setAssociation([pullRequest], { kind: 'unknown' });
+    const store = new PrStore(
+      'project-1',
+      'workspace-1',
+      {} as GitRepositoryStore,
+      {} as GitCheckoutStore,
+      association
+    );
+
+    mocks.getPullRequestsRuntimeClient
+      .mockResolvedValueOnce({
+        mergePullRequest: vi.fn(async () => ({
+          success: true as const,
+          data: { sha: 'abc', merged: true },
+        })),
+      })
+      .mockResolvedValueOnce({
+        mergePullRequest: vi.fn(async () => ({
+          success: false as const,
+          error: { type: 'list_failed' as const, message: 'merge failed' },
+        })),
+      });
+
+    await store.mergePr(pullRequest.url, { strategy: 'merge' });
+    await store.mergePr(pullRequest.url, { strategy: 'merge', bypassRequirements: true });
+    await store.mergePr('missing', { strategy: 'squash' });
+
+    expect(mocks.captureTelemetry.mock.calls).toEqual([
+      [
+        'pr_merged',
+        {
+          strategy: 'merge',
+          bypass_requirements: false,
+          success: true,
+          project_id: 'project-1',
+          task_id: 'workspace-1',
+        },
+      ],
+      [
+        'pr_merged',
+        {
+          strategy: 'merge',
+          bypass_requirements: true,
+          success: false,
+          error_type: 'merge_failed',
+          project_id: 'project-1',
+          task_id: 'workspace-1',
+        },
+      ],
+      [
+        'pr_merged',
+        {
+          strategy: 'squash',
+          bypass_requirements: false,
+          success: false,
+          error_type: 'pr_not_found',
+          project_id: 'project-1',
+          task_id: 'workspace-1',
+        },
+      ],
+    ]);
     store.dispose();
   });
 });

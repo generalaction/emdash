@@ -491,19 +491,6 @@ describe('GitCheckoutStore', () => {
     store.dispose();
   });
 
-  it('resync refreshes remote status and head state', async () => {
-    const store = new GitCheckoutStore('project-1', 'workspace-1', '/repo');
-    store.start();
-    await waitFor(() => store.branchName === 'main');
-
-    headState.set(head('feature'));
-    await store.resync();
-    await waitFor(() => store.branchName === 'feature');
-
-    expect(store.headDisplay).toBe('feature');
-    store.dispose();
-  });
-
   it('projects staged membership before the mutation settles', async () => {
     statusState.set(status('src/index.ts'));
     const store = new GitCheckoutStore('project-1', 'workspace-1', '/repo');

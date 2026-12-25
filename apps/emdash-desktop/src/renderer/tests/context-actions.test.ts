@@ -37,7 +37,6 @@ function makeDraftComment(overrides: Partial<DraftComment> = {}): DraftComment {
   };
   return {
     id: crypto.randomUUID(),
-    taskId: 'task-1',
     filePath: target.path,
     target,
     targetKey: getDraftCommentTargetKey(target),
@@ -45,7 +44,6 @@ function makeDraftComment(overrides: Partial<DraftComment> = {}): DraftComment {
     lineContent: 'const x = 1;',
     content: 'This looks wrong.',
     createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
     ...overrides,
   };
 }

@@ -1,4 +1,3 @@
-import { formatDistanceToNow } from 'date-fns';
 import type { CheckRun, CheckRunsSummary } from './types';
 
 export type CheckRunBucket = 'pass' | 'fail' | 'pending' | 'skipping' | 'cancel';
@@ -73,12 +72,6 @@ export function sortCheckRunsByLatest(checks: CheckRun[]): CheckRun[] {
     const bTime = Number.isNaN(bTimestamp) ? Number.NEGATIVE_INFINITY : bTimestamp;
     return bTime - aTime;
   });
-}
-
-export function formatRelativeTime(dateStr: string): string {
-  const date = new Date(dateStr);
-  if (isNaN(date.getTime())) return '';
-  return formatDistanceToNow(date, { addSuffix: true });
 }
 
 export function formatCheckDuration(startedAt?: string, completedAt?: string): string | null {

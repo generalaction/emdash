@@ -5,18 +5,12 @@ import { Comment, useTextareaAutoFocus } from './comment-card';
 
 interface CommentInputProps {
   lineNumber: number;
-  existingContent?: string;
   onSubmit: (content: string) => void | Promise<void>;
   onCancel: () => void;
 }
 
-export const CommentInput: React.FC<CommentInputProps> = ({
-  lineNumber,
-  existingContent,
-  onSubmit,
-  onCancel,
-}) => {
-  const [content, setContent] = useState(existingContent || '');
+export const CommentInput: React.FC<CommentInputProps> = ({ lineNumber, onSubmit, onCancel }) => {
+  const [content, setContent] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useTextareaAutoFocus(textareaRef, true);
@@ -41,8 +35,8 @@ export const CommentInput: React.FC<CommentInputProps> = ({
     <Comment.Root>
       <Comment.Header>
         <Comment.Title>
-          {existingContent ? 'Edit comment' : 'Add comment'}
-          <Comment.Meta className="ml-2">(Line {lineNumber})</Comment.Meta>
+          Add comment
+          <Comment.Meta>(Line {lineNumber})</Comment.Meta>
         </Comment.Title>
         <Comment.Actions>
           <Button

@@ -21,7 +21,6 @@ import {
 } from '@emdash/wire/state';
 import { computed, makeObservable, observable, runInAction } from 'mobx';
 import {
-  checkoutSelector,
   getSourceControlClient,
   gitFilePath,
 } from '@core/features/source-control/api/browser/client';
@@ -132,14 +131,6 @@ export class GitCheckoutStore {
     if (this.started) return;
     this.started = true;
     void this.ensureStarted();
-  }
-
-  async resync(): Promise<void> {
-    await this.ensureStarted();
-    const model = this.model;
-    if (!model) return;
-    await Promise.all([model.states.status.refresh(), model.states.head.refresh()]);
-    await this.refreshDiffMetadata();
   }
 
   async retry(): Promise<void> {
@@ -380,7 +371,7 @@ export class GitCheckoutStore {
       sourceControlContract.checkout.push,
       client.checkout.push,
       {
-        ...checkoutSelector(this.workspaceId),
+        workspaceId: this.workspaceId,
         options: remote ? { remote } : undefined,
       }
     );
@@ -411,7 +402,7 @@ export class GitCheckoutStore {
       sourceControlContract.checkout.publish,
       client.checkout.publish,
       {
-        ...checkoutSelector(this.workspaceId),
+        workspaceId: this.workspaceId,
         remote,
         credentialAccount,
       }
@@ -473,11 +464,9 @@ export class GitCheckoutStore {
 
   async pull() {
     const client = await getSourceControlClient();
-    return runDesktopLiveJob(
-      sourceControlContract.checkout.pull,
-      client.checkout.pull,
-      checkoutSelector(this.workspaceId)
-    );
+    return runDesktopLiveJob(sourceControlContract.checkout.pull, client.checkout.pull, {
+      workspaceId: this.workspaceId,
+    });
   }
 
   private get status(): CheckoutStatusState | null {
@@ -518,7 +507,7 @@ export class GitCheckoutStore {
         scope,
         lingerMs: 15_000,
       });
-      const model = checkoutRemote(checkoutSelector(this.workspaceId));
+      const model = checkoutRemote({ workspaceId: this.workspaceId });
       const changesMetadata = cell(emptyCheckoutChangesState());
       const baseChanges = derived(() =>
         projectCheckoutChanges(snapshot(model.states.status).value, snapshot(changesMetadata).value)
@@ -636,7 +625,7 @@ export class GitCheckoutStore {
     }
     const request = ++this.changesRequest;
     const client = await getSourceControlClient();
-    const selector = checkoutSelector(this.workspaceId);
+    const selector = { workspaceId: this.workspaceId };
     const [stagedResult, unstagedResult] = await Promise.all([
       client.checkout.getChangedFiles({ ...selector, target: { kind: 'staged-vs-head' } }),
       client.checkout.getChangedFiles({ ...selector, target: { kind: 'working-vs-index' } }),

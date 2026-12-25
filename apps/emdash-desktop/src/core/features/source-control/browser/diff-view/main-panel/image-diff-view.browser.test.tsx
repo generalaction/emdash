@@ -23,7 +23,8 @@ vi.mock('@core/features/workbench/api/browser/task-composition-context', () => (
   useWorkspace: () => ({ path: '/repo', get: () => ({ statusRevision: 1 }) }),
 }));
 
-vi.mock('@core/features/files/api/browser/file-content', () => ({
+vi.mock('@core/features/files/api/browser/file-content', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@core/features/files/api/browser/file-content')>()),
   readImageFile,
 }));
 
@@ -73,7 +74,7 @@ it.each([
   { group: 'staged', error: null, message: null },
   { group: 'git', error: null, message: null },
 ] as const)('renders a $group image with Git error $error', async ({ group, error, message }) => {
-  const tab = new DiffTabResource('tab', {
+  const tab = new DiffTabResource({
     path: gitFilePath('picture.png'),
     diffGroup: group,
     originalRef: commitRef('HEAD'),

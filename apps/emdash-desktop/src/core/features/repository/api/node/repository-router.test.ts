@@ -172,8 +172,6 @@ describe('RepositoryRouter', () => {
       'RepositoryRouter: failed to list accounts',
       { integrationId: 'gitlab', errorName: 'Error' },
     ]);
-    expect(logWarn.mock.calls[0]?.[1]).not.toHaveProperty('error');
-    expect(logWarn.mock.calls[0]?.[1]).not.toHaveProperty('message');
   });
 
   it('handles a synchronous account-listing throw and does not probe the host', async () => {
@@ -199,8 +197,6 @@ describe('RepositoryRouter', () => {
       'RepositoryRouter: failed to list accounts',
       { integrationId: 'gitlab', errorName: 'Error' },
     ]);
-    expect(logWarn.mock.calls[0]?.[1]).not.toHaveProperty('error');
-    expect(logWarn.mock.calls[0]?.[1]).not.toHaveProperty('message');
   });
 
   it('does not route a failed provider custom host to a GitHub probe', async () => {

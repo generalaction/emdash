@@ -1,4 +1,4 @@
-import type { GitChange, GitFilePath } from '@emdash/core/runtimes/git/api';
+import type { GitChange } from '@emdash/core/runtimes/git/api';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ChevronDown, ChevronRight, Folder, FolderOpen } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
@@ -11,18 +11,7 @@ import { FileIcon } from '@core/features/editor/contributions/browser/file-icon'
 import { cn } from '@core/primitives/styling/browser/cn';
 import { ChangeStatusAffordance } from './changes-list-item';
 import { buildChangesTree } from './changes-tree-utils';
-
-export interface VirtualizedChangesTreeProps {
-  changes: GitChange[];
-  rootPath?: string;
-  onSelectChange?: (change: GitChange) => void;
-  onDoubleClickChange?: (change: GitChange) => void;
-  isSelected?: (path: string) => boolean;
-  onToggleSelect?: (path: string) => void;
-  onPrefetch?: (change: GitChange) => void;
-  activePath?: GitFilePath;
-  className?: string;
-}
+import type { VirtualizedChangesListProps } from './virtualized-changes-list';
 
 const ITEM_HEIGHT = 28;
 
@@ -36,7 +25,7 @@ export function VirtualizedChangesTree({
   onPrefetch,
   activePath,
   className,
-}: VirtualizedChangesTreeProps) {
+}: VirtualizedChangesListProps) {
   const parentRef = useRef<HTMLDivElement>(null);
   const { tree, expandedPaths, visibleRows, toggleChain } = useChangesTreeRows(changes, rootPath);
 

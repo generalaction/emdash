@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { changesViewModeSettingsContribution } from './settings';
 
 describe('changesViewModeSettingsContribution', () => {
-  it('defaults every section to the flat list', () => {
+  it('keeps flat as the default view mode for every changes section', () => {
     expect(changesViewModeSettingsContribution.defaults).toEqual({
       unstaged: 'flat',
       staged: 'flat',

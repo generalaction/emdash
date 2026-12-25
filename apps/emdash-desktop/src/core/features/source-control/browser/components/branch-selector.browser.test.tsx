@@ -281,8 +281,8 @@ describe('BranchSelector large-list virtualization and interactions', () => {
     try {
       await openTrigger();
 
-      // Fail-before assertion: unmodified BranchSelector mounts all 240 option nodes;
-      // virtualized BranchSelector bounds rendered DOM rows from first paint while preserving aria-setsize.
+      // Without virtualization all 240 option nodes mount; the virtualized list bounds rendered DOM
+      // rows from first paint while preserving aria-setsize.
       await vi.waitFor(() => {
         const options = document.querySelectorAll('[role="option"]');
         expect(options.length).toBeGreaterThan(0);
@@ -1058,34 +1058,17 @@ describe('BranchSelector large-list virtualization and interactions', () => {
     const large = buildLargeBranchFixture(240);
     const small = buildLargeBranchFixture(16);
     const onSelect = vi.fn();
-    let updateBranches: React.Dispatch<React.SetStateAction<GitBranchRef[]>> | null = null;
-
-    function DelayedHarness({ initial }: { initial: GitBranchRef[] }) {
-      const [branches, setBranches] = useState<GitBranchRef[]>(initial);
-      const [value, setValue] = useState<GitBranchRef | undefined>(large.initialValue);
-      updateBranches = setBranches;
-      return (
-        <div style={{ padding: 24, width: 420 }}>
-          <BranchSelector
-            branches={branches}
-            value={value}
-            onValueChange={(next) => {
-              setValue(next);
-              onSelect(next);
-            }}
-            remotes={[ORIGIN_REMOTE, UPSTREAM_REMOTE]}
-            selectedRemoteName={ORIGIN_REMOTE.name}
-          />
-        </div>
-      );
-    }
+    const setBranchesRef: React.MutableRefObject<React.Dispatch<
+      React.SetStateAction<GitBranchRef[]>
+    > | null> = { current: null };
 
     // 1. Empty (0) -> large (240) while open stays bounded and supports ArrowUp wraparound across all 240.
-    root.render(<DelayedHarness initial={[]} />);
-    await vi.waitFor(() => {
-      expect(host.querySelector('[data-slot="combobox-trigger"]')).not.toBeNull();
+    await renderAndOpen({
+      initialBranches: [],
+      initialValue: large.initialValue,
+      onSelect,
+      setBranchesRef,
     });
-    await openTrigger();
 
     let maxObserved = 0;
     const obs = new MutationObserver(() => {
@@ -1094,7 +1077,7 @@ describe('BranchSelector large-list virtualization and interactions', () => {
     });
     obs.observe(document.body, { childList: true, subtree: true });
     try {
-      updateBranches!(large.branches);
+      setBranchesRef.current!(large.branches);
       await vi.waitFor(() => {
         const options = document.querySelectorAll('[role="option"]');
         expect(options.length).toBeGreaterThan(0);
@@ -1130,11 +1113,12 @@ describe('BranchSelector large-list virtualization and interactions', () => {
     root.unmount();
     host.replaceChildren();
     root = createRoot(host);
-    root.render(<DelayedHarness initial={small.branches} />);
-    await vi.waitFor(() => {
-      expect(host.querySelector('[data-slot="combobox-trigger"]')).not.toBeNull();
+    await renderAndOpen({
+      initialBranches: small.branches,
+      initialValue: small.initialValue,
+      onSelect,
+      setBranchesRef,
     });
-    await openTrigger();
     await vi.waitFor(() => {
       expect(document.querySelectorAll('[role="option"]').length).toBe(16);
     });
@@ -1146,7 +1130,7 @@ describe('BranchSelector large-list virtualization and interactions', () => {
     });
     obs2.observe(document.body, { childList: true, subtree: true });
     try {
-      updateBranches!(large.branches);
+      setBranchesRef.current!(large.branches);
       await vi.waitFor(() => {
         const options = document.querySelectorAll('[role="option"]');
         expect(options.length).toBeGreaterThan(0);

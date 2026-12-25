@@ -1,8 +1,6 @@
 import { makeAutoObservable } from 'mobx';
 import {
-  formatCommentsForAgent,
   getDraftCommentTargetKey,
-  getDraftCommentTargetPath,
   type DraftCommentTarget,
 } from '@core/primitives/line-comments/api';
 
@@ -10,7 +8,6 @@ export const MAX_COMMENTS_PER_TASK = 200;
 
 export type DraftComment = {
   id: string;
-  taskId: string;
   filePath: string;
   target: DraftCommentTarget;
   targetKey: string;
@@ -18,7 +15,6 @@ export type DraftComment = {
   lineContent?: string | null;
   content: string;
   createdAt: string;
-  updatedAt: string;
 };
 
 type CreateDraftCommentInput = {
@@ -37,7 +33,7 @@ function byCreatedAtThenLine(a: DraftComment, b: DraftComment): number {
 export class DraftCommentsStore {
   readonly commentsById = new Map<string, DraftComment>();
 
-  constructor(readonly taskId: string) {
+  constructor() {
     makeAutoObservable(this, { getCommentsForTarget: false }, { autoBind: true });
   }
 
@@ -47,10 +43,6 @@ export class DraftCommentsStore {
 
   get count(): number {
     return this.commentsById.size;
-  }
-
-  get formattedForAgent(): string {
-    return formatCommentsForAgent(this.comments, { includeIntro: false });
   }
 
   getCommentsForTarget(targetKey: string): DraftComment[] {
@@ -65,12 +57,11 @@ export class DraftCommentsStore {
 
     const now = new Date().toISOString();
     const id = crypto.randomUUID();
-    const filePath = getDraftCommentTargetPath(input.target);
+    const filePath = input.target.path;
     const targetKey = getDraftCommentTargetKey(input.target);
 
     this.commentsById.set(id, {
       id,
-      taskId: this.taskId,
       filePath,
       target: input.target,
       targetKey,
@@ -78,7 +69,6 @@ export class DraftCommentsStore {
       lineContent: input.lineContent ?? null,
       content: input.content,
       createdAt: now,
-      updatedAt: now,
     });
 
     return id;
@@ -91,7 +81,6 @@ export class DraftCommentsStore {
     this.commentsById.set(id, {
       ...existing,
       content,
-      updatedAt: new Date().toISOString(),
     });
 
     return true;
@@ -110,13 +99,7 @@ export class DraftCommentsStore {
     }
   }
 
-  consumeAll(): string {
-    const formatted = this.formattedForAgent;
-    this.clear();
-    return formatted;
-  }
-
-  clear(): void {
+  private clear(): void {
     this.commentsById.clear();
   }
 

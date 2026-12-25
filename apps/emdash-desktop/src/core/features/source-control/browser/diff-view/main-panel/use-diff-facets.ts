@@ -3,7 +3,7 @@ import {
   encodeResourceUri,
   type HostFileRef,
 } from '@emdash/core/primitives/path/api';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { encodeFacetUri } from '@core/features/editor/api/browser/facet-binder/facet-uri';
 import type { Facet } from '@core/features/editor/api/browser/open-file-store/facet-handle';
 import {
@@ -12,12 +12,7 @@ import {
 } from '@core/features/editor/api/browser/open-file-store/open-file-store';
 import type { DiffSideModel } from '@core/features/editor/contributions/browser/monaco/sticky-diff-editor';
 import type { GitRef } from '@core/primitives/git/api';
-import {
-  diffFacetSpecKey,
-  diffSideSpecs,
-  specToFacet,
-  workspaceDiffFileRef,
-} from '../stores/diff-facets';
+import { diffFacetSpecKey, diffSideSpecs, workspaceDiffFileRef } from '../stores/diff-facets';
 
 export interface DiffFacetsArgs {
   workspacePath: string;
@@ -27,8 +22,6 @@ export interface DiffFacetsArgs {
   group: 'disk' | 'staged' | 'git' | 'pr';
   originalRef: GitRef;
   modifiedRef?: GitRef;
-  /** False skips acquisition entirely (binary files, collapsed slots). */
-  enabled?: boolean;
 }
 
 export interface DiffFacetSides {
@@ -56,18 +49,11 @@ export function useDiffFacets({
   group,
   originalRef,
   modifiedRef,
-  enabled = true,
 }: DiffFacetsArgs): DiffFacetSides {
   const [sides, setSides] = useState<DiffFacetSides>(EMPTY_SIDES);
 
-  const fileRef = useMemo(
-    () => workspaceDiffFileRef(workspacePath, sshConnectionId, filePath),
-    [workspacePath, sshConnectionId, filePath]
-  );
-  const specs = useMemo(
-    () => diffSideSpecs({ group, originalRef, modifiedRef }),
-    [group, originalRef, modifiedRef]
-  );
+  const fileRef = workspaceDiffFileRef(workspacePath, sshConnectionId, filePath);
+  const specs = diffSideSpecs({ group, originalRef, modifiedRef });
 
   // Identity keys: re-acquire only when the resolved file or a side's facet
   // actually changes, not when the (observable) ref objects are replaced by
@@ -77,12 +63,12 @@ export function useDiffFacets({
   const modifiedKey = diffFacetSpecKey(specs.modified);
 
   useEffect(() => {
-    if (!enabled || !fileRef) {
+    if (!fileRef) {
       setSides(EMPTY_SIDES);
       return;
     }
-    const originalFacet = specToFacet(specs.original);
-    const modifiedFacet = specToFacet(specs.modified);
+    const originalFacet = specs.original;
+    const modifiedFacet = specs.modified;
     const originalLease = openFileStore.acquire(fileRef, originalFacet);
     const modifiedLease = openFileStore.acquire(fileRef, modifiedFacet);
     setSides({
@@ -93,9 +79,9 @@ export function useDiffFacets({
       originalLease.release();
       modifiedLease.release();
     };
-    // Keyed by stable identity strings; fileRef/specs are memoized from them.
+    // Keyed by stable encoded identity strings so leases only change with the diff inputs.
     // oxlint-disable-next-line react/exhaustive-deps
-  }, [enabled, refKey, originalKey, modifiedKey]);
+  }, [refKey, originalKey, modifiedKey]);
 
   return sides;
 }

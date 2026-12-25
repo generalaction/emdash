@@ -84,8 +84,6 @@ describe('pullRequestRepositoryUrls', () => {
       'PullRequest routing failed for remote',
       { errorName: 'Error' },
     ]);
-    expect(logWarn.mock.calls[0]?.[1]).not.toHaveProperty('error');
-    expect(logWarn.mock.calls[0]?.[1]).not.toHaveProperty('message');
   });
 
   it('keeps fulfilled routes when another remote throws synchronously', async () => {
@@ -107,8 +105,6 @@ describe('pullRequestRepositoryUrls', () => {
       'PullRequest routing failed for remote',
       { errorName: 'Error' },
     ]);
-    expect(logWarn.mock.calls[0]?.[1]).not.toHaveProperty('error');
-    expect(logWarn.mock.calls[0]?.[1]).not.toHaveProperty('message');
   });
 
   it('keeps a GitHub remote when a custom-host remote has an account lookup failure', async () => {

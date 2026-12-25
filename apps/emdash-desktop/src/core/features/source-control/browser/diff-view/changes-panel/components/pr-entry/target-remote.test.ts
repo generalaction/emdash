@@ -10,14 +10,15 @@ const remotes: GitRemote[] = [
 
 describe('getTargetRemotes', () => {
   it('returns structurally parseable remotes matching the requested host', () => {
-    expect(
-      getTargetRemotes(remotes, { host: 'github.com' }).map((option) => option.remote.name)
-    ).toEqual(['origin', 'upstream']);
+    expect(getTargetRemotes(remotes, 'github.com').map((option) => option.remote.name)).toEqual([
+      'origin',
+      'upstream',
+    ]);
   });
 });
 
 describe('resolveCreatePrTargetRemote', () => {
-  const options = getTargetRemotes(remotes, { host: 'github.com' });
+  const options = getTargetRemotes(remotes, 'github.com');
 
   it('defaults to the project remote when it is a GitHub remote', () => {
     expect(

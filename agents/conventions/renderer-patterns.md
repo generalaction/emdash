@@ -83,8 +83,7 @@ Views use a contributions + catalog + parameterized navigation pattern.
 
 ## Workbench Layout State
 
-Workbench layout follows a strict ownership model (see
-`.scratch/workbench-state-architecture/spec.md` history for rationale):
+Workbench layout follows a strict ownership model:
 
 - **Chrome state lives in command stores, one per subject.** Task chrome
   (`sidebarCollapsed`, `sidebarTab`, `terminalDrawerOpen`) and workspace chrome

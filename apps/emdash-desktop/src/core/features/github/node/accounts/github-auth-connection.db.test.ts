@@ -5,7 +5,7 @@ import { isGitHubAccountSummary } from '@core/primitives/github/api';
 import { providerAccountContextKey } from '@core/primitives/project-settings/api';
 import { providerAccounts } from '@core/services/app-db/node/schema';
 import { ProviderAccountService } from '@core/services/provider-accounts/node/provider-account-service';
-import { GITHUB_PROVIDER_ID, connectGitHubAccount } from './github-auth-connection';
+import { connectGitHubAccount } from './github-auth-connection';
 
 describe('github account helpers', () => {
   let fixture: RegistryFixture;
@@ -45,7 +45,7 @@ describe('github account helpers', () => {
       avatarUrl: 'https://avatars.githubusercontent.com/u/42',
       credentialSource: 'emdash_oauth',
     });
-    await expect(fixture.registry.resolveSecret(GITHUB_PROVIDER_ID, 'github.com:42')).resolves.toBe(
+    await expect(fixture.registry.resolveSecret('github', 'github.com:42')).resolves.toBe(
       JSON.stringify({ accessToken: 'gho_monalisa', apiBaseUrl: 'https://api.github.com' })
     );
   });
@@ -56,8 +56,8 @@ describe('github account helpers', () => {
 
     expect(status).toBe('updated');
     expect(account).toMatchObject({ accountId: 'github.com:42', login: 'mona' });
-    await expect(fixture.registry.listAccounts(GITHUB_PROVIDER_ID)).resolves.toHaveLength(1);
-    await expect(fixture.registry.resolveSecret(GITHUB_PROVIDER_ID, 'github.com:42')).resolves.toBe(
+    await expect(fixture.registry.listAccounts('github')).resolves.toHaveLength(1);
+    await expect(fixture.registry.resolveSecret('github', 'github.com:42')).resolves.toBe(
       JSON.stringify({ accessToken: 'gho_mona', apiBaseUrl: 'https://api.github.com' })
     );
   });
@@ -75,7 +75,7 @@ describe('github account helpers', () => {
 
     expect(dotCom.account.accountId).toBe('github.com:42');
     expect(enterprise.account.accountId).toBe('ghe.example.com:42');
-    await expect(fixture.registry.listAccounts(GITHUB_PROVIDER_ID)).resolves.toHaveLength(2);
+    await expect(fixture.registry.listAccounts('github')).resolves.toHaveLength(2);
   });
 
   it('normalizes historical metadata at the registry seam for every inventory consumer', async () => {
@@ -98,7 +98,6 @@ describe('github account helpers', () => {
         isDefault: true,
       },
     ]);
-    expect(inventory[0]?.displayName).not.toBe('ghe.example.com:42');
     const github = inventory.filter(isGitHubAccountSummary);
     expect(github[0]).toBe(inventory[0]);
     expect(providerAccountContextKey(undefined, github)).toBe(

@@ -9,13 +9,11 @@ import { log } from '@core/primitives/logging/browser/logger';
 export function GitHubIntegrationAuth(props: IntegrationAuthUiProps) {
   const { toast } = useToast();
   const importCliAccountsMutation = useImportGitHubCliAccounts();
-  const [cliLoading, setCliLoading] = useState(false);
   const [cliError, setCliError] = useState<string>();
   const { metadata, onSuccess } = props;
 
   const refreshCliAuth = async () => {
     setCliError(undefined);
-    setCliLoading(true);
     try {
       const result = await importCliAccountsMutation.mutateAsync();
       if (!result.success) {
@@ -50,8 +48,6 @@ export function GitHubIntegrationAuth(props: IntegrationAuthUiProps) {
           ? error.message
           : 'Failed to import GitHub CLI accounts'
       );
-    } finally {
-      setCliLoading(false);
     }
   };
 
@@ -69,7 +65,7 @@ export function GitHubIntegrationAuth(props: IntegrationAuthUiProps) {
                 title: 'Import from GitHub CLI',
                 description: 'Use accounts already authenticated with GitHub CLI',
                 loadingLabel: 'Checking GitHub CLI accounts',
-                loading: cliLoading,
+                loading: importCliAccountsMutation.isPending,
                 onSelect: () => void refreshCliAuth(),
                 error: cliError,
               },

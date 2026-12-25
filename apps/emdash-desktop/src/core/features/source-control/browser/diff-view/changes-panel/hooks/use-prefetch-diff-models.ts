@@ -6,7 +6,7 @@ import {
 import { isBinaryForDiff } from '@core/features/editor/api/browser/renderers/fileKind';
 import { useWorkspace } from '@core/features/workbench/api/browser/task-composition-context';
 import type { GitRef } from '@core/primitives/git/api';
-import { diffSideSpecs, specToFacet, workspaceDiffFileRef } from '../../stores/diff-facets';
+import { diffSideSpecs, workspaceDiffFileRef } from '../../stores/diff-facets';
 
 /**
  * Returns a stable callback that warms OpenFileStore interest on hover so
@@ -44,8 +44,8 @@ export function usePrefetchDiffModels(
       if (!fileRef) return;
       const specs = diffSideSpecs({ group, originalRef, modifiedRef });
       leasesRef.current.set(filePath, [
-        openFileStore.acquire(fileRef, specToFacet(specs.original)),
-        openFileStore.acquire(fileRef, specToFacet(specs.modified)),
+        openFileStore.acquire(fileRef, specs.original),
+        openFileStore.acquire(fileRef, specs.modified),
       ]);
     },
     [workspace.path, workspace.sshConnectionId, group, originalRef, modifiedRef]

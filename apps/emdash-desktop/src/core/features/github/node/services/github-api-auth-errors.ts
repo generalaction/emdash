@@ -1,34 +1,5 @@
 import { isGitHubDotComHost } from '@emdash/core/primitives/repository/api';
-
-export type GitHubApiAuthError =
-  | {
-      type: 'auth_required';
-      host: string;
-      message: string;
-      hint?: string;
-    }
-  | {
-      type: 'account_not_found';
-      host: string;
-      accountId: string;
-      message: string;
-      hint?: string;
-    }
-  | {
-      type: 'account_host_mismatch';
-      host: string;
-      accountId: string;
-      accountHost: string;
-      message: string;
-      hint?: string;
-    }
-  | {
-      type: 'token_missing';
-      host: string;
-      accountId: string;
-      message: string;
-      hint?: string;
-    };
+import type { IntegrationCredentialError } from '@core/features/integrations/api/node/integration-credential-reader';
 
 function authHint(host: string): string {
   return isGitHubDotComHost(host)
@@ -36,7 +7,7 @@ function authHint(host: string): string {
     : `Run: gh auth login --hostname ${host}`;
 }
 
-export function githubApiAuthRequired(host: string): GitHubApiAuthError {
+export function githubApiAuthRequired(host: string): IntegrationCredentialError {
   if (isGitHubDotComHost(host)) {
     return {
       type: 'auth_required',
@@ -54,7 +25,10 @@ export function githubApiAuthRequired(host: string): GitHubApiAuthError {
   };
 }
 
-export function githubApiAccountNotFound(host: string, accountId: string): GitHubApiAuthError {
+export function githubApiAccountNotFound(
+  host: string,
+  accountId: string
+): IntegrationCredentialError {
   return {
     type: 'account_not_found',
     host,
@@ -68,7 +42,7 @@ export function githubApiAccountHostMismatch(
   host: string,
   accountId: string,
   accountHost: string
-): GitHubApiAuthError {
+): IntegrationCredentialError {
   return {
     type: 'account_host_mismatch',
     host,
@@ -79,7 +53,7 @@ export function githubApiAccountHostMismatch(
   };
 }
 
-export function githubApiTokenMissing(host: string, accountId: string): GitHubApiAuthError {
+export function githubApiTokenMissing(host: string, accountId: string): IntegrationCredentialError {
   return {
     type: 'token_missing',
     host,

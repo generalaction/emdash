@@ -140,37 +140,23 @@ export const PullRequestsSectionHeader = observer(function PullRequestsSectionHe
   const noun = provider === 'gitlab' ? 'merge request' : 'pull request';
   const hasOpenPr = pullRequests.some((p) => p.status === 'open');
 
-  const onCreatePr =
+  const createPr =
     taskBranch && repositoryUrl
-      ? () => {
+      ? (draft: boolean) => {
           void openCreatePrModal({
             projectId,
             taskId,
-            repositoryUrl: repositoryUrl ?? '',
+            repositoryUrl,
             branchName: taskBranch,
-            draft: false,
-            workspaceId,
-          });
-        }
-      : undefined;
-
-  const onCreateDraftPr =
-    taskBranch && repositoryUrl
-      ? () => {
-          void openCreatePrModal({
-            projectId,
-            taskId,
-            repositoryUrl: repositoryUrl ?? '',
-            branchName: taskBranch,
-            draft: true,
+            draft,
             workspaceId,
           });
         }
       : undefined;
 
   const prActions = [
-    { id: 'create-pr', label: `Create ${short}`, action: () => onCreatePr?.() },
-    { id: 'create-draft-pr', label: `Create draft ${short}`, action: () => onCreateDraftPr?.() },
+    { id: 'create-pr', label: `Create ${short}`, action: () => createPr?.(false) },
+    { id: 'create-draft-pr', label: `Create draft ${short}`, action: () => createPr?.(true) },
   ];
   const [selectedPrActionId, setSelectedPrActionId] = useState<string | undefined>(undefined);
 
@@ -226,30 +212,28 @@ export const PullRequestsSectionHeader = observer(function PullRequestsSectionHe
               label="Branch commits"
             />
           )}
-          {
-            <Tooltip.Root>
-              <Tooltip.Trigger
-                render={
-                  <SplitButton
-                    variant="secondary"
-                    size="xs"
-                    options={prActions.map(({ id, label }) => ({ id, label }))}
-                    selectedId={selectedPrActionId}
-                    onSelectedChange={setSelectedPrActionId}
-                    commitOnSelect={false}
-                    onAction={(id) => {
-                      if (!hostActionDisabled) prActions.find((a) => a.id === id)?.action();
-                    }}
-                    disabled={hasOpenPr || !onCreatePr || !onCreateDraftPr}
-                    aria-disabled={hostActionDisabled}
-                    aria-description={hostActionReason ?? undefined}
-                    icon={<Plus className="size-3" />}
-                  />
-                }
-              />
-              <Tooltip.Content>{createPrTooltip}</Tooltip.Content>
-            </Tooltip.Root>
-          }
+          <Tooltip.Root>
+            <Tooltip.Trigger
+              render={
+                <SplitButton
+                  variant="secondary"
+                  size="xs"
+                  options={prActions.map(({ id, label }) => ({ id, label }))}
+                  selectedId={selectedPrActionId}
+                  onSelectedChange={setSelectedPrActionId}
+                  commitOnSelect={false}
+                  onAction={(id) => {
+                    if (!hostActionDisabled) prActions.find((a) => a.id === id)?.action();
+                  }}
+                  disabled={hasOpenPr || !createPr}
+                  aria-disabled={hostActionDisabled}
+                  aria-description={hostActionReason ?? undefined}
+                  icon={<Plus className="size-3" />}
+                />
+              }
+            />
+            <Tooltip.Content>{createPrTooltip}</Tooltip.Content>
+          </Tooltip.Root>
           <Tooltip.Root>
             <Tooltip.Trigger
               render={

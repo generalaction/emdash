@@ -169,7 +169,7 @@ export const GitStatusSection = observer(function GitStatusSection() {
                 </Tooltip.Root>
               </>
             ) : (
-              !isDetached && (
+              headKind !== 'detached' && (
                 <Tooltip.Root>
                   <Tooltip.Trigger
                     render={

@@ -17,7 +17,6 @@ describe('buildChangesTree', () => {
     expect(tree.rootNodes.map((node) => node.path)).toEqual(['src']);
     expect(tree.rootNodes[0]?.children[0]?.path).toBe('src/index.ts');
     expect(tree.changeByPath.get('src/index.ts')).toBe(change);
-    expect(tree.changeByPath.get('src/index.ts')?.path).toBe('src/index.ts');
   });
 
   it('keeps relative node paths addressable when no root path is provided', () => {

@@ -1,9 +1,6 @@
 import type { PullRequest } from '@emdash/plugins/pull-requests/schemas';
 import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
-import {
-  checkoutSelector,
-  getSourceControlClient,
-} from '@core/features/source-control/api/browser/client';
+import { getSourceControlClient } from '@core/features/source-control/api/browser/client';
 import { commitRef } from '@core/primitives/git/api';
 import { log } from '@core/primitives/logging/browser/logger';
 
@@ -54,7 +51,7 @@ export function useCommits(projectId: string, workspaceId: string, range: Commit
       try {
         const client = await getSourceControlClient();
         const result = await client.checkout.getLog({
-          ...checkoutSelector(workspaceId),
+          workspaceId,
           options: {
             limit: PAGE_SIZE,
             skip: pageParam,

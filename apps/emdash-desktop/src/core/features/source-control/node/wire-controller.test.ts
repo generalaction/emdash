@@ -1,4 +1,6 @@
 import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
+import { gitContract } from '@emdash/core/runtimes/git/api';
+import type { RuntimeResolveError } from '@emdash/core/services/runtime-broker/api';
 import { err, ok } from '@emdash/shared';
 import { createLiveJobReplicaCache } from '@emdash/wire/live';
 import type { LiveSource } from '@emdash/wire/rpc';
@@ -7,10 +9,6 @@ import { createTestWire } from '@emdash/wire/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { hostPathFromNative } from '@core/primitives/desktop-runtime/api';
 import { sourceControlContract } from '../api';
-import {
-  sourceControlGitRuntimeContract as gitContract,
-  type SourceControlRuntimeResolveError as RuntimeResolveError,
-} from '../api/runtime-adapter';
 import {
   createSourceControlWireController,
   decidePushRemote,
@@ -266,8 +264,7 @@ describe('createSourceControlWireController', () => {
 });
 
 describe('pinned push remote decision', () => {
-  it('decides pass/force/refuse from the stored pin and live list', () => {
-    expect(decidePushRemote(undefined, ['origin'])).toEqual({ kind: 'pass' });
+  it('decides force/refuse from the stored pin and live list', () => {
     expect(decidePushRemote('fork', ['origin', 'fork'])).toEqual({
       kind: 'force',
       remote: 'fork',
@@ -375,11 +372,7 @@ describe('pinned push remote decision', () => {
     };
   }
 
-  function controllerHarness(options: {
-    pin?: string | Promise<string | undefined>;
-    remoteNames?: string[] | Error;
-    attached?: boolean;
-  }) {
+  function controllerHarness(options: { pin?: string; remoteNames?: string[] | Error }) {
     const upstreamInputs: Array<{ endpoint: string; input: unknown }> = [];
     const listRemoteNames = vi.fn(async () => {
       if (options.remoteNames instanceof Error) throw options.remoteNames;
@@ -398,11 +391,7 @@ describe('pinned push remote decision', () => {
       runtimes: { client: async () => ok({ git: upstreamGit }) } as never,
       workspaceIdentity: { resolve: vi.fn(async () => checkoutIdentity) },
       projects: {
-        requireAttached: vi.fn(() =>
-          options.attached === false
-            ? err({ type: 'attachment-unavailable' } as never)
-            : ok({ gitRepository: { listRemoteNames } } as never)
-        ),
+        requireAttached: vi.fn(() => ok({ gitRepository: { listRemoteNames } } as never)),
       },
       mintOperationCredentials: mintOperationCredentials as never,
       loadStoredPushRemote,
