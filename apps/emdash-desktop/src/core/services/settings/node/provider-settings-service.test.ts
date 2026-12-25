@@ -27,4 +27,3 @@ describe('providerCustomConfigEntrySchema', () => {
     expect((result as Record<string, unknown>).installSource).toBeUndefined();
   });
 });
-
