@@ -129,8 +129,14 @@ const McpDrawerContent: React.FC<McpDrawerContentProps> = ({
     setSaving(true);
     try {
       const v = form.state.values;
-      const filledHeaders = v.headerEntries.filter((e) => e.key && e.value);
-      const filledEnv = v.envEntries.filter((e) => e.key && e.value);
+      // Keep explicit empty values from the saved config, but skip new blanks and cleared values.
+      const existing = mode.type === 'edit' ? mode.server : undefined;
+      const filledHeaders = v.headerEntries.filter(
+        (e) => e.key && (e.value || existing?.headers?.[e.key] === '')
+      );
+      const filledEnv = v.envEntries.filter(
+        (e) => e.key && (e.value || existing?.env?.[e.key] === '')
+      );
       // One argument per line cannot represent empty arguments or embedded newlines.
       const args =
         mode.type === 'edit' && v.args === initial.args
