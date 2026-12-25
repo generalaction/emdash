@@ -57,30 +57,6 @@ export const projectCreationProgressSchema = z.object({
   message: z.string().optional(),
 });
 
-export const projectCreationStateSchema = z.discriminatedUnion('phase', [
-  z.object({
-    phase: z.literal('cloning'),
-    message: z.string().optional(),
-  }),
-  z.object({
-    phase: z.literal('registering'),
-    message: z.string().optional(),
-  }),
-  z.object({
-    phase: z.literal('ready'),
-    project: projectSchema,
-  }),
-  z.object({
-    phase: z.literal('error'),
-    message: z.string(),
-    error: projectCreationErrorSchema.optional(),
-  }),
-]);
-
-export const projectCreationKeySchema = z.object({
-  projectId: z.string(),
-});
-
 export const projectHostParamsSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('local') }),
   z.object({ type: z.literal('ssh'), connectionId: z.string().min(1) }),
@@ -89,7 +65,6 @@ export const projectHostParamsSchema = z.discriminatedUnion('type', [
 export const createProjectFromRemoteInputSchema = z.object({
   projectId: z.string(),
   host: projectHostParamsSchema,
-  mode: z.enum(['clone', 'create']),
   account: providerAccountRefSchema.optional(),
   initialIntegrationAccounts: storedIntegrationAccountsSchema.optional(),
   repositoryUrl: z.string().min(1),
@@ -171,12 +146,6 @@ export const projectsWireContract = defineContract({
     input: z.custom<ResolveRepositoryDestinationParams>(),
     output: z.custom<Result<string, ProjectPlacementError>>(),
   }),
-  // Deleting a project waits for its worktrees' host removals, so no call deadline.
-  deleteProject: procedure({
-    input: projectIdInputSchema,
-    output: z.void(),
-    callTimeoutMs: 0,
-  }),
   getProjectSettingsPage: procedure({
     input: projectIdInputSchema,
     output: z.custom<Result<ProjectSettingsPage, ProjectSettingsError>>(),
@@ -253,19 +222,13 @@ export const projectsWireContract = defineContract({
       current: liveState({ data: projectConfigStateSchema }),
     },
   }),
-  creation: liveModel({
-    key: projectCreationKeySchema,
-    states: {
-      state: liveState({ data: projectCreationStateSchema }),
-    },
-  }),
   create: liveJob({
     input: createProjectFromRemoteInputSchema,
     progress: projectCreationProgressSchema,
     result: projectSchema,
     error: projectCreationErrorSchema,
   }),
-  // Like `deleteProject`: waits for the worktrees' host removals.
+  // Deleting a project waits for its worktrees' host removals, so no call deadline.
   delete: fallible({
     input: projectIdInputSchema,
     data: mutationAckSchema,
@@ -274,7 +237,6 @@ export const projectsWireContract = defineContract({
   }),
 });
 
-export type ProjectCreationState = z.infer<typeof projectCreationStateSchema>;
 export type ProjectCreationJobError = z.infer<typeof projectCreationErrorSchema>;
 export type ProjectCreationProgress = z.infer<typeof projectCreationProgressSchema>;
 export type CreateProjectFromRemoteInput = z.infer<typeof createProjectFromRemoteInputSchema>;

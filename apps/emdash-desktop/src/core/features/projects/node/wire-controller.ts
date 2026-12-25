@@ -2,12 +2,11 @@ import { hostRef, LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
 import { runtimeResolveErrorAsError } from '@emdash/core/services/runtime-broker/api';
 import { err, ok } from '@emdash/shared';
 import { createScope } from '@emdash/shared/concurrency';
-import type { Contract, ContractImpl, LeasedLiveModelProvider } from '@emdash/wire/rpc';
-import { cell, expose, family, query, type Cell, type Family } from '@emdash/wire/state';
+import type { Contract, ContractImpl } from '@emdash/wire/rpc';
+import { expose, query } from '@emdash/wire/state';
 import {
   projectsWireContract,
   type ProjectListData,
-  type ProjectCreationState,
   type ProjectHostParams,
 } from '@core/features/projects/api';
 import { projectEvents } from '@core/features/projects/node';
@@ -21,16 +20,8 @@ import {
 } from './operations/create-project-from-remote';
 import { deleteProject } from './operations/deleteProject';
 
-type CreationKey = { projectId: string };
 type ContractDefinitionsOf<TContract> = TContract extends Contract<infer Defs> ? Defs : never;
 type ProjectsWireImpl = ContractImpl<ContractDefinitionsOf<typeof projectsWireContract>>;
-type CreationProvider = {
-  provider: LeasedLiveModelProvider<typeof projectsWireContract.creation>;
-  publish(projectId: string, next: ProjectCreationState): void;
-  retain(projectId: string): () => void;
-  dispose(): Promise<void>;
-};
-
 export type ProjectsWireController = {
   impl: ProjectsWireImpl;
   dispose(): Promise<void>;
@@ -41,7 +32,6 @@ export function createProjectsWireController(
 ): ProjectsWireController {
   const projectOperations = createProjectOperations(dependencies);
   const projectList = createProjectListProvider(projectOperations);
-  const creation = createCreationProvider();
   const attachments = expose(projectsWireContract.attachments, {
     state: ({ projectId }, scope) => dependencies.projects.track(projectId, scope),
   });
@@ -58,7 +48,6 @@ export function createProjectsWireController(
         projectOperations.getDefaultRepositoriesRoot(hostRefForProjectHost(host)),
       ensureDefaultRepositoriesRoot: (host) =>
         projectOperations.ensureDefaultRepositoriesRoot(hostRefForProjectHost(host)),
-      deleteProject: ({ projectId }) => projectOperations.deleteProject(projectId),
       getProjectSettingsPage: ({ projectId }) =>
         projectOperations.getProjectSettingsPage(projectId),
       updateProjectSettings: ({ projectId, patch }) =>
@@ -98,20 +87,16 @@ export function createProjectsWireController(
       projectConfig: forwardLiveModel(projectsWireContract.projectConfig, ({ projectId }) =>
         dependencies.projectSettings.getProjectConfigLiveSource(projectId)
       ),
-      creation: creation.provider,
       create: {
-        run: (input, ctx) => runCreateProjectFromRemote(dependencies, creation, input, ctx),
+        run: (input, ctx) => createProjectFromRemote(dependencies, input, ctx),
         toError: unknownToProjectCreationError,
       },
-      // Plain deletion (no kernel submit); the contract's mutation-result shape stays
-      // for wire compatibility, with no operation id to report.
       delete: async (input) => {
         const result = await deleteProject(dependencies.projectDeletion, input.projectId);
         return result.success ? ok({}) : err(result.error);
       },
     },
     async dispose() {
-      await creation.dispose();
       await attachments.dispose();
       await projectList.dispose();
     },
@@ -131,53 +116,6 @@ function createProjectListProvider(projectOperations: ReturnType<typeof createPr
     },
     { scope }
   );
-}
-
-function createCreationProvider(): CreationProvider {
-  const states: Family<CreationKey, Cell<ProjectCreationState>> = family(
-    () =>
-      cell<ProjectCreationState>({
-        phase: 'cloning',
-        message: 'Preparing project...',
-      }),
-    { name: 'project-creation' }
-  );
-  const provider = expose(projectsWireContract.creation, {
-    state: (key, scope) => {
-      const release = states.retain(key);
-      scope.add(release);
-      return states(key);
-    },
-  });
-  return {
-    provider,
-    publish(projectId, next) {
-      states({ projectId }).set(next);
-    },
-    retain(projectId) {
-      return states.retain({ projectId });
-    },
-    async dispose() {
-      await provider.dispose();
-      await states.dispose();
-    },
-  };
-}
-
-async function runCreateProjectFromRemote(
-  dependencies: ProjectOperationDependencies,
-  creation: CreationProvider,
-  input: Parameters<typeof createProjectFromRemote>[1],
-  ctx: Parameters<typeof createProjectFromRemote>[2]
-) {
-  const release = creation.retain(input.projectId);
-  try {
-    return await createProjectFromRemote(dependencies, input, ctx, (projectId, next) =>
-      creation.publish(projectId, next)
-    );
-  } finally {
-    release();
-  }
 }
 
 async function acquireHostRuntime(

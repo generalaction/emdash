@@ -10,7 +10,6 @@ import type {
   CreateProjectFromRemoteInput,
   ProjectCreationJobError,
   ProjectCreationProgress,
-  ProjectCreationState,
   ProjectHostParams,
 } from '@core/features/projects/api';
 import {
@@ -24,8 +23,6 @@ import { fsErrorMessage } from '@core/services/runtime-broker/node/files';
 import { runRuntimeLiveJob } from '@core/services/runtime-clients/node/live-job';
 import { getProjectByPath } from './getProjects';
 
-export type ProjectCreationPublisher = (projectId: string, state: ProjectCreationState) => void;
-
 type HostFiles = HostRuntimesClient['files'];
 
 export type CreateProjectFromRemoteDependencies = CreateProjectDependencies & {
@@ -36,25 +33,18 @@ export type CreateProjectFromRemoteDependencies = CreateProjectDependencies & {
 export async function createProjectFromRemote(
   dependencies: CreateProjectFromRemoteDependencies,
   input: CreateProjectFromRemoteInput,
-  ctx: LiveJobContext<ProjectCreationProgress>,
-  publishCreationState: ProjectCreationPublisher
+  ctx: LiveJobContext<ProjectCreationProgress>
 ) {
   const host = hostRefForProjectHost(input.host);
   const runtime = await dependencies.runtimes.client(host);
   if (!runtime.success) {
     const error = creationError(runtime.error.type, runtime.error.message);
-    publishCreationState(input.projectId, { phase: 'error', message: error.message, error });
     return { success: false as const, error };
   }
 
   const files = runtime.data.files;
   const targetInspection = await inspectTarget(files, input.targetPath);
   if (!targetInspection.success) {
-    publishCreationState(input.projectId, {
-      phase: 'error',
-      message: targetInspection.error.message,
-      error: targetInspection.error,
-    });
     return { success: false as const, error: targetInspection.error };
   }
   const targetStatus = targetInspection.data;
@@ -63,11 +53,9 @@ export async function createProjectFromRemote(
       'destination-not-empty',
       `Clone destination is not empty: ${input.targetPath}`
     );
-    publishCreationState(input.projectId, { phase: 'error', message: error.message, error });
     return { success: false as const, error };
   }
   const targetExistedBeforeClone = targetStatus === 'empty-directory';
-  publishCreationState(input.projectId, { phase: 'cloning', message: 'Cloning repository…' });
 
   const credentialLease = await dependencies.mintCloneCredentials({
     repositoryUrl: input.repositoryUrl,
@@ -85,12 +73,7 @@ export async function createProjectFromRemote(
         credentials: credentialLease?.credentials,
       },
       (progress) => {
-        const mapped = cloneProgressToCreationProgress(progress);
-        ctx.progress(mapped);
-        publishCreationState(input.projectId, {
-          phase: 'cloning',
-          message: mapped.message,
-        });
+        ctx.progress(cloneProgressToCreationProgress(progress));
       },
       { signal: ctx.signal }
     );
@@ -100,11 +83,6 @@ export async function createProjectFromRemote(
         await cleanupFailedCloneTarget(files, input.targetPath);
       }
       const cancelled = creationError('cancelled', 'Project creation was cancelled');
-      publishCreationState(input.projectId, {
-        phase: 'error',
-        message: cancelled.message,
-        error: cancelled,
-      });
       return { success: false as const, error: cancelled };
     }
     throw error;
@@ -116,14 +94,9 @@ export async function createProjectFromRemote(
       clone.error.type,
       formatCloneErrorDetail(clone.error, { isSshProject: input.host.type === 'ssh' })
     );
-    publishCreationState(input.projectId, { phase: 'error', message: error.message, error });
     return { success: false as const, error };
   }
 
-  publishCreationState(input.projectId, {
-    phase: 'registering',
-    message: 'Registering project…',
-  });
   ctx.progress({ phase: 'registering', message: 'Registering project…' });
   const project = await createProject(
     dependencies,
@@ -168,15 +141,9 @@ export async function createProjectFromRemote(
     if (retainedClone) {
       error.message += ` The cloned files remain at ${input.targetPath}; use an empty destination to retry.`;
     }
-    publishCreationState(input.projectId, {
-      phase: 'error',
-      message: error.message,
-      error,
-    });
     return { success: false as const, error };
   }
 
-  publishCreationState(input.projectId, { phase: 'ready', project: project.data });
   return { success: true as const, data: project.data satisfies Project };
 }
 
