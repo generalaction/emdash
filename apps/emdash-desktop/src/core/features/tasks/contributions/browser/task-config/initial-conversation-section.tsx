@@ -322,7 +322,6 @@ export function InitialConversationField({
   const { isDragOver, dropHandlers } = usePromptFileDrop({
     // Local paths would not exist on the remote host of an SSH project.
     disableLocalFiles: Boolean(state.connectionId),
-    workspaceId: state.projectId,
     onDropText: (text) =>
       state.setPrompt((current) => appendInitialConversationText(current, text)),
   });
