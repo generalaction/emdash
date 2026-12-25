@@ -9,10 +9,28 @@ vi.mock('../prompt-editor/prompt-editor', () => ({
 }));
 
 import { ChatComposer } from './index';
+import * as styles from './chat-composer.css';
 
 afterEach(cleanup);
 
 describe('ChatComposer', () => {
+  it('model detail bars reflect a 1-5 rating', async () => {
+    const { container, findByRole, findByText } = render(
+      <ChatComposer
+        modelOptions={{ m: { name: 'Model M', modelFeatures: { speed: 2, intelligence: 4 } } }}
+        selectedModel="m"
+        onModelChange={() => {}}
+        onSubmit={() => {}}
+      />
+    );
+    fireEvent.click(container.querySelector('[data-slot="combobox-trigger"]')!);
+    fireEvent.mouseEnter(await findByRole('option', { name: 'Model M' }));
+    const filled = (label: HTMLElement) =>
+      label.parentElement!.querySelectorAll(`.${styles.barDotFilled}`).length;
+    expect(filled(await findByText('Speed'))).toBe(2);
+    expect(filled(await findByText('Intelligence'))).toBe(4);
+  });
+
   it('identifies send and delete by queue position, not by repeated prompt text', () => {
     const send = vi.fn();
     const remove = vi.fn();

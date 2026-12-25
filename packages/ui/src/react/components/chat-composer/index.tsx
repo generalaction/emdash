@@ -387,8 +387,9 @@ function ModelFeatureRow({ label, value }: { label: string; value: React.ReactNo
   );
 }
 
+/** Five dots for a 1-5 rating, the scale provider plugins use. */
 function BarMeter({ value }: { value: number }) {
-  const filled = Math.round(Math.max(0, Math.min(1, value)) * 5);
+  const filled = Math.round(Math.max(0, Math.min(5, value)));
   return (
     <span className={styles.barMeter}>
       {Array.from({ length: 5 }, (_, i) => (
