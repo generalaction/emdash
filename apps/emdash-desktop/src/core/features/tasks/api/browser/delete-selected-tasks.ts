@@ -10,9 +10,9 @@ export function selectedTaskCount(projectId: string | undefined): number {
 export async function deleteSelectedTasks(projectId: string): Promise<void> {
   const taskManager = getTaskManagerStore(projectId);
   const taskView = getProjectViewStore(projectId)?.taskView;
-  if (!taskManager || !taskView || taskView.selectedIds.size === 0) return;
+  if (!taskManager || !taskView) return;
 
-  const selectedTasks = [...taskView.selectedIds].flatMap((id) => {
+  const selectedTasks = taskView.visibleSelectedIds.flatMap((id) => {
     const task = taskManager.tasks.get(id);
     return task ? [{ taskId: task.data.id, taskName: task.data.name }] : [];
   });
@@ -25,7 +25,8 @@ export async function deleteSelectedTasks(projectId: string): Promise<void> {
   if (!outcome.success) return;
 
   const { deleteWorktree, deleteBranch, deleteConversations } = outcome.data;
-  const taskIds = [...taskView.selectedIds];
+  // Exactly the tasks the user confirmed, whatever the list shows by now.
+  const taskIds = selectedTasks.map((task) => task.taskId);
   try {
     await taskManager.deleteTasks(taskIds, {
       deleteWorktree,
