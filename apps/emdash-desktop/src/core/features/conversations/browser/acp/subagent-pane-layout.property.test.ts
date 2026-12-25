@@ -13,8 +13,8 @@
 // - 52a4e5780a (#3510) the keptTabId part: "close others" from a subagent tab closed that tab via
 //   its chat's onClose (PaneStore.closeOthers, AcpChatTabResource.onClose, closeSubagentTabsIn).
 //   The other part (sanitizePaneLayoutConversations) is guarded by
-//   task-composition-state.property.test.ts; subagent-close-others.property.test.ts (branch -6-e)
-//   builds the keptTabId case directly.
+//   task-composition-state.property.test.ts; acp-subagent-tab-lifecycle.test.ts builds the
+//   keptTabId case directly.
 // - c14be7615e (#3231) acknowledge attention only on user tab close: PaneStore's userInitiated
 //   onClose, and markSeen moved from dispose to onClose in AcpChatTabResource and
 //   ConversationTabResource.

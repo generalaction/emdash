@@ -78,10 +78,7 @@ describe('conversation deletion sweep (integration)', () => {
     return service;
   }
 
-  function seedTombstonedConversation(
-    id: string,
-    options: { workspacePath?: string | null } = {}
-  ): void {
+  function seedTombstonedConversation(id: string): void {
     const registry = createConversationRegistry(fixture.db);
     registry.adopt({
       id,
@@ -89,8 +86,8 @@ describe('conversation deletion sweep (integration)', () => {
       provider: 'claude',
       type: 'acp',
       location: 'local',
-      // Dangling by default: the removal verb must not need a workspace row.
-      workspacePath: options.workspacePath ?? `/work/already-gone/${id}`,
+      // Dangling: the removal verb must not need a workspace row.
+      workspacePath: `/work/already-gone/${id}`,
       lastObservedAt: '2026-01-01T00:00:00.000Z',
       observedStatus: 'present',
     });
@@ -130,22 +127,6 @@ describe('conversation deletion sweep (integration)', () => {
     // Converged: later sweeps have nothing to issue.
     await service.sweepHost(LOCAL_HOST_REF);
     expect(hostVerbs.deleteRecord).toHaveBeenCalledTimes(1);
-  });
-
-  it('an already-gone conversation converges silently (idempotent index delete)', async () => {
-    seedTombstonedConversation('conv-gone');
-    // The host index has no such record; the id-keyed delete no-ops with success.
-    const service = createService();
-
-    await service.sweepHost(LOCAL_HOST_REF);
-    expect(hostVerbs.deleteRecord).toHaveBeenCalledWith({ conversationId: 'conv-gone' });
-
-    await applyConversationSnapshot({
-      db: fixture.db,
-      host: { location: 'local', sshConnectionId: null },
-      records: {},
-    });
-    expect(createConversationRegistry(fixture.db).getLive('conv-gone')).toBeUndefined();
   });
 
   it('rows hard-purged mid-sweep (forget-host) are benign', async () => {

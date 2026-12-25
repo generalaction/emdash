@@ -69,25 +69,6 @@ describe('measureTerminalCell', () => {
     expect(measureTerminalCell('monospace', 13)).toBeNull();
   });
 
-  it('returns positive width and height from a canvas stub', () => {
-    const mockCtx = {
-      font: '',
-      measureText: (text: string) => ({
-        width: text === 'W' ? 8 : 7,
-        actualBoundingBoxAscent: 10,
-        actualBoundingBoxDescent: 3,
-      }),
-    };
-    vi.stubGlobal('document', {
-      createElement: () => ({ getContext: () => mockCtx }),
-    });
-    vi.stubGlobal('window', { devicePixelRatio: 1 });
-    const result = measureTerminalCell('monospace', 13);
-    expect(result).not.toBeNull();
-    expect(result!.width).toBeGreaterThan(0);
-    expect(result!.height).toBeGreaterThan(0);
-  });
-
   it('uses ceil(width) for cell width and ceil(ascent+descent) for cell height', () => {
     const mockCtx = {
       font: '',

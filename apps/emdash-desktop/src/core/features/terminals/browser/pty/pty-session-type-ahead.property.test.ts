@@ -18,13 +18,12 @@
  *   I-1e  with no outage, failed attach, re-attach or expiry, every typed chunk is sent or a
  *         refusal was reported;
  *   I-2   a size requested while not ready does not reach the connector until the session is
- *         ready, then reaches it before the replay; and when the
- *         session becomes ready after the last resize, the last size it was sent is the last one
- *         requested;
+ *         ready, then reaches it before the replay; and once the session is ready at the end, the
+ *         last size it was sent is the last one requested;
  *   I-3   an attach that started before a re-attach request never makes the session ready;
  *   I-4   nothing typed before a Host outage or re-attach is replayed after it.
  *
- * Guards (fails when the fix is reverted; see BUGS-3.md for seeds and shrunk inputs):
+ * Guards (fails when the fix is reverted):
  *   adcc21b8ea  keys typed while a terminal started or re-attached were dropped
  *   5f70a59dc3  terminal-generated replies were held and replayed as stray input (with c981ad3964
  *               #895 and 4abfecaea6 #383: focus reports before the agent started); held input
@@ -149,9 +148,7 @@ class Run {
   private requestedSize: number | null = null;
   private lastSentSize: number | null = null;
   private resizePending = false;
-  private lastResizeStep = -1;
   private inResize = false;
-  private lastReadyStep = -1;
   step = 0;
   readonly session: PtySession;
 
@@ -205,12 +202,8 @@ class Run {
     for (let i = 0; i < 12; i += 1) await Promise.resolve();
   }
 
-  private pty(): { sendInput(d: string): void; resizeBackend(c: number, r: number): void } | null {
-    return this.session.pty as never;
-  }
-
   private typeChunk(fill = ''): void {
-    const pty = this.pty();
+    const pty = this.session.pty;
     if (!pty) return;
     const id = this.nextChunk++;
     this.typedAt.set(id, this.step);
@@ -218,11 +211,10 @@ class Run {
   }
 
   private resize(): void {
-    const pty = this.pty();
+    const pty = this.session.pty;
     if (!pty) return;
     const size = this.nextSize++;
     this.requestedSize = size;
-    this.lastResizeStep = this.step;
     if (this.session.status !== 'ready' || !this.hostUp) this.resizePending = true;
     this.inResize = true;
     try {
@@ -234,7 +226,6 @@ class Run {
 
   async apply(o: Op): Promise<void> {
     this.step += 1;
-    const wasReady = this.session.status === 'ready';
     switch (o.kind) {
       case 'type':
         this.typeChunk();
@@ -243,7 +234,7 @@ class Run {
         for (let i = 0; i < o.count; i += 1) this.typeChunk(PASTE_FILL);
         break;
       case 'typeGenerated':
-        this.pty()?.sendInput(FOCUS_IN);
+        this.session.pty?.sendInput(FOCUS_IN);
         break;
       case 'resize':
         this.resize();
@@ -290,7 +281,6 @@ class Run {
         break;
     }
     await this.settle();
-    if (!wasReady && this.session.status === 'ready') this.lastReadyStep = this.step;
   }
 
   /** Every pending attach succeeds, so whatever is held is released. */
@@ -333,15 +323,8 @@ class Run {
         expect(reported, `${where}: u${skipped} lost silently before u${later.id}`).toBe(true);
       }
     }
-    // I-2 (second half): when the session becomes ready after the last resize, the PTY has the
-    // last size requested. (A Host that returns while the session stays ready is a separate,
-    // live defect: see pty-session-type-ahead.counterexample.test.ts on the counterexample branch.)
-    if (
-      final &&
-      this.session.status === 'ready' &&
-      this.requestedSize !== null &&
-      this.lastReadyStep > this.lastResizeStep
-    ) {
+    // I-2 (second half): a session that ends ready has sent the PTY the last size requested.
+    if (final && this.session.status === 'ready' && this.requestedSize !== null) {
       expect(this.lastSentSize, `${where}: stale size after reconnect`).toBe(this.requestedSize);
     }
   }

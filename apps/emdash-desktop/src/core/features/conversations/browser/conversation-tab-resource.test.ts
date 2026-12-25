@@ -32,16 +32,6 @@ describe('ConversationTabResource activation', () => {
     });
   });
 
-  it('rehydrates an inactive TUI conversation when its tab is selected', () => {
-    isSessionActive.mockReturnValue(false);
-    const resource = new ConversationTabResource(tuiStore(), 'task-1', tabHandle());
-
-    resource.onActivate();
-
-    expect(retryHydration).toHaveBeenCalledWith('conversation-1');
-    resource.dispose();
-  });
-
   it('checks the host even when a stale observation still says the session is active', () => {
     isSessionActive.mockReturnValue(true);
     const resource = new ConversationTabResource(tuiStore(), 'task-1', tabHandle());
@@ -53,7 +43,6 @@ describe('ConversationTabResource activation', () => {
   });
 
   it('leaves ACP conversation recovery to the ACP store', () => {
-    isSessionActive.mockReturnValue(false);
     const resource = new ConversationTabResource(acpStore(), 'task-1', tabHandle());
 
     resource.onActivate();

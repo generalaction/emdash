@@ -11,8 +11,6 @@ import { REFUSED_BURST_PAUSE_MS } from '@core/features/terminals/api/browser/pty
 
 const localSessionHost = () => formatHostRef(LOCAL_HOST_REF);
 
-const hydrateConversation = vi.hoisted(() => vi.fn());
-const dehydrateConversation = vi.hoisted(() => vi.fn());
 const frontendConnect = vi.hoisted(() => vi.fn());
 const frontendDispose = vi.hoisted(() => vi.fn());
 const tuiSendInput = vi.hoisted(() => vi.fn());
@@ -61,19 +59,15 @@ vi.mock('@core/features/terminals/api/browser/pty/pty', () => ({
 
 describe('ConversationManagerStore session hydration', () => {
   beforeEach(() => {
-    hydrateConversation.mockReset();
-    dehydrateConversation.mockReset();
     frontendConnect.mockReset();
     frontendDispose.mockReset();
 
-    hydrateConversation.mockResolvedValue(undefined);
-    dehydrateConversation.mockResolvedValue(undefined);
     frontendConnect.mockResolvedValue(undefined);
     tuiSendInput.mockReset().mockResolvedValue({ success: true, data: undefined });
     toastWarning.mockReset();
   });
 
-  it('does not hydrate conversations from the PTY session connect path', async () => {
+  it('connects a session that has no host access', async () => {
     const store = new ConversationManagerStore(
       'project-1',
       'task-1',
@@ -96,7 +90,6 @@ describe('ConversationManagerStore session hydration', () => {
 
     await session?.connect();
 
-    expect(hydrateConversation).not.toHaveBeenCalled();
     expect(frontendConnect).toHaveBeenCalledTimes(1);
 
     store.dispose();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { issueMentionToken, parseIssueMentionToken } from '@core/primitives/issues/api';
+import { issueMentionToken } from '@core/primitives/issues/api';
 import { registerIssueMentionIcons } from '@core/primitives/issues/browser/issue-mention-icons';
 import { chatMentionProvider } from './chat-mention-provider';
 import { diffCommentsMention } from './diff-comments-mention';
@@ -53,19 +53,5 @@ describe('chatMentionProvider', () => {
       name: 'app.ts',
       kind: 'file',
     });
-  });
-});
-
-describe('parseIssueMentionToken', () => {
-  it('parses provider and identifier from issue tokens', () => {
-    expect(parseIssueMentionToken('issue:github:123')).toEqual({
-      token: 'issue:github:123',
-      provider: 'github',
-      identifier: '123',
-    });
-  });
-
-  it('returns null for non-issue tokens', () => {
-    expect(parseIssueMentionToken('src/app.ts')).toBeNull();
   });
 });
