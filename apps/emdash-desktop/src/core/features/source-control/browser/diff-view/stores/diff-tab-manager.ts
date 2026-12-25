@@ -79,12 +79,21 @@ export class DiffTabManager {
     for (const c of gitCheckout.stagedFileChanges) valid.add(`staged:${c.path}`);
     // While git status is unknown the lists say nothing about which files are still changed.
     const statusKnown = gitCheckout.hasData && !gitCheckout.statusIssue;
+    let prByNumber: Map<number, (typeof session.pr.pullRequests)[number]> | null = null;
+    const addedPrFileNumbers = new Set<number>();
     for (const r of this._resources) {
       if (!statusKnown && (r.diffGroup === 'disk' || r.diffGroup === 'staged')) {
         valid.add(`${r.diffGroup}:${r.path}`);
       }
       if (r.diffGroup !== 'pr' || r.prNumber == null) continue;
-      const matchedPr = session.pr.pullRequests.find((p) => getPrNumber(p) === r.prNumber);
+      if (!prByNumber) {
+        prByNumber = new Map();
+        for (const p of session.pr.pullRequests) {
+          const num = getPrNumber(p);
+          if (num !== null && !prByNumber.has(num)) prByNumber.set(num, p);
+        }
+      }
+      const matchedPr = prByNumber.get(r.prNumber);
       if (!matchedPr) {
         // Before the association is first derived, a missing PR is not a removed one.
         if (!session.pr.associationKnown) valid.add(`pr:${r.path}`);
@@ -97,6 +106,8 @@ export class DiffTabManager {
         valid.add(`pr:${r.path}`);
         continue;
       }
+      if (addedPrFileNumbers.has(r.prNumber)) continue;
+      addedPrFileNumbers.add(r.prNumber);
       for (const f of files) valid.add(`pr:${f.path}`);
     }
     return valid;
