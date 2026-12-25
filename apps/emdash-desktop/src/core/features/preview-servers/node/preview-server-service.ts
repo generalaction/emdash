@@ -135,9 +135,13 @@ export class PreviewServerService {
     projectId: string;
     workspaceId: string;
   }): PreviewServer[] {
-    return Array.from(this.servers.values()).filter(
-      (server) => server.projectId === projectId && server.workspaceId === workspaceId
-    );
+    const servers: PreviewServer[] = [];
+    for (const server of this.servers.values()) {
+      if (server.projectId === projectId && server.workspaceId === workspaceId) {
+        servers.push(server);
+      }
+    }
+    return servers;
   }
 
   getServer(id: string): PreviewServer | undefined {
@@ -374,16 +378,22 @@ export class PreviewServerService {
   }
 
   async stopForWorkspace(projectId: string, workspaceId: string): Promise<void> {
-    const ids = Array.from(this.servers.values())
-      .filter((server) => server.projectId === projectId && server.workspaceId === workspaceId)
-      .map((server) => server.id);
+    const ids: string[] = [];
+    for (const server of this.servers.values()) {
+      if (server.projectId === projectId && server.workspaceId === workspaceId) {
+        ids.push(server.id);
+      }
+    }
     await Promise.all(ids.map((id) => this.stop(id)));
   }
 
   async stopForProject(projectId: string): Promise<void> {
-    const ids = Array.from(this.servers.values())
-      .filter((server) => server.projectId === projectId)
-      .map((server) => server.id);
+    const ids: string[] = [];
+    for (const server of this.servers.values()) {
+      if (server.projectId === projectId) {
+        ids.push(server.id);
+      }
+    }
     await Promise.all(ids.map((id) => this.stop(id)));
   }
 
@@ -411,14 +421,19 @@ export class PreviewServerService {
   private async registerForwardedTarget(
     target: RegisterDetectedPreviewTarget & { transport: 'ssh' }
   ): Promise<ForwardedPreviewServer> {
-    const existingForward = Array.from(this.servers.values()).find(
-      (server): server is ForwardedPreviewServer =>
+    let existingForward: ForwardedPreviewServer | undefined;
+    for (const server of this.servers.values()) {
+      if (
         server.kind === 'forwarded' &&
         server.connectionId === target.connectionId &&
         server.remotePort === target.port &&
         server.projectId === target.projectId &&
         server.workspaceId === target.workspaceId
-    );
+      ) {
+        existingForward = server;
+        break;
+      }
+    }
     if (existingForward) {
       if (existingForward.status.kind !== 'failed') return existingForward;
       const restarted = await this.restart(existingForward.id);
@@ -495,17 +510,19 @@ export class PreviewServerService {
   }
 
   private async stopForTerminal(input: TerminalSourceClosedInput): Promise<void> {
-    const ids = Array.from(this.servers.values())
-      .filter(
-        (server) =>
-          server.projectId === input.projectId &&
-          server.workspaceId === input.workspaceId &&
-          matchesTransport(server, input) &&
-          server.source.kind === 'terminal-output' &&
-          server.source.terminalId === input.terminalId &&
-          matchesDetectedServer(server, input.server)
-      )
-      .map((server) => server.id);
+    const ids: string[] = [];
+    for (const server of this.servers.values()) {
+      if (
+        server.projectId === input.projectId &&
+        server.workspaceId === input.workspaceId &&
+        matchesTransport(server, input) &&
+        server.source.kind === 'terminal-output' &&
+        server.source.terminalId === input.terminalId &&
+        matchesDetectedServer(server, input.server)
+      ) {
+        ids.push(server.id);
+      }
+    }
     await Promise.all(ids.map((id) => this.removeServer(id, { interrupt: false })));
   }
 
