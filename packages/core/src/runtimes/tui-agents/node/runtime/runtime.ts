@@ -94,10 +94,8 @@ const BUSY_OUTPUT_WINDOW_MS = 60_000;
 const PROMPT_SPILL_CLEANUP_TIMEOUT_MS = 5_000;
 
 type TuiAgentSession = {
-  conversationId: string;
   output: LiveLogSource;
   pty: PtySession | null;
-  config: TuiSessionConfig | null;
   provider: ResolvedTuiProvider | null;
   /** True when installed start hooks + hook server are expected to drive working status. */
   startHooksActive: boolean;
@@ -352,42 +350,9 @@ export class TuiAgentsRuntime {
   private async startSessionExclusive(
     input: TuiAgentStartInput
   ): Promise<Result<{ outcome: TuiStartOutcome }, TuiStartError>> {
-    const provider = this.resolveProvider(input.providerId);
-    if (!provider.success) return err(provider.error);
-
-    const ticket = this.queueLaunch(input.conversationId);
-    return this.runLaunch(input.conversationId, async () => {
-      await this.settleEvictions(input.conversationId);
-      if (this.dequeueLaunch(input.conversationId, ticket)) {
-        return this.cancelledSpawn(input.conversationId);
-      }
-      const active = this.sessions.get(input.conversationId);
-      if (active?.pty) return ok({ outcome: 'attached' });
-
-      // Claim before the first await so an eviction from here on cancels this start, and
-      // record the input now so an idle sweep never judges a start the user just asked for.
-      const generation = this.claimGeneration(input.conversationId);
-      this.lifecycle.recordInput(input.conversationId);
-      const config: TuiSessionConfig = { input, intent: 'fresh' };
-      this.configs.set(input.conversationId, config);
-      await this.gitCredentialChannels.hold(input.conversationId, input.gitCredentials);
-      if (!this.isCurrentGeneration(input.conversationId, generation)) {
-        return this.cancelledSpawn(input.conversationId);
-      }
-      this.unexpectedRespawns.delete(input.conversationId);
-
-      const result = await this.spawnInto(
-        this.sessionFor(input.conversationId),
-        config,
-        generation
-      );
-      if (!result.success) {
-        await this.abandonLaunch(input.conversationId, generation);
-        return result;
-      }
-
-      return ok({ outcome: 'started' });
-    });
+    return this.launchSessionExclusive(input, false) as Promise<
+      Result<{ outcome: TuiStartOutcome }, TuiStartError>
+    >;
   }
 
   async resumeSession(
@@ -402,6 +367,15 @@ export class TuiAgentsRuntime {
   private async resumeSessionExclusive(
     input: TuiAgentStartInput
   ): Promise<Result<{ outcome: TuiResumeOutcome }, TuiResumeError>> {
+    return this.launchSessionExclusive(input, true) as Promise<
+      Result<{ outcome: TuiResumeOutcome }, TuiResumeError>
+    >;
+  }
+
+  private async launchSessionExclusive(
+    input: TuiAgentStartInput,
+    isResuming: boolean
+  ): Promise<Result<{ outcome: TuiStartOutcome | TuiResumeOutcome }, TuiStartError>> {
     const provider = this.resolveProvider(input.providerId);
     if (!provider.success) return err(provider.error);
 
@@ -414,15 +388,15 @@ export class TuiAgentsRuntime {
       const active = this.sessions.get(input.conversationId);
       if (active?.pty) return ok({ outcome: 'attached' });
 
-      // Claim before the first await so an eviction from here on cancels this resume, and
-      // record the input now so an idle sweep never judges a resume the user just asked for.
+      // Claim before the first await so an eviction from here on cancels this launch, and
+      // record the input now so an idle sweep never judges a launch the user just asked for.
       const generation = this.claimGeneration(input.conversationId);
       this.lifecycle.recordInput(input.conversationId);
-      const intent = input.sessionId ? 'resume' : 'fresh';
+      const intent = isResuming && input.sessionId ? 'resume' : 'fresh';
       const config: TuiSessionConfig = {
         input,
         intent,
-        ...(input.sessionId ? {} : { resumeFallback: true }),
+        ...(isResuming && !input.sessionId ? { resumeFallback: true } : {}),
       };
       this.configs.set(input.conversationId, config);
       await this.gitCredentialChannels.hold(input.conversationId, input.gitCredentials);
@@ -430,11 +404,13 @@ export class TuiAgentsRuntime {
         return this.cancelledSpawn(input.conversationId);
       }
       this.unexpectedRespawns.delete(input.conversationId);
-      this.setResumeState(input.conversationId, {
-        requested: true,
-        outcome: input.sessionId ? 'pending' : 'fresh-fallback',
-        reason: input.sessionId ? undefined : 'missing-provider-session-id',
-      });
+      if (isResuming) {
+        this.setResumeState(input.conversationId, {
+          requested: true,
+          outcome: input.sessionId ? 'pending' : 'fresh-fallback',
+          reason: input.sessionId ? undefined : 'missing-provider-session-id',
+        });
+      }
 
       const result = await this.spawnInto(
         this.sessionFor(input.conversationId),
@@ -446,7 +422,9 @@ export class TuiAgentsRuntime {
         return result;
       }
 
-      return ok({ outcome: input.sessionId ? 'resumed' : 'fresh-fallback' });
+      return ok({
+        outcome: isResuming ? (input.sessionId ? 'resumed' : 'fresh-fallback') : 'started',
+      });
     });
   }
 
@@ -615,7 +593,6 @@ export class TuiAgentsRuntime {
           })
         : null;
     const startedAt = this.clock.now();
-    session.config = config;
     session.provider = provider;
     this.syncSessionState({
       conversationId: config.input.conversationId,
@@ -637,8 +614,9 @@ export class TuiAgentsRuntime {
         startedAt,
       });
     } catch (error) {
-      // Building the command, trusting the workspace, preparing hooks or the spawn spec
-      // threw: fail the start like a spawn failure so its spill and channel are released.
+      // Building the command, trusting the workspace, preparing hooks, a spawn spec, or a
+      // rejected or cancelled registry create threw: fail the start like a spawn failure so
+      // its spill and channel are released.
       if (!this.isCurrentGeneration(config.input.conversationId, generation)) {
         return this.cancelledSpawn(config.input.conversationId);
       }
@@ -788,102 +766,90 @@ export class TuiAgentsRuntime {
       return this.cancelledSpawn(config.input.conversationId);
     }
     const spawnSize = this.viewSizes.get(config.input.conversationId) ?? config.input;
-    let pty: PtySession;
-    try {
-      pty = await this.registry.create(
-        config.input.conversationId,
-        {
-          invocation: spawnSpec.invocation,
-          cwd: config.input.cwd,
-          env: spawnSpec.env,
-          cols: spawnSize.cols,
-          rows: spawnSize.rows,
+    const pty: PtySession = await this.registry.create(
+      config.input.conversationId,
+      {
+        invocation: spawnSpec.invocation,
+        cwd: config.input.cwd,
+        env: spawnSpec.env,
+        cols: spawnSize.cols,
+        rows: spawnSize.rows,
+      },
+      {
+        output: session.output,
+        tmux: Boolean(config.input.tmux),
+        onProcess: () => {
+          // Reset only after spawn succeeds, before new output is observed.
+          // Reattaching a surviving process never enters spawnInto.
+          // An untouched log holds nothing a client must drop (#3498).
+          if (
+            this.isCurrentGeneration(config.input.conversationId, generation) &&
+            !session.output.untouched
+          ) {
+            session.output.reseed();
+          }
         },
-        {
-          output: session.output,
-          tmux: Boolean(config.input.tmux),
-          onProcess: () => {
-            // Reset only after spawn succeeds, before new output is observed.
-            // Reattaching a surviving process never enters spawnInto.
-            // An untouched log holds nothing a client must drop (#3498).
-            if (
-              this.isCurrentGeneration(config.input.conversationId, generation) &&
-              !session.output.untouched
-            ) {
-              session.output.reseed();
-            }
-          },
-          onData: () => {
-            if (!this.isCurrentGeneration(config.input.conversationId, generation)) return;
-            this.lifecycle.recordOutput(config.input.conversationId);
-          },
-          onExit: (info) => {
-            if (!this.isCurrentGeneration(config.input.conversationId, generation)) return;
-            if (session.pty === pty) session.pty = null;
-            if (isResuming && this.clock.now() - startedAt <= RESUME_FALLBACK_WINDOW_MS) {
-              this.setResumeState(config.input.conversationId, {
-                requested: true,
-                outcome: 'fresh-fallback',
-                reason: 'resume-process-exited-early',
-              });
-              const nextConfig: TuiSessionConfig = {
-                input: config.input,
-                intent: 'fresh',
-                resumeFallback: true,
-              };
-              this.configs.set(config.input.conversationId, nextConfig);
-              void this.launchCurrentConfig(config.input.conversationId);
-              return;
-            }
-            this.markExited(config.input.conversationId, info);
-            this.agentStates.resetToIdle(config.input.conversationId);
-            if (this.maybeRespawnAfterUnexpectedExit(session, config, generation, info)) {
-              // The respawn will report sessionStarted again; the active intent
-              // stays live so a crash mid-respawn still reconciles.
-              this.reports.sessionEnded(config.input.conversationId);
-            } else {
-              void this.cleanupPromptSpill(config.input.conversationId);
-              // A tmux client's exit (e.g. a detach) leaves the agent inside running with
-              // its channel; stop, delete and eviction release it with the tmux session.
-              if (!config.input.tmux) {
-                void this.gitCredentialChannels.release(config.input.conversationId);
-              }
-              this.lifecycle.end(config.input.conversationId, 'process-exited');
-            }
-          },
-          onStateChange: () => {
-            if (!this.isCurrentGeneration(config.input.conversationId, generation)) return;
-            this.syncSessionState({
-              conversationId: config.input.conversationId,
-              providerId: config.input.providerId,
-              cwd: config.input.cwd,
-              sessionId: this.currentProviderSessionId(
-                config.input.conversationId,
-                config.input.sessionId
-              ),
-              status: pty.exited ? 'exited' : 'running',
-              pid: pty.getPid(),
-              cols: config.input.cols,
-              rows: config.input.rows,
-              resume: isResuming ? { requested: true, outcome: 'resumed' } : resumeState,
-              startedAt,
-              exit: pty.exitStatus
-                ? { exitCode: pty.exitStatus.exitCode, signal: pty.exitStatus.signal ?? undefined }
-                : undefined,
+        onData: () => {
+          if (!this.isCurrentGeneration(config.input.conversationId, generation)) return;
+          this.lifecycle.recordOutput(config.input.conversationId);
+        },
+        onExit: (info) => {
+          if (!this.isCurrentGeneration(config.input.conversationId, generation)) return;
+          if (session.pty === pty) session.pty = null;
+          if (isResuming && this.clock.now() - startedAt <= RESUME_FALLBACK_WINDOW_MS) {
+            this.setResumeState(config.input.conversationId, {
+              requested: true,
+              outcome: 'fresh-fallback',
+              reason: 'resume-process-exited-early',
             });
-          },
-        }
-      );
-    } catch (error) {
-      // Cancelled while spawning (the registry also refuses a create disposed meanwhile):
-      // the session was evicted or replaced, so leave no failed record behind.
-      if (!this.isCurrentGeneration(config.input.conversationId, generation)) {
-        return this.cancelledSpawn(config.input.conversationId);
+            const nextConfig: TuiSessionConfig = {
+              input: config.input,
+              intent: 'fresh',
+              resumeFallback: true,
+            };
+            this.configs.set(config.input.conversationId, nextConfig);
+            void this.launchCurrentConfig(config.input.conversationId);
+            return;
+          }
+          this.markExited(config.input.conversationId, info);
+          this.agentStates.resetToIdle(config.input.conversationId);
+          if (this.maybeRespawnAfterUnexpectedExit(session, config, generation, info)) {
+            // The respawn will report sessionStarted again; the active intent
+            // stays live so a crash mid-respawn still reconciles.
+            this.reports.sessionEnded(config.input.conversationId);
+          } else {
+            void this.cleanupPromptSpill(config.input.conversationId);
+            // A tmux client's exit (e.g. a detach) leaves the agent inside running with
+            // its channel; stop, delete and eviction release it with the tmux session.
+            if (!config.input.tmux) {
+              void this.gitCredentialChannels.release(config.input.conversationId);
+            }
+            this.lifecycle.end(config.input.conversationId, 'process-exited');
+          }
+        },
+        onStateChange: () => {
+          if (!this.isCurrentGeneration(config.input.conversationId, generation)) return;
+          this.syncSessionState({
+            conversationId: config.input.conversationId,
+            providerId: config.input.providerId,
+            cwd: config.input.cwd,
+            sessionId: this.currentProviderSessionId(
+              config.input.conversationId,
+              config.input.sessionId
+            ),
+            status: pty.exited ? 'exited' : 'running',
+            pid: pty.getPid(),
+            cols: config.input.cols,
+            rows: config.input.rows,
+            resume: isResuming ? { requested: true, outcome: 'resumed' } : resumeState,
+            startedAt,
+            exit: pty.exitStatus
+              ? { exitCode: pty.exitStatus.exitCode, signal: pty.exitStatus.signal ?? undefined }
+              : undefined,
+          });
+        },
       }
-      const message = String(error);
-      this.markSpawnFailed(config, resumeState, startedAt, message);
-      return err({ type: 'spawn-failed', conversationId: config.input.conversationId, message });
-    }
+    );
 
     if (!this.isCurrentGeneration(config.input.conversationId, generation)) {
       // Dispose (not just kill) so the late PTY is unregistered and its exit and output
@@ -942,10 +908,8 @@ export class TuiAgentsRuntime {
   }
   private createRetainedSession(conversationId: string): TuiAgentSession {
     return {
-      conversationId,
       output: this.outputFor(conversationId).source,
       pty: null,
-      config: null,
       provider: null,
       startHooksActive: false,
     };
@@ -1324,7 +1288,7 @@ export class TuiAgentsRuntime {
     const lastOutputAt = maxNullable(activity.lastOutputAt, tmuxLastOutputAt);
     // Interactive busy window, plus tmux-side liveness: recent output inside the
     // tmux session must keep the key alive exactly as long as the idle policy's
-    // output window would (it previously enriched the policy's lastOutputAt).
+    // output window would.
     const busy =
       (lastOutputAt !== null && now - lastOutputAt < BUSY_OUTPUT_WINDOW_MS) ||
       (tmuxLastOutputAt !== undefined && now - tmuxLastOutputAt < this.tmuxKeepAliveMs);
@@ -1550,7 +1514,6 @@ function promptCommandContext(input: TuiAgentStartInput, isResuming: boolean) {
   return {
     extraArgs: input.extraArgs,
     autoApprove: input.autoApprove ?? false,
-    initialPrompt: isResuming ? undefined : input.initialPrompt,
     sessionId: input.conversationId,
     providerSessionId: input.sessionId ?? undefined,
     isResuming,

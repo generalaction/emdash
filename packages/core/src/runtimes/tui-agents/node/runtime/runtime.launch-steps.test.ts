@@ -1,68 +1,13 @@
-import { readFile } from 'node:fs/promises';
 import { err, ok } from '@emdash/shared';
-import { noopLogger } from '@emdash/shared/logger';
 import { peek } from '@emdash/wire/state';
-import { describe, expect, it, vi } from 'vitest';
-import type { AgentPluginHost } from '#services/agent-plugins/api/plugins';
-import { FakePtySpawner } from '#services/pty/testing';
-import { createMemorySessionIntentStore } from '#services/session-intents/node';
+import { describe, expect, it } from 'vitest';
 import type { TuiAgentStartInput } from '../../api';
-import type { PromptSpillResult } from './prompt-spill';
+import { createRuntime, pointedContents } from '../testing/runtime';
 import { TuiAgentsRuntime } from './runtime';
 
 // Every step of a launch that waits (building the command, writing the prompt file, planning the
 // launch) ends in a result: a failure is reported as `spawn-failed` while the launch is current,
 // and a launch deleted meanwhile reports nothing and leaves no session entry behind.
-
-const WINDOWS_ENV = { Path: 'C:\\Tools', ComSpec: 'C:\\Windows\\System32\\cmd.exe' };
-const POSIX_ENV = { PATH: '/usr/bin:/bin', SHELL: '/bin/bash', HOME: '/home/test' };
-
-type Build = (context: { initialPrompt?: string }) => Promise<unknown>;
-
-function createRuntime(
-  platform: NodeJS.Platform,
-  command: string,
-  options: { build?: Build; spillPrompt?: (prompt: string) => Promise<PromptSpillResult> } = {}
-) {
-  const spawner = new FakePtySpawner();
-  const defaultBuild: Build = (context) =>
-    Promise.resolve(
-      ok({
-        command,
-        args: ['--session', 'abc', ...(context.initialPrompt ? [context.initialPrompt] : [])],
-        env: {},
-      })
-    );
-  const buildPromptCommand = vi.fn((_id: string, context: { initialPrompt?: string }) =>
-    (options.build ?? defaultBuild)(context)
-  );
-  const runtime = new TuiAgentsRuntime({
-    agentHost: {
-      homeDir: '/home/test',
-      resolveTuiProvider: vi.fn(() => ({
-        name: 'Test Agent',
-        prompt: { kind: 'argv' },
-        hooks: { kind: 'none' },
-        buildCommand: () => ({ command: 'agent', args: [], env: {} }),
-      })),
-      get: vi.fn(() => ({ capabilities: { hooks: { kind: 'none' } }, behavior: {} })),
-      buildPromptCommand,
-    } as unknown as AgentPluginHost,
-    env: async () => (platform === 'win32' ? WINDOWS_ENV : POSIX_ENV),
-    exec: {
-      exec: vi.fn(() => Promise.resolve({ stdout: '', stderr: '' })),
-      execStreaming: vi.fn(() => Promise.resolve({ exitCode: 0 })),
-      dispose: vi.fn(),
-    },
-    intents: createMemorySessionIntentStore(),
-    spawner,
-    platform,
-    fileExists: () => false,
-    ...(options.spillPrompt ? { spillPrompt: options.spillPrompt } : {}),
-    logger: noopLogger,
-  });
-  return { runtime, spawner, buildPromptCommand };
-}
 
 function input(platform: NodeJS.Platform, initialPrompt: string, shellSetup?: string) {
   return {
@@ -80,14 +25,6 @@ function input(platform: NodeJS.Platform, initialPrompt: string, shellSetup?: st
 
 function sessionEntry(runtime: TuiAgentsRuntime) {
   return peek(runtime.sessionsLiveModel.get(undefined)!.states.list)['conversation-1'];
-}
-
-/** The file named by the pointer the agent's command was last built with. */
-async function pointedContents(buildPromptCommand: ReturnType<typeof vi.fn>) {
-  const context = buildPromptCommand.mock.calls.at(-1)![1] as { initialPrompt: string };
-  const file = /Read the file at (.+?) and complete the task/.exec(context.initialPrompt)?.[1];
-  expect(file).toBeDefined();
-  return readFile(file!, 'utf8');
 }
 
 describe('TuiAgentsRuntime with a first prompt containing a NUL character', () => {

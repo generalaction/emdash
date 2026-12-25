@@ -1,61 +1,9 @@
-import { readFile } from 'node:fs/promises';
-import { ok } from '@emdash/shared';
-import { noopLogger } from '@emdash/shared/logger';
-import { describe, expect, it, vi } from 'vitest';
-import type { AgentPluginHost } from '#services/agent-plugins/api/plugins';
-import { FakePtySpawner } from '#services/pty/testing';
-import { createMemorySessionIntentStore } from '#services/session-intents/node';
+import { describe, expect, it } from 'vitest';
 import type { TuiAgentStartInput } from '../../api';
-import type { PromptSpillResult } from './prompt-spill';
-import { TuiAgentsRuntime } from './runtime';
+import { createRuntime, pointedContents } from '../testing/runtime';
 
 // A first prompt too long for a command line reaches the agent through a file on every platform,
 // whatever the launch route, and the launch is planned once for it.
-
-function createRuntime(
-  platform: NodeJS.Platform,
-  env: Record<string, string>,
-  command: string,
-  spillPrompt?: (prompt: string) => Promise<PromptSpillResult>
-) {
-  const spawner = new FakePtySpawner();
-  const exec = vi.fn(() => Promise.resolve({ stdout: '', stderr: '' }));
-  const buildPromptCommand = vi.fn((_id: string, context: { initialPrompt?: string }) =>
-    Promise.resolve(
-      ok({
-        command,
-        args: ['--session', 'abc', ...(context.initialPrompt ? [context.initialPrompt] : [])],
-        env: {},
-      })
-    )
-  );
-  const runtime = new TuiAgentsRuntime({
-    agentHost: {
-      homeDir: '/home/test',
-      resolveTuiProvider: vi.fn(() => ({
-        name: 'Test Agent',
-        prompt: { kind: 'argv' },
-        hooks: { kind: 'none' },
-        buildCommand: () => ({ command: 'agent', args: [], env: {} }),
-      })),
-      get: vi.fn(() => ({ capabilities: { hooks: { kind: 'none' } }, behavior: {} })),
-      buildPromptCommand,
-    } as unknown as AgentPluginHost,
-    env: async () => env,
-    exec: {
-      exec,
-      execStreaming: vi.fn(() => Promise.resolve({ exitCode: 0 })),
-      dispose: vi.fn(),
-    },
-    intents: createMemorySessionIntentStore(),
-    spawner,
-    platform,
-    fileExists: () => false,
-    ...(spillPrompt ? { spillPrompt } : {}),
-    logger: noopLogger,
-  });
-  return { runtime, spawner, exec, buildPromptCommand };
-}
 
 function input(
   initialPrompt: string,
@@ -73,14 +21,6 @@ function input(
     ...(options.shellSetup ? { shellSetup: options.shellSetup } : {}),
     ...(options.tmux ? { tmux: { identity: 'tmux-identity-1' } } : {}),
   };
-}
-
-/** The file named by the pointer the agent's command was built with. */
-async function pointedContents(buildPromptCommand: ReturnType<typeof vi.fn>): Promise<string> {
-  const context = buildPromptCommand.mock.calls.at(-1)![1] as { initialPrompt: string };
-  const file = /Read the file at (.+?) and complete the task/.exec(context.initialPrompt)?.[1];
-  expect(file).toBeDefined();
-  return readFile(file!, 'utf8');
 }
 
 const POSIX_ENV = { PATH: '/usr/bin:/bin', SHELL: '/bin/bash', HOME: '/home/test' };

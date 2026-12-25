@@ -1,65 +1,13 @@
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ok } from '@emdash/shared';
-import { noopLogger } from '@emdash/shared/logger';
-import { describe, expect, it, vi } from 'vitest';
-import type { AgentPluginHost } from '#services/agent-plugins/api/plugins';
-import { FakePtySpawner } from '#services/pty/testing';
-import { createMemorySessionIntentStore } from '#services/session-intents/node';
+import { describe, expect, it } from 'vitest';
 import type { TuiAgentStartInput } from '../../api';
-import type { PromptSpillResult } from './prompt-spill';
-import { TuiAgentsRuntime } from './runtime';
+import { createRuntime } from '../testing/runtime';
 
 // On Windows, cmd.exe reads the agent's command line when a cmd shell setup runs first or when the
 // agent is a .cmd or .bat program. The first prompt then reaches the agent exactly as written: on
 // the line when it is plain, otherwise through a file that a plain pointer on the line names.
-
-function createRuntime(
-  platform: NodeJS.Platform,
-  userEnv: NodeJS.ProcessEnv,
-  command = 'C:\\Tools\\agent.exe',
-  fileExists?: (path: string) => boolean,
-  spillPrompt?: (prompt: string) => Promise<PromptSpillResult>
-) {
-  const spawner = new FakePtySpawner();
-  const agentHost = {
-    homeDir: 'C:\\Users\\test',
-    resolveTuiProvider: vi.fn(() => ({
-      name: 'Test Agent',
-      prompt: { kind: 'argv' },
-      hooks: { kind: 'none' },
-      buildCommand: () => ({ command: 'agent', args: [], env: {} }),
-    })),
-    get: vi.fn(() => ({ capabilities: { hooks: { kind: 'none' } }, behavior: {} })),
-    buildPromptCommand: vi.fn((_id: string, context: { initialPrompt?: string }) =>
-      Promise.resolve(
-        ok({
-          command,
-          args: ['--session', 'abc', ...(context.initialPrompt ? [context.initialPrompt] : [])],
-          env: {},
-        })
-      )
-    ),
-  } as unknown as AgentPluginHost;
-  const runtime = new TuiAgentsRuntime({
-    agentHost,
-    env: async () => userEnv,
-    exec: {
-      exec: vi.fn(() => Promise.resolve({ stdout: '', stderr: '' })),
-      execStreaming: vi.fn(() => Promise.resolve({ exitCode: 0 })),
-      dispose: vi.fn(),
-    },
-    intents: createMemorySessionIntentStore(),
-    spawner,
-    platform,
-    // No file on the machine running the tests decides how the agent is found.
-    fileExists: fileExists ?? (() => false),
-    ...(spillPrompt ? { spillPrompt } : {}),
-    logger: noopLogger,
-  });
-  return { runtime, spawner, agentHost };
-}
 
 const CMD_ENV = { Path: 'C:\\Tools', ComSpec: 'C:\\Windows\\System32\\cmd.exe' };
 

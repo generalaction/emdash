@@ -41,7 +41,6 @@ export function makeThinkingId(turnId: string, messageId: string | null, ordinal
 
 /**
  * Stable tool item id.
- * Format: `${turnId}:tool:${toolCallId}`
  */
 export function makeToolId(turnId: string, toolCallId: string): string {
   return `${turnId}:tool:${toolCallId}`;
@@ -49,7 +48,6 @@ export function makeToolId(turnId: string, toolCallId: string): string {
 
 /**
  * Stable tool group item id.
- * Format: `${firstChildId}:group`
  */
 export function makeToolGroupId(firstChildId: string): string {
   return `${firstChildId}:group`;
@@ -57,7 +55,6 @@ export function makeToolGroupId(firstChildId: string): string {
 
 /**
  * Stable diff item id.
- * Format: `${toolId}:${path}`
  * One diff item per changed file within a single tool call.
  */
 export function makeDiffId(toolId: string, path: string): string {
@@ -66,7 +63,6 @@ export function makeDiffId(toolId: string, path: string): string {
 
 /**
  * Stable plan item id — one plan per turn.
- * Format: `${turnId}:plan`
  */
 export function makePlanId(turnId: string): string {
   return `${turnId}:plan`;
