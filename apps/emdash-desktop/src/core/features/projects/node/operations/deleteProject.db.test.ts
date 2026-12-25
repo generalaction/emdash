@@ -3,11 +3,17 @@ import type { Logger } from '@emdash/shared/logger';
 import { openFixture } from '@tooling/utils/db';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AutomationsService } from '@core/features/automations/api/node/automations-service';
+import { getProjectById } from '@core/features/projects/node/operations/getProjects';
 import {
   createWorkspaceRegistry,
   workspaceRegistryTable as workspaces,
 } from '@core/features/workspaces/api/node/registry';
-import { projects, tasks } from '@core/services/app-db/node/schema';
+import {
+  automations as automationsTable,
+  projects,
+  tasks,
+} from '@core/services/app-db/node/schema';
 import { reconcileSweepTriggers } from '@core/services/reconcile-sweep/node/reconcile-sweep-triggers';
 import type { MementosRuntimeClient } from '@core/services/runtime-broker/api/clients';
 import { deleteProject, type ProjectDeletionDependencies } from './deleteProject';
@@ -264,6 +270,73 @@ describe('deleteProject', () => {
     expect(workspaceRegistry.getLive('workspace-2')).toBeUndefined();
     expect(workspaceRegistry.getLive('repo-root')).toBeUndefined();
     expect(poked).toHaveBeenCalled();
+  });
+
+  describe('with an automation deleted while its host was offline', () => {
+    async function setUp() {
+      await seedProject();
+      await fixture.db.insert(automationsTable).values({
+        id: 'automation-1',
+        name: 'Nightly',
+        projectId: 'project-1',
+        createdAt: 1,
+        updatedAt: 1,
+        deletedAt: 2,
+      });
+      const host = {
+        listRuns: vi.fn(async () => ({ success: true as const, data: { runs: [] } })),
+        remove: vi.fn(async (_input: { automationId: string }) => ({
+          success: true as const,
+          data: undefined,
+        })),
+      };
+      const connection = { online: true };
+      const { runtimes } = makeRuntimes();
+      const { dependencies } = makeDependencies(runtimes);
+      dependencies.automations = new AutomationsService({
+        buildDeployment: vi.fn() as never,
+        db: fixture.db,
+        runtime: {
+          runtimes: {
+            client: async () =>
+              connection.online
+                ? { success: true, data: { automations: host } }
+                : {
+                    success: false,
+                    error: { type: 'host-unavailable', message: 'ssh down' },
+                  },
+          } as never,
+          getProjectById: (projectId) => getProjectById(fixture.db, projectId),
+        },
+      });
+      return { dependencies, host, connection };
+    }
+
+    it('a tombstoned automation is removed from its host with the project', async () => {
+      const { dependencies, host } = await setUp();
+
+      const result = await deleteProject(dependencies, 'project-1');
+
+      expect(result.success).toBe(true);
+      expect(host.remove).toHaveBeenCalledWith({ automationId: 'automation-1' });
+      expect(await fixture.db.select().from(automationsTable)).toHaveLength(0);
+      expect(await fixture.db.select().from(projects)).toHaveLength(0);
+    });
+
+    it('keeps the project, and with it the host, until the host is reachable', async () => {
+      const { dependencies, host, connection } = await setUp();
+      connection.online = false;
+
+      await expect(deleteProject(dependencies, 'project-1')).rejects.toThrow('ssh down');
+      const [kept] = await fixture.db.select().from(automationsTable);
+      expect(kept).toMatchObject({ projectId: 'project-1', deletedAt: 2 });
+
+      connection.online = true;
+      const retried = await deleteProject(dependencies, 'project-1');
+      expect(retried.success).toBe(true);
+      expect(host.remove).toHaveBeenCalledWith({ automationId: 'automation-1' });
+      expect(await fixture.db.select().from(projects)).toHaveLength(0);
+    });
   });
 
   it('returns project-not-found for an unknown id', async () => {

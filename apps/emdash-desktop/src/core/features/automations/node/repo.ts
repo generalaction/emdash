@@ -53,12 +53,18 @@ export async function automationExists(db: AppDb, id: string): Promise<boolean> 
 
 /** Rows carrying a pending deletion tombstone (`deletedAt`) — durable host-cleanup intent. */
 export async function listTombstonedAutomations(
-  db: AppDb
+  db: AppDb,
+  projectId?: string
 ): Promise<{ id: string; projectId: string | null }[]> {
   return db
     .select({ id: automations.id, projectId: automations.projectId })
     .from(automations)
-    .where(isNotNull(automations.deletedAt));
+    .where(
+      and(
+        isNotNull(automations.deletedAt),
+        projectId === undefined ? undefined : eq(automations.projectId, projectId)
+      )
+    );
 }
 
 export async function projectExists(db: AppDb, projectId: string): Promise<boolean> {

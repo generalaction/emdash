@@ -18,12 +18,16 @@ import { HookCore, type Hookable } from '@core/primitives/hooks/api/hookable';
 import { projectHostRef } from '@core/primitives/projects/api';
 import type { AppDb } from '@core/services/app-db/node/db';
 import type { buildAutomationDeployment } from '../../node/deployment-builder';
-import { sweepAutomationDeletionTombstones } from '../../node/operations/deleteAutomation';
+import {
+  finishAutomationDeletion,
+  sweepAutomationDeletionTombstones,
+} from '../../node/operations/deleteAutomation';
 import {
   getAutomation,
   insertAutomation,
   listAutomations as listAutomationDefinitions,
   projectExists,
+  listTombstonedAutomations,
   replaceAutomation,
   setAutomationRevision,
 } from '../../node/repo';
@@ -175,20 +179,28 @@ export class AutomationsService implements Hookable<AutomationsServiceHooks> {
    * Removes the project's automations from `host`'s runtime. The caller passes the host
    * because a project being deleted is already tombstoned and no longer resolves by id.
    */
+   * Automations deleted while the host was offline are finished here too: the project is
+   * the only record of their host, so the later sweep could not reach them.
   async removeProjectDeployments(projectId: string, host: HostRef): Promise<void> {
     const definitions = await listAutomationDefinitions(this.dependencies.db, projectId);
-    if (definitions.length === 0) return;
+    const tombstoned = await listTombstonedAutomations(this.dependencies.db, projectId);
+    if (definitions.length === 0 && tombstoned.length === 0) return;
     const client = await resolveHostRuntimeClient(this.dependencies.runtime, host);
-    await Promise.all(
-      definitions.map((automation) =>
+    await Promise.all([
+      ...definitions.map((automation) =>
         this.definitionMutationMutex.runExclusive(automation.id, async () => {
           const current = await getAutomation(this.dependencies.db, automation.id);
           if (!current || current.projectId !== projectId) return;
           const removed = await this.removeFromRuntime(client.automations, current.id, true);
           if (!removed.success) throw new Error(removed.error.message);
         })
-      )
-    );
+      ),
+      ...tombstoned.map(({ id }) =>
+        this.definitionMutationMutex.runExclusive(id, () =>
+          finishAutomationDeletion(this.dependencies.db, client.automations, id)
+        )
+      ),
+    ]);
   }
 
   private async initializeOnce(): Promise<void> {
