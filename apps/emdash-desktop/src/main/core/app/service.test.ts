@@ -394,6 +394,35 @@ describe('AppService.openIn', () => {
     }
   );
 
+  it('has a remote launch branch for every app advertised for SSH projects', async () => {
+    const remoteApps = Object.values(OPEN_IN_APPS).filter((app) => app.supportsRemote);
+    const platformFor = (app: (typeof remoteApps)[number]): NodeJS.Platform => {
+      if (app.id === 'terminal' || app.id === 'iterm2' || app.id === 'warp') return 'darwin';
+      if (app.platforms.linux) return 'linux';
+      return 'darwin';
+    };
+
+    mocks.appDb.select.mockReturnValue({
+      from: () => ({
+        where: () => ({
+          limit: async () => [{ host: 'example.test', username: 'dev', port: 22 }],
+        }),
+      }),
+    });
+
+    for (const app of remoteApps) {
+      setPlatform(platformFor(app));
+      await expect(
+        appService.openIn({
+          app: app.id,
+          path: '/workspace/task',
+          isRemote: true,
+          sshConnectionId: 'ssh-1',
+        })
+      ).resolves.toBeUndefined();
+    }
+  });
+
   it('throws when Electron shell.openPath returns an error message', async () => {
     const target = 'C:/Users/Qwenzy/Desktop/missing';
     mocks.openPath.mockResolvedValueOnce('Path does not exist');

@@ -81,6 +81,7 @@ describe('bootstrap main', () => {
 
     expect(mocks.recordBootFailure).toHaveBeenCalledWith(mocks.config, timeout);
     expect(mocks.appScopeDispose).toHaveBeenCalledWith(timeout);
+    expect(mocks.mainWindow.destroy).toHaveBeenCalledOnce();
     expect(exit).not.toHaveBeenCalled();
     exit.mockRestore();
   });
