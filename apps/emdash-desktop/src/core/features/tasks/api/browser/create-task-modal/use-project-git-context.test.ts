@@ -1,3 +1,4 @@
+import { deferred } from '@emdash/shared/testing';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { JSDOM } from 'jsdom';
 import React, { act } from 'react';
@@ -31,16 +32,6 @@ vi.mock('@core/features/projects/api/browser/stores/project-selectors', () => ({
     project: { type: 'local', path: '/projects/notes', repositoryWorkspaceId: 'workspace-1' },
   }),
 }));
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
 
 let latest: ProjectGitContext | undefined;
 function Probe() {

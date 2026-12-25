@@ -133,7 +133,6 @@ export type ProjectConfigMigration = {
   fields: ShareableProjectSettingsWriteField[];
   /** The values to import, shown before the import runs. */
   settings: ShareableProjectSettings;
-  unsupportedFields: string[];
 };
 
 export type ProjectConfigMigrationDestination = 'local' | 'shared';

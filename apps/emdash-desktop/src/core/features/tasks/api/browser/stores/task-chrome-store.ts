@@ -30,9 +30,6 @@ export const taskChromeStore = defineChromeStore({
     collapseSidebar: ({ state }) => ({
       state: { ...state, sidebarCollapsed: true },
     }),
-    expandSidebar: ({ state }) => ({
-      state: { ...state, sidebarCollapsed: false },
-    }),
     // Invariant: selecting a sidebar tab always expands the sidebar.
     openSidebarTab: ({ state }, tab: SidebarTab) => ({
       state: { ...state, sidebarTab: tab, sidebarCollapsed: false },

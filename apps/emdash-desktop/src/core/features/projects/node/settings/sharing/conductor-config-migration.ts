@@ -42,7 +42,6 @@ type ConductorMigrationData = {
   settings: ShareableProjectSettings;
   files: string[];
   fields: ShareableProjectSettingsWriteField[];
-  unsupportedFields: string[];
 };
 
 function parseWorktreeInclude(content: string): string[] {
@@ -60,7 +59,6 @@ function toConductorMigration(data: ConductorMigrationData): ProjectConfigMigrat
     files: data.files,
     fields: data.fields,
     settings: data.settings,
-    unsupportedFields: data.unsupportedFields,
   };
 }
 
@@ -72,7 +70,6 @@ async function readConductorMigrationData(
     settings: {},
     files: [],
     fields: [],
-    unsupportedFields: [],
   };
 
   const conductorConfigPath = projectPath(project, CONDUCTOR_CONFIG_FILE);
@@ -100,11 +97,6 @@ async function readConductorMigrationData(
       addScript(data, 'scripts.setup', setup);
       addScript(data, 'scripts.run', run);
       addScript(data, 'scripts.teardown', archive);
-
-      if (conductorConfig.runScriptMode !== undefined) data.unsupportedFields.push('runScriptMode');
-      if (conductorConfig.enterpriseDataPrivacy !== undefined) {
-        data.unsupportedFields.push('enterpriseDataPrivacy');
-      }
     }
   }
 

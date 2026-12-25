@@ -13,7 +13,6 @@ import { previewServerService } from '@core/features/preview-servers/api/node/pr
 import type { RepoFactsSource } from '@core/features/projects/api/node/settings/effective-settings';
 import type { ProjectSettingsProvider } from '@core/features/projects/api/node/settings/provider';
 import type { TaskSessionManager } from '@core/features/tasks/api/node/task-session-manager';
-import type { WorkspaceType } from '@core/features/workspaces/api/node/workspace-factory';
 import { nativePathFromHost } from '@core/primitives/desktop-runtime/api';
 import {
   projectHostRef,
@@ -64,8 +63,6 @@ export interface TaskProvider {
  * Pure data — no lifecycle methods.
  */
 export type ProjectProviderTransport = {
-  readonly kind: string;
-  readonly defaultWorkspaceType: WorkspaceType;
   readonly files: FilesClientScope;
   readonly projectConfigPath: string;
   /**
@@ -85,7 +82,6 @@ export type ProjectProviderTransport = {
 };
 
 export class ProjectProvider implements Disposable {
-  readonly type: string;
   readonly project: Project;
   readonly projectId: string;
   readonly repoPath: string;
@@ -99,8 +95,6 @@ export class ProjectProvider implements Disposable {
   readonly projectConfigPath: string;
   readonly terminals: TerminalsRuntimeClient;
   readonly workspaceRegistry: WorkspaceRegistryRuntimeClient;
-  /** Workspace type for worktree tasks on this project's host. */
-  readonly defaultWorkspaceType: WorkspaceType;
 
   private readonly _resolveProjectPath: (relativePath: string) => string;
   private readonly _configPathForDirectory: (directoryPath: string) => string;
@@ -119,7 +113,6 @@ export class ProjectProvider implements Disposable {
     private readonly taskSessions: Pick<TaskSessionManager, 'teardownAllForProject'>,
     private readonly _releaseProjectLeases: () => void | Promise<void>
   ) {
-    this.type = transport.kind;
     this.project = project;
     this.projectId = project.id;
     this.repoPath = project.path;
@@ -135,7 +128,6 @@ export class ProjectProvider implements Disposable {
     this.repository = repository;
     this.gitRepository = gitRepository;
     this.hasRepository = hasRepository;
-    this.defaultWorkspaceType = transport.defaultWorkspaceType;
   }
 
   get host(): HostRef {

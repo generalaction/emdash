@@ -2,11 +2,6 @@ import { getProjectViewStore } from '@core/features/projects/api/browser/stores/
 import { getTaskManagerStore } from '@core/features/tasks/api/browser/task-state/task-selectors';
 import { openModal } from '@core/manifests/browser/modal-api';
 
-export function selectedTaskCount(projectId: string | undefined): number {
-  if (!projectId) return 0;
-  return getProjectViewStore(projectId)?.taskView.count ?? 0;
-}
-
 export async function deleteSelectedTasks(projectId: string): Promise<void> {
   const taskManager = getTaskManagerStore(projectId);
   const taskView = getProjectViewStore(projectId)?.taskView;

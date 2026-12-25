@@ -57,14 +57,11 @@ describe('taskChromeStore sidebar commands', () => {
     expect(store.state.sidebarCollapsed).toBe(true);
   });
 
-  it('collapseSidebar and expandSidebar set the flag directly', () => {
+  it('collapseSidebar sets the flag directly', () => {
     const store = createStore({ sidebarCollapsed: false });
 
     store.commands.collapseSidebar();
     expect(store.state.sidebarCollapsed).toBe(true);
-
-    store.commands.expandSidebar();
-    expect(store.state.sidebarCollapsed).toBe(false);
   });
 
   it('openSidebarTab enforces the tab⇒expanded invariant', () => {

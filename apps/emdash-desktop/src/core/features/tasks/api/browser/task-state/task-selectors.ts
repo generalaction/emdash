@@ -103,7 +103,6 @@ export function taskViewKind(store: TaskStore | undefined, projectId: string): T
   return 'ready';
 }
 
-/** Returns the narrowed provisioned task store if the task is provisioned, otherwise undefined. */
 export function asProvisioned(
   store: TaskStore | undefined
 ): (TaskStore & { state: 'provisioned'; workspaceId: string }) | undefined {
@@ -116,7 +115,6 @@ export function taskDisplayName(store: TaskStore | undefined): string | undefine
   return store.data.name;
 }
 
-/** Returns the error message for error states. */
 export function taskErrorMessage(store: TaskStore | undefined): string | undefined {
   if (!store) return undefined;
   if (isUnregistered(store) && store.phase === 'create-error') {

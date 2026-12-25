@@ -272,20 +272,7 @@ describe('PrSelector', () => {
   });
 
   it('passes debounced input text as the pull request search query', async () => {
-    await act(async () => {
-      root.render(
-        React.createElement(
-          QueryClientProvider,
-          { client: queryClient },
-          React.createElement(PrSelector, {
-            value: null,
-            onValueChange: vi.fn(),
-            projectId: PROJECT_ID,
-            repositoryUrl: REPOSITORY_URL,
-          })
-        )
-      );
-    });
+    await renderSelector();
 
     expect(mocks.listPullRequests).toHaveBeenCalledWith(
       expect.objectContaining({ searchQuery: undefined })
@@ -310,20 +297,7 @@ describe('PrSelector', () => {
   it('reloads cached selector results on inventory revisions without triggering refresh', async () => {
     mocks.syncState.mockReturnValue({ phase: 'running', kind: 'repository', revision: 0 });
     mocks.listPullRequests.mockResolvedValueOnce({ success: true, data: { prs: [] } });
-    await act(async () => {
-      root.render(
-        React.createElement(
-          QueryClientProvider,
-          { client: queryClient },
-          React.createElement(PrSelector, {
-            value: null,
-            onValueChange: vi.fn(),
-            projectId: PROJECT_ID,
-            repositoryUrl: REPOSITORY_URL,
-          })
-        )
-      );
-    });
+    await renderSelector();
     expect(mocks.listPullRequests).toHaveBeenCalledTimes(1);
     expect(mocks.refreshRepository).not.toHaveBeenCalled();
     expect(container.textContent).toContain('Loading pull requests…');
@@ -335,20 +309,7 @@ describe('PrSelector', () => {
   });
 
   it('clears the active search query immediately when the status filter changes', async () => {
-    await act(async () => {
-      root.render(
-        React.createElement(
-          QueryClientProvider,
-          { client: queryClient },
-          React.createElement(PrSelector, {
-            value: null,
-            onValueChange: vi.fn(),
-            projectId: PROJECT_ID,
-            repositoryUrl: REPOSITORY_URL,
-          })
-        )
-      );
-    });
+    await renderSelector();
 
     const input = container.querySelector('[data-testid="search-input"]');
     expect(input).not.toBeNull();
@@ -394,20 +355,7 @@ describe('PrSelector', () => {
     });
     mocks.listPullRequests.mockResolvedValue({ success: true, data: { prs: [] } });
 
-    await act(async () => {
-      root.render(
-        React.createElement(
-          QueryClientProvider,
-          { client: queryClient },
-          React.createElement(PrSelector, {
-            value: null,
-            onValueChange: vi.fn(),
-            projectId: PROJECT_ID,
-            repositoryUrl: REPOSITORY_URL,
-          })
-        )
-      );
-    });
+    await renderSelector();
 
     await vi.waitFor(() => {
       expect(container.textContent).toContain(
@@ -428,20 +376,7 @@ describe('PrSelector', () => {
     });
     mocks.listPullRequests.mockResolvedValue({ success: true, data: { prs: [makePr()] } });
 
-    await act(async () => {
-      root.render(
-        React.createElement(
-          QueryClientProvider,
-          { client: queryClient },
-          React.createElement(PrSelector, {
-            value: null,
-            onValueChange: vi.fn(),
-            projectId: PROJECT_ID,
-            repositoryUrl: REPOSITORY_URL,
-          })
-        )
-      );
-    });
+    await renderSelector();
 
     await vi.waitFor(() => {
       expect(container.textContent).toContain('GitHub sync failed for this repository.');
@@ -487,7 +422,7 @@ describe('PrSelector', () => {
     ).not.toBeNull();
   });
 
-  function renderSelector(provider = 'github') {
+  function renderSelector(provider?: string) {
     return act(async () => {
       root.render(
         React.createElement(

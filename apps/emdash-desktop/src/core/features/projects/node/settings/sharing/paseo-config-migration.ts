@@ -51,7 +51,6 @@ type PaseoMigrationData = {
   settings: ShareableProjectSettings;
   files: string[];
   fields: ShareableProjectSettingsWriteField[];
-  unsupportedFields: string[];
 };
 
 function normalizeCommand(value: string | string[] | undefined): string | undefined {
@@ -69,21 +68,7 @@ function toPaseoMigration(data: PaseoMigrationData): ProjectConfigMigration | nu
     files: data.files,
     fields: data.fields,
     settings: data.settings,
-    unsupportedFields: data.unsupportedFields,
   };
-}
-
-function addUnsupportedScripts(
-  data: PaseoMigrationData,
-  scripts: z.infer<typeof paseoConfigSchema>['scripts']
-): void {
-  if (!scripts) return;
-
-  for (const [name, script] of Object.entries(scripts)) {
-    if (script.command !== undefined) data.unsupportedFields.push(`scripts.${name}.command`);
-    if (script.type !== undefined) data.unsupportedFields.push(`scripts.${name}.type`);
-    if (script.port !== undefined) data.unsupportedFields.push(`scripts.${name}.port`);
-  }
 }
 
 async function readPaseoMigrationData(
@@ -94,7 +79,6 @@ async function readPaseoMigrationData(
     settings: {},
     files: [],
     fields: [],
-    unsupportedFields: [],
   };
 
   const paseoConfigPath = projectPath(project, PASEO_CONFIG_FILE);
@@ -122,11 +106,6 @@ async function readPaseoMigrationData(
 
   addScript(data, 'scripts.setup', normalizeCommand(paseoConfig.worktree?.setup));
   addScript(data, 'scripts.teardown', normalizeCommand(paseoConfig.worktree?.teardown));
-  addUnsupportedScripts(data, paseoConfig.scripts);
-
-  if (paseoConfig.worktree?.terminals !== undefined) {
-    data.unsupportedFields.push('worktree.terminals');
-  }
 
   return data;
 }

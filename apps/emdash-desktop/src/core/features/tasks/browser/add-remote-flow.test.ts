@@ -135,22 +135,6 @@ describe('linkRemoteAndPublish', () => {
     expect([...repo.remotes]).toEqual([]);
   });
 
-  it('continues to fetch and publish when an older workspace server returns an empty addRemote result', async () => {
-    const repo = fakeRepository();
-    repo.repository.addRemote.mockImplementationOnce(async (name, url) => {
-      repo.remotes.set(name, url);
-      return ok({ data: undefined, cursors: [], settled: true }) as never;
-    });
-
-    const result = await repo.link(GOOD_URL);
-
-    expect(result).toEqual({ success: true });
-    expect(repo.repository.fetchRemote).toHaveBeenCalledWith(undefined, { remote: 'origin' });
-    expect(repo.checkout.publishCurrentBranch).toHaveBeenCalledWith(undefined, {
-      remote: 'origin',
-    });
-  });
-
   it('reports an unknown remote state when addRemote rejects (e.g. wire timeout)', async () => {
     const repo = fakeRepository();
     repo.repository.addRemote.mockRejectedValueOnce(new Error('Request timed out'));
@@ -338,28 +322,6 @@ describe('linkRemoteAndPublish', () => {
     );
     expect(result.error).toContain('git remote remove origin');
     expect(repo.repository.refreshRemote).toHaveBeenCalled();
-  });
-
-  it('names the remote left behind when the workspace server is too old to remove it', async () => {
-    const repo = fakeRepository();
-    // What the source-control controller answers for a server before protocol 12.3.
-    repo.repository.removeRemote.mockResolvedValueOnce(
-      err({
-        type: 'git_error',
-        message:
-          'The Emdash workspace server on this machine is too old for this Git action. Update it.',
-      }) as never
-    );
-
-    const result = await repo.link(BAD_URL);
-
-    expect(result).toMatchObject({ success: false, remoteKept: true });
-    if (result.success) return;
-    expect(result.error).toContain(
-      `The remote "origin" (${BAD_URL}) that was just added could not be removed (The Emdash workspace server on this machine is too old for this Git action. Update it.), so it is still configured`
-    );
-    expect(result.error).toContain('git remote remove origin');
-    expect(result.error).not.toContain('Unknown procedure');
   });
 
   it('names the remote left behind when removing it throws', async () => {

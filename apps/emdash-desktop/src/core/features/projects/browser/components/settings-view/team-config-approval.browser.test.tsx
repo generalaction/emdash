@@ -189,7 +189,6 @@ describe('team config review', () => {
               files: ['environment.toml'],
               fields: ['scripts.setup', 'scripts.teardown', 'preservePatterns'],
               settings: { scripts: imported, preservePatterns: ['.env'] },
-              unsupportedFields: [],
             },
           ]}
           migrateProjectConfig={migrateProjectConfig}

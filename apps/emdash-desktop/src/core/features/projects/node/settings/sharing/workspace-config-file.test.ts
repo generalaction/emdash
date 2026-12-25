@@ -48,7 +48,6 @@ describe('writing .emdash.json on a host', () => {
           const read = await host.readText(key);
           return read.success && dropEtag ? ok({ ...read.data, etag: undefined }) : read;
         },
-        createFile: (key: Parameters<typeof host.createFile>[0]) => host.createFile(key),
         upload: async (...args: Parameters<typeof host.upload>) => {
           await before.upload?.();
           return host.upload(...args);

@@ -217,16 +217,6 @@ export class TaskStore implements TaskState {
     this.errorMessage = undefined;
   }
 
-  transitionToUnregistered(data: UnregisteredTaskData): void {
-    this.workspaceId = null;
-    this.workspacePath = null;
-    this.workspaceSshConnectionId = undefined;
-    this.data = data;
-    this.state = 'unregistered';
-    this.phase = 'creating';
-    this.errorMessage = undefined;
-  }
-
   activate(): void {
     this.restoreOperationalStores();
     this.stores!.activate();
