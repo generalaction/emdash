@@ -1,5 +1,5 @@
 import type { ILink } from '@xterm/xterm';
-import { columnMapForLine } from './terminal-cell-columns';
+import { columnMapForLine, lineFillsWidth } from './terminal-cell-columns';
 
 // Lookbehind on `:` keeps URLs (`https://...`) with WebLinksAddon.
 const FILE_PATH_PATTERN =
@@ -114,10 +114,13 @@ function expandHardLineBreakPathContinuations(
   const previousLine = previousBufferLine?.isWrapped
     ? undefined
     : previousBufferLine?.translateToString(true);
+  // A program that breaks a path at the terminal's edge fills the row. A shorter row, such as one
+  // of a list of paths, ends where its own text ends.
   if (
     firstLine !== undefined &&
     previousBufferLine !== undefined &&
     previousLine !== undefined &&
+    lineFillsWidth(previousBufferLine) &&
     endsWithPathContinuation(previousLine) &&
     startsWithPathContinuation(firstLine)
   ) {
@@ -139,11 +142,14 @@ function expandHardLineBreakPathContinuations(
   }
 
   const lastLineIndex = expanded.startBufferIndex + expanded.lineTexts.length - 1;
+  const lastBufferLine = buffer.getLine(lastLineIndex);
   const nextBufferLine = buffer.getLine(lastLineIndex + 1);
   const nextLine = nextBufferLine?.translateToString(true);
   if (
+    lastBufferLine !== undefined &&
     nextBufferLine !== undefined &&
     nextLine !== undefined &&
+    lineFillsWidth(lastBufferLine) &&
     endsWithPathContinuation(expanded.text) &&
     startsWithPathContinuation(nextLine)
   ) {

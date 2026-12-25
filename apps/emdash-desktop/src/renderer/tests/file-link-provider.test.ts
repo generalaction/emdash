@@ -109,6 +109,15 @@ describe('file link provider', () => {
     expect(findFileLinks(buffer, 2)).toEqual([expectedSecondLineLink]);
   });
 
+  it.each([
+    { rows: ['src/a.ts', 'src/b.ts'], links: ['src/a.ts', 'src/b.ts'] },
+    { rows: ['src/', 'lib.ts'], links: [undefined, undefined] },
+  ])('does not join one-path-per-line output: $rows', ({ rows, links }) => {
+    const buffer = makeBuffer(rows.map((row) => new MockBufferLine(row)));
+
+    expect(rows.map((_, index) => findFileLinks(buffer, index + 1)[0]?.text)).toEqual(links);
+  });
+
   it('path after CJK text maps to cell columns', () => {
     const buffer = makeBuffer([new MockBufferLine('中文 src/a.ts')]);
 

@@ -33,6 +33,14 @@ export function columnMapForLine(line: object): (offset: number) => number {
   return (offset) => offsetColumns[offset] ?? offset + 1;
 }
 
+/** Whether the row has text up to the terminal's last column. */
+export function lineFillsWidth(line: object): boolean {
+  if (!hasCellAccess(line)) return false;
+  const last = line.getCell(line.length - 1);
+  // A zero-width last cell is the second half of a wide character.
+  return last !== undefined && (last.getWidth() === 0 || last.getChars() !== '');
+}
+
 function hasCellAccess(line: object): line is LineWithCells {
   return (
     'length' in line &&
