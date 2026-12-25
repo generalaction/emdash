@@ -93,6 +93,10 @@ export function credentialField(name: string): false | 'credential' | 'container
   return CREDENTIAL_CONTAINER.test(normalized) ? 'container' : 'credential';
 }
 
+/** A space or tab, raw or as any JSON escape. */
+const ESCAPED_BLANK = String.raw`\\+(?:t|u00(?:09|20))`;
+const INDENT = String.raw`(?:[ \t]|${ESCAPED_BLANK})`;
+
 /**
  * Header position, for the suffix families: the start of a line (raw or serialized, optionally
  * indented or after a one-word prefix such as Git's `remote:`), or just after a quote. Prose such as
@@ -102,23 +106,8 @@ export function credentialField(name: string): false | 'credential' | 'container
  * lookbehind runs only where such a header starts; its indentation is bounded too. Run at every
  * position with an unbounded `[ \t]+`, it rescanned a whole run of blanks from each position.
  */
-/** A space or tab, raw or as any JSON escape. */
-const ESCAPED_BLANK = String.raw`\\+(?:t|u00(?:09|20))`;
-const INDENT = String.raw`(?:[ \t]|${ESCAPED_BLANK})`;
 const HEADER_POSITION = String.raw`${WORD_START}(?=(?:${CREDENTIAL_HEADER_FAMILY})[ \t]*:)(?<=(?:^|[\r\n\v\f"']|\\+[nrf]|\\u000[a-dA-D])(?:${INDENT}{1,64}|[^\s\\"'=]{1,40}${INDENT}{1,64})?)`;
 
-/**
- * The value of a credential header, up to the end of its line. Redaction runs on raw text and on
- * JSON-serialized log lines (where a line break is `\n`, or `\\n` one level deeper), so the value
- * stops at a raw line break and at any backslash run followed by `n` or `r`. It also stops at the
- * unescaped `"` that closes a JSON string; a quoted segment inside the value, such as Digest's
- * `username="alice"` (or `\"alice\"` once serialized), is consumed whole when it closes at the same
- * escape level it opened at. An opening quote followed by `,` `}` `]` `:` or the end of input is
- * the end of a JSON string, not a segment, so a serialized line stays valid JSON.
- *
- * Every token begins with a distinct character class, so matching stays linear. `group` names the
- * quote-level capture, which must be unique within one pattern.
- */
 /**
  * A double-quoted segment, opened by a quote with `group` capturing the backslashes before it (none
  * in raw text, one once serialized, three twice serialized). At that escape level each raw
@@ -145,6 +134,18 @@ function quotedSegment(group: string, stopChars = '', openGuard = ''): string {
  */
 const JSON_STRING_END = String.raw`(?:\s|\\+[nrt])*(?:,(?:\s|\\+[nrt])*(?:\\*"|[-\d{[]|true\b|false\b|null\b)|[}\]:]|$)`;
 
+/**
+ * The value of a credential header, up to the end of its line. Redaction runs on raw text and on
+ * JSON-serialized log lines (where a line break is `\n`, or `\\n` one level deeper), so the value
+ * stops at a raw line break and at any backslash run followed by `n` or `r`. It also stops at the
+ * unescaped `"` that closes a JSON string; a quoted segment inside the value, such as Digest's
+ * `username="alice"` (or `\"alice\"` once serialized), is consumed whole when it closes at the same
+ * escape level it opened at. An opening quote followed by `,` `}` `]` `:` or the end of input is
+ * the end of a JSON string, not a segment, so a serialized line stays valid JSON.
+ *
+ * Every token begins with a distinct character class, so matching stays linear. `group` names the
+ * quote-level capture, which must be unique within one pattern.
+ */
 function credentialHeaderValue(stopChars = '', group = 'q'): string {
   const segment = quotedSegment(group, stopChars, `(?!${JSON_STRING_END})`);
   // A quote that opens no complete segment, such as the unbalanced quote in `"Basic abc`, is part
@@ -176,13 +177,6 @@ function authParam(group: string): string {
 const CONTINUATION_LEAD = String.raw`${LINE_BREAK}(?:[^\s\\"'=]{1,40}${BLANK})?${BLANKS}`;
 
 /**
- * A continuation line made only of auth parameters (`response="…", nonce=…`), separated by commas
- * or whitespace and followed by the end of the line or of the enclosing JSON string. RFC 9112
- * forbids senders to generate obs-fold, but remote command output is attacker-controlled, so these
- * lines are redacted too; a stack frame, YAML, or prose line is not a parameter list and survives.
- * The separators make each split unambiguous, so matching stays linear.
- */
-/**
  * Between auth parameters: blanks with an optional comma, or a comma with optional blanks. Each
  * alternative starts with a different character and every blank run is followed by a comma or by
  * the end of the separator, so no two blank runs can split the same characters. The earlier
@@ -190,6 +184,13 @@ const CONTINUATION_LEAD = String.raw`${LINE_BREAK}(?:[^\s\\"'=]{1,40}${BLANK})?$
  */
 const PARAM_SEPARATOR = String.raw`(?:${BLANKS}(?:,${OPTIONAL_BLANKS})?|,${OPTIONAL_BLANKS})`;
 
+/**
+ * A continuation line made only of auth parameters (`response="…", nonce=…`), separated by commas
+ * or whitespace and followed by the end of the line or of the enclosing JSON string. RFC 9112
+ * forbids senders to generate obs-fold, but remote command output is attacker-controlled, so these
+ * lines are redacted too; a stack frame, YAML, or prose line is not a parameter list and survives.
+ * The separators make each split unambiguous, so matching stays linear.
+ */
 const AUTH_PARAM_LINE = String.raw`${authParam('p1')}(?:${PARAM_SEPARATOR}${authParam('p2')})*${PARAM_SEPARATOR}?(?=[\r\n]|\\+[nr]|\\*"(?:[,}\]:]|$)|$)`;
 
 const AUTH_PARAM_CONTINUATION = new RegExp(
@@ -625,7 +626,7 @@ function matchAt(pattern: RegExp, value: string, index: number): string | null {
  * A sensitive key or credential header with no value on its own line (`password:`, then the value
  * on the next line, or only a scheme word such as `Bearer` before the break), as YAML-like dumps
  * and wrapped command output produce. The immediately following line may repeat the key line's
- * one-word prefix (Git's `remote:`), which is skipped. After it, if the line is indented, one
+ * prefix (Git's `remote:`, `npm ERR!`), which is skipped. After it, if the line is indented, one
  * quoted or unquoted scalar there is redacted, or a credential header's whole value; if it is not
  * indented, it counts only when that one scalar is all it holds, so prose after a key such as
  * "Missing token:" is kept. The separator may also start the next line. A line that is itself a

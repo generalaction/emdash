@@ -1,11 +1,5 @@
-/**
- * mention-grammar.test.ts — unit tests for the shared mention grammar.
- */
-
 import { describe, expect, it } from 'vitest';
 import { AT_BARE_PATTERN, SLASH_PATTERN, stringifyMention } from './mention-grammar';
-
-// ── stringifyMention ─────────────────────────────────────────────────────────
 
 describe('stringifyMention', () => {
   it('emits bare @label for non-file and non-issue kinds', () => {
@@ -97,8 +91,6 @@ describe('stringifyMention', () => {
   });
 });
 
-// ── AT_BARE_PATTERN ───────────────────────────────────────────────────────────
-
 describe('AT_BARE_PATTERN', () => {
   function matchBare(text: string): string | null {
     const re = new RegExp(AT_BARE_PATTERN, 'g');
@@ -130,8 +122,6 @@ describe('AT_BARE_PATTERN', () => {
     expect(matchBare('@ foo')).toBeNull();
   });
 });
-
-// ── SLASH_PATTERN ─────────────────────────────────────────────────────────────
 
 describe('SLASH_PATTERN', () => {
   function matchSlash(text: string): string | null {
