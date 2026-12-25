@@ -43,7 +43,7 @@ function createRuntime(
     } as unknown as AgentPluginHost,
     env: async () => env,
     exec: {
-        exec,
+      exec,
       execStreaming: vi.fn(() => Promise.resolve({ exitCode: 0 })),
       dispose: vi.fn(),
     },

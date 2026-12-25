@@ -11,6 +11,7 @@ import {
 } from '#primitives/agent-env/api';
 import type { EnvSource, IExecutionContext } from '#primitives/exec/api';
 import type { HostDependencyResolver, Platform } from '#primitives/host-dependencies/api';
+import type { McpServerRegistration } from '#primitives/mcp/api';
 import type { PluginFs } from '#primitives/plugin-fs/api';
 import type {
   AcpSpawnResult,
@@ -22,10 +23,6 @@ import type {
   IAgentAuthBehavior,
 } from '#services/agent-plugins/api/plugins/capabilities/auth';
 import type {
-  McpServerRegistration,
-} from '#primitives/mcp/api';
-import type { IMcpBehavior } from './capabilities/mcp';
-import type {
   AgentCommand,
   CommandContext,
 } from '#services/agent-plugins/api/plugins/capabilities/prompt';
@@ -35,6 +32,7 @@ import {
   type SpawnContextError,
   type SpawnContextResolver,
 } from '#services/agent-plugins/api/spawn-context';
+import type { IMcpBehavior } from './capabilities/mcp';
 import type { ConfigRootContext } from './helpers/config-root';
 import { createLocalPluginFs } from './helpers/local-plugin-fs';
 import type { CLIAgentPluginProvider } from './index';

@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
 import { GROWTH_TEST_TIMEOUT_MS, LINEAR_GROWTH_LIMIT, measureGrowth } from '@emdash/shared/testing';
+import { describe, expect, it } from 'vitest';
 import {
   isGitHubDotComHost,
   parseRepositoryRef,
@@ -18,8 +18,6 @@ describe('parseRepositoryRef', () => {
       repositoryUrl: 'https://github.com/owner/repo',
     });
   });
-
-
   it('ignores SSH ports for canonical URLs', () => {
     expect(parseRepositoryRef('ssh://git@ghe.example.com:2222/owner/repo.git')).toEqual({
       host: 'ghe.example.com',
@@ -71,8 +69,6 @@ describe('splitNameWithOwner', () => {
     );
   });
 });
-
-
 describe('parseRepositoryRef remote URL forms', () => {
   it.each([
     ['https://github.com/owner/repo', 'github.com', 'owner/repo'],

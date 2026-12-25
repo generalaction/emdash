@@ -46,7 +46,7 @@ function createRuntime(
     agentHost,
     env: async () => userEnv,
     exec: {
-        exec: vi.fn(() => Promise.resolve({ stdout: '', stderr: '' })),
+      exec: vi.fn(() => Promise.resolve({ stdout: '', stderr: '' })),
       execStreaming: vi.fn(() => Promise.resolve({ exitCode: 0 })),
       dispose: vi.fn(),
     },
