@@ -7,24 +7,18 @@ import { type ProjectDirectoryPickerClient } from './project-directory-picker';
 interface DirectoryFieldProps {
   strategy: Strategy;
   connectionId?: string;
-  title: string;
-  message: string;
   path?: string;
   getProjectsClient(): Promise<ProjectDirectoryPickerClient>;
   onPathChange: (path: string) => void;
-  placeholder?: string;
   ensureDefaultRoot?: boolean;
 }
 
 export function DirectoryField({
   strategy,
   connectionId,
-  title,
-  message,
   onPathChange,
   path = '',
   getProjectsClient,
-  placeholder = 'Select a directory',
   ensureDefaultRoot = false,
 }: DirectoryFieldProps) {
   const openDirectorySelectorModal = useOpenModal('directorySelectorModal');
@@ -46,8 +40,8 @@ export function DirectoryField({
     const result = await (
       await getHostClient()
     ).openSelectDirectoryDialog({
-      title,
-      message,
+      title: 'Select a local project',
+      message: 'Select a project directory to open',
     });
     if (result) {
       onPathChange(result);
@@ -57,7 +51,7 @@ export function DirectoryField({
   return (
     <DirectoryFieldPrimitive
       path={path}
-      placeholder={placeholder}
+      placeholder="Select a directory"
       disabled={disabled}
       onClick={() => void handleChooseDirectory()}
     />

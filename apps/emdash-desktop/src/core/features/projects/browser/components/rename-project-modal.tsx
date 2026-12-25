@@ -1,6 +1,6 @@
 import { Button, Dialog, Field, Input } from '@emdash/ui/react/primitives';
 import { observer } from 'mobx-react-lite';
-import { useCallback, useState } from 'react';
+import { useState } from 'react';
 import { getProjectManagerStore } from '@core/features/projects/api/browser/stores/project-selectors';
 import { useModalController } from '@core/manifests/browser/modal-api';
 import { ConfirmButton } from '@core/primitives/keybindings/browser/confirm-button';
@@ -25,7 +25,7 @@ export const RenameProjectModal = observer(function RenameProjectModal({
   const isUnchanged = trimmedName === currentName;
   const isValid = !isEmpty && !isUnchanged;
 
-  const handleSubmit = useCallback(async () => {
+  const handleSubmit = async () => {
     if (!isValid || isSubmitting) return;
     setIsSubmitting(true);
     setError(null);
@@ -36,7 +36,7 @@ export const RenameProjectModal = observer(function RenameProjectModal({
       setError(e instanceof Error ? e.message : 'Failed to rename project');
       setIsSubmitting(false);
     }
-  }, [isValid, isSubmitting, projectId, trimmedName, complete]);
+  };
 
   return (
     <>

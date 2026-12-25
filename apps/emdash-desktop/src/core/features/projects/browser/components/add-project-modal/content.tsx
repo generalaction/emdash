@@ -45,8 +45,6 @@ export function PickExistingPanel({
           path={target.path}
           onPathChange={onPick}
           getProjectsClient={getProjectsClient}
-          title="Select a local project"
-          message="Select a project directory to open"
         />
       </Field.Root>
       {untrustedRepositoryNotice}
@@ -241,8 +239,6 @@ export function CreateRepositoryPanel({
             onPathChange={state.setPath}
             getProjectsClient={getProjectsClient}
             ensureDefaultRoot={ensureDefaultRoot}
-            title="Select a local project"
-            message="Select a project directory to open"
           />
         </Field.Root>
       </Field.Group>
@@ -314,8 +310,6 @@ export function ClonePanel({
             onPathChange={state.setPath}
             getProjectsClient={getProjectsClient}
             ensureDefaultRoot={ensureDefaultRoot}
-            title="Select a local project"
-            message="Select a project directory to open"
           />
         </Field.Root>
       </Field.Group>
