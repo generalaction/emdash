@@ -15,7 +15,6 @@ export type ShareableFieldDescriptor = {
   normalizeText(value: string): string;
   placeholder?: string;
   description?: string;
-  multiline: boolean;
   group?: 'lifecycle';
 };
 
@@ -41,7 +40,6 @@ export const SHAREABLE_FIELD_DESCRIPTORS: ShareableFieldDescriptor[] = [
     placeholder: '.env\n.env.local',
     description:
       'Gitignored and untracked files matching these glob patterns are copied from the main repo into each worktree. One pattern per line.',
-    multiline: true,
   },
   {
     id: 'scripts.prepare',
@@ -52,7 +50,6 @@ export const SHAREABLE_FIELD_DESCRIPTORS: ShareableFieldDescriptor[] = [
     placeholder: 'python -m venv .venv\nmise install',
     description:
       'Commands run after workspace creation. Task sessions start after these commands exit.',
-    multiline: true,
     group: 'lifecycle',
   },
   {
@@ -62,7 +59,6 @@ export const SHAREABLE_FIELD_DESCRIPTORS: ShareableFieldDescriptor[] = [
     leafLabel: 'setup',
     normalizeText: trimText,
     placeholder: 'npm install\ncp .env.example .env',
-    multiline: true,
     group: 'lifecycle',
   },
   {
@@ -72,7 +68,6 @@ export const SHAREABLE_FIELD_DESCRIPTORS: ShareableFieldDescriptor[] = [
     leafLabel: 'run',
     normalizeText: trimText,
     placeholder: 'npm run dev',
-    multiline: true,
     group: 'lifecycle',
   },
   {
@@ -82,7 +77,6 @@ export const SHAREABLE_FIELD_DESCRIPTORS: ShareableFieldDescriptor[] = [
     leafLabel: 'teardown',
     normalizeText: trimText,
     placeholder: 'docker compose down',
-    multiline: true,
     group: 'lifecycle',
   },
 ];
