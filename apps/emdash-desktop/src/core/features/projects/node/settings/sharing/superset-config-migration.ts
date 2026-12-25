@@ -40,13 +40,10 @@ const supersetConfigSchema = z
   })
   .passthrough();
 
-type SupersetScriptConfig = z.infer<typeof supersetScriptSchema>;
-
 type SupersetMigrationData = {
   settings: ShareableProjectSettings;
   files: string[];
   fields: ShareableProjectSettingsWriteField[];
-  unsupportedFields: string[];
 };
 
 const SUPERSET_SCRIPT_FIELDS = [
@@ -58,16 +55,6 @@ const SUPERSET_SCRIPT_FIELDS = [
   target: ShareableProjectSettingsWriteField;
 }>;
 
-function addUnsupportedOverrideFields(
-  data: SupersetMigrationData,
-  source: 'setup' | 'run' | 'teardown',
-  script: SupersetScriptConfig
-): void {
-  if (Array.isArray(script)) return;
-  if (script.before !== undefined) data.unsupportedFields.push(`${source}.before`);
-  if (script.after !== undefined) data.unsupportedFields.push(`${source}.after`);
-}
-
 function toSupersetMigration(data: SupersetMigrationData): ProjectConfigMigration | null {
   if (data.fields.length === 0) return null;
   return {
@@ -76,7 +63,6 @@ function toSupersetMigration(data: SupersetMigrationData): ProjectConfigMigratio
     files: data.files,
     fields: data.fields,
     settings: data.settings,
-    unsupportedFields: data.unsupportedFields,
   };
 }
 
@@ -88,7 +74,6 @@ async function readSupersetMigrationData(
     settings: {},
     files: [],
     fields: [],
-    unsupportedFields: [],
   };
 
   const supersetConfigPath = projectPath(project, SUPERSET_CONFIG_FILE);
@@ -116,17 +101,12 @@ async function readSupersetMigrationData(
 
   for (const { source, target } of SUPERSET_SCRIPT_FIELDS) {
     const script = config[source];
-    if (script === undefined) continue;
+    if (!Array.isArray(script)) continue;
 
-    if (Array.isArray(script)) {
-      const value = normalizedCommandLines(script);
-      if (!value) continue;
-      setScript(data.settings, target, value);
-      data.fields.push(target);
-      continue;
-    }
-
-    addUnsupportedOverrideFields(data, source, script);
+    const value = normalizedCommandLines(script);
+    if (!value) continue;
+    setScript(data.settings, target, value);
+    data.fields.push(target);
   }
 
   return data;

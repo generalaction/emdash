@@ -203,7 +203,6 @@ describe('config migration', () => {
           scripts: { setup: 'pnpm install', run: 'pnpm dev', teardown: 'pnpm cleanup' },
           preservePatterns: ['.env', '.env.local', '!*.example'],
         },
-        unsupportedFields: ['runScriptMode', 'enterpriseDataPrivacy'],
       },
     ]);
   });
@@ -261,7 +260,6 @@ describe('config migration', () => {
         files: ['conductor.json'],
         fields: ['scripts.setup'],
         settings: { scripts: { setup: 'pnpm install' } },
-        unsupportedFields: [],
       },
     ]);
 
@@ -332,7 +330,6 @@ describe('config migration', () => {
             teardown: 'docker-compose down',
           },
         },
-        unsupportedFields: [],
       },
     ]);
   });
@@ -450,13 +447,6 @@ describe('config migration', () => {
             teardown: 'npm run db:drop || true',
           },
         },
-        unsupportedFields: [
-          'scripts.test.command',
-          'scripts.web.command',
-          'scripts.web.type',
-          'scripts.web.port',
-          'worktree.terminals',
-        ],
       },
     ]);
   });
@@ -587,7 +577,6 @@ describe('config migration', () => {
             teardown: 'docker compose down',
           },
         },
-        unsupportedFields: ['actions.Run.command', 'actions.Run.icon'],
       },
     ]);
   });

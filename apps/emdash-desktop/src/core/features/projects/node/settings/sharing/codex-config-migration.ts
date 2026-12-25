@@ -49,26 +49,7 @@ type CodexMigrationData = {
   settings: ShareableProjectSettings;
   files: string[];
   fields: ShareableProjectSettingsWriteField[];
-  unsupportedFields: string[];
 };
-
-function actionLabel(action: z.infer<typeof codexActionSchema>, index: number): string {
-  const name = action.name?.trim();
-  return name ? name : String(index);
-}
-
-function addUnsupportedActions(
-  data: CodexMigrationData,
-  actions: z.infer<typeof codexEnvironmentSchema>['actions']
-): void {
-  if (!actions) return;
-
-  actions.forEach((action, index) => {
-    const label = actionLabel(action, index);
-    if (action.command !== undefined) data.unsupportedFields.push(`actions.${label}.command`);
-    if (action.icon !== undefined) data.unsupportedFields.push(`actions.${label}.icon`);
-  });
-}
 
 function toCodexMigration(data: CodexMigrationData): ProjectConfigMigration | null {
   if (data.fields.length === 0) return null;
@@ -78,7 +59,6 @@ function toCodexMigration(data: CodexMigrationData): ProjectConfigMigration | nu
     files: data.files,
     fields: data.fields,
     settings: data.settings,
-    unsupportedFields: data.unsupportedFields,
   };
 }
 
@@ -90,7 +70,6 @@ async function readCodexMigrationData(
     settings: {},
     files: [],
     fields: [],
-    unsupportedFields: [],
   };
 
   const environmentPath = projectPath(project, CODEX_ENVIRONMENT_FILE);
@@ -118,7 +97,6 @@ async function readCodexMigrationData(
 
   addScript(data, 'scripts.setup', trimmedText(codexEnvironment.setup?.script));
   addScript(data, 'scripts.teardown', trimmedText(codexEnvironment.cleanup?.script));
-  addUnsupportedActions(data, codexEnvironment.actions);
 
   return data;
 }
