@@ -102,13 +102,7 @@ export class ManagedHostConnection implements HostConnection {
     this.supervisor.assertCanConnect(runtime);
     this.intentRevision += 1;
     const stopRevision = this.stopRevision;
-    try {
-      await this.writeIntent(true);
-    } catch (error) {
-      if (!this.scope.disposed && this.stopRevision === stopRevision)
-        this.supervisor.intentFailed(error);
-      throw error;
-    }
+    await this.writeIntent(true);
     if (this.stopRevision !== stopRevision || this.scope.disposed)
       throw new Error('Host Connect was superseded');
     this.supervisor.assertCanConnect(runtime);
