@@ -271,9 +271,18 @@ while :; do
 done
 
 printf '%s\n' "$$" > "$lock_pid_file"
+release_lock() {
+  if [ "$(cat "$lock_pid_file" 2>/dev/null || true)" != "$$" ]; then
+    return
+  fi
+  released_lock=$lock.released.$$
+  if mv -- "$lock" "$released_lock" 2>/dev/null; then
+    rm -rf -- "$released_lock"
+  fi
+}
 cleanup() {
   rm -rf -- "$staging" "$archive" "$next_link"
-  rm -rf -- "$lock"
+  release_lock
 }
 trap cleanup EXIT
 trap 'exit 129' HUP
