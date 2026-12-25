@@ -20,9 +20,6 @@ import {
   type ButtonProps,
   type ButtonVariant,
 } from '../button';
-// Relative type import: the dts emitter rewrites `@styles/*` type imports to a
-// dangling relative path, silently degrading the variant prop types.
-import type { ControlVariantProps } from '../../../styles/recipes/control.css';
 import * as styles from './split-button.css';
 import { controlVariants } from '@styles/recipes/control.css';
 
