@@ -5,16 +5,10 @@ import React from 'react';
 import { useAppSettingsKey } from '@core/features/settings/api/browser/use-app-settings-key';
 import { soundPlayer } from '@core/features/settings/browser/sound-player';
 import { getHostClient } from '@core/primitives/desktop-host/browser/host-client';
+import { basenameFromAnyPath } from '@core/primitives/path-name/api';
 import { cn } from '@core/primitives/styling/browser/cn';
 import { ResetToDefaultButton } from './ResetToDefaultButton';
 import { SettingRow } from './SettingRow';
-
-const getFileName = (path: string): string => {
-  const trimmed = path.trim();
-  if (!trimmed) return '';
-  const parts = trimmed.split(/[/\\]/);
-  return parts[parts.length - 1] || trimmed;
-};
 
 function PreviewSoundButton({
   path,
@@ -149,7 +143,9 @@ const NotificationSettingsCard: React.FC = () => {
                           >
                             <FolderOpen className="size-3.5 shrink-0" />
                             <span className="truncate">
-                              {customSoundPath ? getFileName(customSoundPath) : 'Choose file…'}
+                              {customSoundPath
+                                ? basenameFromAnyPath(customSoundPath)
+                                : 'Choose file…'}
                             </span>
                           </Button>
                         }
