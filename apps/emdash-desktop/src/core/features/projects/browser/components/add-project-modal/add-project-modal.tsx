@@ -319,7 +319,7 @@ export const AddProjectModal = observer(function AddProjectModal({
           mode: 'clone',
           name: projectName.effectiveName,
           path: cloneState.path,
-          repositoryUrl: cloneState.repositoryUrl,
+          repositoryUrl: cloneState.repositoryUrl.trim(),
         };
         break;
     }
