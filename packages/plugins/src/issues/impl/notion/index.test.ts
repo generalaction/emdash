@@ -544,8 +544,8 @@ describe('notion issues plugin', () => {
               paragraphBlock(`table-row-${index}`, `Table row ${index}`)
             )
           : [paragraphBlock('toggle-child', 'Toggle child')]) as unknown as Parameters<
-              typeof formatNotionContext
-            >[0],
+          typeof formatNotionContext
+        >[0],
     });
 
     expect(context).toContain('Table row 49');
