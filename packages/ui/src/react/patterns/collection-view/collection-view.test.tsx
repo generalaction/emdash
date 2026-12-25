@@ -366,7 +366,7 @@ describe('CollectionViewCell', () => {
 });
 
 describe('SortSelect', () => {
-  it('shows the current key label and lists all keys', () => {
+  it('shows the current key label, lists all keys and sets the picked one', async () => {
     const sort: SortApi<'name' | 'date'> = {
       key: 'name',
       dir: 'asc',
@@ -378,5 +378,13 @@ describe('SortSelect', () => {
 
     const trigger = screen.getByRole('combobox', { name: 'Sort' });
     expect(trigger.textContent).toContain('Name');
+
+    fireEvent.click(trigger);
+    expect(await screen.findByRole('option', { name: 'Name' })).toBeTruthy();
+    const date = await screen.findByRole('option', { name: 'Date' });
+    // Base UI only accepts a mouse click that began with a press on the item.
+    fireEvent.pointerDown(date);
+    fireEvent.click(date);
+    expect(sort.setKey).toHaveBeenCalledWith('date');
   });
 });

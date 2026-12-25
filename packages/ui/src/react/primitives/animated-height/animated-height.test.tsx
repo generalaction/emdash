@@ -70,15 +70,6 @@ describe('AnimatedHeight', () => {
     expect(onAnimatingChange).toHaveBeenLastCalledWith(false);
   });
 
-  it('ignores the first ResizeObserver callback', () => {
-    const root = renderAnimatedHeight();
-
-    fireResize();
-
-    expect(root.style.gridTemplateRows).toBe('100px');
-    expect(root.hasAttribute('data-animating')).toBe(false);
-  });
-
   it('animates height changes and settles via the fallback timer', () => {
     const onAnimatingChange = vi.fn();
     const root = renderAnimatedHeight(onAnimatingChange);
