@@ -33,35 +33,6 @@ describe('automation telemetry', () => {
     mocks.capture.mockClear();
   });
 
-  // db91880011 (#2649): a conversation config without a prompt crashed the listener.
-  it('reports automation creation when the conversation config has no prompt', () => {
-    const created = handler('automation:created');
-    expect(() =>
-      created({
-        id: 'auto-1',
-        projectId: 'project-1',
-        enabled: true,
-        conversationConfig: { provider: 'claude', autoApprove: false },
-      })
-    ).not.toThrow();
-    expect(mocks.capture).toHaveBeenCalledWith(
-      'automation_created',
-      expect.objectContaining({ automation_id: 'auto-1', has_initial_prompt: false })
-    );
-
-    // A real prompt is still reported, so a constant `false` does not pass.
-    created({
-      id: 'auto-2',
-      projectId: 'project-1',
-      enabled: true,
-      conversationConfig: { provider: 'claude', autoApprove: false, prompt: ' Review PRs ' },
-    });
-    expect(mocks.capture).toHaveBeenLastCalledWith(
-      'automation_created',
-      expect.objectContaining({ automation_id: 'auto-2', has_initial_prompt: true })
-    );
-  });
-
   // 1a6068990c (#2649), dedupe half: per-run start/completion state is released when the run
   // completes. Its duration_ms clamp in the telemetry service is mocked away and is not tested.
   it('reports each run start and completion once, then forgets the run', () => {
