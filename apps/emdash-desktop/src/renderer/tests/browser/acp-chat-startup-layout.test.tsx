@@ -3,7 +3,6 @@ import type {
   SessionConfigState,
   SessionMcpServer,
   SessionState,
-  SessionUsage,
   PlanState,
   QueuedPrompt,
   TerminalState,
@@ -480,7 +479,6 @@ it('edits and sends queued prompts from explicit row actions without disturbing 
         }),
       },
       config: { current: () => ({ availableCommands: [] }) },
-      usage: { current: () => null },
       mcpServers: { current: () => [] },
       editQueuedPrompt,
       deleteQueuedPrompt,
@@ -724,7 +722,6 @@ it('attaches diff comments only through the mention menu and preserves unsent dr
         current: () => ({ canSubmit: true, pendingPermissions: [], queuedPrompts: [] }),
       },
       config: { current: () => ({ availableCommands: [] }) },
-      usage: { current: () => null },
       mcpServers: { current: () => [] },
       sendPrompt,
       dispose: () => {},
@@ -1151,7 +1148,6 @@ it.each([
   const config = cell<SessionConfigState>({
     availableCommands: [],
   });
-  const usage = { contextUsed: 2_500, contextSize: 10_000, cost: null };
   const setOption = vi.fn(async () => ok({ reapplyFailures: [] }));
   const mcpServers = cell<SessionMcpServer[]>([{ name: 'docs', transport: 'http' }]);
   const contract = defineContract({
@@ -1166,7 +1162,7 @@ it.each([
   const session = expose(contract.acp.session, {
     state,
     config,
-    usage: cell(usage),
+    usage: cell(null),
     plan: cell(null),
     agents: cell([]),
     terminals: cell([]),
@@ -1322,10 +1318,6 @@ it.each([
     await vi.waitFor(() => expect(store.historyLoading).toBe(false));
     await vi.waitFor(() => expect(store.isEmpty).toBe(!populated));
     await vi.waitFor(() => expect(editor()).not.toBeNull());
-    await vi.waitFor(() => expect(store.usage).toEqual(usage));
-    await expect
-      .element(page.getByRole('button', { name: /Context window/ }))
-      .not.toBeInTheDocument();
     await expect.element(page.getByRole('button', { name: 'Add attachment' })).toBeVisible();
     await expect.element(page.getByRole('button', { name: 'Send message' })).toBeVisible();
     if (populated) expect(editorY()).toBeGreaterThan(500);
@@ -1420,7 +1412,6 @@ it.each([
 it.each([
   'history',
   'config',
-  'usage',
   'plan',
   'terminals',
   'mcpServers',
@@ -1473,7 +1464,6 @@ it.each([
     };
     const states = {
       config: cell<SessionConfigState | undefined>(configValue),
-      usage: cell<SessionUsage | null | undefined>(null),
       plan: cell<PlanState | null | undefined>(null),
       terminals: cell<TerminalState[] | undefined>([]),
       mcpServers: cell<SessionMcpServer[] | undefined>([]),
@@ -1492,6 +1482,7 @@ it.each([
     const session = expose(contract.acp.session, {
       ...states,
       state,
+      usage: cell(null),
       agents: cell([]),
       mcpServers:
         delayed === 'mcp-acquisition' || delayed === 'mcp-failure'
@@ -1547,7 +1538,6 @@ it.each([
       if (delayed === 'history') expect(store.historyLoading).toBe(true);
       gate.resolve();
       states.config.set(configValue);
-      states.usage.set(null);
       states.plan.set(null);
       states.terminals.set([]);
       states.mcpServers.set([]);
@@ -1604,7 +1594,6 @@ it('ignores files dropped on the composer until the live session is usable again
         current: () => ({ canSubmit: true, pendingPermissions: [], queuedPrompts: [] }),
       },
       config: { current: () => ({ availableCommands: [] }) },
-      usage: { current: () => null },
       mcpServers: { current: () => [] },
       sendPrompt: vi.fn(async () => ok({ queued: false })),
       dispose: () => {},
@@ -1677,7 +1666,6 @@ it.each(['drop', 'paste'] as const)(
           current: () => ({ canSubmit: true, pendingPermissions: [], queuedPrompts: [] }),
         },
         config: { current: () => ({ availableCommands: [] }) },
-        usage: { current: () => null },
         mcpServers: { current: () => [] },
         sendPrompt: vi.fn(async () => ok({ queued: false })),
         dispose: () => {},
