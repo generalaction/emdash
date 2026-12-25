@@ -153,7 +153,7 @@ const filling = fc.record({
   blank: fc.boolean(),
 });
 
-function resolveFrom(text: string, env: Environment): Promise<ResolvedAgentSocket> {
+async function resolveFrom(text: string, env: Environment): Promise<ResolvedAgentSocket> {
   const runner = async () => ({ stdout: text, stderr: '' });
   return resolveAgentSocketFromResolved(await resolveSshConfig('host', { runner }), env);
 }
