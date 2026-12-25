@@ -62,3 +62,39 @@ describe('normalizeTerminalHttpUrl trailing punctuation', () => {
     expect(normalizeTerminalHttpUrl(input)).toBe(expected);
   });
 });
+
+describe('normalizeTerminalHttpUrl surrounding text', () => {
+  it('removes terminal text after the URL', () => {
+    expect(normalizeTerminalHttpUrl('https://example.com/path (375')).toBe(
+      'https://example.com/path'
+    );
+    expect(normalizeTerminalHttpUrl('https://github.com/acme/repo/pull/593 (375')).toBe(
+      'https://github.com/acme/repo/pull/593'
+    );
+    expect(normalizeTerminalHttpUrl('https://example.com/path\t(375')).toBe(
+      'https://example.com/path'
+    );
+  });
+
+  it('joins URLs split by line breaks', () => {
+    expect(normalizeTerminalHttpUrl('https://example.com/long-\npath')).toBe(
+      'https://example.com/long-path'
+    );
+    expect(
+      normalizeTerminalHttpUrl(
+        'https://uploads.linear.app/d402fa9e-639b-4d1b-837a-c271947359e6/92132495-d5d\n  4-416f-806a-b47089d82878/ad04fc4b-50c0-4770-add5-2d182feb1d24'
+      )
+    ).toBe(
+      'https://uploads.linear.app/d402fa9e-639b-4d1b-837a-c271947359e6/92132495-d5d4-416f-806a-b47089d82878/ad04fc4b-50c0-4770-add5-2d182feb1d24'
+    );
+  });
+
+  it('does not join unrelated text on the next line', () => {
+    expect(normalizeTerminalHttpUrl('https://example.com/path\nStatus: Todo')).toBe(
+      'https://example.com/path'
+    );
+    expect(normalizeTerminalHttpUrl('https://example.com/path\n  Status: Todo')).toBe(
+      'https://example.com/path'
+    );
+  });
+});

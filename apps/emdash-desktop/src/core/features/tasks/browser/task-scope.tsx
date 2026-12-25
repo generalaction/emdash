@@ -2,6 +2,7 @@ import { toast } from '@emdash/ui/react/primitives';
 import { useLayoutEffect, type ReactNode } from 'react';
 import { browserControlsRegistry } from '@core/features/browser/api/browser/browser-controls-registry';
 import type { BrowserTabResource } from '@core/features/browser/api/browser/browser-tab-resource';
+import { conversationTabKind } from '@core/features/conversations/api/browser/conversation-tab-kind';
 import {
   runGitFetch,
   runGitPublishCurrentBranch,
@@ -15,6 +16,7 @@ import {
   getTaskManagerStore,
   getTaskStore,
 } from '@core/features/tasks/api/browser/task-state/task-selectors';
+import type { SidebarTab } from '@core/features/tasks/api/browser/types';
 import { taskViewScope } from '@core/features/tasks/contributions/scopes';
 import { taskViewDef } from '@core/features/tasks/contributions/views';
 import { getTaskComposition } from '@core/features/workbench/api/browser/task-composition-selectors';
@@ -63,11 +65,24 @@ async function createConversation(params: TaskScopeParams, target?: 'right'): Pr
   const taskView = getTaskComposition(params.projectId, params.taskId);
   const { conversationId, type } = outcome.data;
   taskView?.paneLayout.open(
-    type === 'acp' ? 'acp-chat' : 'conversation',
+    conversationTabKind(type),
     { conversationId },
     target ? { preview: false, target } : { preview: false }
   );
   taskView?.setFocusedRegion('main');
+}
+
+function toggleSidebarTab(params: TaskScopeParams, tab: SidebarTab): void {
+  getTaskComposition(params.projectId, params.taskId)?.chrome.commands.toggleSidebarTab(tab);
+}
+
+/** The sidebar task next to this one, or undefined at either end or when this task is not listed. */
+function adjacentTaskEntry(params: TaskScopeParams, offset: 1 | -1) {
+  const entries = getSidebarStore().visibleTaskEntries;
+  const index = entries.findIndex(
+    (entry) => entry.projectId === params.projectId && entry.taskId === params.taskId
+  );
+  return index === -1 ? undefined : entries[index + offset];
 }
 
 const taskScopeImplementation = {
@@ -85,27 +100,15 @@ const taskScopeImplementation = {
   }),
   'task.sidebarChanges': (params) => ({
     availability: () => taskAvailability(params),
-    execute: () => {
-      getTaskComposition(params.projectId, params.taskId)?.chrome.commands.toggleSidebarTab(
-        'changes'
-      );
-    },
+    execute: () => toggleSidebarTab(params, 'changes'),
   }),
   'task.sidebarConversations': (params) => ({
     availability: () => taskAvailability(params),
-    execute: () => {
-      getTaskComposition(params.projectId, params.taskId)?.chrome.commands.toggleSidebarTab(
-        'conversations'
-      );
-    },
+    execute: () => toggleSidebarTab(params, 'conversations'),
   }),
   'task.sidebarFiles': (params) => ({
     availability: () => taskAvailability(params),
-    execute: () => {
-      getTaskComposition(params.projectId, params.taskId)?.chrome.commands.toggleSidebarTab(
-        'files'
-      );
-    },
+    execute: () => toggleSidebarTab(params, 'files'),
   }),
   'task.fileContentSearch': (params) => ({
     availability: () => taskAvailability(params),
@@ -336,23 +339,9 @@ const taskScopeImplementation = {
   }),
   'task.nextTask': (params) => ({
     availability: () =>
-      taskAvailability(
-        params,
-        () => {
-          const entries = getSidebarStore().visibleTaskEntries;
-          const index = entries.findIndex(
-            (entry) => entry.projectId === params.projectId && entry.taskId === params.taskId
-          );
-          return index !== -1 && index < entries.length - 1;
-        },
-        'No next task'
-      ),
+      taskAvailability(params, () => adjacentTaskEntry(params, 1) !== undefined, 'No next task'),
     execute: () => {
-      const entries = getSidebarStore().visibleTaskEntries;
-      const index = entries.findIndex(
-        (entry) => entry.projectId === params.projectId && entry.taskId === params.taskId
-      );
-      const next = entries[index + 1];
+      const next = adjacentTaskEntry(params, 1);
       if (next) getNavigation().navigate(taskViewDef(next));
     },
   }),
@@ -360,22 +349,11 @@ const taskScopeImplementation = {
     availability: () =>
       taskAvailability(
         params,
-        () => {
-          const entries = getSidebarStore().visibleTaskEntries;
-          return (
-            entries.findIndex(
-              (entry) => entry.projectId === params.projectId && entry.taskId === params.taskId
-            ) > 0
-          );
-        },
+        () => adjacentTaskEntry(params, -1) !== undefined,
         'No previous task'
       ),
     execute: () => {
-      const entries = getSidebarStore().visibleTaskEntries;
-      const index = entries.findIndex(
-        (entry) => entry.projectId === params.projectId && entry.taskId === params.taskId
-      );
-      const previous = entries[index - 1];
+      const previous = adjacentTaskEntry(params, -1);
       if (previous) getNavigation().navigate(taskViewDef(previous));
     },
   }),

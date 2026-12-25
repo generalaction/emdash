@@ -106,7 +106,3 @@ export function useCurrentViewParams<TDef extends NavigationViewDefinition>(
     };
   });
 }
-
-export function isCurrentView(currentView: string | null | undefined, target: string): boolean {
-  return currentView === target;
-}

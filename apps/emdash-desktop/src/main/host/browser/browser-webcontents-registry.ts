@@ -10,7 +10,7 @@ import {
   type WebContents,
 } from 'electron';
 import { browserEvents } from '@core/features/browser/node';
-import { desktopHostEvents } from '@core/features/workbench/node';
+import { desktopHostEvents } from '@core/features/workbench/node/event-host';
 import { buildBrowserClaims, type BrowserClaim } from '@core/manifests/shared/browser-claims';
 import {
   browserProfilePartition,

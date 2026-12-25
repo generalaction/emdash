@@ -1,6 +1,7 @@
 import { Button, Tooltip } from '@emdash/ui/react/primitives';
 import { Plus } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
+import { conversationTabKind } from '@core/features/conversations/api/browser/conversation-tab-kind';
 import { useTaskViewContext } from '@core/features/tasks/contributions/browser/task-view-context';
 import { useOpenModal } from '@core/manifests/browser/modal-api';
 import { BoundShortcut } from '@core/primitives/keybindings/browser/shortcut';
@@ -21,11 +22,7 @@ export const NewConversationTabButton = observer(function NewConversationTabButt
       const outcome = await openCreateConversationModal({ projectId, taskId });
       if (!outcome.success) return;
       const { conversationId, type } = outcome.data;
-      if (type === 'acp') {
-        pane.open('acp-chat', { conversationId, preview: false });
-      } else {
-        pane.open('conversation', { conversationId, preview: false });
-      }
+      pane.open(conversationTabKind(type), { conversationId, preview: false });
     })();
   };
 

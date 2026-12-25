@@ -7,15 +7,10 @@ import { BranchNameField } from './branch-name-field';
 export type WorkspacePanelProps = {
   workspaceConfig: WorkspaceConfigState;
   projectId?: string;
-  isUnborn?: boolean;
   requestProvider?: string;
 };
 
-export function NewWorktreePanel({
-  workspaceConfig,
-  projectId,
-  isUnborn = false,
-}: WorkspacePanelProps) {
+export function NewWorktreePanel({ workspaceConfig, projectId }: WorkspacePanelProps) {
   const { branchSelection, branchNameState, branchConflict } = workspaceConfig;
   const { createBranchAndWorktree, hasPushRemote, pushBranch, setPushBranch } = branchSelection;
   const showPush = hasPushRemote || pushBranch || workspaceConfig.remotesLoading;
@@ -82,7 +77,7 @@ export function NewWorktreePanel({
         </div>
       )}
 
-      {createBranchAndWorktree && !isUnborn && (
+      {createBranchAndWorktree && (
         <BranchNameField
           state={branchNameState}
           pushBranch={showPush ? pushBranch : undefined}

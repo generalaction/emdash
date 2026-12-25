@@ -83,7 +83,9 @@ vi.mock('electron', async () => {
   };
 });
 vi.mock('@/assets/images/emdash/emdash-dev.png?asset', () => ({ default: '' }));
-vi.mock('@core/features/workbench/node', () => ({ desktopHostEvents: { emit: vi.fn() } }));
+vi.mock('@core/features/workbench/node/event-host', () => ({
+  desktopHostEvents: { emit: vi.fn() },
+}));
 vi.mock('@main/bootstrap/core/boot-report', () => ({ recordWindowVisible: vi.fn() }));
 vi.mock('@main/bootstrap/core/boot-status', () => ({ reportBootSuccessSignal: vi.fn() }));
 vi.mock('@main/bootstrap/shutdown', () => ({

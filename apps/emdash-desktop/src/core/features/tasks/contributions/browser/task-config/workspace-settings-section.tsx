@@ -21,9 +21,6 @@ const PRESET_PANELS: Record<
   'pr-new-branch': PrNewBranchPanel,
 };
 
-/** Presets with no configurable settings — the collapsible is disabled for these. */
-const PRESETS_WITHOUT_SETTINGS = new Set<WorkspacePresetId>(['repo-root']);
-
 interface WorkspaceSettingsSectionProps {
   defaultOpen?: boolean;
 }
@@ -40,8 +37,9 @@ export function WorkspaceSettingsSection({ defaultOpen = true }: WorkspaceSettin
     : isUnborn
       ? 'Repository has no commits yet'
       : undefined;
-  const hasSettings = !PRESETS_WITHOUT_SETTINGS.has(presetId);
-  const Panel = PRESET_PANELS[presetId as Exclude<WorkspacePresetId, 'repo-root'>];
+  // Presets with no configurable settings — the collapsible is disabled for these.
+  const Panel = presetId === 'repo-root' ? null : PRESET_PANELS[presetId];
+  const hasSettings = Panel !== null;
 
   return (
     <div className="flex flex-col gap-4">
@@ -87,12 +85,11 @@ export function WorkspaceSettingsSection({ defaultOpen = true }: WorkspaceSettin
           )}
         </div>
 
-        {hasSettings && (
+        {Panel && (
           <Collapsible.Panel className="flex flex-col gap-3">
             <Panel
               workspaceConfig={workspaceConfig}
               projectId={projectId}
-              isUnborn={isUnborn}
               requestProvider={requestProvider}
             />
           </Collapsible.Panel>

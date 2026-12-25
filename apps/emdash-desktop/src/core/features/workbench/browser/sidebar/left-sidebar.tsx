@@ -8,7 +8,6 @@ import { useOpenModal } from '@core/manifests/browser/modal-api';
 import { BoundShortcut } from '@core/primitives/keybindings/browser/shortcut';
 import { WORKBENCH_BOTTOM_BAR_HEIGHT_PX } from '@core/primitives/layouts/api/workbench-layout';
 import {
-  isCurrentView,
   useNavigate,
   useWorkspaceSlots,
 } from '@core/primitives/navigation/browser/navigation-hooks';
@@ -74,7 +73,7 @@ export const LeftSidebar: React.FC = observer(function LeftSidebar() {
           <SidebarMenu>
             <SidebarSearchTrigger />
             <SidebarMenuButton
-              isActive={isCurrentView(currentView, 'automations')}
+              isActive={currentView === 'automations'}
               onClick={() => navigate(automationsViewDef())}
               aria-label="Automations"
               className="w-full justify-between"
@@ -85,7 +84,7 @@ export const LeftSidebar: React.FC = observer(function LeftSidebar() {
               </span>
             </SidebarMenuButton>
             <SidebarMenuButton
-              isActive={isCurrentView(currentView, 'settings')}
+              isActive={currentView === 'settings'}
               onClick={() => navigate(settingsViewDef())}
               aria-label="Settings"
               className="w-full justify-between"

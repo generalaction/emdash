@@ -4,7 +4,7 @@ import {
   type LegacyPortPreviewSource,
 } from '@core/primitives/legacy-port/api/legacy-port';
 import { cn } from '@core/primitives/styling/browser/cn';
-import { formatCount, sourceLabel } from './import-format';
+import { formatCount } from './import-format';
 
 function SourceCard({
   source,
@@ -34,7 +34,7 @@ function SourceCard({
       )}
     >
       <span className="flex w-full items-center justify-between gap-3">
-        <span className="text-base font-medium">{sourceLabel(source)}</span>
+        <span className="text-base font-medium">{source}</span>
         <span
           className={cn(
             'flex h-5 w-5 items-center justify-center border',

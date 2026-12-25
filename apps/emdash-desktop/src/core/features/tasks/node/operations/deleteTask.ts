@@ -262,7 +262,7 @@ export async function purgeTaskLocalState(
   const result = await client.deleteBySubject(taskSubject({ taskId: task.id }));
   if (!result.success) throw new Error(result.error.message);
   dependencies.telemetry.capture('task_deleted', {
-    project_id: task.projectId ?? undefined,
+    project_id: task.projectId,
     task_id: task.id,
   });
 }
