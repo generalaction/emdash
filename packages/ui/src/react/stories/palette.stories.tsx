@@ -10,7 +10,7 @@ import { sx } from '@styles/utilities/sprinkles.css';
 type ScaleName = (typeof SCALE_NAMES)[number];
 
 function StepSwatch({ scale, step }: { scale: ScaleName; step: number }) {
-  const varName = `--${scale}-${step}`;
+  const varName = `--em-${scale}-${step}`;
   const ref = useRef<HTMLDivElement>(null);
   const [resolved, setResolved] = useState('');
 
@@ -72,7 +72,7 @@ function ContrastSwatch({ scale }: { scale: ScaleName }) {
       flexDirection="column"
       alignItems="center"
       gap="1"
-      title={`--${scale}-contrast\n${resolved}`}
+      title={`--em-${scale}-contrast\n${resolved}`}
     >
       <Box
         ref={ref as React.Ref<HTMLElement>}
@@ -80,7 +80,7 @@ function ContrastSwatch({ scale }: { scale: ScaleName }) {
         width="full"
         rounded="sm"
         style={{
-          background: `var(--${scale}-contrast)`,
+          background: `var(--em-${scale}-contrast)`,
           outline: '1px solid var(--em-border)',
         }}
       />
