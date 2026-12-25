@@ -327,7 +327,8 @@ const GroupedStateBody = observer(function GroupedStateBody({
   const errorMessage =
     error instanceof Error ? error.message : typeof error === 'string' ? error : undefined;
 
-  if (status === 'error') {
+  // Rows that already loaded stay when a later refetch fails.
+  if (status === 'error' && visibleItems.length === 0) {
     return (
       <div className={styles.groupCard}>
         {errorSlot ?? <EmptyState bare label="Something went wrong" description={errorMessage} />}
