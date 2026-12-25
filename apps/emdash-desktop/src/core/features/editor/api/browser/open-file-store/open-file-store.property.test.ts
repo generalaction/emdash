@@ -614,6 +614,12 @@ class Rename extends BackupCommand {
       expect(real.backups.get(uriOf(this.to)), 'a rename lost unsaved text').toBe(unsaved);
       model.renamedBackups.add(this.to);
     }
+    if (unsaved !== undefined && targetHadEdits) {
+      // Both had unsaved text, so the moved buffer stays under its old path.
+      expect(bufferText(real.store.peek(refOf(this.from))), 'a rename lost unsaved text').toBe(
+        unsaved
+      );
+    }
     // The watcher reports the moved content at the new path only after the rename.
     real.publish(this.to, movedDisk, etag);
     const pair = real.leases.get(this.from)!;

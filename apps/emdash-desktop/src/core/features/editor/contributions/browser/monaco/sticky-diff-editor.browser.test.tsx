@@ -17,12 +17,24 @@ import { hostFileRefFromNativePath } from '@core/primitives/desktop-runtime/api'
 import { StickyDiffEditor, type DiffSideModel } from './sticky-diff-editor';
 import '@emdash/ui/style.css';
 
-const runtime = vi.hoisted(() => ({ binder: null as MonacoFacetBinder | null }));
+const runtime = vi.hoisted(() => ({
+  binder: null as MonacoFacetBinder | null,
+  /** Set to hold Monaco back as if it were still loading. */
+  loading: null as Promise<void> | null,
+  setTheme: vi.fn(),
+}));
 vi.mock('@core/features/editor/browser/monaco/install-monaco-facet-binder', () => ({
   installMonacoFacetBinder: () => runtime.binder,
 }));
 vi.mock('@core/features/editor/browser/monaco/monaco-bootstrap', () => ({
-  monacoBootstrap: { getMonaco: () => monaco, setTheme: vi.fn() },
+  monacoBootstrap: {
+    getMonaco: () => (runtime.loading ? null : monaco),
+    init: async () => {
+      await runtime.loading;
+      return monaco;
+    },
+    setTheme: runtime.setTheme,
+  },
 }));
 vi.mock('@core/features/editor/api/browser/open-file-store/open-file-store', () => ({
   openFileStore: { save: vi.fn() },
@@ -42,6 +54,7 @@ beforeAll(() => {
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
   runtime.binder = null;
+  runtime.loading = null;
 });
 
 async function createDiffSides(binder: MonacoFacetBinder, name: string, modifiedText: string) {
@@ -92,6 +105,60 @@ async function createDiffSides(binder: MonacoFacetBinder, name: string, modified
 }
 
 const longFile = Array.from({ length: 1000 }, (_, i) => `line ${i + 1}`).join('\n');
+
+it('creates the diff editor once Monaco finishes loading', async () => {
+  await page.viewport(900, 500);
+  const binder = new MonacoFacetBinder(async () => monaco);
+  runtime.binder = binder;
+  const sides = await createDiffSides(binder, 'late-monaco', 'changed');
+  let finishLoading = () => {};
+  runtime.loading = new Promise((resolve) => {
+    finishLoading = resolve;
+  });
+  runtime.setTheme.mockClear();
+  const host = document.createElement('div');
+  host.style.cssText = 'width: 800px; height: 400px';
+  document.body.append(host);
+  cleanups.push(() => host.remove());
+  const mount = async () => {
+    const root = createRoot(host);
+    let editor: monaco.editor.IStandaloneDiffEditor | null = null;
+    const render = (diffStyle: 'split' | 'unified') =>
+      act(async () =>
+        root.render(
+          <StickyDiffEditor
+            {...sides}
+            filePath="late-monaco.txt"
+            diffStyle={diffStyle}
+            ref={(value) => {
+              editor = value;
+            }}
+          />
+        )
+      );
+    await render('unified');
+    return { editor: () => editor, render, unmount: () => act(async () => root.unmount()) };
+  };
+
+  const closed = await mount();
+  await closed.unmount();
+  const open = await mount();
+  cleanups.push(open.unmount);
+  await open.render('split');
+  expect(open.editor()).toBeNull();
+
+  await act(async () => finishLoading());
+
+  await expect.poll(() => open.editor()?.getModel()?.modified.getValue()).toBe('changed');
+  // The first diff also loads the worker bundle, which is slow when files run in parallel.
+  await expect.poll(() => open.editor()?.getLineChanges()?.length, { timeout: 10_000 }).toBe(1);
+  // The style chosen while waiting applies.
+  expect(host.querySelector('.monaco-diff-editor.side-by-side')).not.toBeNull();
+  expect(runtime.setTheme).toHaveBeenCalledWith('dark');
+  // The diff closed while Monaco was loading never gets an editor.
+  expect(closed.editor()).toBeNull();
+  expect(host.querySelectorAll('.monaco-diff-editor')).toHaveLength(1);
+});
 
 it('shows loading and failed diff sides and recovers without recreating the editor', async () => {
   await page.viewport(900, 500);
