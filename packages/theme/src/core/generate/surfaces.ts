@@ -3,8 +3,9 @@
  *
  * Generates the 5-level surface elevation scale + hover/selected state layers.
  *
- * Elevation always gets lighter (higher OKLCH L) in both modes:
- *   sunken (darkest) → base → base-emphasis → elevated → elevated-emphasis (lightest)
+ * Dark mode gets lighter at every level (sunken darkest, elevated-emphasis lightest).
+ * Light mode is intentionally non-monotonic: elevated is the lightest and
+ * elevated-emphasis sits slightly below it (see SURFACE_L in contract/targets.ts).
  *
  * Each level is constructed from an absolute OKLCH L target in SURFACE_L,
  * keeping the neutral hue and a reduced chroma tint. Hover/selected states are
@@ -61,8 +62,8 @@ function buildSurfaceLevel(neutralRamp: Ramp, targetL: number, polarity: Polarit
  * Generate the full surface set (5 elevation levels + semantic roles) from the
  * resolved neutral ramp.
  *
- * Elevation levels are ordered darkest → lightest (sunken → elevated-emphasis)
- * in both modes. Roles (e.g. `paper`) are generated the same way but sit outside
+ * Elevation levels run sunken → elevated-emphasis; lightness rises monotonically
+ * in dark mode only. Roles (e.g. `paper`) are generated the same way but sit outside
  * the ladder. Each surface has base, hover, and selected variants.
  *
  * `lightnessOverrides` lets a theme replace the shared SURFACE_L target for one
@@ -77,9 +78,8 @@ export function generateSurfaces(
 ): Surfaces {
   const surfaces = {} as Surfaces;
   for (const scope of SURFACE_SCOPES) {
-    const name = scope as SurfaceScopeName;
-    const targetL = lightnessOverrides?.[name] ?? SURFACE_L[polarity][name];
-    surfaces[name] = buildSurfaceLevel(neutralRamp, targetL, polarity);
+    const targetL = lightnessOverrides?.[scope] ?? SURFACE_L[polarity][scope];
+    surfaces[scope] = buildSurfaceLevel(neutralRamp, targetL, polarity);
   }
   return surfaces;
 }
