@@ -49,7 +49,7 @@ export async function showRecoveryWindow(options: RecoveryWindowOptions): Promis
   try {
     const [updaterModule, eventsModule] = await Promise.all([
       import('@main/host/updates/update-service'),
-      import('@core/features/updates/node'),
+      import('@core/features/updates/node/event-host'),
     ]);
     // initialize() is idempotent, so recovery can safely call it even if the
     // normal updater phase completed before a later boot phase failed.

@@ -61,7 +61,7 @@ vi.mock('electron', () => {
     },
   };
 });
-vi.mock('@core/features/updates/node', () => ({
+vi.mock('@core/features/updates/node/event-host', () => ({
   updateEvents: {
     resolve: () => ({ subscribe: mocks.subscribe }),
   },
