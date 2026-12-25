@@ -69,6 +69,11 @@ export interface TabHandle {
    */
   close(opts?: { force?: boolean; recordHistory?: boolean }): Promise<boolean>;
   /**
+   * Replace this tab's serializable state after its resource changes what it shows, so dedup,
+   * list selection, and restore follow the resource.
+   */
+  updateState(state: unknown): void;
+  /**
    * Open a tab in the view that owns this handle.
    * `kind` selects the provider; `args` are the domain open-args (the "searchParams");
    * `config` carries engine routing flags (target pane, preview, overrideState).
