@@ -64,9 +64,7 @@ const nativeEntry = fc
     return entry;
   });
 
-describe.each([
-  ['qwen', qwenMcpAdapter('settings.json')],
-])('%s MCP config', (_id, adapter) => {
+describe.each([['qwen', qwenMcpAdapter('settings.json')]])('%s MCP config', (_id, adapter) => {
   it('keeps timeout, enabled and oauth of an HTTP server when another server is added', async () => {
     const remoteDocs = {
       httpUrl: 'https://docs.example/mcp',

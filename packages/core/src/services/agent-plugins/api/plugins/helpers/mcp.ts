@@ -157,9 +157,7 @@ export function createMcpAdapter(shape: McpConfigShape) {
     }
     const servers = getServers(parsed, serversKey, serversKeyIsLiteral) ?? {};
     if (!isRecord(servers) || !Object.hasOwn(servers, name)) return;
-    const filtered = Object.fromEntries(
-      Object.entries(servers).filter(([k]) => k !== name)
-    );
+    const filtered = Object.fromEntries(Object.entries(servers).filter(([k]) => k !== name));
     setServers(parsed, filtered, serversKey, serversKeyIsLiteral);
     const output =
       shape.format === 'json' ? JSON.stringify(parsed, null, 2) + '\n' : stringifyTOML(parsed);

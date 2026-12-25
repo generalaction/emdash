@@ -2,8 +2,8 @@ import { err, ok, type Result } from '@emdash/shared';
 import type { Contract, ContractClient } from '@emdash/wire/rpc';
 import { formatHostRef, type HostRef } from '../../../primitives/host/api';
 import { runtimeHostIdentityLost } from '../../../primitives/runtime-resolution/api';
-import type { hostRuntimesContract } from './contract';
 import type { RuntimeResolveError } from '../../../primitives/runtime-resolution/api';
+import type { hostRuntimesContract } from './contract';
 import {
   createRuntimeClientBinding,
   type RuntimeClientBinding,
