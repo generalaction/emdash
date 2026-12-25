@@ -4,10 +4,7 @@ import { ok, type Result } from '@emdash/shared';
 import type { ConversationProvider } from '@core/features/conversations/api/node/types';
 import type { TaskProvider } from '@core/features/projects/api/node/project-provider';
 import type { Workspace } from '@core/features/workspaces/api/node/workspace';
-import {
-  buildTaskProviders,
-  type TaskProviderOpts,
-} from '@core/features/workspaces/api/node/workspace-factory';
+import type { TaskProviderOpts } from '@core/features/workspaces/api/node/workspace-factory';
 import type { Task } from '@core/primitives/tasks/api';
 import type { TaskSessionLaunchContextResolver } from './task-session-launch-context';
 
@@ -25,25 +22,20 @@ export async function buildTaskFromWorkspace(
   workspaceBranchName?: string,
   workspaceSourceBranch?: GitBranchRef
 ): Promise<Result<BuildTaskResult, RuntimeResolveError>> {
-  const providers = await buildTaskProviders(
-    {
-      host: workspace.host,
-      files: workspace.files,
-      tuiAgents: workspace.tuiAgents,
+  const conversationProvider = createConversationProvider({
+    host: workspace.host,
+    files: workspace.files,
+    tuiAgents: workspace.tuiAgents,
+    projectId,
+    taskId: task.id,
+    workspaceId: workspace.id,
+    taskPath: workspace.path,
+    launchContextSource: launchContexts.bind({
       projectId,
       taskId: task.id,
       workspaceId: workspace.id,
-      taskPath: workspace.path,
-      launchContextSource: launchContexts.bind({
-        projectId,
-        taskId: task.id,
-        workspaceId: workspace.id,
-      }),
-    },
-    createConversationProvider
-  );
-  if (!providers.success) return providers;
-  const { conversations: conversationProvider } = providers.data;
+    }),
+  });
   const taskProvider: TaskProvider = {
     taskId: task.id,
     taskBranch: workspaceBranchName,

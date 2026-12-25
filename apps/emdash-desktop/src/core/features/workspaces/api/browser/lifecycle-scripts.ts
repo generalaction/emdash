@@ -230,12 +230,10 @@ export class LifecycleScriptsStore {
   }
 
   private async reload(): Promise<void> {
-    if (this._disposed) return;
     const refreshSeq = ++this._refreshSeq;
     const result = await (
       await getProjectSettingsClient()
     ).getSettings({ workspaceId: this.workspaceId });
-    if (this._disposed) return;
     if (!result.success) return;
     const settings = result.data;
 
@@ -260,7 +258,6 @@ export class LifecycleScriptsStore {
     if (refreshSeq !== this._refreshSeq || this._disposed) return;
 
     runInAction(() => {
-      if (this._disposed) return;
       const incomingIds = new Set(resolved.map((entry) => entry.id));
 
       for (const id of Array.from(this.scripts.keys())) {
@@ -330,7 +327,6 @@ export class LifecycleScriptsStore {
         { scope }
       );
       this.runsRemote = runs;
-      if (this._disposed) void runs.dispose();
     })();
   }
 

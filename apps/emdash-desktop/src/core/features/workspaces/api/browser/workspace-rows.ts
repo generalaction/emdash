@@ -29,7 +29,10 @@ export type WorkspaceRowSources = {
 };
 
 export function joinWorkspaceRows(sources: WorkspaceRowSources): JoinedWorkspaceRow[] {
-  const usageByPath = successfulResultsByPath(sources.usageResults, (result) => result.usage);
+  const usageByPath = new Map<string, ProjectWorkspaceUsage>();
+  for (const result of sources.usageResults ?? []) {
+    if (result.success) usageByPath.set(nativePathIdentityKey(result.path), result.usage);
+  }
 
   return sources.rows.map((row) => {
     const removalNeedsAttention = workspaceRemovalNeedsAttention(row);
@@ -84,19 +87,4 @@ function rowStatusMessage(
   if (row.pendingRemoval) return undefined;
   if (row.lastCreateOutcome?.status === 'failed') return row.lastCreateOutcome.message;
   return undefined;
-}
-
-function successfulResultsByPath<TValue, TResult extends { path: string; success: boolean }>(
-  results: readonly TResult[] | undefined,
-  value: (result: Extract<TResult, { success: true }>) => TValue
-): Map<string, TValue> {
-  const byPath = new Map<string, TValue>();
-  for (const result of results ?? []) {
-    if (result.success)
-      byPath.set(
-        nativePathIdentityKey(result.path),
-        value(result as Extract<TResult, { success: true }>)
-      );
-  }
-  return byPath;
 }
