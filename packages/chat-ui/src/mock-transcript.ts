@@ -414,7 +414,7 @@ const PLAN_ENTRIES: ChatPlanEntry[] = [
   },
   {
     content:
-      'Update `generateMockTranscript` to include diff, thought-role, and plan rows with varied content magnitude',
+      'Update `generateMockTranscript` to include diff and plan rows with varied content magnitude',
     status: 'completed',
     priority: 'high',
   },
@@ -463,14 +463,14 @@ const RESOURCE_LINK_NAMES = [
 /**
  * Generate a deterministic mix of ChatItems covering every current renderer:
  * user messages, thinking (done), file-op (single + multi), execute
- * (done/error), generic tool rows, diff (modify + new-file), thought-role
- * messages, plans, and resource-link rows.
+ * (done/error), generic tool rows, diff (modify + new-file), plans, and
+ * resource-link rows.
  *
  * All rows have terminal status so the perf stories don't spin live timers.
  * IDs are stable (`msg-0`, `exec-4`, …) — the height cache and ViewStateStore
  * are keyed by item id.
  *
- * The 16-item cycle is:
+ * The 15-item cycle is:
  *   0  user message
  *   1  thinking done
  *   2  file-op single read
@@ -482,11 +482,10 @@ const RESOURCE_LINK_NAMES = [
  *   8  diff new file (oldText null)
  *   9  assistant message (code/table heavy)
  *   10 file-op delete or move
- *   11 thought-role message (short reasoning aside)
- *   12 file-op multi edit with error status (terminal)
- *   13 assistant message (heavy: large table or large code)
- *   14 plan (task list with mixed statuses and priorities)
- *   15 resource-link (workspace-file / external / opaque)
+ *   11 file-op multi edit with error status (terminal)
+ *   12 assistant message (heavy: large table or large code)
+ *   13 plan (task list with mixed statuses and priorities)
+ *   14 resource-link (workspace-file / external / opaque)
  */
 export function generateMockTranscript(
   count = 6000,
@@ -496,7 +495,7 @@ export function generateMockTranscript(
   const rng = makeRng(seed);
   const items: ChatItem[] = [];
 
-  const CYCLE = 16;
+  const CYCLE = 15;
 
   // For very large counts, intern a fixed pool of long heading/mention/inline-code
   // rich bodies and share string references across assistant rows. This keeps a
@@ -629,14 +628,6 @@ export function generateMockTranscript(
         ops: [{ path: pick(rng, FILE_PATHS) }],
       });
     } else if (slot === 11) {
-      // ── thought-role message (short reasoning aside) ───────────────────────
-      items.push({
-        kind: 'message',
-        id: `msg-${i}`,
-        role: 'thought' as ChatRole,
-        text: words(rng, 10, 35) + '.',
-      });
-    } else if (slot === 12) {
       // ── file-op multi edit with error status (terminal) ───────────────────
       const opCount = 1 + Math.floor(rng() * 3); // 1-3 paths
       const ops = Array.from({ length: opCount }, () => ({ path: pick(rng, FILE_PATHS) }));
@@ -647,7 +638,7 @@ export function generateMockTranscript(
         status: 'error' as ToolStatus,
         ops,
       });
-    } else if (slot === 13) {
+    } else if (slot === 12) {
       // ── assistant message (heavy — large table or large code) ──────────────
       items.push({
         kind: 'message',
@@ -655,7 +646,7 @@ export function generateMockTranscript(
         role: 'assistant' as ChatRole,
         text: assistantBody(i, 13, () => heavyBodyFor(rng, i)),
       });
-    } else if (slot === 14) {
+    } else if (slot === 13) {
       // ── plan (task list with mixed statuses and priorities) ───────────────
       items.push({
         kind: 'plan',
@@ -663,7 +654,7 @@ export function generateMockTranscript(
         entries: PLAN_ENTRIES,
       });
     } else {
-      // slot === 15: resource-link row (workspace-file / external / opaque)
+      // slot === 14: resource-link row (workspace-file / external / opaque)
       const targetIdx = Math.floor(rng() * RESOURCE_LINK_TARGETS.length);
       const target = RESOURCE_LINK_TARGETS[targetIdx];
       const name = RESOURCE_LINK_NAMES[targetIdx];

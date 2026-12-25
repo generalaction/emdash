@@ -13,7 +13,7 @@ import type { ChatMessage } from '@/model';
 import { attachStripHeight, type MessageVars, userInnerWidth } from './metrics';
 import { displayedParse, type DisplayMessage } from './stream-presentation';
 import { UserMessageCard } from './UserMessageCard';
-import { assistantOuter, assistantSrOnly, footerRow, messageText, srOnly } from './message.css';
+import { assistantOuter, assistantSrOnly, footerRow, srOnly } from './message.css';
 
 export function messageFromItem(item: ChatMessage, ctx: SegmentCtx): ChatMessage {
   return {
@@ -49,13 +49,11 @@ export function measureMessage(item: DisplayMessage, ctx: MeasureCtx, vars: Mess
     return Math.min(contentH, ctx.expandedId === item.id ? expandedMaxH : collapsedMaxH);
   }
 
-  // assistant / thought
-  const footer = item.role === 'assistant' ? vars.footerH : 0;
   if (blocks.length === 0) {
-    return ctx.theme.fonts.body.lineHeight + footer;
+    return ctx.theme.fonts.body.lineHeight + vars.footerH;
   }
   const stack = layoutBlockStack(blocks, ctx, { isCollapsed: ctx.isCollapsed });
-  return stack.height + footer;
+  return stack.height + vars.footerH;
 }
 
 function AssistantRender(props: { data: DisplayMessage; ctx: RenderCtx; vars: MessageVars }) {
@@ -101,8 +99,7 @@ function AssistantRender(props: { data: DisplayMessage; ctx: RenderCtx; vars: Me
 
   const totalH = createMemo(() => {
     const ctx = mCtx();
-    const footer = props.data.role === 'assistant' ? props.vars.footerH : 0;
-    return (stack()?.height ?? ctx?.theme.fonts.body.lineHeight ?? 0) + footer;
+    return (stack()?.height ?? ctx?.theme.fonts.body.lineHeight ?? 0) + props.vars.footerH;
   });
 
   const plainText = () => {
@@ -110,29 +107,21 @@ function AssistantRender(props: { data: DisplayMessage; ctx: RenderCtx; vars: Me
     return parsed().blocks.map(blockPlainText).join('\n\n');
   };
 
-  const role = () =>
-    (props.data.role === 'thought' ? 'thought' : 'assistant') as 'thought' | 'assistant';
-
   return (
-    <div
-      class={`${assistantOuter} ${messageText({ role: role() })}`}
-      style={{ height: `${totalH()}px` }}
-    >
+    <div class={assistantOuter} style={{ height: `${totalH()}px` }}>
       <div class={`${srOnly} ${assistantSrOnly}`}>{plainText()}</div>
       <StreamContext.Provider value={props.data.streaming ? streamAnimation : null}>
         <Show when={stack()}>{(s) => <BlockStackView node={s()} />}</Show>
       </StreamContext.Provider>
-      <Show when={props.data.role === 'assistant'}>
-        <div
-          class={footerRow}
-          style={{ height: `${props.vars.footerH}px` }}
-          aria-hidden={props.data.streaming ? 'true' : undefined}
-        >
-          <Show when={!props.data.streaming}>
-            <CopyButton text={props.data.text} variant="inline" label="Copy message" />
-          </Show>
-        </div>
-      </Show>
+      <div
+        class={footerRow}
+        style={{ height: `${props.vars.footerH}px` }}
+        aria-hidden={props.data.streaming ? 'true' : undefined}
+      >
+        <Show when={!props.data.streaming}>
+          <CopyButton text={props.data.text} variant="inline" label="Copy message" />
+        </Show>
+      </div>
     </div>
   );
 }
@@ -172,8 +161,7 @@ export const messageUnitDef = defineUnit<ChatMessage, MessageVars>({
       return Math.min(est, ctx.expandedId === item.id ? vars.expandedMaxH : vars.collapsedMaxH);
     }
     const lines = Math.max(1, Math.ceil(item.text.length / 60));
-    const footer = item.role === 'assistant' ? vars.footerH : 0;
-    return lines * ctx.theme.fonts.body.lineHeight + footer;
+    return lines * ctx.theme.fonts.body.lineHeight + vars.footerH;
   },
 
   measure: measureMessage,

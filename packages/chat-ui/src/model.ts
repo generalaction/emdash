@@ -26,7 +26,7 @@ export type {
   TranscriptTurnOutcome,
 };
 
-export type ChatRole = 'user' | 'assistant' | 'thought';
+export type ChatRole = 'user' | 'assistant';
 
 export type ThinkingStatus = 'thinking' | 'done';
 

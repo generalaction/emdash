@@ -1,7 +1,7 @@
 import type { ChatItem, TranscriptTurn } from '@/model';
 
 export type ActiveTurnEvent =
-  | { type: 'message_chunk'; id: string; role?: 'user' | 'assistant' | 'thought'; text: string }
+  | { type: 'message_chunk'; id: string; role?: 'user' | 'assistant'; text: string }
   | { type: 'thinking_chunk'; id: string; text: string; startedAt?: number }
   | { type: 'thinking_done'; id: string; durationMs?: number }
   | { type: 'tool_start'; id: string; name: string; inputSummary?: string; parentId?: string }
