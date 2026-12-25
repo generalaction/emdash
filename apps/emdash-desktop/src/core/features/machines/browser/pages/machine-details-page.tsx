@@ -338,7 +338,7 @@ export const MachineDetailsPage = observer(function MachineDetailsPage({
 
             {serverUsable ? (
               <>
-                <HostSettingsCard machineId={machine.id} />
+                <HostSettingsCard key={machine.id} machineId={machine.id} />
                 <MachineSystemDependenciesCard
                   machineId={machine.id}
                   machinesStore={machinesStore}
