@@ -1,5 +1,5 @@
 import { AgentStatus } from '@emdash/ui/react/components';
-import { Checkbox, RelativeTime } from '@emdash/ui/react/primitives';
+import { Checkbox, RelativeTime, toast } from '@emdash/ui/react/primitives';
 import { observer } from 'mobx-react-lite';
 import { StackedAgentLogos } from '@core/features/agents/contributions/browser/stacked-agent-logos';
 import {
@@ -37,7 +37,8 @@ export const TaskRow = observer(function TaskRow({
   const openDeleteTask = useOpenModal('deleteTaskModal');
   const taskManager = getTaskManagerStore(task.data.projectId);
 
-  const handleArchive = () => void taskManager?.archiveTask(task.data.id);
+  const handleArchive = () =>
+    void taskManager?.archiveTask(task.data.id).catch(() => toast.error('Could not archive task'));
   const handleRestore = () => void taskManager?.restoreTask(task.data.id);
   const handleDelete = () => {
     void openDeleteTask({
