@@ -565,10 +565,6 @@ export class ConversationHandle {
     return this.unstarted;
   }
 
-  hasReturnedPrompts(): boolean {
-    return this.returnedPromptsValue.length > 0;
-  }
-
   async commitMaterialization(
     record: SessionRecord,
     unstarted: boolean
@@ -733,7 +729,7 @@ export class ConversationHandle {
         return;
       case 'idle':
       case 'start-failed':
-        if (this.everMaterialized || this.hasReturnedPrompts()) this.suspend();
+        if (this.everMaterialized) this.suspend();
         else this.close();
         return;
       case 'disposed':

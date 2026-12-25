@@ -276,12 +276,7 @@ export class SessionManager {
       }
       // Rejecting a fresh request must not disturb a concurrent resume or a live session.
       if (mode === 'fresh') return err(started.error);
-      if (
-        removeOnInitialFailure &&
-        !entry.everMaterialized &&
-        !entry.hasReturnedPrompts() &&
-        entry.state !== 'killed'
-      ) {
+      if (removeOnInitialFailure && !entry.everMaterialized && entry.state !== 'killed') {
         entry.kill(started.error);
         await entry.forceRemove(started.error);
         this.removeHandle(entry);
@@ -324,23 +319,13 @@ export class SessionManager {
 
     const { record, unstarted } = materialized.data;
     const configuredRevision = entry.desiredRevision;
-    let appliedRevision = configuredRevision;
-    let initialQueueCommitted = false;
     const committed = await entry.commitMaterialization(record, unstarted);
     if (!committed.success) return committed;
-    const returnPreparedPrompts = (): void => {
-      if (!initialQueueCommitted) return;
-      entry.returnPrompts([
-        ...record.cell.takePreparedPrompts(),
-        ...record.cell.takeUnsentPrompts(() => {}),
-      ]);
-    };
     try {
       if (entry.desiredRevision !== configuredRevision) {
         await this.materializer.applyDesiredConfiguration(record, entry);
         if (!entry.isCurrentRecord(record))
           return acpErr.conversationNotFound(entry.conversationId);
-        appliedRevision = entry.desiredRevision;
       }
       const prepared = record.cell.prepareActivation(
         record.input.initialQueue ?? [],
@@ -351,25 +336,10 @@ export class SessionManager {
       if (record.input.initialQueue?.length) {
         const committedQueue = await entry.commitInitialQueue(record);
         if (!committedQueue.success) return committedQueue;
-        initialQueueCommitted = true;
       }
-      if (entry.pendingEviction()) {
-        returnPreparedPrompts();
-        return acpErr.invalidState('Session startup was stopped.');
-      }
-      while (entry.desiredRevision !== appliedRevision) {
-        await this.materializer.applyDesiredConfiguration(record, entry);
-        if (!entry.isCurrentRecord(record))
-          return acpErr.conversationNotFound(entry.conversationId);
-        appliedRevision = entry.desiredRevision;
-      }
-      if (entry.pendingEviction()) {
-        returnPreparedPrompts();
-        return acpErr.invalidState('Session startup was stopped.');
-      }
+      if (entry.pendingEviction()) return acpErr.invalidState('Session startup was stopped.');
       prepared.data();
     } catch (error) {
-      returnPreparedPrompts();
       return acpErr.initializeFailed(toSerializedError(error));
     }
     for (const [id, value] of Object.entries(record.clearedOptions ?? {})) {
@@ -856,9 +826,6 @@ export class SessionManager {
     const run = this.reconcileNow();
     if (!this.initialReconcilePromise) {
       this.initialReconcilePromise = run;
-      void run.catch(() => {
-        if (this.initialReconcilePromise === run) this.initialReconcilePromise = null;
-      });
     }
     return run;
   }

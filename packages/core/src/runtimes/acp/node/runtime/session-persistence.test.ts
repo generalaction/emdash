@@ -15,19 +15,32 @@ const missing = (sessionId: string) =>
   Object.assign(new Error('Resource not found'), { code: -32002, data: { uri: sessionId } });
 
 describe('ACP persistence boundaries', () => {
-  it('retries a start after the first reconcile rejects', async () => {
+  it('does not fail waiting attach or start calls when reconcile rejects', async () => {
     const intents = createMemorySessionIntentStore();
     const h = makeAcpHarness({ intents });
     const runtime = new AcpRuntime(h.deps);
     const list = vi.spyOn(intents, 'list');
-    list.mockRejectedValueOnce(new Error('temporary storage failure'));
-    const input = makeStartInput({ conversationId: 'reconcile-retry' });
+    const listed = deferred<void>();
+    const release = deferred<void>();
+    list.mockImplementationOnce(async () => {
+      listed.resolve();
+      await release.promise;
+      throw new Error('temporary storage failure');
+    });
+    const attached = makeStartInput({ conversationId: 'reconcile-attach' });
+    const started = makeStartInput({ conversationId: 'reconcile-start' });
     try {
-      await expect(runtime.reconcile()).rejects.toThrow('temporary storage failure');
-      list.mockRestore();
-      expect((await runtime.startSession(input, 'fresh')).success).toBe(true);
+      const reconciling = runtime.reconcile();
+      await listed.promise;
+      const attaching = runtime.attachSession(attached);
+      const starting = runtime.startSession(started, 'fresh');
+      release.resolve();
+      await expect(reconciling).rejects.toThrow('temporary storage failure');
+      await expect(attaching).resolves.toMatchObject({ success: true });
+      await expect(starting).resolves.toMatchObject({ success: true });
       expect(h.agent.newSession).toHaveBeenCalledOnce();
     } finally {
+      release.resolve();
       list.mockRestore();
       await runtime.dispose();
     }
