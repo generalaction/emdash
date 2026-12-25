@@ -1,7 +1,5 @@
 import type { HostFileRef } from '@emdash/core/primitives/path/api';
-import { taskViewDef } from '@core/features/tasks/contributions/views';
 import { nativePathFromHost } from '@core/primitives/desktop-runtime/api';
-import { getNavigation } from '@core/primitives/navigation/browser/navigation-selectors';
 import { focusTracker } from '@core/primitives/telemetry/browser/focus-tracker';
 import { getTaskComposition } from './task-composition-selectors';
 
@@ -11,8 +9,8 @@ export interface OpenFileContext {
 }
 
 export interface OpenFileOptions {
-  /** Task whose composition hosts the tab. Defaults to the focused task view. */
-  context?: OpenFileContext;
+  /** Task whose composition hosts the tab. */
+  context: OpenFileContext;
   /** Pane placement: the focused pane, or the pane to its right (split if needed). */
   target?: 'active' | 'right';
   /** Open as a preview (italic, replaced-by-next-preview) tab. Defaults to pinned. */
@@ -35,10 +33,8 @@ export interface OpenFileOptions {
  *
  * Returns false when no task composition could be resolved for the context.
  */
-export function openFile(ref: HostFileRef, options: OpenFileOptions = {}): boolean {
-  const context = options.context ?? focusedTaskContext();
-  if (!context) return false;
-  const composition = getTaskComposition(context.projectId, context.taskId);
+export function openFile(ref: HostFileRef, options: OpenFileOptions): boolean {
+  const composition = getTaskComposition(options.context.projectId, options.context.taskId);
   if (!composition) return false;
 
   const path = nativePathFromHost(ref.path);
@@ -53,11 +49,4 @@ export function openFile(ref: HostFileRef, options: OpenFileOptions = {}): boole
     composition.revealWorkspaceFile(path);
   }
   return true;
-}
-
-function focusedTaskContext(): OpenFileContext | undefined {
-  const current = getNavigation().currentRef;
-  if (current.viewId !== taskViewDef.id) return undefined;
-  const { projectId, taskId } = current.params as { projectId?: string; taskId?: string };
-  return projectId && taskId ? { projectId, taskId } : undefined;
 }

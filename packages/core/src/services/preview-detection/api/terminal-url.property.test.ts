@@ -1,7 +1,6 @@
 // Laws: a URL with balanced parens followed by prose normalises to exactly that URL; an indented
 // `Label:` line below a URL is never joined onto it; a URL wrapped onto an indented next line, or
-// after a segment break, is rejoined exactly. (The logic now lives in
-// packages/core/src/services/preview-detection/api/terminal-url.ts.)
+// after a segment break, is rejoined exactly.
 //
 // Guards:
 // - eca4bd0025 (#2333) a balanced trailing `)` was trimmed as punctuation.
@@ -10,7 +9,7 @@
 // - ba9d5df6e7 (#2503) a URL wrapped across lines was cut at the line break.
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { normalizeExternalHttpUrl } from './external-url';
+import { normalizeTerminalHttpUrl } from './terminal-url';
 
 const ALNUM = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'.split('');
 const alnumArb = fc.constantFrom(...ALNUM);
@@ -68,11 +67,11 @@ const labelLineArb = fc
 
 const SEGMENT_BREAK = /[-._~:/?#[\]@!$&'()*+,;=%]/;
 
-describe('external url normalisation laws', () => {
+describe('terminal url normalisation laws', () => {
   it('for every URL u with balanced parens followed by prose, normalising returns exactly u', () => {
     fc.assert(
       fc.property(urlArb, proseArb, (url, prose) => {
-        expect(normalizeExternalHttpUrl(`${url}${prose}`)).toBe(url);
+        expect(normalizeTerminalHttpUrl(`${url}${prose}`)).toBe(url);
       })
     );
   });
@@ -83,7 +82,7 @@ describe('external url normalisation laws', () => {
         urlArb.filter((url) => /[A-Za-z0-9]$/.test(url)),
         labelLineArb,
         (url, labelLine) => {
-          expect(normalizeExternalHttpUrl(`${url}${labelLine}`)).toBe(url);
+          expect(normalizeTerminalHttpUrl(`${url}${labelLine}`)).toBe(url);
         }
       )
     );
@@ -104,7 +103,7 @@ describe('external url normalisation laws', () => {
           // Unindented wraps are only joined at a URL segment break (else it is the next line).
           fc.pre(indent !== '' || SEGMENT_BREAK.test(previous));
           const wrapped = `${url.slice(0, index)}${newline}${indent}${url.slice(index)}`;
-          expect(normalizeExternalHttpUrl(wrapped)).toBe(url);
+          expect(normalizeTerminalHttpUrl(wrapped)).toBe(url);
         }
       )
     );
