@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type Database from 'better-sqlite3';
 import { isValidProviderId } from '@core/features/agents/api/node/plugin-registry';
 import { getDefaultForKey } from '@core/manifests/node/settings-contributions';
+import type { AppDb } from '@core/services/app-db/node/db';
 import type { AppSettings, AppSettingsKey } from '@core/services/settings/api';
 import { isPlainObject, mergeDeep } from '@core/services/settings/node/utils';
 import {
@@ -10,7 +11,6 @@ import {
   getPromptLibraryService,
 } from '@main/bootstrap/core/service-instances';
 import { tableExists } from '../../sqlite-utils';
-import type { AppDb } from '@core/services/app-db/node/db';
 
 const LEGACY_SETTINGS_FILE = 'settings.json';
 

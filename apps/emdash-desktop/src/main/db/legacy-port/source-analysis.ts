@@ -6,6 +6,7 @@ import type {
   LegacyProjectConflict,
   SourceProjectInfo,
 } from '@core/primitives/legacy-port/api/legacy-port';
+import type { AppDb } from '@core/services/app-db/node/db';
 import {
   projectRemotes,
   projects,
@@ -19,7 +20,6 @@ import {
   toInteger,
   toTrimmedString,
 } from './importers/relational/helpers';
-import type { AppDb } from '@core/services/app-db/node/db';
 import { makeSshFingerprint, normalizePort } from './legacy-source/normalize';
 import {
   gitRemoteIdentityKeys,
