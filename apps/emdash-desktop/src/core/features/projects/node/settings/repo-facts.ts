@@ -124,7 +124,6 @@ export function createRepoFactsCache(
           failedAt = undefined;
           return facts;
         }
-        if (disposed) return null;
         await new Promise<void>((resolve) => waiters.push(resolve));
       }
     },
