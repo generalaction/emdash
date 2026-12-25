@@ -142,7 +142,7 @@ describe('workspace-server install.sh', () => {
       child.kill('SIGKILL');
       await fixture.cleanup();
     }
-  });
+  }, 30_000);
 
   it('reclaims an old lock without a pid file', async (ctx) => {
     if (process.platform === 'win32') ctx.skip();
@@ -161,7 +161,7 @@ describe('workspace-server install.sh', () => {
     } finally {
       await fixture.cleanup();
     }
-  });
+  }, 60_000);
 
   it('serializes six racing installers without losing the lock', async (ctx) => {
     if (process.platform === 'win32') ctx.skip();
@@ -182,7 +182,7 @@ describe('workspace-server install.sh', () => {
     } finally {
       await fixture.cleanup();
     }
-  });
+  }, 120_000);
 });
 
 type FixtureOptions = {

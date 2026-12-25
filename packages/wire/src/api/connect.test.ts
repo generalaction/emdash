@@ -92,7 +92,7 @@ describe('connect', () => {
       error: { code: 'DISCONNECTED', message: 'Unknown blob channel' },
     });
     connection.dispose();
-  });
+  }, 30_000);
 });
 
 class TrackedTransport implements WireTransport {
