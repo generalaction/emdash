@@ -34,7 +34,7 @@ export function toGitHubIntegrationError(
     };
   }
 
-  if (status === 429 || (status === 403 && headerValue(headers, 'x-ratelimit-remaining') === '0')) {
+  if (isGitHubRateLimited(status, headers, error instanceof Error ? error.message : undefined)) {
     const resetAt = rateLimitResetAt(headers);
     return {
       type: 'rate_limited',
@@ -52,6 +52,20 @@ export function toGitHubIntegrationError(
   }
 
   return toIntegrationError(error, 'GitHub', fallback);
+}
+
+export function isGitHubRateLimited(
+  status: number | undefined,
+  headers: Record<string, unknown>,
+  message?: string
+): boolean {
+  return (
+    status === 429 ||
+    (status === 403 &&
+      (headerValue(headers, 'x-ratelimit-remaining') === '0' ||
+        headerValue(headers, 'retry-after') !== undefined ||
+        /secondary rate limit/i.test(message ?? '')))
+  );
 }
 
 function getStatus(error: unknown): number | undefined {

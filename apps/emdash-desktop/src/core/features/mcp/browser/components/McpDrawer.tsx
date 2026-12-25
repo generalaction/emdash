@@ -185,7 +185,7 @@ const McpDrawerContent: React.FC<McpDrawerContentProps> = ({
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
         {isCatalog && mode.entry.description && (
-          <p className="text-muted-foreground mb-4 text-xs">{mode.entry.description}</p>
+          <p className="mb-4 text-xs text-muted-foreground">{mode.entry.description}</p>
         )}
         <Field.Group>
           <form.Field name="name">
@@ -255,7 +255,7 @@ const McpDrawerContent: React.FC<McpDrawerContentProps> = ({
                             disabled={isCatalog}
                             placeholder={'-y\nmy-mcp-server'}
                             rows={3}
-                            className="border-input placeholder:text-muted-foreground focus-visible:ring-ring flex w-full rounded-md border bg-background px-3 py-2 text-sm ring-offset-background focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                            className="border-input focus-visible:ring-ring flex w-full rounded-md border bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
                           />
                         </Field.Root>
                       )}

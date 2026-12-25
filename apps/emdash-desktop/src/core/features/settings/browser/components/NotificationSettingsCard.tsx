@@ -161,7 +161,7 @@ const NotificationSettingsCard: React.FC = () => {
                           <Button
                             type="button"
                             variant="secondary"
-                            className="text-muted-foreground max-w-56 bg-transparent font-normal"
+                            className="max-w-56 bg-transparent font-normal text-muted-foreground"
                             disabled={loading}
                             onClick={chooseCustomSound}
                             aria-label={

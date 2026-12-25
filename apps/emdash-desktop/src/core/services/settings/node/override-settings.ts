@@ -11,10 +11,7 @@ export class OverrideSettings<TConfig extends object> {
     private readonly db: AppDb,
     private readonly storageKey: string,
     private readonly getExternalDefaults: () => Record<string, TConfig>,
-    private readonly itemSchema: ZodType<Partial<TConfig>>,
-    private readonly normalizeStoredOverrides: (
-      overrides: Record<string, Partial<TConfig>>
-    ) => Record<string, Partial<TConfig>> = (overrides) => overrides
+    private readonly itemSchema: ZodType<Partial<TConfig>>
   ) {}
 
   private async readRawOverrides(): Promise<Record<string, Partial<TConfig>>> {
@@ -25,9 +22,7 @@ export class OverrideSettings<TConfig extends object> {
       .execute();
     if (!row) return {};
     try {
-      return this.normalizeStoredOverrides(
-        JSON.parse(row.value) as Record<string, Partial<TConfig>>
-      );
+      return JSON.parse(row.value) as Record<string, Partial<TConfig>>;
     } catch {
       return {};
     }
@@ -112,24 +107,6 @@ export class OverrideSettings<TConfig extends object> {
 
   async resetAll(): Promise<void> {
     await this.db.delete(appSettings).where(eq(appSettings.key, this.storageKey)).execute();
-    this.cache = null;
-  }
-
-  async getRawOverrides(): Promise<Record<string, Record<string, unknown>>> {
-    const [row] = await this.db
-      .select()
-      .from(appSettings)
-      .where(eq(appSettings.key, this.storageKey))
-      .execute();
-    if (!row) return {};
-    try {
-      return JSON.parse(row.value) as Record<string, Record<string, unknown>>;
-    } catch {
-      return {};
-    }
-  }
-
-  invalidateCache(): void {
     this.cache = null;
   }
 }

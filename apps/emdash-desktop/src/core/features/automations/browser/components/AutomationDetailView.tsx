@@ -1,8 +1,17 @@
-import { Button, DropdownMenu, Input, Switch, Tabs, Tooltip } from '@emdash/ui/react/primitives';
+import {
+  Button,
+  DropdownMenu,
+  Input,
+  Switch,
+  Tabs,
+  toast,
+  Tooltip,
+} from '@emdash/ui/react/primitives';
 import { Ellipsis, Play, Trash2 } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
 import type { Automation } from '@core/primitives/automations/api';
+import { formatAutomationError } from '../automation-run-format';
 import { useAutomationTargetAvailability, useRunAutomationNow } from '../use-automations';
 import { useAutomationSettingsAutoSave } from '../useAutomationSettingsAutoSave';
 import { AutomationSettingsFields } from './AutomationSettingsFields';
@@ -56,6 +65,15 @@ export const AutomationDetailView = observer(function AutomationDetailView({
     !!automation.triggerConfig &&
     !!automation.taskConfig &&
     !runNow.isPending;
+
+  function handleRunNow() {
+    if (!automation.projectId) return;
+    void runNow
+      .mutateAsync({ projectId: automation.projectId, automationId: automation.id })
+      .catch((error) => {
+        toast.error('Could not run automation', { description: formatAutomationError(error) });
+      });
+  }
 
   return (
     <div className="flex h-full flex-col">
@@ -125,12 +143,8 @@ export const AutomationDetailView = observer(function AutomationDetailView({
                       variant="ghost"
                       icon
                       disabled={!canRunNow}
-                      onClick={() =>
-                        void runNow.mutateAsync({
-                          projectId: automation.projectId!,
-                          automationId: automation.id,
-                        })
-                      }
+                      onClick={handleRunNow}
+                      aria-label="Run now"
                     />
                   }
                 >

@@ -19,6 +19,7 @@ export type SshExecResult = {
   stdout: string;
   stderr: string;
   exitCode: number;
+  signal?: string;
 };
 
 /**

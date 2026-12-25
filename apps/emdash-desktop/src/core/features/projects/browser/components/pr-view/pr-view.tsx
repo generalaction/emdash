@@ -88,7 +88,7 @@ function UserFilterPopover({
         {filtered.map((item) => (
           <li key={item.value}>
             <button
-              className="hover:bg-muted flex w-full items-center gap-2 rounded px-2 py-1.5 text-sm"
+              className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-muted"
               onClick={() => onChange(selected === item.value ? null : item.value)}
             >
               {item.avatarUrl ? (
@@ -98,7 +98,7 @@ function UserFilterPopover({
                   className="size-4 shrink-0 rounded-full"
                 />
               ) : (
-                <span className="bg-muted-foreground/20 size-4 shrink-0 rounded-full" />
+                <span className="size-4 shrink-0 rounded-full bg-muted-foreground/20" />
               )}
               <span className="flex-1 truncate text-left">{item.label}</span>
               {selected === item.value && (
@@ -108,7 +108,7 @@ function UserFilterPopover({
           </li>
         ))}
         {filtered.length === 0 && (
-          <li className="text-muted-foreground px-2 py-3 text-center text-xs">No results</li>
+          <li className="px-2 py-3 text-center text-xs text-muted-foreground">No results</li>
         )}
       </ul>
     </FilterButton>
@@ -143,7 +143,7 @@ function LabelFilterPopover({
         {filtered.map((item) => (
           <li key={item.value}>
             <button
-              className="hover:bg-muted flex w-full items-center gap-2 rounded px-2 py-1.5 text-sm"
+              className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-muted"
               onClick={() => toggle(item.value)}
             >
               {item.color ? (
@@ -152,7 +152,7 @@ function LabelFilterPopover({
                   style={{ backgroundColor: `#${item.color}` }}
                 />
               ) : (
-                <span className="bg-muted-foreground/20 size-3 shrink-0 rounded-full" />
+                <span className="size-3 shrink-0 rounded-full bg-muted-foreground/20" />
               )}
               <span className="flex-1 truncate text-left">{item.label}</span>
               {selected.includes(item.value) && (
@@ -162,7 +162,7 @@ function LabelFilterPopover({
           </li>
         ))}
         {filtered.length === 0 && (
-          <li className="text-muted-foreground px-2 py-3 text-center text-xs">No results</li>
+          <li className="px-2 py-3 text-center text-xs text-muted-foreground">No results</li>
         )}
       </ul>
     </FilterButton>
@@ -181,14 +181,14 @@ function FilterPill({
   onRemove: () => void;
 }) {
   return (
-    <span className="bg-muted inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs">
+    <span className="inline-flex items-center gap-1 rounded-full border border-border bg-muted px-2 py-0.5 text-xs">
       {avatarUrl && <img src={avatarUrl} alt={label} className="size-3.5 rounded-full" />}
       {color && (
         <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: `#${color}` }} />
       )}
       {label}
       <button
-        className="text-muted-foreground ml-0.5 rounded-full hover:text-foreground"
+        className="ml-0.5 rounded-full text-muted-foreground hover:text-foreground"
         onClick={onRemove}
         aria-label={`Remove ${label} filter`}
       >
@@ -259,13 +259,13 @@ export const PullRequestView = observer(function PullRequestView() {
     };
     return (
       <div className="flex h-full min-h-0 w-full flex-col items-center gap-2 py-4">
-        <p className="text-muted-foreground text-center text-sm">
+        <p className="text-center text-sm text-muted-foreground">
           {routeError?.type === 'account_lookup_failed'
             ? providerRepositoryErrorMessage(routeError)
             : 'Pull requests are unavailable for this remote. You can change the remote in Project Settings.'}
         </p>
         {emptyStateRefreshError && (
-          <p role="alert" className="text-destructive text-center text-sm">
+          <p role="alert" className="text-center text-sm text-destructive">
             {emptyStateRefreshError}
           </p>
         )}

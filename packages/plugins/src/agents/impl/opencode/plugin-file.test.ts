@@ -277,6 +277,44 @@ describe('OpenCode plugin hooks', () => {
     ]);
   });
 
+  it('ignores child session events', async () => {
+    const { fetchMock, send } = await createEventHarness();
+
+    await send({
+      event: {
+        type: 'session.created',
+        properties: { info: { id: 'ses_child', parentID: 'ses_parent' } },
+      },
+    });
+    await send({
+      event: {
+        type: 'session.status',
+        properties: { sessionID: 'ses_child', status: { type: 'idle' } },
+      },
+    });
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('records child sessions when session info is in data', async () => {
+    const { fetchMock, send } = await createEventHarness();
+
+    await send({
+      event: {
+        type: 'session.created',
+        data: { info: { id: 'ses_child_data', parentID: 'ses_parent' } },
+      },
+    });
+    await send({
+      event: {
+        type: 'session.status',
+        data: { sessionID: 'ses_child_data', status: { type: 'idle' } },
+      },
+    });
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('declares start so Enter no longer owns the working spinner', () => {
     expect(provider.capabilities.hooks).toEqual({
       kind: 'plugin',

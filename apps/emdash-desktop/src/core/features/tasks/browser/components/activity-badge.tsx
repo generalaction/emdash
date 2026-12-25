@@ -195,7 +195,7 @@ export function ActivityBadgeView({
               <div
                 key={step.id}
                 data-step={step.id}
-                className="hover:bg-muted/30 flex items-start gap-2 rounded-md p-1.5 transition-colors"
+                className="flex items-start gap-2 rounded-md p-1.5 transition-colors hover:bg-muted/30"
               >
                 <button
                   type="button"

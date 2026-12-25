@@ -8,6 +8,53 @@ import {
 } from './session-cleanup';
 
 describe('workspace session cleanup', () => {
+  it('exited non-tmux sessions are not counted', async () => {
+    const workspace = parseNativeAbsolute('/workspace/repo');
+    if (!workspace.success) throw new Error(workspace.error.message);
+    const clients = {
+      acp: {
+        sessions: { state: () => ({ snapshot: async () => ({ data: {} }) }) },
+        terminate: vi.fn(),
+      },
+      terminals: {
+        sessions: {
+          state: () => ({
+            snapshot: async () => ({
+              data: {
+                exited: {
+                  key: { id: 'exited', workspace: hostFileRef(LOCAL_HOST_REF, workspace.data) },
+                  status: 'exited',
+                  tmux: false,
+                },
+              },
+            }),
+          }),
+        },
+        kill: vi.fn(),
+      },
+      tuiAgents: {
+        sessions: {
+          state: () => ({
+            snapshot: async () => ({
+              data: {
+                exited: { conversationId: 'exited', cwd: '/workspace/repo', status: 'exited' },
+                tmux: {
+                  conversationId: 'tmux',
+                  cwd: '/workspace/repo',
+                  status: 'exited',
+                  tmux: true,
+                },
+              },
+            }),
+          }),
+        },
+        delete: vi.fn(),
+      },
+    } as unknown as WorkspaceSessionClients;
+
+    await expect(createSessionCounter(clients)('/workspace/repo')).resolves.toBe(1);
+  });
+
   it('kills suspended ACP entries but excludes them from active session counts', async () => {
     const terminate = vi.fn().mockResolvedValue({ success: true, data: undefined });
     const clients = {

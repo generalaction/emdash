@@ -171,7 +171,11 @@ export function decide(
 
     case 'ReorderQueue': {
       const knownIds = new Set(s.queuedPrompts.map((prompt) => prompt.id));
-      if (cmd.ids.length !== knownIds.size || cmd.ids.some((id) => !knownIds.has(id))) {
+      if (
+        cmd.ids.length !== knownIds.size ||
+        new Set(cmd.ids).size !== cmd.ids.length ||
+        cmd.ids.some((id) => !knownIds.has(id))
+      ) {
         return acpErr.invalidState('Queue reorder ids must match the queued prompts');
       }
       return ok([{ type: 'QueueReordered', ids: cmd.ids }]);

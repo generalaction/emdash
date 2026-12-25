@@ -58,9 +58,7 @@ const BrowserTabContent = observer(function BrowserTabContent({ host }: TabConte
             key={browserId}
             className="absolute inset-0"
             style={{ visibility: visible ? 'visible' : 'hidden' }}
-            // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-            // @ts-ignore — `inert` is a valid HTML attribute in modern browsers but not yet in React types
-            inert={visible ? undefined : ''}
+            inert={!visible}
           >
             <BrowserPane browserId={browserId} visible={visible} />
           </div>

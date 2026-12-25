@@ -1,6 +1,7 @@
 import { reaction } from 'mobx';
 import { browserDiagnosticsStore } from '@core/features/browser/api/browser/browser-diagnostics-store';
 import { browserSessionStore } from '@core/features/browser/api/browser/browser-session-store';
+import { getAppSettingValueSnapshot } from '@core/features/settings/api/browser/app-settings-client';
 import type { BrowserSessionSnapshot } from '@core/primitives/browser/api';
 import type {
   TabEntry,
@@ -35,7 +36,10 @@ export class BrowserTabResource implements TabResource {
     // Restore the session if it doesn't exist yet (snapshot restore path).
     // On fresh open, the session was already created in onBeforeOpen().
     if (!browserSessionStore.getSession(payload.browserId)) {
-      browserSessionStore.restoreSession(payload.session, undefined);
+      browserSessionStore.restoreSession(
+        payload.session,
+        getAppSettingValueSnapshot('browser')?.profiles
+      );
     }
 
     // Subscribe to open-in-new-tab requests for this browser.
