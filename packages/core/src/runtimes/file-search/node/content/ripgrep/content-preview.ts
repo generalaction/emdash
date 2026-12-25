@@ -185,7 +185,7 @@ function buildWindows(
   text: string,
   ranges: readonly OffsetRange[],
   contextPerMatch: number,
-  charsPerMatch: number,
+  charsPerMatch: number
 ): Window[] {
   const windows: Window[] = [];
 

@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { describe, expect, it, vi } from 'vitest';
-import type { BoundExec } from '#services/exec/api';
 import { hostPath } from '#runtimes/git/node/testing/paths';
+import type { BoundExec } from '#services/exec/api';
 import { createBoundExec } from '#services/exec/api';
 import { CanonicalGitIdentityResolver } from './identity-resolver';
 
