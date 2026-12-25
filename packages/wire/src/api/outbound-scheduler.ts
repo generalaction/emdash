@@ -344,10 +344,9 @@ export function createOutboundScheduler(
     }
   }
 
-  function writeOrQueue(lane: Lane, bytes: Uint8Array, kind: FrameKind, now: number): void {
+  function writeOrQueue(lane: Lane, bytes: Uint8Array, kind: 'kept' | 'scoped', now: number): void {
     if (!blocked && queuedFrames === 0) {
       write(bytes);
-      if (kind === 'gap') lane.suppressUntil = now + suppressMs;
       forgetIfIdle(lane);
       return;
     }

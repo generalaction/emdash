@@ -140,7 +140,6 @@ export class LiveJobClient<P, R, E> {
       this.lastProgressCount = state.progressCount;
       return;
     }
-    if (meta.kind === 'seed') this.hasSeeded = true;
 
     if (state.progressCount <= this.lastProgressCount) return;
 

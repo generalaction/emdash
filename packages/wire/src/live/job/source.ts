@@ -1,6 +1,6 @@
 import { toSerializedError, type Result } from '@emdash/shared';
 import { createScope, type Run, type Scope } from '@emdash/shared/concurrency';
-import { systemClock, type Clock, type TimerHandle } from '@emdash/shared/scheduling';
+import { systemClock, type Clock } from '@emdash/shared/scheduling';
 import type { LiveSnapshot, LiveSource } from '../../api/channel';
 import type { LiveJobState } from '../protocol';
 import { LiveStateSource } from '../state';
@@ -30,7 +30,6 @@ type LiveJobRun<P, R, E> = {
   scope: Scope;
   execution: Run<void>;
   model: LiveStateSource<LiveJobState<P, R, E>>;
-  evictionTimer: TimerHandle | undefined;
 };
 
 /**
@@ -82,7 +81,6 @@ export class LiveJobSource<I, P, R, E> {
       scope: jobScope,
       execution: undefined as unknown as Run<void>,
       model,
-      evictionTimer: undefined,
     };
     run.execution = jobScope.run('execute', (signal) => this.execute(jobId, input, run, signal));
 
@@ -198,8 +196,7 @@ export class LiveJobSource<I, P, R, E> {
 
   private scheduleEviction(jobId: string, run: LiveJobRun<P, R, E>): void {
     if (this.runs.get(jobId) !== run) return;
-    run.evictionTimer?.dispose();
-    run.evictionTimer = this.clock.schedule(
+    const timer = this.clock.schedule(
       this.terminalRetainMs,
       () => {
         if (this.runs.get(jobId) !== run) return;
@@ -208,10 +205,7 @@ export class LiveJobSource<I, P, R, E> {
       },
       { unref: true }
     );
-    run.scope.add(() => {
-      run.evictionTimer?.dispose();
-      run.evictionTimer = undefined;
-    });
+    run.scope.add(() => timer.dispose());
   }
 
   private isRunning(run: LiveJobRun<P, R, E>): boolean {

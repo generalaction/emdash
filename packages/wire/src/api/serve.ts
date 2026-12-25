@@ -425,8 +425,7 @@ export function serve(
     replyRequest(
       id,
       `snapshot '${topic}'`,
-      async (signal) => {
-        if (signal.aborted) throw new WireError('CANCELLED', 'Wire snapshot cancelled');
+      async () => {
         try {
           const lease = requireLiveLease(controller, topic);
           try {
@@ -538,7 +537,6 @@ export function serve(
           if (lane) resultLanes.set(message.id, lane);
         }
         replyRequest(message.id, `attach '${message.topic}'`, async (signal) => {
-          if (signal.aborted) throw new WireError('CANCELLED', 'Wire attach cancelled');
           const existing = attached.get(message.topic);
           const isLiveAttachment = (attachment: ServerAttachment): boolean =>
             !attachment.disposed &&

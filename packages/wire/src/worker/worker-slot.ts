@@ -413,7 +413,6 @@ function waitForAbort(signal: AbortSignal): Promise<unknown> {
 
 type Deferred<T> = {
   readonly promise: Promise<T>;
-  readonly settled: boolean;
   resolve(value: T): void;
   reject(error: unknown): void;
 };
@@ -421,25 +420,9 @@ type Deferred<T> = {
 function createDeferred<T>(): Deferred<T> {
   let resolve: (value: T) => void = () => {};
   let reject: (error: unknown) => void = () => {};
-  let settled = false;
   const promise = new Promise<T>((promiseResolve, promiseReject) => {
-    resolve = (value) => {
-      if (settled) return;
-      settled = true;
-      promiseResolve(value);
-    };
-    reject = (error) => {
-      if (settled) return;
-      settled = true;
-      promiseReject(error);
-    };
+    resolve = promiseResolve;
+    reject = promiseReject;
   });
-  return {
-    promise,
-    get settled() {
-      return settled;
-    },
-    resolve,
-    reject,
-  };
+  return { promise, resolve, reject };
 }
