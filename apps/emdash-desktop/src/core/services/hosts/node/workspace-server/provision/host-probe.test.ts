@@ -111,6 +111,24 @@ describe('RemoteHostProbe', () => {
     expect(ensureProxy).toHaveBeenCalledTimes(2);
   });
 
+  it('does not let one caller abort a shared probe for another caller', async () => {
+    const proxyReady = deferred<SshClientProxy>();
+    const exec = vi.fn<Exec>(async (command) =>
+      isRead(command, 'uname -s') ? framed('Linux\n') : framed('/home/devuser')
+    );
+    const probe = new RemoteHostProbe('ssh-1', {
+      ensureProxy: vi.fn(() => proxyReady.promise),
+    });
+    const controller = new AbortController();
+    const first = probe.probe(controller.signal);
+    const second = probe.probe();
+    controller.abort(new Error('caller A cancelled'));
+    await expect(first).rejects.toThrow('caller A cancelled');
+
+    proxyReady.resolve(proxyOf(exec));
+    await expect(second).resolves.toEqual({ platform: 'posix', home: '/home/devuser' });
+  });
+
   describe.skipIf(process.platform === 'win32')('through a real POSIX shell', () => {
     // A home that needs quoting: a space, both quotes, `$()`, a backtick and `;`.
     it.each([
