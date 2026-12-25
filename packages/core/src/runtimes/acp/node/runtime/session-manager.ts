@@ -358,6 +358,10 @@ export class SessionManager {
           return acpErr.conversationNotFound(entry.conversationId);
         appliedRevision = entry.desiredRevision;
       }
+      if (entry.pendingEviction()) {
+        returnPreparedPrompts();
+        return acpErr.invalidState('Session startup was stopped.');
+      }
       prepared.data();
     } catch (error) {
       returnPreparedPrompts();
