@@ -119,5 +119,4 @@ describe('createMachine', () => {
     expect(subscriber).toHaveBeenCalledOnce();
     expect(machine.current()).toEqual({ count: 1, label: 'initial' });
   });
-
 });

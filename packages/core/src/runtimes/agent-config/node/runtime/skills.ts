@@ -2,6 +2,7 @@ import { basename, dirname, join } from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
 import { createConcurrencyLimiter } from '@emdash/shared/concurrency';
 import type { Logger } from '@emdash/shared/logger';
+import { publishStructural } from '@emdash/wire/state';
 import {
   generateSkillMd,
   isSkillFolderName,
@@ -14,7 +15,6 @@ import {
 } from '#primitives/skills/api';
 import type { AgentConfigSkillsError } from '#runtimes/agent-config/api';
 import type { AgentConfigSkillsModel } from '#runtimes/agent-config/node/state/live-models';
-import { publishStructural } from '@emdash/wire/state';
 import type { PluginFs } from '#services/agent-plugins/api/plugins';
 import type { AgentConfigRuntimeDeps } from './types';
 
@@ -121,7 +121,9 @@ export class AgentSkillsManager {
     }
   }
 
-  async createSkill(input: CreateSkillInput): Promise<Result<CatalogSkill[], AgentConfigSkillsError>> {
+  async createSkill(
+    input: CreateSkillInput
+  ): Promise<Result<CatalogSkill[], AgentConfigSkillsError>> {
     try {
       const dir = await writableSkillDirectory(this.deps.agentHost.fs, input.name);
       if (!dir.success) return dir;

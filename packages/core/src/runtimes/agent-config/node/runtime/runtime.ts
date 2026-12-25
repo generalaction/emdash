@@ -126,7 +126,9 @@ export class AgentConfigRuntime {
     return this.mcp.listForAgent(providerId, env);
   }
 
-  installSkill(input: { skill: SkillInstallPayload }): Promise<Result<CatalogSkill[], AgentConfigSkillsError>> {
+  installSkill(input: {
+    skill: SkillInstallPayload;
+  }): Promise<Result<CatalogSkill[], AgentConfigSkillsError>> {
     return this.skills.installSkill(input.skill);
   }
 

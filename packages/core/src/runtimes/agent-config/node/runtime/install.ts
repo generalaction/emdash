@@ -1,10 +1,9 @@
+import { publishStructural } from '@emdash/wire/state';
 import type { AgentConfigEntry, AgentConfigList } from '#runtimes/agent-config/api';
 import type { AgentConfigAgentsModel } from '#runtimes/agent-config/node/state/live-models';
-import { publishStructural } from '@emdash/wire/state';
 import type { AgentConfigRuntimeDeps } from './types';
 
 export class AgentInstallManager {
-
   private list: AgentConfigList = {};
 
   constructor(

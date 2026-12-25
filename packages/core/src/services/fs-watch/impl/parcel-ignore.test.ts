@@ -2,8 +2,8 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import parcelWatcher from '@parcel/watcher';
 import { mulberry32 } from '@emdash/shared/testing';
+import parcelWatcher from '@parcel/watcher';
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_SEARCH_EXCLUDE,

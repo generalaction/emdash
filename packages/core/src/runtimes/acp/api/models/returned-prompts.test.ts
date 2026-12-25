@@ -50,7 +50,6 @@ describe('appendReturnedPrompts with identical texts', () => {
     const once = appendReturnedPrompts({ text: '', attachmentIds: [] }, list).text;
     expect(appendReturnedPrompts({ text: once, attachmentIds: [] }, list).text).toBe(once);
   });
-
 });
 
 describe('sessionStateSchema', () => {

@@ -99,7 +99,12 @@ export const markUrlHandledCommandSchema = providerCommandSchema.extend({ urlId:
 
 export const mcpServerListSchema = z.array(mcpServerSchema);
 export const installedSkillsSchema = z.array(catalogSkillSchema);
-export { createSkillInputSchema, mcpServerSchema, skillFolderNameSchema, skillInstallPayloadSchema };
+export {
+  createSkillInputSchema,
+  mcpServerSchema,
+  skillFolderNameSchema,
+  skillInstallPayloadSchema,
+};
 
 export type AgentConfigAuthError = z.infer<typeof agentConfigAuthErrorSchema>;
 export type AgentConfigMcpError = z.infer<typeof agentConfigMcpErrorSchema>;

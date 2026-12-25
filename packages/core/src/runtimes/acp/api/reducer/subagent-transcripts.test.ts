@@ -1,10 +1,10 @@
 import type { SessionUpdate } from '@agentclientprotocol/sdk';
 import { describe, expect, it, vi } from 'vitest';
+import { rng } from '#runtimes/acp/node/acp-test-support';
 import type { TranscriptSubagent } from '../models/turns';
 import { decodeSessionUpdate } from './decode';
 import { isToolEvent } from './event-routing';
 import type { NormalizedEvent } from './normalized-event';
-import { rng } from '#runtimes/acp/node/acp-test-support';
 import { AcpTranscriptParser } from './parser';
 import { SubagentTranscripts } from './subagent-transcripts';
 

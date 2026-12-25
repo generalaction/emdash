@@ -37,7 +37,6 @@ export interface AcpConnectionEntry extends AcpConnectionContext {
   mcpCapabilities: Required<Pick<McpCapabilities, 'http' | 'sse'>>;
 }
 
-
 export interface CreateAcpConnectionSourceDeps {
   host: AcpConnectionProcessHost;
   agentHost: AgentPluginHost;

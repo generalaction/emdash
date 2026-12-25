@@ -27,5 +27,4 @@ describe('startTerminalSpecSchema shell intent', () => {
 
     expect(result.success).toBe(false);
   });
-
 });

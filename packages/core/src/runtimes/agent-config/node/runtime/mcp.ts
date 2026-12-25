@@ -1,5 +1,6 @@
 import { err, ok, type Result } from '@emdash/shared';
 import { KeyedMutex } from '@emdash/shared/concurrency';
+import { publishStructural } from '@emdash/wire/state';
 import {
   mcpServerFieldCount,
   mcpServerToRegistration,
@@ -8,7 +9,6 @@ import {
 } from '#primitives/mcp/api';
 import type { AgentConfigMcpError } from '#runtimes/agent-config/api';
 import type { AgentConfigMcpModel } from '#runtimes/agent-config/node/state/live-models';
-import { publishStructural } from '@emdash/wire/state';
 import type { AgentEnv, AgentHostError } from '#services/agent-plugins/api/plugins';
 import type { AgentConfigRuntimeDeps } from './types';
 
@@ -23,7 +23,6 @@ export class AgentMcpConfigManager {
     private readonly deps: AgentConfigRuntimeDeps,
     private readonly model: AgentConfigMcpModel
   ) {}
-
 
   refresh(providerEnvs?: ProviderEnvs): Promise<McpServer[]> {
     return this.withWriteLock(() => this.readAndPublish(providerEnvs));

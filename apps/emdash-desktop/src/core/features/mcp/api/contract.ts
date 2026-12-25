@@ -1,5 +1,5 @@
-import { mcpServerSchema } from '@emdash/core/primitives/mcp/api';
 import { hostRefSchema } from '@emdash/core/primitives/host/api';
+import { mcpServerSchema } from '@emdash/core/primitives/mcp/api';
 import {
   agentConfigMcpErrorSchema,
   mcpServerListSchema,

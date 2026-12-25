@@ -23,12 +23,7 @@ export type {
   WebFetchToolCall,
 } from '../models/turns';
 export type { AgentState } from '../models/agents';
-export type {
-  PlanEntry,
-  PlanEntryPriority,
-  PlanEntryStatus,
-  PlanState,
-} from '../models/plan';
+export type { PlanEntry, PlanEntryPriority, PlanEntryStatus, PlanState } from '../models/plan';
 
 export type {
   EnrichHook,

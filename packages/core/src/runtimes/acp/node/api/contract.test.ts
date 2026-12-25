@@ -166,7 +166,6 @@ describe('ACP API contract schemas', () => {
     }
   });
 
-
   it('accepts typed durable intent failures from kill', () => {
     expect(() =>
       acpTerminateErrorSchema.parse({

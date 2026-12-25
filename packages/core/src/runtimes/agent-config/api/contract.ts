@@ -8,7 +8,11 @@ import {
 } from '@emdash/wire/rpc';
 import { z } from 'zod';
 import { mcpServerSchema } from '#primitives/mcp/api';
-import { createSkillInputSchema, skillFolderNameSchema, skillInstallPayloadSchema } from '#primitives/skills/api';
+import {
+  createSkillInputSchema,
+  skillFolderNameSchema,
+  skillInstallPayloadSchema,
+} from '#primitives/skills/api';
 import { agentAuthStatusSchema } from '#services/agent-plugins/api/plugins/capabilities/auth';
 import {
   agentConfigAuthErrorSchema,

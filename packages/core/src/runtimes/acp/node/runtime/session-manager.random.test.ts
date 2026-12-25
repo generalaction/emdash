@@ -4,7 +4,12 @@ import { deferred } from '@emdash/shared/testing';
 import { peek } from '@emdash/wire/state';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NormalizedEvent } from '#runtimes/acp/api';
-import { FakeAcpAgent, makeAcpHarness, makeStartInput, rng } from '#runtimes/acp/node/acp-test-support';
+import {
+  FakeAcpAgent,
+  makeAcpHarness,
+  makeStartInput,
+  rng,
+} from '#runtimes/acp/node/acp-test-support';
 import { AcpRuntime } from './runtime';
 
 const SEEDS = Number(process.env.ACP_RANDOM_SEEDS ?? 2000);
@@ -104,7 +109,11 @@ async function runSeed(seed: number): Promise<void> {
   const announce = (childId: string, state: 'idle' | 'running') =>
     send({
       sessionId: 'session-1',
-      update: { sessionUpdate: 'subagent_update', sessionId: childId, state: { state } } as SessionUpdate,
+      update: {
+        sessionUpdate: 'subagent_update',
+        sessionId: childId,
+        state: { state },
+      } as SessionUpdate,
     });
   const link = (childId: string, messageId: string | null, text: string) =>
     send({

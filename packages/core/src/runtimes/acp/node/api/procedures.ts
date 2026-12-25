@@ -22,8 +22,6 @@ import type { AcpSetOptionResult } from '#runtimes/acp/api/schemas';
 import type { AcpRuntime } from '#runtimes/acp/node/runtime/runtime';
 import { isAcpWakeFailure, type AcpWakeFailure } from '#runtimes/acp/node/runtime/session-manager';
 
-
-
 export function createAcpProcedures(runtime: AcpRuntime) {
   return {
     attach(input: AcpStartInputWire): ReturnType<AcpRuntime['attachSession']> {

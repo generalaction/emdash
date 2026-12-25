@@ -9,8 +9,8 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import type { Client } from '@agentclientprotocol/sdk';
 import { createScope } from '@emdash/shared/concurrency';
-import { mulberry32 } from '@emdash/shared/testing';
 import { noopLogger } from '@emdash/shared/logger';
+import { mulberry32 } from '@emdash/shared/testing';
 import { vi } from 'vitest';
 import type { CommandSpec } from '#primitives/exec/api';
 import type { HostDependencyResolver } from '#primitives/host-dependencies/api';
@@ -446,7 +446,6 @@ export function makeStartInput(
     ...overrides,
   };
 }
-
 
 export function rng(seed: number) {
   const next = mulberry32(seed);

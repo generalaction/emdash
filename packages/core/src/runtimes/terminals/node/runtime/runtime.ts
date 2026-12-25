@@ -462,7 +462,9 @@ export class TerminalsRuntime {
     });
   }
 
-  private async shellResolverFor(userEnv?: UserShellEnv): Promise<TerminalShellResolver | undefined> {
+  private async shellResolverFor(
+    userEnv?: UserShellEnv
+  ): Promise<TerminalShellResolver | undefined> {
     return this.createShellResolver?.(userEnv ?? (await this.loadUserEnv()));
   }
 

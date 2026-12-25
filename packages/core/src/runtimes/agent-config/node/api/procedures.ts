@@ -1,8 +1,6 @@
 import { ok } from '@emdash/shared';
 import type { ContractImpl } from '@emdash/wire/rpc';
-import type {
-  agentConfigContract,
-} from '#runtimes/agent-config/api';
+import type { agentConfigContract } from '#runtimes/agent-config/api';
 import type { AgentConfigRuntime } from '#runtimes/agent-config/node/runtime/runtime';
 
 export function createAgentConfigProcedures(runtime: AgentConfigRuntime) {
