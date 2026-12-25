@@ -36,75 +36,31 @@ function record(
 }
 
 describe('project lifecycle config resolver', () => {
-  it('collects team sources root-first by working directory and ignores duplicate paths', () => {
-    const records = [
-      record('wt-z', '/project/z'),
-      record('duplicate', '/project/a'),
-      record('repo', '/project', { kind: 'repository', parentId: null }),
-      record('wt-a', '/project/a'),
-    ];
+  it('collects team sources from the project root', () => {
+    const repository = record('repo', '/project', { kind: 'repository', parentId: null });
     const configs = new Map([
       [
         'repo',
         {
-          config: { preservePatterns: ['root/**'], scripts: { setup: 'root setup' } },
-          parseError: false,
-        },
-      ],
-      [
-        'wt-a',
-        {
-          config: { preservePatterns: [], scripts: { run: 'a run' }, shellSetup: 'a shell' },
-          parseError: false,
-        },
-      ],
-      [
-        'duplicate',
-        {
-          config: { scripts: { run: 'duplicate run' } },
-          parseError: false,
-        },
-      ],
-      [
-        'wt-z',
-        {
-          config: { scripts: { teardown: 'z teardown' } },
+          config: {
+            preservePatterns: ['root/**'],
+            scripts: { setup: 'root setup', run: 'root run', teardown: 'root teardown' },
+            shellSetup: 'root shell',
+          },
           parseError: false,
         },
       ],
     ]);
 
-    expect(collectProjectConfigSources(records, configs)).toEqual({
+    expect(collectProjectConfigSources(repository, configs)).toEqual({
       preservePatterns: [
-        {
-          workspaceId: 'repo',
-          path: '/project/.emdash.json',
-          value: ['root/**'],
-        },
+        { workspaceId: 'repo', path: '/project/.emdash.json', value: ['root/**'] },
       ],
       prepare: [],
-      setup: [
-        {
-          workspaceId: 'repo',
-          path: '/project/.emdash.json',
-          value: 'root setup',
-        },
-      ],
-      run: [
-        {
-          workspaceId: 'duplicate',
-          path: '/project/a/.emdash.json',
-          value: 'duplicate run',
-        },
-      ],
-      teardown: [
-        {
-          workspaceId: 'wt-z',
-          path: '/project/z/.emdash.json',
-          value: 'z teardown',
-        },
-      ],
-      shellSetup: [],
+      setup: [{ workspaceId: 'repo', path: '/project/.emdash.json', value: 'root setup' }],
+      run: [{ workspaceId: 'repo', path: '/project/.emdash.json', value: 'root run' }],
+      teardown: [{ workspaceId: 'repo', path: '/project/.emdash.json', value: 'root teardown' }],
+      shellSetup: [{ workspaceId: 'repo', path: '/project/.emdash.json', value: 'root shell' }],
     });
   });
 

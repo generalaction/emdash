@@ -27,10 +27,6 @@ import type { WorkspaceRegistryDb } from './store';
 type Row = typeof workspaceRecords.$inferSelect;
 type RecordRow = Omit<Row, 'personalConfig' | 'legacyDesktopSettingsMigrated'>;
 
-/**
- * A durable workspace record: everything on the wire record except the in-memory
- * runtime overlay, which the runtime merges in when publishing.
- */
 /** The persisted row shape: no runtime overlay, no config-model projection. */
 export type DurableWorkspaceRecord = Omit<WorkspaceRecord, 'runtime' | 'config'>;
 

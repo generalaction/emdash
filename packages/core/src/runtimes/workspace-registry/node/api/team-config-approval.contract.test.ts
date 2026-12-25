@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -29,40 +28,11 @@ import { WorkspaceRegistryRuntime } from '#runtimes/workspace-registry/node/runt
 import { WorkspaceScanScheduler } from '#runtimes/workspace-registry/node/scan/scheduler';
 import { approveCurrentTeamConfig } from '#runtimes/workspace-registry/node/team-config-test-support';
 import { LocalAttachmentStore } from '#services/attachments/node/local-attachment-store';
+import { eventually, git, TEST_USER_ENV } from '../registry-test-support';
 import { createWorkspaceRegistryController } from './controller';
-
-const TEST_USER_ENV = Object.fromEntries(
-  Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)
-);
 
 // Team commands run only after the commands in the project root's `.emdash.json` were approved
 // on this host. Markers are written outside the workspaces, so "nothing ran" is read from disk.
-
-async function eventually(assertion: () => Promise<void>, timeoutMs = 10_000): Promise<void> {
-  const started = Date.now();
-  for (;;) {
-    try {
-      await assertion();
-      return;
-    } catch (error) {
-      if (Date.now() - started > timeoutMs) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-  }
-}
-
-function git(cwd: string, ...args: string[]): void {
-  execFileSync('git', args, {
-    cwd,
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: 'Test',
-      GIT_AUTHOR_EMAIL: 'test@example.com',
-      GIT_COMMITTER_NAME: 'Test',
-      GIT_COMMITTER_EMAIL: 'test@example.com',
-    },
-  });
-}
 
 describe('team config approval', () => {
   let root: string;

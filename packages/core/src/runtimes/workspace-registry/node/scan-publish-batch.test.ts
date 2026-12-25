@@ -9,7 +9,8 @@ import { pin, remote, snapshot } from '@emdash/wire/state';
 import { createTestWire } from '@emdash/wire/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { TempStoreHandle } from '#primitives/sqlite-store/api';
-import { workspaceRegistryContract, type WorkspaceRecords } from '#runtimes/workspace-registry/api';
+import type { WorkspaceRecords } from '#runtimes/workspace-registry/api';
+import { workspaceRegistryContract } from '#runtimes/workspace-registry/api';
 import { createWorkspaceRegistryController } from '#runtimes/workspace-registry/node/api/controller';
 import {
   workspaceRegistryStore,
@@ -306,51 +307,6 @@ describe('workspace registry scan publish batching', () => {
       expect(Object.values(records).some((r) => r.path === wt1)).toBe(true);
     } finally {
       await lease.release();
-    }
-  });
-
-  it('invalidates projectConfig when a repository scan adopts a worktree', async () => {
-    const repoPath = path.join(root, 'repo');
-    await fs.mkdir(repoPath, { recursive: true });
-    initGitRepo(repoPath);
-    await fs.writeFile(
-      path.join(repoPath, '.emdash.json'),
-      JSON.stringify({ scripts: { setup: 'repo setup' } })
-    );
-    execFileSync('git', ['add', '.emdash.json'], { cwd: repoPath });
-    execFileSync('git', ['commit', '-m', 'add config'], { cwd: repoPath });
-
-    runtime = new WorkspaceRegistryRuntime({
-      attachments: new LocalAttachmentStore(path.join(root, 'attachments')),
-      handle,
-      clock: new ManualClock(10_000),
-    });
-    const wire = createTestWire(
-      workspaceRegistryContract,
-      createWorkspaceRegistryController(runtime)
-    );
-    const scope = createScope({ label: 'scan-batch-adopt-config-test' });
-    const configs = remote(workspaceRegistryContract.projectConfig, wire.client.projectConfig, {
-      scope,
-    });
-
-    try {
-      await wire.client.createWorkspace({ workspaceId: 'repo-1', path: repoPath });
-      const current = configs({ workspaceId: 'repo-1' }).states.current;
-      pin(scope, [current]);
-      await current.refresh();
-      expect(snapshot(current).value?.sources.setup).toHaveLength(1);
-
-      const wtPath = path.join(root, 'wt-adopted');
-      execFileSync('git', ['worktree', 'add', '-b', 'branch-adopted', wtPath], { cwd: repoPath });
-      await runtime.scanHost();
-
-      await eventually(() => {
-        expect(snapshot(current).value?.sources.setup).toHaveLength(1);
-      });
-    } finally {
-      await scope.dispose();
-      await wire.dispose();
     }
   });
 

@@ -1,12 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { fileSearchComponent, fileSearchComponentConfigSchema } from './component';
+import { fileSearchComponentConfigSchema } from './component';
 
 describe('fileSearchComponentConfigSchema', () => {
-  it('defines a file-search worker component with its runtime dependencies', () => {
-    expect(fileSearchComponent.id).toBe('file-search');
-    expect(Object.keys(fileSearchComponent.requirements)).toEqual(['watcher', 'userEnv']);
-  });
-
   it('requires a database path and accepts optional search-engine configuration', () => {
     expect(
       fileSearchComponentConfigSchema.parse({

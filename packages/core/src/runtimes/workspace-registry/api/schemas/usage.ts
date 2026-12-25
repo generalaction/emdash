@@ -14,7 +14,6 @@ export const measureUsageInputSchema = z.object({
 });
 export type MeasureUsageInput = z.infer<typeof measureUsageInputSchema>;
 
-/** Keyed by workspace id like measureUsage; the registry resolves the path itself. */
 export const cleanArtifactsInputSchema = z.object({
   workspaceId: z.string().min(1),
 });

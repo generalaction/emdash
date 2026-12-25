@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -19,6 +18,7 @@ import {
 } from '#runtimes/workspace-registry/node/persistence/store';
 import { WorkspaceRegistryRuntime } from '#runtimes/workspace-registry/node/runtime';
 import { LocalAttachmentStore } from '#services/attachments/node/local-attachment-store';
+import { exists, git } from '../registry-test-support';
 import { createWorkspaceRegistryController } from './controller';
 
 // The background artifact copy against the verbs that remove or stop a worktree: a delete
@@ -26,28 +26,6 @@ import { createWorkspaceRegistryController } from './controller';
 // the worktree afterwards. Deterministic: every background-tier budget slot (the copy's
 // check-ignore and each entry's clone) waits for the test's gate, and the verb is known
 // to be waiting for the copy when it starts its bounded wait on the manual clock.
-
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: 'Test',
-      GIT_AUTHOR_EMAIL: 'test@example.com',
-      GIT_COMMITTER_NAME: 'Test',
-      GIT_COMMITTER_EMAIL: 'test@example.com',
-      GIT_TERMINAL_PROMPT: '0',
-    },
-  }).trim();
-}
-
-function exists(target: string): Promise<boolean> {
-  return fs.lstat(target).then(
-    () => true,
-    () => false
-  );
-}
 
 describe('workspace registry: artifact copy during removal', () => {
   let root: string;

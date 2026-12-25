@@ -107,14 +107,8 @@ export const automationRunConfigSnapshotSchema = automationDeploymentSchema.pick
 });
 
 export type AutomationId = z.infer<typeof automationIdSchema>;
-export type AutomationGitRemote = z.infer<typeof automationGitRemoteSchema>;
-export type AutomationGitBranchRef = z.infer<typeof automationGitBranchRefSchema>;
-export type AutomationWorktreeConfig = z.infer<typeof automationWorktreeConfigSchema>;
-export type AutomationDirectoryConfig = z.infer<typeof automationDirectoryConfigSchema>;
 export type AutomationWorkspaceConfig = z.infer<typeof automationWorkspaceConfigSchema>;
 export type AutomationSchedule = z.infer<typeof automationScheduleSchema>;
-export type AutomationAcpAgentConfig = z.infer<typeof automationAcpAgentConfigSchema>;
-export type AutomationTuiAgentConfig = z.infer<typeof automationTuiAgentConfigSchema>;
 export type AutomationAgentConfig = z.infer<typeof automationAgentConfigSchema>;
 export type AutomationDeployment = z.infer<typeof automationDeploymentSchema>;
 export type AutomationRunConfigSnapshot = z.infer<typeof automationRunConfigSnapshotSchema>;

@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,26 +13,12 @@ import {
 import { WorkspaceRegistryRuntime } from '#runtimes/workspace-registry/node/runtime';
 import { executeUpdateWorktree } from '#runtimes/workspace-registry/node/update-worktree';
 import { LocalAttachmentStore } from '#services/attachments/node/local-attachment-store';
+import { git } from '../registry-test-support';
 import { createWorkspaceRegistryController } from './controller';
 
 // Contract-seam tests for updateWorktree (pr-workspace-model spec, Staleness — manual
 // update): instruction-as-input fetch + ff-only under the per-worktree writer lock,
 // with host-side guards that each refuse distinctly and move nothing.
-
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: 'Test',
-      GIT_AUTHOR_EMAIL: 'test@example.com',
-      GIT_COMMITTER_NAME: 'Test',
-      GIT_COMMITTER_EMAIL: 'test@example.com',
-      GIT_TERMINAL_PROMPT: '0',
-    },
-  }).trim();
-}
 
 async function commitFile(repoPath: string, name: string, contents: string): Promise<string> {
   await fs.writeFile(path.join(repoPath, name), contents);

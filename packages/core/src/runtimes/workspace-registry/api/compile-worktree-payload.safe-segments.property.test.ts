@@ -13,6 +13,8 @@ import { compileWorktreePayload, deriveWorktreePoolPath } from './compile-worktr
 // digits) and as the worktree directory, so different repositories get different pools and
 // different such branches get different worktrees.
 //
+// Carries the remote path semantics regression guarantee of ebb041949e and c35102d10d.
+//
 // Guards:
 // - 064153db1a: on Windows the worktree pool directory used the raw repository directory name,
 //   so names with characters illegal on Windows (`<>:"|?*`, device names) produced paths the
@@ -64,7 +66,12 @@ const posixCase = fc.record({
 });
 const windowsCase = fc.record({
   platform: fc.constant('windows' as const),
-  worktreeRoot: fc.constantFrom('C:\\wt', 'D:/emdash/worktrees', 'C:\\wt\\'),
+  worktreeRoot: fc.constantFrom(
+    'C:\\wt',
+    'D:/emdash/worktrees',
+    'C:\\wt\\',
+    '\\\\server\\share\\wt'
+  ),
   repoPath: repoDirectory(/[\\/]/u).map((dir) => `C:\\code\\${dir}`),
   branchName: name,
 });
@@ -127,7 +134,12 @@ describe('compileWorktreePayload properties', () => {
       }),
       fc.record({
         platform: fc.constant('windows' as const),
-        worktreeRoot: fc.constantFrom('C:\\wt', 'D:/emdash/worktrees', 'C:\\wt\\'),
+        worktreeRoot: fc.constantFrom(
+          'C:\\wt',
+          'D:/emdash/worktrees',
+          'C:\\wt\\',
+          '\\\\server\\share\\wt'
+        ),
         repoDirs: fc.uniqueArray(windowsSafe, { minLength: 2, maxLength: 2 }),
         branches: fc.uniqueArray(windowsSafe, { minLength: 2, maxLength: 2 }),
       })

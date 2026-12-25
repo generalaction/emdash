@@ -10,7 +10,6 @@ export const workspaceGitUpstreamSchema = z.object({
   mergeRef: z.string(),
   remoteUrl: z.string().nullable(),
 });
-export type WorkspaceGitUpstream = z.infer<typeof workspaceGitUpstreamSchema>;
 
 /**
  * Host-computed git observations. `diffStats` includes untracked files' lines as

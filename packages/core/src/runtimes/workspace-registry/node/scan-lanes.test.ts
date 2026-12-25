@@ -12,6 +12,7 @@ import {
 import { WorkspaceRegistryRuntime } from '#runtimes/workspace-registry/node/runtime';
 import { RegistryScanner } from '#runtimes/workspace-registry/node/scan/scanner';
 import { LocalAttachmentStore } from '#services/attachments/node/local-attachment-store';
+import { eventually } from './registry-test-support';
 
 // Scan-lane decoupling (spec: workspace-lifecycle-v2, git concurrency model): scans
 // serialize on their own lane and land results through re-validated mutation blocks,
@@ -32,19 +33,6 @@ async function gatedObservation(workspacePath: string): Promise<null> {
     await new Promise<void>((resolve) => observeGate.waiters.push(resolve));
   }
   return null;
-}
-
-async function eventually(assertion: () => void | Promise<void>, timeoutMs = 5_000): Promise<void> {
-  const started = Date.now();
-  for (;;) {
-    try {
-      await assertion();
-      return;
-    } catch (error) {
-      if (Date.now() - started > timeoutMs) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-  }
 }
 
 describe('workspace registry scan lanes', () => {
@@ -93,7 +81,7 @@ describe('workspace registry scan lanes', () => {
     await makeRepoWorkspace('ws-scanned', 'scanned');
 
     observeGate.block = true;
-    const scanning = runtime.executeScanRequest({
+    const scanning = runtime.scanner.executeScanRequest({
       kind: 'workspace',
       id: 'ws-scanned',
       mode: 'full',
@@ -116,7 +104,7 @@ describe('workspace registry scan lanes', () => {
     await makeRepoWorkspace('ws-doomed', 'doomed');
 
     observeGate.block = true;
-    const scanning = runtime.executeScanRequest({
+    const scanning = runtime.scanner.executeScanRequest({
       kind: 'workspace',
       id: 'ws-doomed',
       mode: 'full',

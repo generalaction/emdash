@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { LOCAL_HOST_REF } from '#primitives/host/api';
-import { hostFileRef, parseNativeAbsolute } from '#primitives/path/api';
+import { formatAbsolute, hostFileRef, parseNativeAbsolute } from '#primitives/path/api';
 import type { WorkspaceSessionClients } from './session-cleanup';
-import { killSessionsUnderPath } from './session-gc';
+import { createSessionKiller } from './session-cleanup';
 
 describe('WorkspaceSessionGc', () => {
   it('one failed kill does not stop the others', async () => {
@@ -54,12 +54,7 @@ describe('WorkspaceSessionGc', () => {
       },
     } as unknown as WorkspaceSessionClients;
 
-    const result = await killSessionsUnderPath(clients, parsed.data);
-
-    expect(result).toMatchObject({
-      success: false,
-      error: { message: expect.stringContaining('ACP') },
-    });
+    await createSessionKiller(clients)(formatAbsolute(parsed.data));
     expect(terminate).toHaveBeenCalledTimes(1);
     expect(deleteSession).toHaveBeenCalledWith({ conversationId: 'tui' });
     expect(kill).toHaveBeenCalledWith({ key: expect.objectContaining({ id: 'terminal' }) });

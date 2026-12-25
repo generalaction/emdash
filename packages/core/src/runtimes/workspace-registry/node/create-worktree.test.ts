@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import { chmod } from 'node:fs/promises';
 import os from 'node:os';
@@ -6,37 +5,13 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { executeCreateWorktree } from './create-worktree';
 import { createRegistryGitContext, type RegistryGitContext } from './git-context';
+import { git, makeRepo } from './registry-test-support';
 
 // Unit tests for the foreground pipeline's resolve-base stage (spec:
 // workspace-activation-speed): creation never fetches when the base ref resolves
 // locally; an unresolvable remote-shaped ref triggers exactly one targeted fetch.
 
 const gitContext = createRegistryGitContext();
-
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: 'Test',
-      GIT_AUTHOR_EMAIL: 'test@example.com',
-      GIT_COMMITTER_NAME: 'Test',
-      GIT_COMMITTER_EMAIL: 'test@example.com',
-      GIT_TERMINAL_PROMPT: '0',
-    },
-  }).trim();
-}
-
-async function makeRepo(root: string, name: string): Promise<string> {
-  const repoPath = path.join(root, name);
-  await fs.mkdir(repoPath, { recursive: true });
-  git(repoPath, 'init', '--initial-branch=main');
-  await fs.writeFile(path.join(repoPath, 'README.md'), `# ${name}\n`);
-  git(repoPath, 'add', '.');
-  git(repoPath, 'commit', '-m', 'initial');
-  return repoPath;
-}
 
 function contextWithGitHook(
   repositoryPath: string,

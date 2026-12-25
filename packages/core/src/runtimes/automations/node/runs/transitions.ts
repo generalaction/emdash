@@ -160,7 +160,8 @@ export class AutomationRunTransitions {
   private transition(
     runId: AutomationRunId,
     transition: RunTransition,
-    patch: Partial<AutomationRun> & Pick<AutomationRun, 'status'>
+    patch: Partial<Omit<AutomationRun, 'id' | 'automationId' | 'seq'>> &
+      Pick<AutomationRun, 'status'>
   ): AutomationRun | null {
     if (patch.status !== transition.to) {
       throw new TypeError(

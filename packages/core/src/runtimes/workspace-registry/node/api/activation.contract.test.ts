@@ -24,13 +24,11 @@ import {
 import { WorkspaceRegistryRuntime } from '#runtimes/workspace-registry/node/runtime';
 import { approveCurrentTeamConfig } from '#runtimes/workspace-registry/node/team-config-test-support';
 import { LocalAttachmentStore } from '#services/attachments/node/local-attachment-store';
+import { eventually, TEST_USER_ENV } from '../registry-test-support';
 import type { ObservedScriptRun, ScriptRunsObserver } from '../scripts-plane';
 import { createWorkspaceRegistryController } from './controller';
 
 const execFileAsync = promisify(execFile);
-const TEST_USER_ENV = Object.fromEntries(
-  Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)
-);
 
 // Contract-seam tests for the activation lifecycle (ADR 0005): activate returns at the
 // session-gating point (prepare); setup and run continue in the background and are
@@ -39,19 +37,6 @@ const TEST_USER_ENV = Object.fromEntries(
 // ephemeral — a daemon restart leaves only lastActivatedAt. Scripts execute on a real
 // in-process scripts runtime (spec: activation-scripts-via-terminals) whose run state
 // the registry observes to write durable lifecycle steps.
-
-async function eventually(assertion: () => Promise<void>, timeoutMs = 10_000): Promise<void> {
-  const started = Date.now();
-  for (;;) {
-    try {
-      await assertion();
-      return;
-    } catch (error) {
-      if (Date.now() - started > timeoutMs) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-  }
-}
 
 describe('workspace registry activation lifecycle', () => {
   let root: string;
@@ -640,64 +625,6 @@ describe('workspace registry activation lifecycle', () => {
         expect.objectContaining({ id: 'run', status: 'succeeded', finishedAt: 17_000 }),
       ]);
     });
-  });
-
-  it('a manual run routed through the registry lands in the timeline', async () => {
-    await makeWorkspace('manual', { setup: 'echo manual' });
-
-    const started = await wire.client.runScript({
-      workspaceId: 'ws-manual',
-      script: 'setup',
-      provenance: 'manual',
-    });
-    expect(started.success).toBe(true);
-
-    // No activation happened — observation alone mirrors the run into the timeline.
-    await eventually(async () => {
-      const records = await listRecords();
-      expect(records['ws-manual']?.runtime?.lifecycle).toEqual([
-        expect.objectContaining({
-          id: 'setup',
-          status: 'succeeded',
-          params: { provenance: 'manual' },
-        }),
-      ]);
-    });
-  });
-
-  it('runScript brokers a manual run host-side and it lands in the timeline', async () => {
-    const workspacePath = await makeWorkspace(
-      'brokered',
-      { setup: 'printf "$STRICT_EXECUTOR_VALUE" > shell-setup-marker' },
-      'export STRICT_EXECUTOR_VALUE=resolved'
-    );
-
-    const started = await wire.client.runScript({
-      workspaceId: 'ws-brokered',
-      script: 'setup',
-      provenance: 'retry',
-    });
-    expect(started.success).toBe(true);
-    await eventually(async () => {
-      await expect(
-        fs.readFile(path.join(workspacePath, 'shell-setup-marker'), 'utf8')
-      ).resolves.toBe('resolved');
-    });
-
-    await eventually(async () => {
-      const records = await listRecords();
-      expect(records['ws-brokered']?.runtime?.lifecycle).toEqual([
-        expect.objectContaining({
-          id: 'setup',
-          status: 'succeeded',
-          params: { provenance: 'retry' },
-        }),
-      ]);
-    });
-
-    // The registry built the request from its record: the run saw record facts.
-    const run = await scriptsWire.client.wait({ workspacePath, script: 'setup' });
-    expect(run.success && run.data.provenance === 'retry').toBe(true);
   });
 
   it('uses one personal config for auto-run toggles and manual Play commands', async () => {

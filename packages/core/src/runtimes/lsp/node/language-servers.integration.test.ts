@@ -104,6 +104,19 @@ async function fixture(filename: string, text: string, files: Record<string, str
   await state.refresh();
   expect(await wire.client.setDocumentSnapshot({ session, document })).toEqual(ok(undefined));
   expect(resolve).toHaveBeenCalledTimes(1);
+  const replaceText = async (updated: string) => {
+    expect(
+      await wire.client.applyDocumentEdit({
+        session,
+        change: {
+          path: document.path,
+          baseVersion: 1,
+          version: 2,
+          edit: { start: 0, deleteCount: text.length, text: updated },
+        },
+      })
+    ).toEqual(ok(undefined));
+  };
   const query = (text: string, needle: string, version = 1) => {
     const offset = text.lastIndexOf(needle);
     if (offset < 0) throw new Error(`Missing ${needle}`);
@@ -118,7 +131,7 @@ async function fixture(filename: string, text: string, files: Record<string, str
       },
     };
   };
-  return { wire, session, document, query, state, runtime, release };
+  return { wire, session, document, query, replaceText, state, runtime, release };
 }
 
 const codeFixtures: {
@@ -219,17 +232,7 @@ describe('installed language servers through production profiles and Wire', () =
           );
         }
         const updated = example.text.replaceAll('answer', 'renamed');
-        expect(
-          await f.wire.client.applyDocumentEdit({
-            session: f.session,
-            change: {
-              path: f.document.path,
-              baseVersion: 1,
-              version: 2,
-              edit: { start: 0, deleteCount: example.text.length, text: updated },
-            },
-          })
-        ).toEqual(ok(undefined));
+        await f.replaceText(updated);
         const changedQuery = f.query(updated, 'renamed', 2);
         await expect
           .poll(async () => JSON.stringify(await f.wire.client.hover(changedQuery)), {
@@ -266,17 +269,7 @@ describe('installed language servers through production profiles and Wire', () =
         .poll(diagnostics, { timeout: 15_000 })
         .toContainEqual(expect.objectContaining({ code }));
       const updated = text.replace('"wrong"', '42');
-      expect(
-        await f.wire.client.applyDocumentEdit({
-          session: f.session,
-          change: {
-            path: f.document.path,
-            baseVersion: 1,
-            version: 2,
-            edit: { start: 0, deleteCount: text.length, text: updated },
-          },
-        })
-      ).toEqual(ok(undefined));
+      await f.replaceText(updated);
       await expect.poll(diagnostics, { timeout: 15_000 }).toEqual([]);
     },
     25_000
@@ -353,17 +346,7 @@ describe('installed language servers through production profiles and Wire', () =
           .replace('"wrong"', '42')
           .replace(': wrong', ': 42')
           .replace('invalid-property: 1;', '');
-        expect(
-          await f.wire.client.applyDocumentEdit({
-            session: f.session,
-            change: {
-              path: f.document.path,
-              baseVersion: 1,
-              version: 2,
-              edit: { start: 0, deleteCount: example.text.length, text: updated },
-            },
-          })
-        ).toEqual(ok(undefined));
+        await f.replaceText(updated);
         // Await an actual empty publication for this document, not the client's immediate invalidation.
         await expect
           .poll(
