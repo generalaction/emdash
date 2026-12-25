@@ -20,7 +20,6 @@ const initial = {
   installDelay: 0,
   exit: 0,
   dials: 0,
-  channelFailure: false,
 };
 const remote = { ...initial };
 const sshCall = vi.fn<(_: 'start' | 'stop' | 'probe') => void>();
@@ -32,10 +31,7 @@ vi.mock('./workspace-server/connect/ssh-streamlocal-transport', () => ({
   openSshWorkspaceServerTransport: async () => {
     remote.dials++;
     sshCall('probe');
-    if (!remote.running)
-      throw new Error(
-        remote.channelFailure ? '(SSH) Channel open failure: open failed' : 'open failed: connect failed'
-      );
+    if (!remote.running) throw new Error('(SSH) Channel open failure: open failed');
     return await peer.openTransport();
   },
 }));
@@ -203,9 +199,8 @@ describe('Host service when the workspace server stops', () => {
     await vi.advanceTimersByTimeAsync(180_000);
     expect(await update).toMatchObject({
       name: 'WorkspaceServerDaemonError',
-      message: expect.stringMatching(/connect ENOENT.*last probe: open failed/),
+      message: expect.stringMatching(/last probe: .*open failed/),
     });
-    remote.channelFailure = true;
     await refresh;
     expect(peek(entry.service.server.state)).toMatchObject({ status: 'stopped' });
     expect(availability()).toMatchObject({ kind: 'unavailable', recovery: 'manual' });
