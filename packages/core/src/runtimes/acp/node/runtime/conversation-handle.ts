@@ -565,6 +565,10 @@ export class ConversationHandle {
     return this.unstarted;
   }
 
+  hasReturnedPrompts(): boolean {
+    return this.returnedPromptsValue.length > 0;
+  }
+
   async commitMaterialization(
     record: SessionRecord,
     unstarted: boolean

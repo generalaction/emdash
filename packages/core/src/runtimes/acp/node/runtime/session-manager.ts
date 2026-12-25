@@ -276,7 +276,12 @@ export class SessionManager {
       }
       // Rejecting a fresh request must not disturb a concurrent resume or a live session.
       if (mode === 'fresh') return err(started.error);
-      if (removeOnInitialFailure && !entry.everMaterialized && entry.state !== 'killed') {
+      if (
+        removeOnInitialFailure &&
+        !entry.everMaterialized &&
+        !entry.hasReturnedPrompts() &&
+        entry.state !== 'killed'
+      ) {
         entry.kill(started.error);
         await entry.forceRemove(started.error);
         this.removeHandle(entry);
