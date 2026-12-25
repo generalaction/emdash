@@ -373,6 +373,81 @@ describe('AppService.openIn', () => {
     }
   );
 
+  describe.each([
+    {
+      app: 'ghostty',
+      prefix: ['-e'],
+      macApps: [
+        ['-n', '-b', 'com.mitchellh.ghostty'],
+        ['-na', 'Ghostty'],
+      ],
+    },
+    { app: 'kitty', prefix: [], macApps: [['-n', '-b', 'net.kovidgoyal.kitty'], ['-na', 'kitty']] },
+    {
+      app: 'alacritty',
+      prefix: ['-e'],
+      macApps: [
+        ['-n', '-b', 'org.alacritty'],
+        ['-na', 'Alacritty'],
+      ],
+    },
+    { app: 'kaku', prefix: ['start', '--'], macApps: [['-na', 'Kaku']] },
+  ] as const)('remote $app launch', ({ app, prefix, macApps }) => {
+    it.each(['darwin', 'linux'] as const)('makes these attempts in order on %s', async (platform) => {
+      setPlatform(platform);
+      mocks.appDb.select.mockReturnValue({
+        from: () => ({
+          where: () => ({
+            limit: async () => [{ host: 'example.test', username: 'dev', port: 2222 }],
+          }),
+        }),
+      });
+      // Every attempt fails, so each one is made.
+      const attempts: unknown[] = [];
+      mocks.execFile.mockImplementation(
+        (file: string, args: string[], _options: object, callback: (error: Error) => void) => {
+          attempts.push(['execFile', file, args]);
+          callback(new Error('not installed'));
+        }
+      );
+      mocks.spawn.mockImplementation((file: string, args: string[]) => {
+        attempts.push(['spawn', file, args]);
+        const child = Object.assign(new EventEmitter(), { unref: vi.fn() });
+        setTimeout(() => child.emit('error', new Error('no such program')), 0);
+        return child;
+      });
+
+      await expect(
+        appService.openIn({
+          app,
+          path: '/workspace/task',
+          isRemote: true,
+          sshConnectionId: 'ssh-1',
+        })
+      ).rejects.toThrow('no such program');
+
+      const command = [
+        ...prefix,
+        'ssh',
+        'dev@example.test',
+        '-o',
+        'ControlMaster=no',
+        '-o',
+        'ControlPath=none',
+        '-p',
+        '2222',
+        '-t',
+        expect.stringContaining('cd /workspace/task'),
+      ];
+      expect(attempts).toEqual([
+        ...(platform === 'darwin'
+          ? macApps.map((macApp) => ['execFile', 'open', [...macApp, '--args', ...command]])
+          : []),
+        ['spawn', app, command],
+      ]);
+    });
+  });
+
   it('has a remote launch branch for every app advertised for SSH projects', async () => {
     const remoteApps = Object.values(OPEN_IN_APPS).filter((app) => app.supportsRemote);
     const platformFor = (app: (typeof remoteApps)[number]): NodeJS.Platform => {
