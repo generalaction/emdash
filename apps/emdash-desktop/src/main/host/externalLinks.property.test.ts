@@ -78,7 +78,8 @@ describe('external link handlers', () => {
         mocks.emit.mockClear();
         mocks.mainWindow = state === 'absent' ? null : { isDestroyed: () => state === 'destroyed' };
         const handlers = registerOnFakeWindow(renderer);
-        const external = /^(?:https?:\/\/|mailto:|file:)/i.test(target) && !sameOrigin(target, renderer);
+        const external =
+          /^(?:https?:\/\/|mailto:|file:)/i.test(target) && !sameOrigin(target, renderer);
 
         if (via === 'window-open') {
           expect(handlers.windowOpen({ url: target })).toEqual({

@@ -118,7 +118,9 @@ export async function resolveQuitGuards(args: {
   summary: ActiveSessionSummary;
   activeRequestId: { current: string | null };
   dirtyCount: number;
-  openUnsavedChangesModal(input: { count: number }): Promise<QuitModalOutcome<'save-all' | 'discard'>>;
+  openUnsavedChangesModal(input: {
+    count: number;
+  }): Promise<QuitModalOutcome<'save-all' | 'discard'>>;
   saveAllDirty(): Promise<boolean>;
   discardAllDirty(): void;
   openConfirmQuitModal(input: {
