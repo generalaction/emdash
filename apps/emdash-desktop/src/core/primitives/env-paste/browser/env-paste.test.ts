@@ -27,7 +27,7 @@ describe('parseEnvAssignmentPaste', () => {
   });
 
   it('strips comments from empty and apostrophe-containing values', () => {
-    expect(parseEnvAssignmentPaste('EMPTY= # comment\nNAME=don\'t # comment')).toEqual([
+    expect(parseEnvAssignmentPaste("EMPTY= # comment\nNAME=don't # comment")).toEqual([
       { key: 'EMPTY', value: '' },
       { key: 'NAME', value: "don't" },
     ]);
