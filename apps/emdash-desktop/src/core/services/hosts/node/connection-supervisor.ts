@@ -99,6 +99,7 @@ const CAPPED_RETRY_JITTER = 0.2;
 const DEFAULT_HEALTH_TIMEOUT_MS = 5_000;
 const DEFAULT_HEALTH_INTERVAL_MS = 15_000;
 const DEFAULT_SLOW_AFTER_MS = 9_000;
+/** Retry cap while SSH still answers after a failed attempt: only the workspace server is stuck. */
 const DEFAULT_LIVE_LINK_RETRY_CAP_MS = 10_000;
 const DEFAULT_EARLY_OUTAGE_RETRY_CAP_MS = 10_000;
 const DEFAULT_EARLY_OUTAGE_WINDOW_MS = 120_000;

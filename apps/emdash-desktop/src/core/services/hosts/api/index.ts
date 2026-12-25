@@ -1,19 +1,12 @@
-export {
-  hostAvailabilityStateSchema,
-  type ExplicitRecoveryCause,
-  type HostAvailability,
-  type HostAvailabilityState,
-  type HostPreparingPhase,
-  type HostReady,
-  type RecoveryCause,
+export type {
+  ExplicitRecoveryCause,
+  HostAvailabilityState,
+  HostPreparingPhase,
 } from './availability';
-export type { SshWorkspaceServerTarget, WorkspaceServerTarget } from './targets';
 
 export {
   hostsContract,
   hostsDomain,
-  hostServerStateSchema,
-  hostServerStatusSchema,
   isServerUsable,
   type HostServerRuntime,
   type HostServerState,
