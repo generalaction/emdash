@@ -5,6 +5,12 @@ import { projects, tasks } from '@core/services/app-db/node/schema';
 import { resolveProjectWorkspaceTarget } from './project-workspace-target';
 import { createWorkspaceRegistry } from './registry';
 
+const PROJECT = {
+  id: 'project-1',
+  repositoryWorkspaceId: 'repo-1',
+  host: hostRef('local', 'local'),
+};
+
 describe('resolveProjectWorkspaceTarget', () => {
   let fixture: Awaited<ReturnType<typeof openFixture>>;
 
@@ -53,21 +59,13 @@ describe('resolveProjectWorkspaceTarget', () => {
   });
 
   it('accepts an adopted child from the project workspace registry', async () => {
-    const result = await resolveProjectWorkspaceTarget(
-      fixture.db,
-      { id: 'project-1', repositoryWorkspaceId: 'repo-1', host: hostRef('local', 'local') },
-      'child-1'
-    );
+    const result = await resolveProjectWorkspaceTarget(fixture.db, PROJECT, 'child-1');
 
     expect(result).toMatchObject({ success: true, data: { id: 'child-1' } });
   });
 
   it('rejects a workspace owned by another project', async () => {
-    const result = await resolveProjectWorkspaceTarget(
-      fixture.db,
-      { id: 'project-1', repositoryWorkspaceId: 'repo-1', host: hostRef('local', 'local') },
-      'foreign-1'
-    );
+    const result = await resolveProjectWorkspaceTarget(fixture.db, PROJECT, 'foreign-1');
 
     expect(result).toEqual({
       success: false,
@@ -91,11 +89,7 @@ describe('resolveProjectWorkspaceTarget', () => {
       })
       .run();
 
-    const result = await resolveProjectWorkspaceTarget(
-      fixture.db,
-      { id: 'project-1', repositoryWorkspaceId: 'repo-1', host: hostRef('local', 'local') },
-      'foreign-1'
-    );
+    const result = await resolveProjectWorkspaceTarget(fixture.db, PROJECT, 'foreign-1');
 
     expect(result).toMatchObject({ success: true, data: { id: 'foreign-1' } });
   });
@@ -103,11 +97,7 @@ describe('resolveProjectWorkspaceTarget', () => {
   it('rejects a missing project workspace path', async () => {
     createWorkspaceRegistry(fixture.db).refresh('child-1', { observedStatus: 'missing' });
 
-    const result = await resolveProjectWorkspaceTarget(
-      fixture.db,
-      { id: 'project-1', repositoryWorkspaceId: 'repo-1', host: hostRef('local', 'local') },
-      'child-1'
-    );
+    const result = await resolveProjectWorkspaceTarget(fixture.db, PROJECT, 'child-1');
 
     expect(result).toMatchObject({
       success: false,
@@ -116,11 +106,7 @@ describe('resolveProjectWorkspaceTarget', () => {
   });
 
   it('rejects a project workspace observed on another host', async () => {
-    const result = await resolveProjectWorkspaceTarget(
-      fixture.db,
-      { id: 'project-1', repositoryWorkspaceId: 'repo-1', host: hostRef('local', 'local') },
-      'wrong-host-1'
-    );
+    const result = await resolveProjectWorkspaceTarget(fixture.db, PROJECT, 'wrong-host-1');
 
     expect(result).toEqual({
       success: false,
