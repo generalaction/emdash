@@ -8,7 +8,6 @@ export const MAX_COMMENTS_PER_TASK = 200;
 
 export type DraftComment = {
   id: string;
-  taskId: string;
   filePath: string;
   target: DraftCommentTarget;
   targetKey: string;
@@ -16,7 +15,6 @@ export type DraftComment = {
   lineContent?: string | null;
   content: string;
   createdAt: string;
-  updatedAt: string;
 };
 
 type CreateDraftCommentInput = {
@@ -64,7 +62,6 @@ export class DraftCommentsStore {
 
     this.commentsById.set(id, {
       id,
-      taskId: this.taskId,
       filePath,
       target: input.target,
       targetKey,
@@ -72,7 +69,6 @@ export class DraftCommentsStore {
       lineContent: input.lineContent ?? null,
       content: input.content,
       createdAt: now,
-      updatedAt: now,
     });
 
     return id;
@@ -85,7 +81,6 @@ export class DraftCommentsStore {
     this.commentsById.set(id, {
       ...existing,
       content,
-      updatedAt: new Date().toISOString(),
     });
 
     return true;

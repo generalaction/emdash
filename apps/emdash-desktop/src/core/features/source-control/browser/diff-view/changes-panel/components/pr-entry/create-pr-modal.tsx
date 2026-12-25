@@ -135,7 +135,7 @@ export const CreatePrModal = observer(function CreatePrModal({
   const selectedBase =
     selectedBaseOverride ??
     resolveInitialBaseBranch(
-      repo?.branchRefs ?? [],
+      repo?.branchRefs.filter((branch) => branch.type === 'remote') ?? [],
       defaultBranch,
       targetRemote?.remote.name ?? projectRemoteName
     );

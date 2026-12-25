@@ -6,16 +6,9 @@ export function resolveInitialBaseBranch(
   /** The effective base remote; null (no remotes) matches no remote branches. */
   projectRemoteName: string | null
 ): GitBranchRef | undefined {
-  if (!defaultBranch) return undefined;
-  if (defaultBranch.type === 'local') {
-    return branches.find(
-      (branch) => branch.type === 'local' && branch.branch === defaultBranch.branch
-    );
-  }
-  return branches.find(
-    (branch) =>
-      branch.type === 'remote' &&
-      branch.remote.name === projectRemoteName &&
-      branch.branch === defaultBranch.branch
+  const projectRemoteBranches = branches.filter(
+    (branch) => branch.type === 'remote' && branch.remote.name === projectRemoteName
   );
+  if (!defaultBranch) return undefined;
+  return projectRemoteBranches.find((branch) => branch.branch === defaultBranch.branch);
 }
