@@ -208,12 +208,9 @@ export function createBlobProducer(options: {
 export function createBlobConsumer(options: {
   channel: string;
   post: WireTransport['post'];
-  maxSize?: number;
-  onMaxSizeExceeded?: () => void;
 }): BlobConsumer {
   const chunks = createMailbox<Uint8Array>({ capacity: BLOB_MAX_CREDIT, overflow: 'reject' });
   let expectedSeq = 0;
-  let receivedBytes = 0;
   let cancelled = false;
   let started = false;
   let consumedSincePull = 0;
@@ -251,12 +248,6 @@ export function createBlobConsumer(options: {
       return;
     }
     expectedSeq += 1;
-    receivedBytes += data.byteLength;
-    if (options.maxSize !== undefined && receivedBytes > options.maxSize) {
-      options.onMaxSizeExceeded?.();
-      fail(new WireError('HANDLER_ERROR', 'Blob exceeded maximum size'));
-      return;
-    }
     const result = chunks.tryOffer(copyBytes(data));
     if (result.kind !== 'accepted') {
       fail(new WireError('HANDLER_ERROR', `Blob channel '${options.channel}' exceeded credit`));
@@ -346,11 +337,7 @@ export function createSingleUseDownloadHandle<Meta extends WireFileMeta>(
   };
 }
 
-export function createWireFile(
-  meta: WireFileMeta,
-  consumer: BlobConsumer,
-  options: { verifySize?: boolean } = {}
-): WireFile {
+export function createWireFile(meta: WireFileMeta, consumer: BlobConsumer): WireFile {
   let consumed = false;
 
   function claim(): void {
@@ -361,7 +348,7 @@ export function createWireFile(
   async function bytes(): Promise<Uint8Array> {
     claim();
     const data = await consumer.bytes();
-    if (options.verifySize !== false) verifySize(meta, data.byteLength);
+    verifySize(meta, data.byteLength);
     return data;
   }
 
@@ -424,7 +411,8 @@ export function concatBytes(chunks: Uint8Array[], total?: number): Uint8Array {
 }
 
 export function copyBytes(chunk: Uint8Array): Uint8Array {
-  return new Uint8Array(chunk).slice();
+  // The constructor copies typed-array input.
+  return new Uint8Array(chunk);
 }
 
 export async function* blobSourceFromBytes(data: Uint8Array): AsyncIterable<Uint8Array> {
