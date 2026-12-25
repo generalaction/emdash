@@ -72,7 +72,10 @@ describe('ConversationPaletteProviderRow', () => {
     expect(conversationsPaletteProviderDefs).toEqual([conversationPaletteProviderDef]);
   });
 
-  it('preserves conversation presentation, status, opening, and task navigation', async () => {
+  it.each([
+    { type: 'pty', tabKind: 'conversation' },
+    { type: 'acp', tabKind: 'acp-chat' },
+  ])('opens an $type conversation as an $tabKind tab', async ({ type, tabKind }) => {
     const open = vi.fn();
     const onSelect = vi.fn();
     const conversation = {
@@ -80,6 +83,7 @@ describe('ConversationPaletteProviderRow', () => {
         id: 'conversation-1',
         providerId: 'claude',
         title: 'claude (2)',
+        type,
       },
       indicatorStatus: 'working',
     };
@@ -122,7 +126,7 @@ describe('ConversationPaletteProviderRow', () => {
     });
 
     expect(open).toHaveBeenCalledWith(
-      'conversation',
+      tabKind,
       { conversationId: 'conversation-1' },
       { preview: false }
     );

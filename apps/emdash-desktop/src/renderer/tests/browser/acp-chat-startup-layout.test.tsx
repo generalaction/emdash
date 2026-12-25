@@ -1642,3 +1642,89 @@ it('ignores files dropped on the composer until the live session is usable again
     parent.remove();
   }
 });
+
+it.each(['drop', 'paste'] as const)(
+  'reports an unsupported image by what happened to it: %s',
+  async (action) => {
+    await page.viewport(1100, 800);
+    Object.assign(fixture, {
+      restored: false,
+      providerId: 'codex',
+      savedOptions: {},
+      settings: undefined,
+      agents: [],
+      pane: undefined,
+      draftComments: undefined,
+    });
+    installChatUiRuntime(chatUi);
+    const context = chatUi.createChatContext({ mentionProvider: chatMentionProvider });
+    fixture.context = context;
+    const store = new AcpChatStore('startup-diagnostic', 'project-1', 'task-1');
+    fixture.store = store;
+    const upload = vi.spyOn(store, 'uploadAttachment').mockResolvedValue({
+      id: 'att-1',
+      name: 'logo.svg',
+      mimeType: 'image/svg+xml',
+      targetPath: '/workspace/logo.svg',
+      pathStyle: 'posix',
+    });
+    runInAction(() => {
+      store.historyLoading = false;
+      store.session = {
+        usable: true,
+        sessionState: {
+          current: () => ({ canSubmit: true, pendingPermissions: [], queuedPrompts: [] }),
+        },
+        config: { current: () => ({ availableCommands: [] }) },
+        usage: { current: () => null },
+        mcpServers: { current: () => [] },
+        sendPrompt: vi.fn(async () => ok({ queued: false })),
+        dispose: () => {},
+      } as unknown as AcpLiveSession;
+    });
+    const parent = document.createElement('div');
+    parent.style.cssText = 'width:1000px;height:700px;position:relative;font-family:system-ui';
+    parent.className = 'emlight';
+    document.body.append(parent);
+    const root = createRoot(parent);
+    const errorToast = vi.spyOn(toast, 'error').mockImplementation(() => 'error');
+    const infoToast = vi.spyOn(toast, 'info').mockImplementation(() => 'info');
+    try {
+      await act(async () => root.render(<AcpChatPanel />));
+      await act(async () => {
+        const data = new DataTransfer();
+        data.items.add(new File(['<svg/>'], 'logo.svg', { type: 'image/svg+xml' }));
+        const init = { bubbles: true, cancelable: true };
+        parent
+          .querySelector('.prompt-editor-content')!
+          .dispatchEvent(
+            action === 'drop'
+              ? new DragEvent('drop', { ...init, dataTransfer: data })
+              : new ClipboardEvent('paste', { ...init, clipboardData: data })
+          );
+      });
+      if (action === 'drop') {
+        await vi.waitFor(() =>
+          expect(infoToast).toHaveBeenCalledWith('Image attached as a file', {
+            description: 'logo.svg is not a PNG, JPEG, GIF, or WebP image.',
+          })
+        );
+        expect(errorToast).not.toHaveBeenCalled();
+        expect(upload).toHaveBeenCalledOnce();
+        expect(store.draftText.match(/\/workspace\/logo\.svg/g)).toHaveLength(1);
+      } else {
+        await vi.waitFor(() =>
+          expect(errorToast).toHaveBeenCalledWith('Unsupported image format', expect.anything())
+        );
+        expect(upload).not.toHaveBeenCalled();
+      }
+    } finally {
+      errorToast.mockRestore();
+      infoToast.mockRestore();
+      await act(async () => root.unmount());
+      store.dispose();
+      context.dispose();
+      parent.remove();
+    }
+  }
+);
