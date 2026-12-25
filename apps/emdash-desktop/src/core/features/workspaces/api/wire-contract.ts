@@ -23,7 +23,7 @@ export const workspaceSliceErrorSchema = z.union([runtimeResolveErrorSchema, wor
 
 export const provisionWorkspaceByIdInputSchema = z.object({
   workspaceId: z.string(),
-  taskId: z.string().optional(),
+  taskId: z.string(),
 });
 
 const workspaceIdInputSchema = z.object({
