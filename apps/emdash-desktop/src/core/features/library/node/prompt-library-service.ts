@@ -1,3 +1,4 @@
+import { log } from '@emdash/shared/logger';
 import { eq } from 'drizzle-orm';
 import {
   DEFAULT_PROMPT_LIBRARY,
@@ -13,9 +14,10 @@ export type PromptLibraryKV = {
   seedVersion: number;
 };
 
+/** Failures throw: a failed read taken for an empty library would be written back as one. */
 export type PromptLibraryKeyValueStore = {
-  get<K extends keyof PromptLibraryKV>(key: K): Promise<PromptLibraryKV[K] | null>;
-  set<K extends keyof PromptLibraryKV>(key: K, value: PromptLibraryKV[K]): Promise<void>;
+  getOrThrow<K extends keyof PromptLibraryKV>(key: K): Promise<PromptLibraryKV[K] | null>;
+  setOrThrow<K extends keyof PromptLibraryKV>(key: K, value: PromptLibraryKV[K]): Promise<void>;
 };
 
 export class PromptLibraryService {
@@ -27,9 +29,10 @@ export class PromptLibraryService {
   ) {}
 
   private async readPrompts(): Promise<PromptLibraryPrompt[]> {
-    const prompts = await this.keyValueStore.get('prompts');
+    const prompts = await this.keyValueStore.getOrThrow('prompts');
     const parsed = promptLibrarySchema.safeParse(prompts ?? []);
-    return parsed.success ? parsed.data : [];
+    if (!parsed.success) throw new Error('The saved prompt library is not readable.');
+    return parsed.data;
   }
 
   private async readLegacyAppSetting(key: string): Promise<unknown | null> {
@@ -58,7 +61,7 @@ export class PromptLibraryService {
     if (this.seedPromise) return this.seedPromise;
 
     this.seedPromise = (async () => {
-      const seedVersion = await this.keyValueStore.get('seedVersion');
+      const seedVersion = await this.keyValueStore.getOrThrow('seedVersion');
       if ((seedVersion ?? 0) >= PROMPT_LIBRARY_SEED_VERSION) {
         await this.deleteLegacyPromptSettings();
         return;
@@ -88,9 +91,9 @@ export class PromptLibraryService {
       const nextPrompts = [...missingSeedPrompts, ...prompts];
 
       if (nextPrompts.length > 0) {
-        await this.keyValueStore.set('prompts', nextPrompts);
+        await this.keyValueStore.setOrThrow('prompts', nextPrompts);
       }
-      await this.keyValueStore.set('seedVersion', PROMPT_LIBRARY_SEED_VERSION);
+      await this.keyValueStore.setOrThrow('seedVersion', PROMPT_LIBRARY_SEED_VERSION);
       await this.deleteLegacyPromptSettings();
     })().finally(() => {
       this.seedPromise = null;
@@ -99,8 +102,13 @@ export class PromptLibraryService {
     await this.seedPromise;
   }
 
+  /** Boot waits for this step, so a failure is logged; the next read tries again. */
   async initialize(): Promise<void> {
-    await this.seedIfNeeded();
+    try {
+      await this.seedIfNeeded();
+    } catch (error) {
+      log.error('Failed to prepare the prompt library', { error });
+    }
   }
 
   async getPrompts(): Promise<PromptLibraryPrompt[]> {
@@ -110,7 +118,7 @@ export class PromptLibraryService {
 
   async updatePrompts(prompts: PromptLibraryPrompt[]): Promise<void> {
     const validated = promptLibrarySchema.parse(prompts);
-    await this.keyValueStore.set('prompts', validated);
+    await this.keyValueStore.setOrThrow('prompts', validated);
   }
 
   async upsertReviewPrompt(prompt: string): Promise<void> {
@@ -129,7 +137,7 @@ export class PromptLibraryService {
       ? prompts.map((item) => (item.id === reviewPrompt.id ? reviewPrompt : item))
       : [reviewPrompt, ...prompts];
 
-    await this.keyValueStore.set('prompts', nextPrompts);
+    await this.keyValueStore.setOrThrow('prompts', nextPrompts);
   }
 }
 
