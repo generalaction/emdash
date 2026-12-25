@@ -20,7 +20,7 @@ export function useAgentAvailability({
 }) {
   const host = hostRefFromConnectionId(connectionId);
   const { data: agents } = useAgents(host);
-  const { data: statuses, install, isInstalling } = useAgentInstallationStatuses(host);
+  const { data: statuses } = useAgentInstallationStatuses(host);
 
   const dependencyData = useMemo(() => {
     if (!statuses) return null;
@@ -56,17 +56,5 @@ export function useAgentAvailability({
     getDisabledReason
   );
 
-  async function installAgent(agentId: AgentProviderId): Promise<void> {
-    return new Promise((resolve) => {
-      install({ id: agentId }, { onSettled: () => resolve() });
-    });
-  }
-
-  return {
-    groups,
-    dependencyData,
-    installingAgents,
-    installAgent,
-    isInstalling,
-  };
+  return { groups };
 }

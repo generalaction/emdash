@@ -49,12 +49,7 @@ export function useAgentInstallationStatuses(host: HostRef) {
   const installFailureMap = useDependencyOperationFailures();
   const key = statusQueryKey(host);
   const { data: agents } = useAgents(host);
-  const agentNameMap = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const agent of agents ?? []) map.set(agent.id, agent.name);
-    return map;
-  }, [agents]);
-  const nameOf = useCallback((id: string) => agentNameMap.get(id) ?? id, [agentNameMap]);
+  const nameOf = (id: string) => agents?.find((agent) => agent.id === id)?.name ?? id;
 
   const query = useQuery<AgentInstallationStatus[], RuntimeResolveError>({
     queryKey: key,
@@ -63,39 +58,39 @@ export function useAgentInstallationStatuses(host: HostRef) {
     staleTime: 30_000,
   });
 
-  const invalidate = useCallback(() => {
+  const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: key });
-  }, [key, queryClient]);
+  };
 
-  const handleInstallResult = useCallback(
-    (result: Result<AgentInstallationStatus, AgentInstallError>, variables: OpVars) => {
-      invalidate();
-      const name = nameOf(variables.id);
-      if (result.success) {
-        installFailureMap.clearFailure(variables.id);
-        toast(`${name} successfully installed`);
-        return;
-      }
-
-      const permissionError = result.error.type === 'permission-denied' ? result.error : null;
-      if (permissionError) {
-        installFailureMap.setFailure(variables.id, {
-          error: permissionError,
-          method: variables.method,
-        });
-        toast('Permission denied', {
-          description: 'See the install panel for retry and recovery options.',
-        });
-        return;
-      }
-
+  const handleInstallResult = (
+    result: Result<AgentInstallationStatus, AgentInstallError>,
+    variables: OpVars
+  ) => {
+    invalidate();
+    const name = nameOf(variables.id);
+    if (result.success) {
       installFailureMap.clearFailure(variables.id);
-      toast.error(`Failed to install ${name}`, {
-        description: getHostDependencyErrorMessage(result.error),
+      toast(`${name} successfully installed`);
+      return;
+    }
+
+    const permissionError = result.error.type === 'permission-denied' ? result.error : null;
+    if (permissionError) {
+      installFailureMap.setFailure(variables.id, {
+        error: permissionError,
+        method: variables.method,
       });
-    },
-    [installFailureMap, invalidate, nameOf]
-  );
+      toast('Permission denied', {
+        description: 'See the install panel for retry and recovery options.',
+      });
+      return;
+    }
+
+    installFailureMap.clearFailure(variables.id);
+    toast.error(`Failed to install ${name}`, {
+      description: getHostDependencyErrorMessage(result.error),
+    });
+  };
 
   const installMutation = useMutation<
     Result<AgentInstallationStatus, AgentInstallError>,
@@ -149,8 +144,6 @@ export function useAgentInstallationStatuses(host: HostRef) {
     dismissInstallFailure: installFailureMap.clearFailure,
     setUsedInstallation: setUsedMutation.mutateAsync,
     probeAll: probeAllMutation.mutateAsync,
-    isInstalling: installMutation.isPending,
-    installingMethod: installMutation.isPending ? installMutation.variables?.method : undefined,
   };
 }
 

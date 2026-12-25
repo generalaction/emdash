@@ -152,5 +152,3 @@ export const agentsContract = defineContract({
     key: providerInputSchema,
   }),
 });
-
-export type AgentsContract = typeof agentsContract;

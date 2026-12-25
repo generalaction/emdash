@@ -2,12 +2,10 @@ import { asAgentProviderId } from '@emdash/plugins/agents/types';
 import { describe, expect, it } from 'vitest';
 import type { AgentCapabilities } from '@core/primitives/agents/api';
 import { getHostDependencyErrorMessage } from '@core/primitives/host-dependencies/browser/error-message';
-import { getAgentInstallActionState } from './agent-install';
 import {
   buildAgentGroups,
   canInstallAgentOption,
   getAssumedInstalledAgents,
-  getInstallButtonState,
   isComboboxOptionDisabled,
 } from './agent-selector-options';
 
@@ -125,12 +123,6 @@ describe('buildAgentGroups', () => {
     expect(item).toBeDefined();
     expect(canInstallAgentOption(item!, true)).toBe(true);
     expect(isComboboxOptionDisabled(item!)).toBe(true);
-    expect(getInstallButtonState(item!, true, new Set())).toEqual({
-      render: true,
-      disabled: false,
-      installing: false,
-      label: 'Install Claude Code',
-    });
   });
 
   it('disables installed agents with custom reasons without showing install actions', () => {
@@ -149,7 +141,6 @@ describe('buildAgentGroups', () => {
     );
     expect(canInstallAgentOption(item!, true)).toBe(false);
     expect(isComboboxOptionDisabled(item!)).toBe(true);
-    expect(getInstallButtonState(item!, true, new Set()).render).toBe(false);
   });
 
   it('maps permission install errors to friendly copy', () => {
@@ -175,72 +166,5 @@ describe('buildAgentGroups', () => {
     ).toBe(
       'The installer `npm` is not installed on this machine, so codex cannot be installed. Install `npm` or choose a different install method.'
     );
-  });
-
-  it('supports non-combobox install actions', () => {
-    expect(
-      getAgentInstallActionState({
-        agentName: 'Cursor',
-        canInstall: true,
-        isInstalled: false,
-        isInstalling: true,
-      })
-    ).toEqual({
-      render: true,
-      disabled: true,
-      installing: true,
-      label: 'Install Cursor',
-    });
-
-    expect(
-      getAgentInstallActionState({
-        agentName: 'Cursor',
-        canInstall: true,
-        isInstalled: true,
-        isInstalling: false,
-      }).render
-    ).toBe(false);
-  });
-
-  it('only disables the actively installing agent button', () => {
-    const notInstalledItems =
-      buildAgentGroups(agents, ['codex']).find((group) => group.value === 'not-installed')?.items ??
-      [];
-    const claude = notInstalledItems.find((option) => option.agentId === 'claude')!;
-    const qwen = notInstalledItems.find((option) => option.agentId === 'qwen')!;
-
-    expect(getInstallButtonState(claude, true, new Set([agent('claude')]))).toEqual({
-      render: true,
-      disabled: true,
-      installing: true,
-      label: 'Install Claude Code',
-    });
-    expect(getInstallButtonState(qwen, true, new Set(['claude']))).toEqual({
-      render: true,
-      disabled: false,
-      installing: false,
-      label: 'Install Qwen Code',
-    });
-  });
-
-  it('supports multiple active installs at the same time', () => {
-    const notInstalledItems =
-      buildAgentGroups(agents, ['codex']).find((group) => group.value === 'not-installed')?.items ??
-      [];
-    const claude = notInstalledItems.find((option) => option.agentId === 'claude')!;
-    const qwen = notInstalledItems.find((option) => option.agentId === 'qwen')!;
-
-    expect(getInstallButtonState(claude, true, new Set([agent('claude'), agent('qwen')]))).toEqual({
-      render: true,
-      disabled: true,
-      installing: true,
-      label: 'Install Claude Code',
-    });
-    expect(getInstallButtonState(qwen, true, new Set([agent('claude'), agent('qwen')]))).toEqual({
-      render: true,
-      disabled: true,
-      installing: true,
-      label: 'Install Qwen Code',
-    });
   });
 });

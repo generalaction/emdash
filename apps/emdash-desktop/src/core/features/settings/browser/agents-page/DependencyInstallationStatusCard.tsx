@@ -31,8 +31,6 @@ export const DependencyInstallationStatusCard = observer(function DependencyInst
   const { installations, refresh } = vm;
 
   const selectedInstall = resolveActiveInstallation(installations, selectedSource);
-  const versionText =
-    state === 'found' && selectedInstall?.version ? `v${selectedInstall.version}` : null;
 
   const sourceRows = buildSourceRows(installOptions, installations);
   const selectedKey = sourceKey(selectedSource);
@@ -74,11 +72,6 @@ export const DependencyInstallationStatusCard = observer(function DependencyInst
           {state === 'found' && (
             <>
               <span>Found</span>
-              {versionText && (
-                <span className="ml-1 rounded-md bg-background-quaternary-2 px-1 py-0.5 font-sans text-xs text-foreground-muted">
-                  {versionText}
-                </span>
-              )}
               <span className="ml-1">installed using {selectedLabel}</span>
             </>
           )}

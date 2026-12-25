@@ -1,6 +1,5 @@
 import type { AgentProviderId } from '@emdash/plugins/agents/types';
 import { agentSupportsAcp, type AgentPayload } from '@core/primitives/agents/api';
-import { getAgentInstallActionState } from './agent-install';
 
 export type AgentDisableReason = (
   agent: Pick<AgentPayload, 'id' | 'name' | 'capabilities'>
@@ -93,17 +92,4 @@ export function getAssumedInstalledAgents(
 
 export function isComboboxOptionDisabled(item: AgentOption): boolean {
   return item.disabled;
-}
-
-export function getInstallButtonState(
-  item: AgentOption,
-  allowInstall: boolean,
-  installingAgents: ReadonlySet<AgentProviderId>
-): { render: boolean; disabled: boolean; installing: boolean; label: string } {
-  return getAgentInstallActionState({
-    agentName: item.label,
-    canInstall: allowInstall && item.canInstall,
-    isInstalled: !item.canInstall,
-    isInstalling: installingAgents.has(item.agentId),
-  });
 }

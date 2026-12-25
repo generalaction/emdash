@@ -19,7 +19,6 @@ type AuthStatusHandle = {
   loginSucceeded(): boolean;
   canSkipOutput(): boolean;
   trackLogin(): void;
-  dispose(): Promise<void>;
 };
 
 export class AcpAuthLoginBinding {
@@ -195,7 +194,6 @@ function createAuthStatusHandle(
       const previous = read();
       login = { before: previous.login?.startedAt, previous, succeeded: false };
     },
-    dispose: () => scope.dispose(),
   };
 }
 
