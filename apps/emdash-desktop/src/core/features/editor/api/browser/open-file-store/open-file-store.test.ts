@@ -160,6 +160,7 @@ function setup() {
   const beforeWrite = vi.fn(async () => {});
   const readAfterWrite = vi.fn((written: FileContentModel) => written);
   const beforeClear = vi.fn(async () => {});
+  const beforeSaveBuffer = vi.fn(async () => {});
 
   const cellFor = (key: FilesContentKey): Cell<FileContentModel | undefined> => {
     const id = stableStringify(key);
@@ -237,6 +238,7 @@ function setup() {
   editorClient.current = {
     saveBuffer: async (input: { uri: string; content: string; baseEtag?: string }) => {
       saveBufferCalls.push(input);
+      await beforeSaveBuffer();
       backups.set(input.uri, { content: input.content, baseEtag: input.baseEtag });
     },
     clearBuffer: async (input: { uri: string }) => {
@@ -283,6 +285,7 @@ function setup() {
     beforeWrite,
     readAfterWrite,
     beforeClear,
+    beforeSaveBuffer,
     clock,
     resolves,
     leases,
@@ -1249,6 +1252,62 @@ describe('OpenFileStore', () => {
       expect(entry.dirty).toBe(true);
       // The rename did not create a conflict: the disk did not change under the base.
       expect(entry.conflicted).toBe(false);
+    });
+  });
+
+  describe('typing while a rename is in progress', () => {
+    const from = hostFileRefFromNativePath('/repo/a.ts');
+    const to = hostFileRefFromNativePath('/repo/b.ts');
+
+    /** Renames a.ts and changes its buffer to `text` while the backup write is pending. */
+    async function renameWhileTyping(h: Harness, entry: OpenFileEntry, text: string) {
+      const pending = deferred<void>();
+      h.beforeSaveBuffer.mockImplementationOnce(() => pending.promise);
+      const renaming = h.store.rekey(from, to);
+      await waitFor(() => h.saveBufferCalls.length === 1);
+      bufferHandle(entry).setText(text);
+      pending.resolve();
+      await renaming;
+    }
+
+    it('rekey keeps text typed while the backup write is pending', async () => {
+      const h = start();
+      const { entry } = await openReady(h, '/repo/a.ts', 'one');
+      bufferHandle(entry).setText('one t');
+
+      await renameWhileTyping(h, entry, 'one typed');
+      h.publish(h.diskKey('/repo/b.ts'), textContent('one', 'e1'));
+      await waitFor(() => entry.handleFor(BUFFER) !== undefined);
+
+      expect(bufferHandle(entry).getText()).toBe('one typed');
+      expect(entry.dirty).toBe(true);
+      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await waitFor(() => h.backups.get(entry.uri)?.content === 'one typed');
+    });
+
+    it('leaves no backup when the edit was undone meanwhile', async () => {
+      const h = start();
+      const { entry } = await openReady(h, '/repo/a.ts', 'one');
+      bufferHandle(entry).setText('one t');
+
+      await renameWhileTyping(h, entry, 'one');
+      h.publish(h.diskKey('/repo/b.ts'), textContent('one', 'e1'));
+      await waitFor(() => entry.handleFor(BUFFER) !== undefined);
+
+      expect(bufferHandle(entry).getText()).toBe('one');
+      expect(entry.dirty).toBe(false);
+      await waitFor(() => !h.backups.has(entry.uri));
+    });
+
+    it('backs up the newest text when the new path is already open', async () => {
+      const h = start();
+      const { entry } = await openReady(h, '/repo/a.ts', 'one');
+      await openReady(h, '/repo/b.ts', 'other', 'b1');
+      bufferHandle(entry).setText('one t');
+
+      await renameWhileTyping(h, entry, 'one typed');
+
+      await waitFor(() => h.backups.get(encodeResourceUri(to))?.content === 'one typed');
     });
   });
 

@@ -503,20 +503,20 @@ export class OpenFileStore {
     const oldUri = entry.uri;
     const bufferSlot = entry.slots.get(BUFFER_SLOT);
     // A buffer renamed again before it reloaded still holds its text in the carried seed.
-    const dirtyText = entry.dirty
-      ? (bufferSlot?.handle?.getText() ?? entry.pendingBufferSeed)
-      : undefined;
-    const movedBase = entry.baseEtag ?? entry.pendingBufferBaseEtag;
+    const unsavedText = () =>
+      entry.dirty ? (bufferSlot?.handle?.getText() ?? entry.pendingBufferSeed) : undefined;
+    const backedUpText = unsavedText();
 
     // A rename always completes in the editor; a backup the store refuses stays pending.
     let backupRefused = false;
-    if (dirtyText !== undefined) {
+    if (backedUpText !== undefined) {
       const client = await getEditorClient();
       // The moved text stays recoverable as the new path's backup, even when that path is open
       // (restored on its next open). An open file there with unsaved edits keeps its own backup.
       const target = newKey !== oldKey ? this.entries.get(newKey) : undefined;
       if (!target?.dirty) {
-        backupRefused = !(await writeBackupRow(client, newUri, dirtyText, movedBase).then(
+        const base = entry.baseEtag ?? entry.pendingBufferBaseEtag;
+        backupRefused = !(await writeBackupRow(client, newUri, backedUpText, base).then(
           () => true,
           () => false
         ));
@@ -525,6 +525,11 @@ export class OpenFileStore {
     }
     if (this.entries.get(oldKey) !== entry) return;
 
+    // The buffer stays editable during the awaits above, so carry its text as it is now.
+    const dirtyText = unsavedText();
+    const movedBase = entry.baseEtag ?? entry.pendingBufferBaseEtag;
+    const editedMeanwhile = dirtyText !== backedUpText;
+
     this.entries.delete(oldKey);
     if (newKey !== oldKey && this.entries.has(newKey)) {
       // The target identity is already open; the moved entry cannot merge into
@@ -532,6 +537,9 @@ export class OpenFileStore {
       for (const slotKey of [...entry.slots.keys()]) this.teardownSlot(entry, slotKey);
       // A known limit: with the store locked, the moved text has nowhere to stay.
       if (backupRefused) log.warn('Backup store locked; text renamed onto an open file is lost');
+      else if (editedMeanwhile && !this.entries.get(newKey)?.dirty) {
+        void replaceBackupRow(newUri, dirtyText, movedBase);
+      }
       return;
     }
     this.entries.set(newKey, entry);
@@ -547,7 +555,8 @@ export class OpenFileStore {
     entry.pendingBufferBaseEtag = dirtyText === undefined ? undefined : movedBase;
     entry.autosaveTimer?.dispose();
     entry.autosaveTimer = null;
-    if (backupRefused) this.scheduleBackup(entry);
+    if (dirtyText !== undefined && (backupRefused || editedMeanwhile)) this.scheduleBackup(entry);
+    else if (editedMeanwhile) void replaceBackupRow(newUri, undefined, undefined);
     entry.lastDiskText = undefined;
     entry.lastDiskEtag = undefined;
     entry.baseEtag = undefined;
@@ -1285,6 +1294,21 @@ function writeBackupRow(
   return content.length <= MAX_BUFFER_BACKUP_CHARS
     ? client.saveBuffer({ uri, content, baseEtag })
     : client.clearBuffer({ uri });
+}
+
+/** Makes the backup at `uri` match `content`, removing it when nothing is unsaved. */
+async function replaceBackupRow(
+  uri: ResourceUri,
+  content: string | undefined,
+  baseEtag: string | undefined
+): Promise<void> {
+  try {
+    const client = await getEditorClient();
+    if (content === undefined) await client.clearBuffer({ uri });
+    else await writeBackupRow(client, uri, content, baseEtag);
+  } catch (error) {
+    log.warn('Failed to update the backup of a renamed file', error);
+  }
 }
 
 export const openFileStore = new OpenFileStore();
