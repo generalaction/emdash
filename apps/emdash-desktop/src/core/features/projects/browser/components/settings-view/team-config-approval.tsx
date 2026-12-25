@@ -1,3 +1,4 @@
+import type { EmdashExecutableConfig } from '@emdash/core/primitives/emdash-config/api';
 import type { Result } from '@emdash/shared';
 import { Alert, Button } from '@emdash/ui/react/primitives';
 import { useState } from 'react';
@@ -67,11 +68,14 @@ export function TeamConfigApproval({
           : 'Commands from .emdash.json need approval'}
       </Alert.Title>
       <div className="flex flex-col gap-3 text-xs">
-        <Alert.Description>
-          {approved
-            ? 'Emdash runs these commands from this repository on this machine.'
-            : 'This repository defines the commands below. Emdash skips them on this machine until you approve them.'}
-        </Alert.Description>
+        {approved ? (
+          <ApprovedCommandsGuidance commands={commands} />
+        ) : (
+          <Alert.Description>
+            This repository defines the commands below. Emdash skips them on this machine until you
+            approve them.
+          </Alert.Description>
+        )}
         <CommandList commands={commands} />
         <Alert.Description>
           Approval covers only these commands as they are in .emdash.json now. If they change, they
@@ -108,5 +112,34 @@ export function TeamConfigApproval({
         </div>
       </div>
     </Alert.Root>
+  );
+}
+
+/** Approving starts nothing by itself, so this says when each kind of command runs next. */
+function ApprovedCommandsGuidance({ commands }: { commands: EmdashExecutableConfig }) {
+  const { prepare, setup, run, teardown, shellSetup } = commands;
+  const hasStartupScripts = [prepare, setup, run].some((command) => command !== undefined);
+  return (
+    <>
+      {hasStartupScripts ? (
+        <Alert.Description>
+          Emdash runs these scripts automatically for new tasks, following the auto-run settings
+          below. In a task that is already open, run skipped scripts from its Scripts tab, or click
+          a skipped step in Activity to open it there.
+        </Alert.Description>
+      ) : null}
+      {teardown !== undefined ? (
+        <Alert.Description>
+          The teardown script runs when a task is archived or its worktree is deleted. You can also
+          run it from a task&apos;s Scripts tab.
+        </Alert.Description>
+      ) : null}
+      {shellSetup !== undefined ? (
+        <Alert.Description>
+          Shell setup runs in new terminals, including those in open tasks. Terminals that are
+          already open don&apos;t change.
+        </Alert.Description>
+      ) : null}
+    </>
   );
 }
