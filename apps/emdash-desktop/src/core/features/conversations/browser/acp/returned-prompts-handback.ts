@@ -3,7 +3,7 @@ import {
   type PromptAttachment,
   type QueuedPrompt,
 } from '@emdash/core/runtimes/acp/api/client';
-import { reaction, runInAction, when, type IReactionDisposer } from 'mobx';
+import { comparer, reaction, runInAction, type IReactionDisposer } from 'mobx';
 
 /** The parts of the chat store the hand-back uses. */
 export type ReturnedPromptsStore<TDraft> = {
@@ -49,6 +49,8 @@ export function watchReturnedPrompts<TDraft>(
   // Removing a prompt republishes the rest with their runtime text. Reuse
   // any recovered edit while its prompt still appears in those snapshots.
   const recoveredEdits = new Map<string, string>();
+  // In the composer, but still in the runtime because the draft was too long to save.
+  const kept = new Set<string>();
   const drain = async () => {
     running = true;
     while (next) {
@@ -57,24 +59,27 @@ export function watchReturnedPrompts<TDraft>(
       for (const id of recoveredEdits.keys()) {
         if (!returned.some((prompt) => prompt.id === id)) recoveredEdits.delete(id);
       }
-      await handBack(returned, store, recoveredEdits);
+      for (const id of kept) if (!returned.some((prompt) => prompt.id === id)) kept.delete(id);
+      await handBack(returned, store, recoveredEdits, kept);
     }
     running = false;
   };
   return reaction(
-    read,
-    (returned) => {
+    // Also when the draft fits again, to remove the prompts kept until then.
+    () => ({ returned: read(), tooLong: store.draftExceedsSaveLimit?.() ?? false }),
+    ({ returned }) => {
       next = returned ?? [];
       if (!running) void drain();
     },
-    { fireImmediately: true }
+    { fireImmediately: true, equals: comparer.shallow }
   );
 }
 
 async function handBack<TDraft>(
   returned: readonly QueuedPrompt[],
   store: ReturnedPromptsStore<TDraft>,
-  recoveredEdits: Map<string, string>
+  recoveredEdits: Map<string, string>,
+  kept: Set<string>
 ) {
   if (returned.length === 0) return;
   const edit = store.queuedEdit?.read();
@@ -84,7 +89,7 @@ async function handBack<TDraft>(
   }
 
   const prompts = returned
-    .filter((prompt) => !store.restoredIds?.has(prompt.id))
+    .filter((prompt) => !store.restoredIds?.has(prompt.id) && !kept.has(prompt.id))
     .map((prompt) => {
       const text = recoveredEdits.get(prompt.id);
       return text === undefined ? prompt : { ...prompt, text };
@@ -109,18 +114,17 @@ async function handBack<TDraft>(
     // flush writes nothing). If the write fails, the runtime keeps them.
     store.draft.update(store.draftValue());
     await store.draft.flush();
+    // Checked after the save, during which the draft can grow. The runtime keeps the prompts until
+    // the draft fits, which runs this again. Until then more can come back.
     if (store.draftExceedsSaveLimit?.()) {
-      store.toast.error('Returned messages could not be saved in full', {
-        message: 'The draft is too long. Copy the text before closing this chat or quitting.',
-      });
-    }
-    // The runtime keeps them until the user has sent or shortened the draft. Holding this
-    // hand-back open also keeps later snapshots from adding or reporting them again. The draft
-    // can grow during a save, so check after each one.
-    while (store.draftExceedsSaveLimit?.()) {
-      await when(() => !store.draftExceedsSaveLimit?.());
-      store.draft.update(store.draftValue());
-      await store.draft.flush();
+      const isNew = returned.some((prompt) => !kept.has(prompt.id));
+      for (const prompt of returned) kept.add(prompt.id);
+      if (isNew) {
+        store.toast.error('Returned messages could not be saved in full', {
+          message: 'The draft is too long. Copy the text before closing this chat or quitting.',
+        });
+      }
+      return;
     }
     const session = store.session();
     for (const prompt of session ? returned : []) {
