@@ -28,7 +28,7 @@ describe('PaneDimensionProvider', () => {
     const sink = createPaneDimensionSink();
     host.style.cssText = 'width: 120px; height: 80px';
     await act(async () => {
-      root.render(createElement(PaneDimensionProvider, { sink, children: createElement('span') }));
+      root.render(createElement(PaneDimensionProvider, { sink }, createElement('span')));
     });
     await vi.waitFor(() => expect(sink.dimensions).toEqual({ width: 120, height: 80 }));
 
@@ -37,9 +37,7 @@ describe('PaneDimensionProvider', () => {
     const zeroRoot = createRoot(zeroHost);
     const zeroSink = createPaneDimensionSink();
     await act(async () => {
-      zeroRoot.render(
-        createElement(PaneDimensionProvider, { sink: zeroSink, children: createElement('span') })
-      );
+      zeroRoot.render(createElement(PaneDimensionProvider, { sink: zeroSink }, createElement('span')));
     });
     expect(zeroSink.dimensions).toBeNull();
     await act(async () => zeroRoot.unmount());
