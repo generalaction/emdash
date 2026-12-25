@@ -345,13 +345,10 @@ export class ViewScopes {
 
   private nearestLiveAncestor(
     instance: ViewScopeInstance | undefined,
-    activation?: ViewScopeDefinition['activation']
+    activation: ViewScopeDefinition['activation']
   ): ViewScopeInstance | undefined {
     let current = instance;
-    while (
-      current &&
-      (current.isDisposed || (activation && current.def.activation !== activation))
-    ) {
+    while (current && (current.isDisposed || current.def.activation !== activation)) {
       current = current.parent;
     }
     return current;
@@ -469,7 +466,3 @@ export class ViewScopes {
 }
 
 export const scopes = new ViewScopes();
-
-export function focusScope(instance: ViewScopeInstance | undefined): boolean {
-  return instance?.focus() ?? false;
-}

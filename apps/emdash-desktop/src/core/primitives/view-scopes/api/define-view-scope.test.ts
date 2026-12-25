@@ -58,6 +58,17 @@ describe('defineViewScope', () => {
     );
   });
 
+  it('gives params with the same entries one default key, whatever their order', () => {
+    const scope = defineViewScope({
+      id: 'filters',
+      params: z.record(z.string(), z.string()),
+      commands: [],
+      activation: 'logical',
+    });
+
+    expect(scope({ b: '1', B: '2', a: '3' }).key).toBe(scope({ a: '3', B: '2', b: '1' }).key);
+  });
+
   it('makes empty params optional and rejects invalid params', () => {
     const windowScope = defineViewScope({
       id: 'window',
