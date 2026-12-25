@@ -37,7 +37,7 @@ export interface PaneDropDestination {
  * persists them through the shared layout storage, never through this store.
  *
  * Cross-pane concerns handled here:
- * - mount:'single' cardinality — at most one tab per dedupKey across ALL panes
+ * - mount:'single' cardinality — at most one tab per resourceKey across ALL panes
  * - Tab move (detachTab + adoptEntry) — resource survives unchanged, no lifecycle calls
  * - target routing — 'active', 'left', 'right', { paneId }
  */
@@ -52,11 +52,6 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
    * correctly during pane construction.
    */
   private readonly _isViewActiveBox = observable.box(false);
-
-  /** Expose as a plain getter for external consumers (e.g. tests, VM). */
-  get isViewActive(): boolean {
-    return this._isViewActiveBox.get();
-  }
 
   private readonly _registry: R;
   private readonly _ctx: TabViewContext;
@@ -101,7 +96,6 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
     makeObservable(this, {
       groups: observable,
       activePaneId: observable,
-      isViewActive: computed,
       focusedPane: computed,
       canInsertPane: computed,
       splitRight: action,
@@ -283,11 +277,10 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
    * `kind` selects the provider; `args` are the domain open-args (the "searchParams");
    * `config` carries engine routing flags:
    *   preview      – open as a preview tab (replaced on next preview open)
-   *   overrideState – when single-mount hit, replace the existing tab's state
    *   target       – which pane to open into ('active' | 'left' | 'right' | {paneId})
    *
-   * For single-mount providers, scans all panes for an existing dedupKey match
-   * and focuses it (with optional state override) instead of opening a new tab.
+   * For single-mount providers, scans all panes for an existing resourceKey match
+   * and focuses it instead of opening a new tab.
    * When callers provide an explicit pane target, the existing tab is moved
    * there so drag/drop placement intent is preserved without reinitializing
    * the resource.
@@ -319,7 +312,6 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
 
   private _openNow(kind: string, args: Record<string, unknown>, config?: TabOpenOptions): void {
     const previewFlag = !!config?.preview;
-    const overrideStateFlag = !!config?.overrideState;
     const resolvedTarget: OpenTarget = config?.target ?? 'active';
     const explicitTargetPaneId =
       typeof resolvedTarget === 'object' && 'paneId' in resolvedTarget
@@ -349,14 +341,12 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
             : undefined;
           if (explicitTargetGroup && explicitTargetGroup.paneId !== g.paneId) {
             if (!previewFlag) existing.isPreview = false;
-            if (overrideStateFlag) existing.state = initialState;
             this.moveTab(existing.tabId, g.paneId, explicitTargetGroup.paneId);
             return;
           }
 
           this.setActiveGroup(g.paneId);
           if (!previewFlag) existing.isPreview = false;
-          if (overrideStateFlag) existing.state = initialState;
           g.pane.setActiveTab(existing.tabId);
           return;
         }
@@ -365,25 +355,12 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
 
     // Route to the target pane.
     const targetPane = this._resolveTargetPane(resolvedTarget);
-    targetPane.openWithState(kind, initialState, {
-      isPreview: previewFlag,
-      overrideState: overrideStateFlag,
-    });
-  }
-
-  /** Returns true if any pane has a tab of the given kind + resourceKey open. */
-  isOpen(kind: string, key: string): boolean {
-    return this.groups.some((g) => g.pane.hasOpenKey(kind, key));
+    targetPane.openWithState(kind, initialState, { isPreview: previewFlag });
   }
 
   /** Returns true if the active tab in the focused pane matches kind + resourceKey. */
   isActiveInFocusedPane(kind: string, key: string): boolean {
     return this.focusedPane.activeMatches(kind, key);
-  }
-
-  /** Returns true if any pane's active tab matches kind + resourceKey. */
-  isActiveInAnyPane(kind: string, key: string): boolean {
-    return this.groups.some((g) => g.pane.activeMatches(kind, key));
   }
 
   get snapshot(): TabGroupsSnapshot {
@@ -401,7 +378,7 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
     this.groups.splice(0, this.groups.length);
 
     for (const g of snapshot.groups) {
-      const pane = this._createPaneStore(g.groupId);
+      const pane = this._createPaneStore();
       pane.restoreSnapshot(g.tabManager);
       this.groups.push({ paneId: g.groupId, pane });
       this._registerAutoClose(g.groupId, pane);
@@ -574,12 +551,12 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
 
   private _createPane(): Pane<R> {
     const paneId = crypto.randomUUID();
-    const pane = this._createPaneStore(paneId);
+    const pane = this._createPaneStore();
     this._registerAutoClose(paneId, pane);
     return { paneId, pane };
   }
 
-  private _createPaneStore(_paneId: string): PaneStore<R> {
+  private _createPaneStore(): PaneStore<R> {
     return new PaneStore<R>(this._registry, this._ctx, {
       layoutOpener: (kind, args, config) => this.open(kind, args, config),
       paneForTab: (id) => this.groups.find((group) => group.pane.entries.has(id))?.pane,

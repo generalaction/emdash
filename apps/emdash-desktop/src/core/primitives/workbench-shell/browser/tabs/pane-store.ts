@@ -298,13 +298,8 @@ export class PaneStore<R extends TabRegistry = TabRegistry> implements TabHost {
    *
    * `initialState` is the already-computed state from the layout store.
    * `isPreview` comes from the caller's `preview` flag.
-   * `overrideState` replaces the state of an existing single-mount tab in this pane.
    */
-  openWithState(
-    kind: string,
-    initialState: unknown,
-    opts?: { isPreview?: boolean; overrideState?: boolean }
-  ): void {
+  openWithState(kind: string, initialState: unknown, opts?: { isPreview?: boolean }): void {
     const isPreview = opts?.isPreview ?? false;
 
     if (!this.registry.has(kind)) {
@@ -313,13 +308,12 @@ export class PaneStore<R extends TabRegistry = TabRegistry> implements TabHost {
     }
     const def = this.registry.get(kind);
 
-    // Single-mount dedup: if already open in THIS pane, focus (and optionally update state).
+    // Single-mount dedup: if already open in THIS pane, focus it.
     if ((def.mount ?? 'multi') === 'single') {
       const key = def.resourceKey(initialState as never);
       const existing = this.findSingleMountEntry(kind, key);
       if (existing) {
         if (!isPreview) existing.isPreview = false;
-        if (opts?.overrideState) existing.state = initialState;
         this.setActiveTab(existing.tabId);
         return;
       }
@@ -357,10 +351,7 @@ export class PaneStore<R extends TabRegistry = TabRegistry> implements TabHost {
         ? def.onBeforeOpen(args as never, this._ctx)
         : (args as unknown);
       if (state === null) return;
-      this.openWithState(kind, state, {
-        isPreview: !!config?.preview,
-        overrideState: !!config?.overrideState,
-      });
+      this.openWithState(kind, state, { isPreview: !!config?.preview });
     }
   }
 
