@@ -214,7 +214,7 @@ class DesktopTelemetryService implements Disposable, TelemetryServicePort {
   ): Promise<void> {
     if (!this.isEnabled()) return;
     try {
-      const u = this.host.replace(/\/$/, '') + '/capture/';
+      const u = this.host!.replace(/\/$/, '') + '/capture/';
       const body = {
         api_key: this.apiKey,
         event,
@@ -238,7 +238,7 @@ class DesktopTelemetryService implements Disposable, TelemetryServicePort {
   private async posthogIdentify(email?: string): Promise<void> {
     if (!this.isEnabled()) return;
     try {
-      const u = this.host.replace(/\/$/, '') + '/capture/';
+      const u = this.host!.replace(/\/$/, '') + '/capture/';
       const body = {
         api_key: this.apiKey,
         event: '$identify',
@@ -264,7 +264,7 @@ class DesktopTelemetryService implements Disposable, TelemetryServicePort {
   private async posthogDecide(): Promise<void> {
     if (!this.isEnabled()) return;
     try {
-      const u = this.host.replace(/\/$/, '') + '/decide/?v=3';
+      const u = this.host!.replace(/\/$/, '') + '/decide/?v=3';
       const body = {
         api_key: this.apiKey,
         distinct_id: this.instanceId,
