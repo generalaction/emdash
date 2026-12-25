@@ -98,20 +98,24 @@ export function useAutomationFormState(
   );
   const [cronTz] = useState<string>(seedTrigger?.tz ?? getLocalTimeZone());
 
+  // A stored automation keeps its project while that project is loading or cannot load:
+  // falling back to another one would move the automation there with the next save, and
+  // reset the settings that belong to a project.
   const effectiveProjectId =
-    projectId && asAvailableProject(getProjectStore(projectId))
+    projectId && (seed?.projectId || asAvailableProject(getProjectStore(projectId)))
       ? projectId
       : firstAvailableProjectId();
+  const projectAvailable =
+    !!effectiveProjectId && !!asAvailableProject(getProjectStore(effectiveProjectId));
 
-  // Validate the seeded provider against the project's host, not the local machine.
   const connectionId = effectiveProjectId
     ? getProjectSshConnectionId(effectiveProjectId)
     : undefined;
-  const { data: agents } = useAgents(hostRefFromConnectionId(connectionId));
+  const { data: agents, isError: agentsFailed } = useAgents(hostRefFromConnectionId(connectionId));
 
-  const seedProvider = agents?.some((agent) => agent.id === seedConversationConfig?.provider)
-    ? (seedConversationConfig?.provider as AgentProviderId)
-    : undefined;
+  // The stored agent is the choice from the first render on, so the agents loading later
+  // does not replace it with the default agent and clear its model and options.
+  const seedProvider = seedConversationConfig?.provider as AgentProviderId | undefined;
 
   const seedModel = seedConversationConfig?.model ?? undefined;
 
@@ -220,6 +224,9 @@ export function useAutomationFormState(
 
   const canSave =
     !scheduleError &&
+    projectAvailable &&
+    // The agent's capabilities decide what is saved, such as the chat UI and its options.
+    !!selectedAgent &&
     initialConversation.settingsReady &&
     !initialConversation.providerLoading &&
     name.trim().length > 0 &&
@@ -254,7 +261,18 @@ export function useAutomationFormState(
           : workspaceConfig.mode === 'existing'
             ? 'Select a workspace in Workspace Settings.'
             : undefined;
-  const saveBlockedReason = scheduleError ?? workspaceBlockedReason;
+  const seedBlockedReason = !seed
+    ? undefined
+    : !projectAvailable
+      ? "Changes are not saved while this automation's project is not loaded."
+      : !agents
+        ? agentsFailed
+          ? "Changes are not saved because the host's agents could not be loaded."
+          : undefined
+        : provider && !selectedAgent
+          ? "This automation's agent is no longer available. Select another agent."
+          : undefined;
+  const saveBlockedReason = scheduleError ?? seedBlockedReason ?? workspaceBlockedReason;
 
   function buildTaskConfig(): StoredAutomationTaskConfig | null {
     const result: StoredAutomationTaskConfig = {

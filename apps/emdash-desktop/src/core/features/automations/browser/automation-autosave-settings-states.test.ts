@@ -56,6 +56,7 @@ const mocks = vi.hoisted(() => ({
   preferredConversationType: 'pty' as 'acp' | 'pty',
   // What the automation's project and host have loaded so far.
   agentsLoaded: true,
+  agentsFailed: false,
   pushOnCreate: false,
   hasRepository: true,
   remotesKnown: true,
@@ -80,6 +81,8 @@ const mocks = vi.hoisted(() => ({
     isUnborn: boolean;
   },
   firstAvailableProjectId: 'project-1',
+  // Projects whose context is still loading or failed to load.
+  unavailableProjects: new Set<string>(),
   preferencesReady: true,
   preferences: { version: '1', entries: {} } as {
     version: string;
@@ -204,6 +207,7 @@ vi.mock('@core/features/tasks/browser/context-bar/add-context-popover', () => ({
 
 vi.mock('@core/features/agents/api/browser/use-agents', () => ({
   useAgents: () => ({
+    isError: mocks.agentsFailed,
     data: !mocks.agentsLoaded
       ? undefined
       : [
@@ -284,10 +288,11 @@ const settingsStore = vi.hoisted(() => ({
 vi.mock('@core/features/projects/api/browser/stores/project-selectors', () => ({
   getProjectSshConnectionId: mocks.getProjectSshConnectionId,
   getProjectSettingsStore: () => settingsStore,
-  asAvailableProject: vi.fn(() => ({})),
+  asAvailableProject: (store: { id: string } | undefined) =>
+    store && !mocks.unavailableProjects.has(store.id) ? {} : undefined,
   firstAvailableProjectId: () => mocks.firstAvailableProjectId,
   projectData: () => ({ repositoryWorkspaceId: 'workspace-1' }),
-  getProjectStore: vi.fn(() => undefined),
+  getProjectStore: (id: string) => ({ id }),
   getProjectViewStore: vi.fn(() => undefined),
 }));
 
@@ -423,6 +428,7 @@ describe('automation auto-save with the real branch name hook', () => {
     mocks.preferredConversationType = 'pty';
     mocks.preferencesReady = true;
     mocks.agentsLoaded = true;
+    mocks.agentsFailed = false;
     mocks.pushOnCreate = false;
     mocks.hasRepository = true;
     mocks.remotesKnown = true;
@@ -436,6 +442,7 @@ describe('automation auto-save with the real branch name hook', () => {
     };
     mocks.firstProject = null;
     mocks.firstAvailableProjectId = 'project-1';
+    mocks.unavailableProjects.clear();
     opened = { automation, editable: true };
     mocks.updateAutomation.mockClear();
     providerHost.real = false;
@@ -847,6 +854,100 @@ describe('automation auto-save with the real branch name hook', () => {
       await rerender();
       expect(mocks.updateAutomation).not.toHaveBeenCalled();
     }
+
+    it('unavailable project does not retarget an edited automation', async () => {
+      const reusesWorktree: Automation = {
+        ...automation,
+        taskConfig: {
+          ...automation.taskConfig!,
+          workspaceConfig: {
+            version: '2',
+            git: { kind: 'none' },
+            workspace: { kind: 'repository-instance', workspaceId: 'ws-2' },
+          },
+        },
+      };
+      mocks.unavailableProjects.add('project-1');
+      mocks.firstAvailableProjectId = 'project-2';
+      await openWith(reusesWorktree);
+
+      const editPrompt = async (prompt: string) => {
+        await act(async () => form().initialConversation.setPrompt(prompt));
+        await act(async () => latest!.handlePromptBlur());
+      };
+      await editPrompt('Edited while the project loads');
+      expect(saved()).toEqual([]);
+      expect(latest!.saveError).toContain('project is not loaded');
+
+      mocks.unavailableProjects.clear();
+      await rerender();
+      await editPrompt('Edited once it loaded');
+
+      expect(saved()).toHaveLength(1);
+      expect(saved()[0]).toMatchObject({
+        projectId: 'project-1',
+        taskConfig: { workspaceConfig: reusesWorktree.taskConfig!.workspaceConfig },
+      });
+    });
+
+    it.each<[string, ConversationConfig]>([
+      [
+        'model',
+        { prompt: 'Run', provider: 'codex', autoApprove: false, type: 'pty', model: 'gpt-5' },
+      ],
+      [
+        'chat UI options',
+        {
+          prompt: 'Run',
+          provider: 'codex',
+          autoApprove: false,
+          type: 'acp',
+          options: { model: 'gpt-5' },
+        },
+      ],
+    ])(
+      "keeps the stored agent and its %s when the host's agents load late",
+      async (_, conversation) => {
+        providerHost.real = true;
+        mocks.agentsLoaded = false;
+        await openWith(withConversation(conversation));
+
+        await act(async () => form().workspaceConfig.branchSelection.setPushBranch(true));
+        expect(saved()).toEqual([]);
+
+        mocks.agentsLoaded = true;
+        providerHost.statuses = {
+          local: ['claude', 'codex'].map((id) => ({ id, status: 'available' })),
+        };
+        await rerender();
+        await rerender();
+
+        expect(saved().map((patch) => patch.conversationConfig)).toEqual([conversation]);
+      }
+    );
+
+    it("says why nothing is saved when the host's agents cannot be loaded", async () => {
+      mocks.agentsLoaded = false;
+      await openWith(automation);
+      expect(latest!.saveError).toBeNull();
+
+      mocks.agentsFailed = true;
+      await rerender();
+
+      expect(form().canSave).toBe(false);
+      expect(latest!.saveError).toContain('agents could not be loaded');
+    });
+
+    it('says why an automation whose agent no longer exists is not saved', async () => {
+      providerHost.real = true;
+      providerHost.statuses = { local: [{ id: 'claude', status: 'available' }] };
+      await openWith(
+        withConversation({ prompt: 'Run', provider: 'retired', autoApprove: false, type: 'pty' })
+      );
+
+      expect(form().canSave).toBe(false);
+      expect(latest!.saveError).toContain('agent is no longer available');
+    });
 
     it('saves the chat UI a provider needs with the switch to it', async () => {
       await openWith(automation);
