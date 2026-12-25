@@ -174,7 +174,7 @@ export function artifactArchiveName(version: string, target: PackageTarget): str
   return `${artifactRootName}-${version}-${target.os}-${target.arch}.tar.gz`;
 }
 
-export function releaseBuildMatrix(): {
+function releaseBuildMatrix(): {
   include: { target: string; runner: string }[];
 } {
   return {
@@ -216,9 +216,6 @@ export function resolveReleaseVersion(
     throw new Error(`Cannot parse workspace-server version '${baseVersion}' as major.minor.patch`);
   }
   const [major, minor, patch] = parts;
-  if (major === undefined || minor === undefined || patch === undefined) {
-    throw new Error(`Cannot parse workspace-server version '${baseVersion}' as major.minor.patch`);
-  }
   return validatePackageVersion(`${major}.${minor}.${patch + 1}-canary.${runNumber}`);
 }
 
@@ -286,7 +283,7 @@ export function parseAdapterAssetInfos(value: unknown): PackageAdapterAssetInfo[
   });
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 

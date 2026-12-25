@@ -1,4 +1,3 @@
-import { spawn, type StdioOptions } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,7 +6,8 @@ import {
   protocolMajor,
   type ReleaseChannel,
 } from '@emdash/core/workspace-server';
-import { createDevPackageVersion } from './package-helpers.ts';
+import { createDevPackageVersion, isRecord } from './package-helpers.ts';
+import { devBuildIdentifier, runCommand } from './run-command.ts';
 import { channelPointerUrl } from './upload-helpers.ts';
 
 const linuxTargets = ['linux-arm64', 'linux-x64'] as const;
@@ -92,7 +92,7 @@ async function resolveDevVersion(): Promise<string> {
   if (explicitDevVersion !== undefined && explicitDevVersion.length > 0) {
     return createDevPackageVersion(packageVersion, explicitDevVersion);
   }
-  return createDevPackageVersion(packageVersion, await devBuildIdentifier());
+  return createDevPackageVersion(packageVersion, await devBuildIdentifier(repositoryDirectory));
 }
 
 async function readPackageVersion(): Promise<string> {
@@ -101,21 +101,6 @@ async function readPackageVersion(): Promise<string> {
     throw new Error('workspace-server package.json must contain a string version');
   }
   return raw['version'];
-}
-
-async function devBuildIdentifier(): Promise<string> {
-  const timestamp = String(Math.floor(Date.now() / 1000));
-  try {
-    const sha = (
-      await runCommandOutput('git', ['rev-parse', '--short', 'HEAD'], {
-        cwd: repositoryDirectory,
-      })
-    ).trim();
-    if (/^[0-9A-Za-z]+$/.test(sha)) return `${sha}.${timestamp}`;
-  } catch {
-    // Fall back below when this source tree is not a git checkout.
-  }
-  return timestamp;
 }
 
 async function verifyPublishedVersion(expectedVersion: string): Promise<void> {
@@ -196,77 +181,6 @@ function resolveTarget(value: string | undefined): LinuxTarget {
 
 function isLinuxTarget(value: string): value is LinuxTarget {
   return (linuxTargets as readonly string[]).includes(value);
-}
-
-async function runCommand(
-  command: string,
-  args: string[],
-  options: {
-    env?: NodeJS.ProcessEnv;
-    cwd?: string;
-    stdio?: StdioOptions;
-  } = {}
-): Promise<void> {
-  await new Promise<void>((resolvePromise, rejectPromise) => {
-    const child = spawn(command, args, {
-      cwd: options.cwd,
-      env: options.env,
-      stdio: options.stdio ?? 'inherit',
-    });
-    child.once('error', rejectPromise);
-    child.once('exit', (code, signal) => {
-      if (code === 0) {
-        resolvePromise();
-        return;
-      }
-      rejectPromise(
-        new Error(
-          `${command} exited ${signal === null ? `with code ${String(code)}` : `on signal ${signal}`}`
-        )
-      );
-    });
-  });
-}
-
-async function runCommandOutput(
-  command: string,
-  args: string[],
-  options: {
-    cwd?: string;
-  } = {}
-): Promise<string> {
-  return await new Promise<string>((resolvePromise, rejectPromise) => {
-    const child = spawn(command, args, { cwd: options.cwd, stdio: ['ignore', 'pipe', 'pipe'] });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.setEncoding('utf8');
-    child.stderr.setEncoding('utf8');
-    child.stdout.on('data', (chunk: string) => {
-      stdout += chunk;
-    });
-    child.stderr.on('data', (chunk: string) => {
-      stderr += chunk;
-    });
-    child.once('error', rejectPromise);
-    child.once('exit', (code, signal) => {
-      if (code === 0) {
-        resolvePromise(stdout);
-        return;
-      }
-      const output = stderr.trim();
-      rejectPromise(
-        new Error(
-          `${command} exited ${signal === null ? `with code ${String(code)}` : `on signal ${signal}`}${
-            output ? `: ${output}` : ''
-          }`
-        )
-      );
-    });
-  });
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
 }
 
 void main().catch((error: unknown) => {
