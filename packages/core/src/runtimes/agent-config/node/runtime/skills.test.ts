@@ -113,7 +113,8 @@ describe('AgentSkillsManager skill reads', () => {
     const fs: PluginFs = {
       ...localFs,
       write: async (filePath, content) => {
-        if (filePath.endsWith('skillssh-installs.json')) await new Promise((resolve) => setTimeout(resolve, 5));
+        if (filePath.endsWith('skillssh-installs.json'))
+          await new Promise((resolve) => setTimeout(resolve, 5));
         await localFs.write(filePath, content);
       },
     };
@@ -167,7 +168,9 @@ describe('AgentSkillsManager skill reads', () => {
     await mkdir(path.join(home, '.agentskills/.emdash'), { recursive: true });
     await mkdir(path.join(home, '.agentskills/local'));
     await writeFile(path.join(home, '.agentskills/local/SKILL.md'), '---\nname: local\n---\n');
-    const records = JSON.stringify({ other: { sourceRef: 'ref', catalogSkillId: 'id', skillShPath: 'path' } });
+    const records = JSON.stringify({
+      other: { sourceRef: 'ref', catalogSkillId: 'id', skillShPath: 'path' },
+    });
     await writeFile(path.join(home, '.agentskills/.emdash/skillssh-installs.json'), records);
     const fs = createLocalPluginFs(home);
     const deps = {
