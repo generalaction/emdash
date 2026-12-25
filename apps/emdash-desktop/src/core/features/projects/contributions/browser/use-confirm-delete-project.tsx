@@ -51,15 +51,7 @@ function deleteProjectDescription(projectLabel: string, automations: Automation[
 export function useConfirmDeleteProject() {
   const openConfirmDeleteProject = useOpenModal('confirmActionModal');
 
-  return async ({
-    projectId,
-    projectLabel,
-    onDeleted,
-  }: {
-    projectId: string;
-    projectLabel: string;
-    onDeleted?: () => void;
-  }) => {
+  return async ({ projectId, projectLabel }: { projectId: string; projectLabel: string }) => {
     const automations = await listProjectAutomations(projectId);
 
     const outcome = await openConfirmDeleteProject({
@@ -74,8 +66,6 @@ export function useConfirmDeleteProject() {
       toast.error(`Could not delete "${projectLabel}"`, {
         description: error instanceof Error ? error.message : String(error),
       });
-      return;
     }
-    onDeleted?.();
   };
 }

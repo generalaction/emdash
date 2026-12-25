@@ -12,7 +12,7 @@ import { systemClock, type Clock } from '@emdash/shared/scheduling';
 import type { LiveSource } from '@emdash/wire/rpc';
 import type { ProjectAttachmentManager } from '@core/features/projects/api/node/project-attachment-manager';
 import type { ProjectProvider } from '@core/features/projects/api/node/project-provider';
-import { projectEvents } from '@core/features/projects/node';
+import { projectEvents } from '@core/features/projects/node/event-host';
 import { createWorkspaceRegistry } from '@core/features/workspaces/api/node/registry';
 import type { WorkspaceIdentityService } from '@core/features/workspaces/api/node/workspace-identity-service';
 import { HookCore, type Hookable } from '@core/primitives/hooks/api/hookable';

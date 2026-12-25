@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import type { LocalProjectSettings } from '@core/primitives/app-settings/api';
 import { defineSettingsContribution } from '@core/primitives/settings/api';
 import { localProjectSettingsSchemaContribution } from '../contributions/settings';
-import { getDefaultLocalWorktreeDirectory } from './worktree-defaults';
 
 // The schema is contributed from the shared contributions surface; the
 // defaults need node APIs (home directory), so the full contribution is
@@ -15,6 +14,6 @@ export const localProjectSettingsContribution = defineSettingsContribution<
   ...localProjectSettingsSchemaContribution,
   defaults: () => ({
     defaultProjectsDirectory: join(homedir(), 'emdash', 'repositories'),
-    defaultWorktreeDirectory: getDefaultLocalWorktreeDirectory(),
+    defaultWorktreeDirectory: join(homedir(), 'emdash', 'worktrees'),
   }),
 });

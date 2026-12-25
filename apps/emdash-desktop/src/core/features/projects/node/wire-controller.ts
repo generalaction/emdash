@@ -10,7 +10,7 @@ import {
   type ProjectCreationState,
   type ProjectHostParams,
 } from '@core/features/projects/api';
-import { projectEvents } from '@core/features/projects/node';
+import { projectEvents } from '@core/features/projects/node/event-host';
 import { nativePathFromHost, resolveRelativePath } from '@core/primitives/desktop-runtime/api';
 import { appDbPokes } from '@core/services/app-db/node/pokes';
 import { forwardLiveModel } from '@core/services/runtime-clients/node/forward-live-model';
