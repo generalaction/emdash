@@ -34,7 +34,7 @@ export interface OptimisticView<T> extends Readable<T | undefined> {
 type PendingPatch<T> = {
   mutationId: string;
   recipe: (draft: T) => void;
-  timer: TimerHandle | undefined;
+  timer: TimerHandle;
   generation: number | undefined;
 };
 
@@ -116,7 +116,7 @@ export function optimistic<T>(
     pending.update((patches) => {
       const next = patches.filter((patch) => patch.mutationId !== mutationId);
       for (const patch of patches) {
-        if (patch.mutationId === mutationId) patch.timer?.dispose();
+        if (patch.mutationId === mutationId) patch.timer.dispose();
       }
       return next;
     });

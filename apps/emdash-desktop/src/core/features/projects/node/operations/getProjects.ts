@@ -50,7 +50,7 @@ export function projectFromRow(
         path: repository.path,
         baseRef: row.baseRef,
         connectionId: repository.sshConnectionId ?? '',
-        repositoryWorkspaceId: row.repositoryWorkspaceId ?? null,
+        repositoryWorkspaceId: row.repositoryWorkspaceId,
         createdAt: row.createdAt,
         updatedAt: row.updatedAt,
       }
@@ -60,7 +60,7 @@ export function projectFromRow(
         name: row.name,
         path: repository.path,
         baseRef: row.baseRef,
-        repositoryWorkspaceId: row.repositoryWorkspaceId ?? null,
+        repositoryWorkspaceId: row.repositoryWorkspaceId,
         createdAt: row.createdAt,
         updatedAt: row.updatedAt,
       };
