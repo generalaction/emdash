@@ -83,7 +83,7 @@ describe('CanonicalGitIdentityResolver', () => {
         if (command.includes('--git-path')) return { stdout: '/repo/.git/objects\n', stderr: '' };
         return { stdout: '/repo/.git\n', stderr: '' };
       },
-    } as BoundExec;
+    } as unknown as BoundExec;
     const resolver = new CanonicalGitIdentityResolver({ exec });
 
     try {
