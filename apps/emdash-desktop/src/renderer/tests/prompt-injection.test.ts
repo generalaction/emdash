@@ -36,4 +36,13 @@ describe('prompt injection', () => {
       })
     ).toBe('\x1b[200~/var/folders/example image.png\x1b[201~');
   });
+
+  it('strips paste-end and control sequences', () => {
+    expect(
+      buildPromptInjectionPayload({
+        providerId: 'codex',
+        text: 'a\x1b[201~\rb\nc',
+      })
+    ).toBe('\x1b[200~a[201~\nb\nc\x1b[201~');
+  });
 });

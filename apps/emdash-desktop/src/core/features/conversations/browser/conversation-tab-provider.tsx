@@ -58,7 +58,7 @@ export const conversationTabProvider: TabProvider<
       // Reopen and restore bypass onBeforeOpen, and a terminal tab needs its store. Never acquire
       // (and so hydrate) a conversation this task does not have; close the placeholder on the
       // next tick instead, unless its entry is replaced before then.
-      const timer = setTimeout(() => void handle.close(), 0);
+      const timer = setTimeout(() => void handle.close({ recordHistory: false }), 0);
       return { store: null, dispose: () => clearTimeout(timer) };
     }
     getConversationSessionManager(taskCtx.taskId).acquire(conversationId);

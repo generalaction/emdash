@@ -119,16 +119,19 @@ export class WorkerSlot<Defs extends ContractDefinitions> implements WireWorker<
       });
       void this.transition(async () => {
         if (!this.supervisor || this.supervisor.signal.aborted) {
-          this.supervisor = this.options.scope.run(
+          const supervisor = this.options.scope.run(
             'supervise',
-            async (signal) => {
-              try {
-                await this.supervise(signal);
-              } finally {
-                this.supervisor = undefined;
-              }
-            },
+            async (signal) => await this.supervise(signal),
             { onFailure: 'report' }
+          );
+          this.supervisor = supervisor;
+          void supervisor.exit.then(
+            () => {
+              if (this.supervisor === supervisor) this.supervisor = undefined;
+            },
+            () => {
+              if (this.supervisor === supervisor) this.supervisor = undefined;
+            }
           );
         }
       });

@@ -294,14 +294,20 @@ export class TaskComposition {
 
   private async hydrateAndSeedPaneLayout(): Promise<void> {
     if (this._paneHydrated) return;
-    await this._conversations.list.load();
-    // Persisted pane state must be loaded before hydrate() reads it; the
-    // conversations-list await above is not a reliable ordering guarantee.
-    // hydrate() also awaits the memento's own ready internally, so restore
-    // can never silently skip on slow hydration.
-    await this.space.ready;
-    await this.paneLayout.hydrate();
-    this._paneHydrated = true;
+    this.paneLayout.prepareHydration();
+    try {
+      await this._conversations.list.load();
+      // Persisted pane state must be loaded before hydrate() reads it; the
+      // conversations-list await above is not a reliable ordering guarantee.
+      // hydrate() also awaits the memento's own ready internally, so restore
+      // can never silently skip on slow hydration.
+      await this.space.ready;
+      await this.paneLayout.hydrate();
+      this._paneHydrated = true;
+    } catch (error) {
+      this.paneLayout.releasePendingOpens();
+      throw error;
+    }
 
     if (this.paneLayout.focusedPane.tabOrder.length !== 0) return;
     runInAction(() => {

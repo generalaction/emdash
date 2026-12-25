@@ -6,7 +6,7 @@
  * sidecars) is deleted instead of the default dev databases. Runs on plain
  * Node so it works on every platform — no shell `rm -f` with hardcoded paths.
  */
-import { rmSync } from 'node:fs';
+import { realpathSync, rmSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,10 +16,23 @@ export type DbResetOptions = {
   platform: NodeJS.Platform;
   home: string;
   appData?: string | undefined;
+  userDataDir?: string | undefined;
+  xdgConfigHome?: string | undefined;
+  /** The OS account home, independent of HOME and other environment overrides. */
+  userInfoHome?: string | undefined;
 };
 
-const SIBLING_SUFFIXES = ['-file-search', '-automations', '-operations'];
+const SIBLING_SUFFIXES = ['-file-search', '-automations', '-operations', '-editor-buffers'];
 const SIDECAR_SUFFIXES = ['', '-wal', '-shm'];
+const PROFILE_DATABASE_NAMES = [
+  'emdash3.db',
+  'emdash4.db',
+  ...SIBLING_SUFFIXES.map((suffix) => `emdash4${suffix}.db`),
+  'conversations.db',
+  'mementos.db',
+  'pull-requests.db',
+  'workspace-registry.db',
+];
 
 /** Mirrors the app's sibling-path derivation (see file-search/database-path.ts). */
 function siblingPath(appDbPath: string, suffix: string): string {
@@ -32,7 +45,7 @@ function withSidecars(files: string[]): string[] {
   return files.flatMap((file) => SIDECAR_SUFFIXES.map((suffix) => `${file}${suffix}`));
 }
 
-function defaultUserDataDir(options: DbResetOptions): string {
+function configuredUserDataDir(options: DbResetOptions): string {
   const dirName = 'emdash-dev';
   switch (options.platform) {
     case 'darwin':
@@ -40,11 +53,89 @@ function defaultUserDataDir(options: DbResetOptions): string {
     case 'win32':
       return path.join(options.appData ?? path.join(options.home, 'AppData', 'Roaming'), dirName);
     default:
-      return path.join(options.home, '.config', dirName);
+      return path.join(options.xdgConfigHome ?? path.join(options.home, '.config'), dirName);
   }
 }
 
+function defaultUserDataDir(options: DbResetOptions): string {
+  return options.userDataDir ?? configuredUserDataDir(options);
+}
+
+function pathApi(platform: NodeJS.Platform): typeof path {
+  return platform === 'win32' ? path.win32 : path.posix;
+}
+
+function canonicalPath(filePath: string, platform: NodeJS.Platform): string | undefined {
+  const api = pathApi(platform);
+  const absolute = api.resolve(filePath);
+  if (platform !== process.platform) return absolute;
+
+  const missing: string[] = [];
+  let current = absolute;
+  while (true) {
+    try {
+      const resolved = realpathSync.native(current);
+      return api.join(resolved, ...missing.reverse());
+    } catch (error) {
+      if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') {
+        return undefined;
+      }
+      const parent = api.dirname(current);
+      if (parent === current) return undefined;
+      missing.push(api.basename(current));
+      current = parent;
+    }
+  }
+}
+
+function comparePath(filePath: string, platform: NodeJS.Platform): string | undefined {
+  const canonical = canonicalPath(filePath, platform);
+  if (!canonical) return undefined;
+  const normalized = pathApi(platform).normalize(canonical);
+  return platform === 'darwin' || platform === 'win32' ? normalized.toLowerCase() : normalized;
+}
+
+function productionProfileDirs(options: DbResetOptions): string[] {
+  const api = pathApi(options.platform);
+  const homes = [...new Set([options.home, options.userInfoHome].filter(Boolean) as string[])];
+  const roots = homes.flatMap((home) => {
+    if (options.platform === 'darwin') {
+      return [api.join(home, 'Library', 'Application Support')];
+    }
+    if (options.platform === 'win32') {
+      return [
+        api.join(home, 'AppData', 'Roaming'),
+        ...(home === options.home && options.appData ? [options.appData] : []),
+      ];
+    }
+    return [
+      api.join(home, '.config'),
+      ...(home === options.home && options.xdgConfigHome ? [options.xdgConfigHome] : []),
+    ];
+  });
+  return [
+    ...new Set(
+      roots.flatMap((root) => ['emdash', 'emdash-canary'].map((name) => api.join(root, name)))
+    ),
+  ];
+}
+
+export function isProductionUserDataDir(options: DbResetOptions, dir: string): boolean {
+  if (hasProductionDirectoryName(dir, options.platform)) return true;
+  const target = inspectPath(dir, options.platform, 'directory');
+  if (hasProductionDirectoryName(target.canonical, options.platform)) return true;
+  const production = productionProfileDirs(options).map((candidate) =>
+    inspectPath(candidate, options.platform, 'directory', true)
+  );
+  return production.some(
+    (candidate) =>
+      candidate !== undefined &&
+      (candidate.canonical === target.canonical || sameIdentity(candidate, target))
+  );
+}
+
 export function resolveDbResetTargets(options: DbResetOptions): string[] {
+  const api = pathApi(options.platform);
   if (options.dbFile) {
     const family = [
       options.dbFile,
@@ -54,30 +145,146 @@ export function resolveDbResetTargets(options: DbResetOptions): string[] {
   }
 
   const dir = defaultUserDataDir(options);
-  const family = [
-    path.join(dir, 'emdash3.db'),
-    path.join(dir, 'emdash4.db'),
-    ...SIBLING_SUFFIXES.map((suffix) => path.join(dir, `emdash4${suffix}.db`)),
-  ];
+  const family = PROFILE_DATABASE_NAMES.map((name) => api.join(dir, name));
   return withSidecars(family);
 }
 
-function main(): void {
-  const targets = resolveDbResetTargets({
-    dbFile: process.env.EMDASH_DB_FILE?.trim() || undefined,
-    platform: process.platform,
-    home: os.homedir(),
-    appData: process.env.APPDATA,
-  });
-
+export function runDbReset(
+  options: DbResetOptions & { force?: boolean; isProduction?: boolean }
+): string[] {
+  const dir = options.dbFile ? path.dirname(options.dbFile) : defaultUserDataDir(options);
+  const targets = resolveDbResetTargets(options);
+  if (!options.force) {
+    const defaultDirs = [
+      configuredUserDataDir(options),
+      ...(options.userInfoHome
+        ? [configuredUserDataDir({ ...options, home: options.userInfoHome })]
+        : []),
+    ];
+    const production =
+      options.isProduction === true ||
+      isProductionTarget(options, dir, options.dbFile, targets) ||
+      defaultDirs.some((defaultDir) => isProductionTarget(options, defaultDir, undefined, targets));
+    if (production) {
+      throw new Error(
+        `Refusing to reset the production profile at ${dir}. Pass --force to continue.`
+      );
+    }
+  }
   for (const target of targets) {
     rmSync(target, { force: true });
   }
+  return targets;
+}
 
-  const scope = process.env.EMDASH_DB_FILE
-    ? `EMDASH_DB_FILE family at ${process.env.EMDASH_DB_FILE}`
-    : 'default dev databases';
-  console.log(`db:reset: removed the ${scope} (${targets.length} paths checked).`);
+type PathIdentity = { dev: number; ino: number };
+type InspectedPath = { canonical: string; identity?: PathIdentity; exists?: boolean };
+
+function sameIdentity(left: InspectedPath, right: InspectedPath): boolean {
+  return (
+    left.identity !== undefined &&
+    right.identity !== undefined &&
+    left.identity.dev === right.identity.dev &&
+    left.identity.ino === right.identity.ino
+  );
+}
+
+function inspectPath(
+  filePath: string,
+  platform: NodeJS.Platform,
+  kind: 'directory' | 'file',
+  allowMissing = false
+): InspectedPath {
+  const canonical = comparePath(filePath, platform);
+  if (!canonical) throw new Error(`Unable to verify the database path safely: ${filePath}`);
+  if (platform !== process.platform) return { canonical };
+  try {
+    const info = statSync(filePath);
+    if (kind === 'directory' && !info.isDirectory()) {
+      throw new Error(`Unable to verify the database directory safely: ${filePath}`);
+    }
+    if (kind === 'file' && !info.isFile()) {
+      throw new Error(`Unable to verify the database file safely: ${filePath}`);
+    }
+    return { canonical, identity: { dev: info.dev, ino: info.ino }, exists: true };
+  } catch (error) {
+    if (isMissingPathError(error) && allowMissing) return { canonical, exists: false };
+    if (isMissingPathError(error)) return { canonical, exists: false };
+    if (error instanceof Error && error.message.startsWith('Unable to verify')) throw error;
+    throw new Error(`Unable to verify the database path safely: ${filePath}`);
+  }
+}
+
+function isProductionTarget(
+  options: DbResetOptions,
+  dir: string,
+  dbFile: string | undefined = undefined,
+  targets: string[] = resolveDbResetTargets(options)
+): boolean {
+  if (hasProductionDirectoryName(dir, options.platform)) return true;
+  const directory = inspectPath(dir, options.platform, 'directory');
+  if (hasProductionDirectoryName(directory.canonical, options.platform)) return true;
+  const candidates = productionProfileDirs(options);
+  for (const candidate of candidates) {
+    const production = inspectPath(candidate, options.platform, 'directory', true);
+    if (production.canonical === directory.canonical || sameIdentity(production, directory)) {
+      return true;
+    }
+  }
+  const targetFiles = dbFile ? [dbFile, ...targets] : targets;
+  const productionFiles = productionProfileDirs(options).flatMap((candidate) =>
+    withSidecars(
+      PROFILE_DATABASE_NAMES.map((name) => pathApi(options.platform).join(candidate, name))
+    )
+  );
+  for (const target of targetFiles) {
+    const inspectedTarget = inspectPath(target, options.platform, 'file', true);
+    if (inspectedTarget.exists === false) continue;
+    for (const productionFile of productionFiles) {
+      const inspectedProduction = inspectPath(productionFile, options.platform, 'file', true);
+      if (
+        inspectedTarget.canonical === inspectedProduction.canonical ||
+        sameIdentity(inspectedProduction, inspectedTarget)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function hasProductionDirectoryName(filePath: string, platform: NodeJS.Platform): boolean {
+  const normalized = pathApi(platform).normalize(filePath);
+  const directoryName = pathApi(platform).basename(normalized);
+  return /^(?:emdash|emdash-canary)$/i.test(directoryName);
+}
+
+function isMissingPathError(error: unknown): boolean {
+  return (
+    error instanceof Error && 'code' in error && (error as NodeJS.ErrnoException).code === 'ENOENT'
+  );
+}
+
+export function main(): void {
+  try {
+    const options: DbResetOptions = {
+      dbFile: process.env.EMDASH_DB_FILE?.trim() || undefined,
+      platform: process.platform,
+      home: os.homedir(),
+      userInfoHome: os.userInfo().homedir,
+      appData: process.env.APPDATA,
+      userDataDir: process.env.EMDASH_USER_DATA_DIR?.trim() || undefined,
+      xdgConfigHome: process.env.XDG_CONFIG_HOME?.trim() || undefined,
+    };
+    const targets = runDbReset({ ...options, force: process.argv.includes('--force') });
+    const scope = process.env.EMDASH_DB_FILE
+      ? `EMDASH_DB_FILE family at ${process.env.EMDASH_DB_FILE}`
+      : `userData directory ${path.dirname(targets[0] ?? defaultUserDataDir(options))}`;
+    console.log(`db:reset: removed the ${scope} (${targets.length} paths checked).`);
+  } catch (error) {
+    console.error(`db:reset: ${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = 1;
+  }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
