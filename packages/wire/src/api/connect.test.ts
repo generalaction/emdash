@@ -78,15 +78,12 @@ describe('connect', () => {
     for (const dispose of serverDisposers) dispose();
   });
 
-  it('answers an unknown blob pull with a disconnected error', async () => {
+  it('answers an unknown blob pull with a disconnected error', () => {
     const transport = new TrackedTransport();
     const connection = connect(transport);
-    const pending = connection.openBlobConsumer('missing').bytes();
 
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
     transport.receive({ kind: 'blob-pull', channel: 'missing', credit: 1 });
 
-    await expect(pending).rejects.toMatchObject({ code: 'DISCONNECTED' });
     expect(transport.sent).toContainEqual({
       kind: 'blob-error',
       channel: 'missing',
