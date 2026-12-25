@@ -32,7 +32,6 @@ vi.mock('@core/features/workspaces/node/wire-controller', () => ({
 }));
 vi.mock('@main/core/app/persist-terminal-attachment', () => ({ terminalFileSources: {} }));
 vi.mock('@main/core/dependencies/dependency-managers', () => ({
-  createDependencyManagerResolver: () => vi.fn(),
   ensureAgentDependenciesProbed: vi.fn(),
 }));
 vi.mock('@main/core/terminal-shell/color-env', () => ({ getTerminalColorEnv: vi.fn() }));
@@ -67,7 +66,7 @@ describe('legacy import wiring', () => {
     const options = createDesktopWireOptions(
       {} as never,
       { github: {}, search: { rebuildIndex } } as never,
-      { clients: { hostDependencies: {} } } as never
+      {} as never
     );
     return { rebuildIndex, runImport: options.legacyPortOperations.runImport };
   }
@@ -102,11 +101,7 @@ const procedures = Object.entries(desktopHostContract as Record<string, { kind?:
   .map(([name]) => name);
 
 describe('desktop host operations wiring (exhaustive over the contract)', () => {
-  const options = createDesktopWireOptions(
-    {} as never,
-    { github: {} } as never,
-    { clients: { hostDependencies: {} } } as never
-  );
+  const options = createDesktopWireOptions({} as never, { github: {} } as never, {} as never);
   const operations = options.hostOperations as unknown as Record<
     string,
     (input: unknown) => unknown
