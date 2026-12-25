@@ -17,7 +17,7 @@ describe('PaneDimensionProvider', () => {
     host = document.createElement('div');
     document.body.append(host);
     style = document.createElement('style');
-    style.textContent = '.h-full { height: 100%; }';
+    style.textContent = '.h-full { height: 100% !important; }';
     document.head.append(style);
     root = createRoot(host);
   });
@@ -40,7 +40,6 @@ describe('PaneDimensionProvider', () => {
         )
       );
     });
-    console.log('layout', host.getBoundingClientRect().toJSON(), host.firstElementChild?.getBoundingClientRect().toJSON(), getComputedStyle(host.firstElementChild!).height);
     await vi.waitFor(() => expect(sink.dimensions).toEqual({ width: 120, height: 80 }));
 
     const zeroHost = document.createElement('div');
