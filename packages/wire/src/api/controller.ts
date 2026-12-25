@@ -1,10 +1,5 @@
 import type { PendingLease, Result, Unsubscribe } from '@emdash/shared';
-import {
-  concatBytes,
-  markDownloadFileOpen,
-  type BlobSource,
-  type WireFile,
-} from './blob-channel';
+import { concatBytes, markDownloadFileOpen, type BlobSource, type WireFile } from './blob-channel';
 import type { LiveSource } from './channel';
 import type {
   Contract,

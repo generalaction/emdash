@@ -12,11 +12,7 @@ export type RetryOptions = {
   schedule: RetrySchedule;
   signal?: AbortSignal;
   shouldRetry: (error: unknown, context: RetryAttempt) => boolean;
-  onRetry?: (event: {
-    error: unknown;
-    attempt: number;
-    delayMs: number;
-  }) => void;
+  onRetry?: (event: { error: unknown; attempt: number; delayMs: number }) => void;
 };
 
 export async function retry<T>(
