@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /**
- * Keyed by workspace id (convention 5) — the registry resolves the path from its own
+ * Keyed by workspace id — the registry resolves the path from its own
  * record; clients never hand it a path.
  */
 export const measureUsageInputSchema = z.object({

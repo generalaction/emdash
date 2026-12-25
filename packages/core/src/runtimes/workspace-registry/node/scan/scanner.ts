@@ -93,8 +93,7 @@ export class RegistryScanner {
     this.landing = landing;
     this.git = deps.git;
     this.observe = deps.observe ?? {
-      full: (workspacePath, listing, options) =>
-        observeWorkspaceGit(deps.git, workspacePath, listing, options),
+      full: (workspacePath, listing) => observeWorkspaceGit(deps.git, workspacePath, listing),
       refs: (workspacePath, previous, options) =>
         observeWorkspaceGitRefs(deps.git, workspacePath, previous, options),
     };

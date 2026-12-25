@@ -1819,7 +1819,7 @@ export class WorkspaceRegistryRuntime {
     return this.enqueue(() => {
       const current = this.store.get(id);
       if (!current) return;
-      this.saveRecord({ ...current, ...patch } as DurableWorkspaceRecord, now, {
+      this.saveRecord({ ...current, ...patch }, now, {
         deferPublish: true,
       });
     });

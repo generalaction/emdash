@@ -47,7 +47,6 @@ export type ScriptsRuntimeOptions = {
   userEnv: () => Promise<UserShellEnv>;
   /** Test seam for the dev-server URL detector's port liveness probe. */
   portProbe?: TerminalPortProbe;
-  now?: () => number;
   logger?: Logger;
   platform?: NodeJS.Platform;
 };
@@ -103,7 +102,6 @@ export class ScriptsRuntime {
   private readonly registry: PtyRegistry;
   private readonly loadUserEnv: () => Promise<UserShellEnv>;
   private readonly portProbe: TerminalPortProbe | undefined;
-  private readonly now: () => number;
   private readonly logger: Logger;
   private readonly platform: NodeJS.Platform;
   private readonly pathProfile: PathProfile;
@@ -116,7 +114,6 @@ export class ScriptsRuntime {
     this.registry = new PtyRegistry(options.spawner);
     this.loadUserEnv = options.userEnv;
     this.portProbe = options.portProbe;
-    this.now = options.now ?? Date.now;
     this.logger = options.logger ?? noopLogger;
     this.platform = options.platform ?? process.platform;
     this.pathProfile = createPathProfile({

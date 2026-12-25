@@ -45,8 +45,6 @@ export type AutomationsRuntimeOptions = {
   sessionPort: AutomationSessionPort;
   clock?: Clock;
   logger?: Logger;
-  tickIntervalMs?: number;
-  maxConcurrentRuns?: number;
 };
 
 export class AutomationsRuntime {
@@ -88,8 +86,6 @@ export class AutomationsRuntime {
       execute: executor,
       clock: this.clock,
       logger,
-      tickIntervalMs: options.tickIntervalMs,
-      maxConcurrentRuns: options.maxConcurrentRuns,
       onRunChanged,
     });
   }

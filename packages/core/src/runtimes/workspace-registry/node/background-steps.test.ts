@@ -13,7 +13,7 @@ import { createRegistryGitContext } from './git-context';
 import { getLifecycleStep, withLifecycleStep } from './lifecycle';
 import type { DurableWorkspaceRecord } from './persistence/record-store';
 
-// The step chain in isolation (spec: registry-runtime-carveout, PR 3): fake executors
+// The step chain in isolation (spec: registry-runtime-carveout): fake executors
 // and a mutable in-memory record store drive the runner directly. The handle contract,
 // the single-flight, the retry no-op rule, and the fetch-honesty fix are all observable
 // through the four ports.

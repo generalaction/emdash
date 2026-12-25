@@ -6,7 +6,7 @@ import { createRegistryGitContext } from '../git-context';
 import type { DurableWorkspaceRecord } from '../persistence/record-store';
 import { RegistryScanner, type ScanLanding } from './scanner';
 
-// The scanner in isolation (spec: registry-runtime-carveout, PR 2): everything it
+// The scanner in isolation (spec: registry-runtime-carveout): everything it
 // learns lands through the ScanLanding port, so a fake landing observes the whole
 // behavior — lane serialization, idle gating, cache eviction, and the positive
 // assertion that a failed observation lands nothing.

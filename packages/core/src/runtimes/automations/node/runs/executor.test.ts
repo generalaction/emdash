@@ -1,6 +1,5 @@
 import { ok, err } from '@emdash/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LOCAL_HOST_REF } from '#primitives/host/api';
 import type { TempStoreHandle } from '#primitives/sqlite-store/api';
 import type { AutomationRun } from '../../api/run';
 import { AutomationRunStore } from '../persistence/run-store';
@@ -11,39 +10,7 @@ import type { AutomationSessionPort } from '../ports/session-start';
 import type { AutomationWorkspacePort } from '../ports/workspace-provisioning';
 import { createAutomationRunExecutor } from './executor';
 import { AutomationRunTransitions } from './transitions';
-const worktree = {
-  host: LOCAL_HOST_REF,
-  path: { root: { kind: 'posix' as const }, segments: ['tmp', 'wt-1'] },
-};
-const configSnapshot = {
-  name: 'Nightly',
-  schedule: { expr: '0 9 * * *', tz: 'America/Los_Angeles' },
-  agent: {
-    type: 'acp' as const,
-    start: {
-      providerId: 'claude',
-      initialQueue: [{ text: 'Review open PRs' }],
-    },
-  },
-  workspace: {
-    kind: 'worktree' as const,
-    repository: {
-      host: LOCAL_HOST_REF,
-      path: { root: { kind: 'posix' as const }, segments: ['Users', 'jona', 'repo'] },
-    },
-    worktreePoolPath: {
-      root: { kind: 'posix' as const },
-      segments: ['Users', 'jona', 'worktrees', 'repo-12345678'],
-    },
-    baseRemote: 'origin',
-    preservePatterns: ['.env*'],
-    git: {
-      kind: 'create-branch' as const,
-      fromBranch: { type: 'local' as const, branch: 'main' },
-      pushRemote: 'fork',
-    },
-  },
-};
+import { configSnapshot, worktree } from '../testing/deployment';
 function claimedRun(
   handle: TempStoreHandle<AutomationsDb>,
   overrides: Partial<Omit<AutomationRun, 'seq'>> = {}

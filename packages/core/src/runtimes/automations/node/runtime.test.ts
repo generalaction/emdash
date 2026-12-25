@@ -9,7 +9,7 @@ import { automationsStore } from './persistence/store';
 import type { AutomationSessionPort } from './ports/session-start';
 import type { AutomationWorkspacePort } from './ports/workspace-provisioning';
 import { AutomationsRuntime } from './runtime';
-import { deployment } from './testing/deployment';
+import { configSnapshot, deployment } from './testing/deployment';
 const MINUTE = 60000;
 const START = Date.UTC(2026, 6, 16, 8, 59);
 const worktree = {
@@ -65,6 +65,32 @@ describe('AutomationsRuntime', () => {
       status: 'scheduled',
       triggerKind: 'cron',
     });
+  });
+  it('drops run events when no subscriber is attached', () => {
+    const source = runtime.runEventsHost.resolve({});
+    expect(() =>
+      runtime.runEventsHost.emit({}, {
+        run: {
+          id: 'run-1',
+          automationId: 'auto-1',
+          seq: 1,
+          status: 'scheduled',
+          triggerKind: 'manual',
+          configSnapshot,
+          generatedName: 'emdash-test',
+          scheduledAt: START,
+          deadlineAt: null,
+          startedAt: null,
+          finishedAt: null,
+          workspace: null,
+          branchName: null,
+          conversationId: null,
+          sessionId: null,
+          error: null,
+        },
+      })
+    ).not.toThrow();
+    expect(source.subscriberCount).toBe(0);
   });
   it('deploy rejects an invalid schedule without persisting or scheduling it', async () => {
     const result = await runtime.deploy(deployment({ schedule: { expr: '0 9 * *', tz: 'UTC' } }));

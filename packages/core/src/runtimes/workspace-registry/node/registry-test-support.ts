@@ -1,6 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { snapshot, remote } from '@emdash/wire/state';
+import type { ContractClient } from '@emdash/wire/rpc';
+import { workspaceRegistryContract, type WorkspaceRecords } from '../api';
 
 export const TEST_USER_ENV = Object.fromEntries(
   Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)
@@ -51,5 +54,18 @@ export async function eventually(
       if (Date.now() - started > timeoutMs) throw error;
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
+  }
+}
+
+export async function readRecords(
+  client: ContractClient<typeof workspaceRegistryContract>
+): Promise<WorkspaceRecords> {
+  const records = remote(workspaceRegistryContract.records, client.records);
+  const model = records(undefined);
+  try {
+    await model.states.list.refresh();
+    return snapshot(model.states.list).value ?? {};
+  } finally {
+    await records.dispose();
   }
 }

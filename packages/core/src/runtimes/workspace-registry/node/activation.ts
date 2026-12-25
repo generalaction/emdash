@@ -2,7 +2,6 @@ import { noopLogger, type Logger } from '@emdash/shared/logger';
 import { systemClock, type Clock } from '@emdash/shared/scheduling';
 import { type EmdashScriptsConfig } from '#primitives/emdash-config/api';
 import type { WorkspaceRuntimeOverlay } from '../api/schemas';
-import { readWorkspaceConfig } from './config-model';
 import { TEAM_CONFIG_PENDING_MESSAGE } from './project-config';
 import { DEFAULT_SCRIPT_TIMEOUT_MS, type WorkspaceScriptRunner } from './scripts-plane';
 
@@ -61,14 +60,8 @@ export type WorkspaceActivationManagerOptions = {
   awaitArtifacts: (id: string) => Promise<void>;
   /** The single execution plane: production wires the scripts-plane runner. */
   runner: WorkspaceScriptRunner;
-  /**
-   * Script resolution seam: the registry runtime serves this from its config live
-   * model so no filesystem read sits inside the activation verb. The default reads
-   * the file directly (standalone/test use only).
-   */
-  readScripts?: (id: string, workspacePath: string) => Promise<EmdashScriptsConfig>;
-  /** Canonical resolver seam. Takes precedence over the legacy test-only readScripts seam. */
-  resolveLifecycleConfig?: (
+  /** Script resolution seam owned by the registry config model. */
+  resolveLifecycleConfig: (
     id: string,
     workspacePath: string
   ) => Promise<ActivationLifecycleConfig>;
@@ -110,15 +103,7 @@ export class WorkspaceActivationManager {
     this.options = options;
     this.runner = options.runner;
     this.awaitArtifacts = options.awaitArtifacts;
-    this.resolveLifecycleConfig =
-      options.resolveLifecycleConfig ??
-      (async (id, workspacePath) => ({
-        scripts: await (options.readScripts ?? readWorkspaceScripts)(id, workspacePath),
-        shellSetup: '',
-        env: {},
-        autoRunSetup: true,
-        autoRunRun: true,
-      }));
+    this.resolveLifecycleConfig = options.resolveLifecycleConfig;
     this.clock = options.clock ?? systemClock;
     this.logger = options.logger ?? noopLogger;
     this.teardownTimeoutMs = options.teardownTimeoutMs ?? DEFAULT_SCRIPT_TIMEOUT_MS;
@@ -362,12 +347,4 @@ export class WorkspaceActivationManager {
       scripts: { ...state.activation.scripts },
     });
   }
-}
-
-async function readWorkspaceScripts(
-  _id: string,
-  workspacePath: string
-): Promise<EmdashScriptsConfig> {
-  // Lenient by design: an unparseable .emdash.json must never block activation.
-  return (await readWorkspaceConfig(workspacePath)).config.scripts ?? {};
 }

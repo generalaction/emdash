@@ -195,11 +195,11 @@ describe('workspace registry: artifact copy during removal', () => {
   });
 
   it('deactivating with setup scripts settles even while the copy cannot stop', async () => {
-    await fs.writeFile(
-      path.join(worktreePath, '.emdash.json'),
-      JSON.stringify({ scripts: { setup: 'true', run: 'true' } })
-    );
-    await wire.client.refresh({ workspaceId: 'ws-wt' });
+    const patched = await wire.client.patchPersonalProjectConfig({
+      workspaceId: 'ws-repo',
+      patch: { scripts: { setup: 'true', run: 'true' } },
+    });
+    expect(patched).toMatchObject({ success: true });
     expect(await wire.client.activateWorkspace({ workspaceId: 'ws-wt' })).toMatchObject({
       success: true,
     });

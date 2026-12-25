@@ -179,17 +179,17 @@ export class BackgroundStepRunner {
     return handle;
   }
 
+  private copyIncomplete(id: string): boolean {
+    const lifecycle = this.records.get(id)?.lifecycle ?? null;
+    return isIncompleteStep(getLifecycleStep(lifecycle, 'copy-artifacts'));
+  }
+
   /**
    * The activation artifact gate: resolves once the artifact copy settled (succeeded,
    * failed, or skipped — a terminal failure opens the gates anyway) so dependency-
    * consuming steps run against whatever exists. Incomplete durable state without an
    * in-flight run (post-restart) triggers a replay first.
    */
-  private copyIncomplete(id: string): boolean {
-    const lifecycle = this.records.get(id)?.lifecycle ?? null;
-    return isIncompleteStep(getLifecycleStep(lifecycle, 'copy-artifacts'));
-  }
-
   async awaitArtifactCopy(id: string): Promise<void> {
     if (!this.copyIncomplete(id)) return;
     await this.ensureRunning(id).copySettled;
