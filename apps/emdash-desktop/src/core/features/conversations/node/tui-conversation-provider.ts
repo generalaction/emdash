@@ -1,8 +1,11 @@
 import type { GitCredentialsSessionSpec } from '@emdash/core/primitives/git-credentials/api';
 import type { HostRef } from '@emdash/core/primitives/host/api';
 import type { TuiAgentStartInput } from '@emdash/core/runtimes/tui-agents/api';
-import { and, eq } from 'drizzle-orm';
-import { conversationRegistryTable as conversations } from '@core/features/conversations/api/node/registry';
+import { and, eq, ne } from 'drizzle-orm';
+import {
+  conversationRegistryTable as conversations,
+  liveConversations,
+} from '@core/features/conversations/api/node/registry';
 import type {
   ConversationProvider,
   EnsureConversationSessionRequest,
@@ -29,6 +32,12 @@ const PROVIDER_SESSION_ID_REQUIRED_FOR_RESUME = new Set([
   'pi',
   'prime-agent',
 ]);
+
+/**
+ * Without a session id these resume the latest session in the folder (`--continue`). That is only
+ * certain to be the conversation's own when the task has no other conversation of the provider.
+ */
+const PROVIDER_CONTINUES_LATEST_SESSION = new Set(['opencode', 'mimocode']);
 
 export type TuiConversationProviderOptions = {
   host: HostRef;
@@ -87,8 +96,18 @@ export class TuiConversationProvider implements ConversationProvider {
     initialSize = { cols: DEFAULT_COLS, rows: DEFAULT_ROWS },
     initialPrompt,
   }: EnsureConversationSessionRequest): Promise<EnsureConversationSessionResult> {
-    const input = await this.buildStartInput(conversation, initialSize, mode, initialPrompt);
-    const agentSession = resolveAgentSession(conversation, mode);
+    const agentSession = resolveAgentSession(
+      conversation,
+      mode,
+      mode === 'resume' && (await this.requiresSessionIdForResume(conversation))
+    );
+    const input = await this.buildStartInput(
+      conversation,
+      initialSize,
+      mode,
+      initialPrompt,
+      agentSession
+    );
     const result = agentSession.isResuming
       ? await this.tuiAgents.resume(input)
       : await this.tuiAgents.startSession(input);
@@ -122,13 +141,31 @@ export class TuiConversationProvider implements ConversationProvider {
     // Runtime leases are held by renderer output bindings; no provider-owned PTY to detach.
   }
 
+  private async requiresSessionIdForResume({ id, providerId }: Conversation): Promise<boolean> {
+    if (PROVIDER_SESSION_ID_REQUIRED_FOR_RESUME.has(providerId)) return true;
+    if (!PROVIDER_CONTINUES_LATEST_SESSION.has(providerId)) return false;
+    const siblings = await this.dependencies.db
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(
+        and(
+          eq(conversations.taskId, this.taskId),
+          eq(conversations.provider, providerId),
+          ne(conversations.id, id),
+          liveConversations()
+        )
+      )
+      .limit(1);
+    return siblings.length > 0;
+  }
+
   private async buildStartInput(
     conversation: Conversation,
     initialSize: { cols: number; rows: number },
     mode: 'start' | 'resume',
-    initialPrompt: string | undefined
+    initialPrompt: string | undefined,
+    agentSession: AgentSession
   ): Promise<TuiAgentStartInput> {
-    const agentSession = resolveAgentSession(conversation, mode);
     const effectiveInitialPrompt =
       !agentSession.isResuming && mode === 'start' ? initialPrompt : undefined;
     const sessionId = makePtySessionId(this.projectId, this.taskId, conversation.id);
@@ -185,14 +222,17 @@ export class TuiConversationProvider implements ConversationProvider {
   }
 }
 
+type AgentSession = { sessionId: string; isResuming: boolean };
+
 function resolveAgentSession(
   conversation: Conversation,
-  mode: 'start' | 'resume'
-): { sessionId: string; isResuming: boolean } {
+  mode: 'start' | 'resume',
+  requiresSessionId: boolean
+): AgentSession {
   const isResuming = mode === 'resume';
   const nativeSessionId = conversation.sessionId;
   const hasNativeSessionId = Boolean(nativeSessionId) && nativeSessionId !== conversation.id;
-  if (PROVIDER_SESSION_ID_REQUIRED_FOR_RESUME.has(conversation.providerId) && isResuming) {
+  if (requiresSessionId && isResuming) {
     if (hasNativeSessionId) return { sessionId: nativeSessionId!, isResuming: true };
     return { sessionId: conversation.id, isResuming: false };
   }
