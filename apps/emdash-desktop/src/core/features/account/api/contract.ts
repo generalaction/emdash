@@ -40,10 +40,24 @@ const providerInput = z.object({
   accountId: z.string().min(1).optional(),
 });
 
+/**
+ * These calls wait for the user to finish in the browser. The OAuth flow has its own, shorter
+ * timeout (ACCOUNT_CONFIG.authServer.authTimeoutMs), which reports why it ended.
+ */
+const BROWSER_SIGN_IN_CALL_TIMEOUT_MS = 10 * 60_000;
+
 export const accountContract = defineContract({
   getSession: procedure({ input: z.void(), output: z.custom<AccountSession>() }),
-  signIn: procedure({ input: providerInput, output: z.custom<AccountResult>() }),
-  linkProviderAccount: procedure({ input: providerInput, output: z.custom<AccountResult>() }),
+  signIn: procedure({
+    input: providerInput,
+    output: z.custom<AccountResult>(),
+    callTimeoutMs: BROWSER_SIGN_IN_CALL_TIMEOUT_MS,
+  }),
+  linkProviderAccount: procedure({
+    input: providerInput,
+    output: z.custom<AccountResult>(),
+    callTimeoutMs: BROWSER_SIGN_IN_CALL_TIMEOUT_MS,
+  }),
   signOut: procedure({ input: z.void(), output: z.custom<AccountResult>() }),
   checkHealth: procedure({ input: z.void(), output: z.boolean() }),
 });

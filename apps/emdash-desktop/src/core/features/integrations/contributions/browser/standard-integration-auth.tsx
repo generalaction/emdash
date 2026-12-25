@@ -13,6 +13,7 @@ import {
   IntegrationAuthMethodPicker,
   type IntegrationAuthMethodOption,
 } from '@core/features/integrations/contributions/browser/integration-auth-method-picker';
+import { log } from '@core/primitives/logging/browser/logger';
 import { DeviceSignIn } from '../../browser/device-sign-in';
 import { IntegrationSetupForm } from '../../browser/integration-setup-modal';
 
@@ -183,6 +184,13 @@ function useEmdashOAuthMethod({
               : `${name} is connected.`,
       });
       onSuccess();
+    } catch (error) {
+      log.error('Integration sign-in failed', { integrationId: metadata.id, error });
+      setError(
+        error instanceof Error && error.message
+          ? error.message
+          : 'Connection failed. Please try again.'
+      );
     } finally {
       setLoading(false);
     }
