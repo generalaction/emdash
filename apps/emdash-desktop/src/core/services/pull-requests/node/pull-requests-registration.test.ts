@@ -375,7 +375,9 @@ describe('PullRequestsRegistration', () => {
 
     fail = false;
     await clock.advanceBy(1_000);
-    await vi.waitFor(() => expect(client.registerRepository).toHaveBeenCalledWith({ repositoryUrl }));
+    await vi.waitFor(() =>
+      expect(client.registerRepository).toHaveBeenCalledWith({ repositoryUrl })
+    );
     expect(resolve).toHaveBeenCalledTimes(2);
     registration.dispose();
   });

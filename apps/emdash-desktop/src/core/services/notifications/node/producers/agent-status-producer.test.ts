@@ -1,11 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
 import { log } from '@emdash/shared/logger';
+import { describe, expect, it, vi } from 'vitest';
 import type { AgentEvent } from '@core/primitives/agents/api';
 import type { AppDb } from '@core/services/app-db/node/db';
 import { agentNotificationInputFromEvent, notificationMapping } from './agent-status-mapping';
-import {
-  installAgentStatusNotificationProducer,
-} from './agent-status-producer';
+import { installAgentStatusNotificationProducer } from './agent-status-producer';
 
 vi.mock('@emdash/shared/logger', () => ({ log: { warn: vi.fn() } }));
 
@@ -79,7 +77,11 @@ describe('agent status notification producer', () => {
     const service = { publish: vi.fn() };
     let onEvent!: (event: AgentEvent) => void;
     const unsubscribe = installAgentStatusNotificationProducer(service, {
-      db: { select: () => { throw new Error('database unavailable'); } } as never as AppDb,
+      db: {
+        select: () => {
+          throw new Error('database unavailable');
+        },
+      } as never as AppDb,
       onAgentEvent: (handler) => {
         onEvent = handler;
         return () => {};

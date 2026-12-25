@@ -63,9 +63,11 @@ describe('workspace-server installer command', () => {
       stdio: 'pipe',
     });
 
-    await expect(import('node:fs/promises').then(({ readFile }) => readFile(path.join(root, 'wget-ran'), 'utf8'))).resolves.toBe(
-      'wget-ran:1.2.3'
-    );
+    await expect(
+      import('node:fs/promises').then(({ readFile }) =>
+        readFile(path.join(root, 'wget-ran'), 'utf8')
+      )
+    ).resolves.toBe('wget-ran:1.2.3');
   });
 
   it('rejects unsupported install base URL protocols', () => {

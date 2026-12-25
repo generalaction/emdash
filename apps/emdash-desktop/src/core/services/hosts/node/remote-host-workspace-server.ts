@@ -4,13 +4,13 @@ import type { Scope } from '@emdash/shared/concurrency';
 import { throwIfAborted } from '@emdash/shared/scheduling';
 import { runWithTimeout, systemClock, TimeoutError, type Clock } from '@emdash/shared/scheduling';
 import { cell, derived, snapshot, type Readable } from '@emdash/wire/state';
+import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
 import type { HostServerState } from '../api/contract';
 import type { HostWorkspaceServer } from '../api/node/host-workspace-server';
 import type { HostStateModel } from './state-model';
 import { WorkspaceServerProtocolError } from './workspace-server/connect/protocol';
 import type { WorkspaceServerDialer } from './workspace-server/connect/wire-connection-manager';
 import { workspaceServerLayout, type WorkspaceServerLayout } from './workspace-server/layout';
-import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
 import {
   WorkspaceServerDaemonError,
   rethrowSshFailure,

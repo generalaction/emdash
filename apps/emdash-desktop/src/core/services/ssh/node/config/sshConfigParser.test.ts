@@ -263,9 +263,7 @@ Host work
   Port 2201
   Port 2202
 `)
-    ).toEqual([
-      { host: 'work', hostname: 'first.internal', user: 'first-user', port: 2201 },
-    ]);
+    ).toEqual([{ host: 'work', hostname: 'first.internal', user: 'first-user', port: 2201 }]);
   });
 
   it('applies the same included snippet at each Include occurrence', async () => {

@@ -266,7 +266,8 @@ export function buildProxyJumpArgs(jumpSpec: string, destHost: string, destPort:
   if (last.port !== undefined) {
     args.push('-p', String(last.port));
   }
-  const targetHost = destHost.includes(':') && !destHost.startsWith('[') ? `[${destHost}]` : destHost;
+  const targetHost =
+    destHost.includes(':') && !destHost.startsWith('[') ? `[${destHost}]` : destHost;
   args.push('-W', `${targetHost}:${destPort}`);
   args.push(last.user ? `${last.user}@${last.host}` : last.host);
   return args;

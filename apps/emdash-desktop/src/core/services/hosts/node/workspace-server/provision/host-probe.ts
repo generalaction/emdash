@@ -1,5 +1,5 @@
-import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
 import { waitWithSignal } from '@emdash/shared/scheduling';
+import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
 import type { WorkspaceServerSshPort } from '../ports';
 import { readFramed } from './installer';
 
