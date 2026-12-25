@@ -106,9 +106,9 @@ describe('TuiAgentsRuntime launch contract', () => {
     await expect(runtime.startSession(input('linux', 'hello'))).resolves.toEqual(
       ok({ outcome: 'started' })
     );
-    expect(peek(runtime.sessionsLiveModel.get(undefined)!.states.list)['conversation-1']?.resume).toBe(
-      null
-    );
+    expect(
+      peek(runtime.sessionsLiveModel.get(undefined)!.states.list)['conversation-1']?.resume
+    ).toBe(null);
     await runtime.dispose();
   });
 
