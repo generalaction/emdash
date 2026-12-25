@@ -140,6 +140,19 @@ describe('AgentTerminalManager.create()', () => {
       signal: null,
     });
   });
+
+  it('publishes creation before replaying an early process failure', async () => {
+    const { host, recording, manager } = makeManager();
+    const proc = new FakeAcpTerminalProcess();
+    proc.onError = (callback) => {
+      expect(recording.terminalCreated).toHaveLength(1);
+      callback(new Error('early failure'));
+    };
+    proc.onExit = (callback) => callback({ exitCode: 0, signal: null });
+    const id = await createTerminal(manager, host, 'conv-1', 'command', proc);
+    expect(manager.get(id)!.snapshot().exitStatus).toEqual({ exitCode: 1, signal: null });
+    expect(recording.terminalExit).toHaveLength(1);
+  });
 });
 
 describe('AgentTerminalManager listing', () => {
@@ -176,8 +189,8 @@ describe('AgentTerminalManager.release()', () => {
     expect(proc.killFn).toHaveBeenCalledWith('SIGTERM');
     expect(recording.terminalReleased).toHaveLength(1);
     expect(recording.terminalReleased[0]).toMatchObject({ conversationId: 'conv-1', terminalId });
-    expect(manager.get(terminalId)).toBeUndefined();
     // Proves release removes the exact entry, rather than only changing the conversation index.
+    expect(manager.get(terminalId)).toBeUndefined();
     expect(manager.listByConversation('conv-1')).toHaveLength(0);
   });
 

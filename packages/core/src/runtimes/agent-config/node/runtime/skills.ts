@@ -38,7 +38,6 @@ type SkillShInstallRecord = {
 };
 
 export class AgentSkillsManager {
-  private list: CatalogSkill[] = [];
   private refreshQueue: Promise<void> = Promise.resolve();
   private skillShInstallsQueue: Promise<void> = Promise.resolve();
 
@@ -142,7 +141,6 @@ export class AgentSkillsManager {
   }
 
   private publish(list: CatalogSkill[]): void {
-    this.list = list;
     publishStructural(this.model.states.list, list);
   }
 

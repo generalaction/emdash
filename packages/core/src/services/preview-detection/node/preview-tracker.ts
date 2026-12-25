@@ -92,7 +92,6 @@ export function createPreviewTracker<K, R>(
     dispose: () => {
       for (const source of sources.values()) source.dispose();
       sources.clear();
-      list.set({});
     },
   };
 }

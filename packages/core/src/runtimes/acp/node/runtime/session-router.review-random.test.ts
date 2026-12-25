@@ -95,7 +95,6 @@ function toolNotif(
  * Explicitly exercises:
  * - multiple conversations on same processOwner
  * - SendMessage resume where `subagent_update(running)` arrives BEFORE `session_message`
- * - mid-run SendMessage steering
  * - suspend + reopen of a conversation reusing its persisted child agentId (optional toggle)
  * - concurrent beginLoad (including colliding child ids)
  * - Stop before/between/after announcements & links

@@ -17,7 +17,6 @@ export type ProviderEnvs = Record<string, AgentEnv>;
 
 export class AgentMcpConfigManager {
   private readonly writeMutex = new KeyedMutex();
-  private list: McpServer[] = [];
 
   constructor(
     private readonly deps: AgentConfigRuntimeDeps,
@@ -215,7 +214,6 @@ export class AgentMcpConfigManager {
   }
 
   private publish(list: McpServer[]): void {
-    this.list = list;
     publishStructural(this.model.states.list, list);
   }
 }

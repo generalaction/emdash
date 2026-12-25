@@ -613,7 +613,7 @@ describe('capping subagent transcripts with the ACP router', () => {
           uncapped.transcripts.runningNestedCount()
         );
         expect(
-          [...running]
+          [...parents.keys()]
             .filter((id) => capped.router.childTranscriptRoute(owner, CONVERSATION, id)?.active)
             .sort(),
           message

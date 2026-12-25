@@ -1,3 +1,4 @@
+import type { NormalizedEvent } from '#primitives/acp-transcript/api';
 import type { SessionConfigState } from '../models/config';
 import type { TranscriptSubagent } from '../models/turns';
 import { isToolEvent } from './event-routing';
@@ -333,4 +334,3 @@ export class SubagentTranscripts {
     this.onChanged(sessionId);
   }
 }
-import type { NormalizedEvent } from '#primitives/acp-transcript/api';

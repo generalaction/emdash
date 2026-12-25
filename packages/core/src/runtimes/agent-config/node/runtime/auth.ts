@@ -53,7 +53,6 @@ type StatusKey = { providerId: string; epoch: number; fingerprint: string };
 
 type LoginSession = {
   pty: PtySession;
-  seenUrls: Set<string>;
 };
 
 type LoginLease = {
@@ -291,7 +290,7 @@ export class AgentAuthManager {
     scope.add(() => {
       if (this.ptys.get(providerId) === pty) this.ptys.dispose(providerId);
     });
-    return { pty, seenUrls };
+    return { pty };
   }
 
   private async handleLoginExit(

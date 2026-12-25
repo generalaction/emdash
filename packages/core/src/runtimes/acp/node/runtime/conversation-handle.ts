@@ -739,10 +739,6 @@ export class ConversationHandle {
 
   private updateDescriptor(patch: Partial<AcpStartInput>): void {
     if (!this.isCurrent()) return;
-    const changed = Object.entries(patch).some(
-      ([key, value]) => this.descriptor[key as keyof AcpStartInput] !== value
-    );
-    if (!changed) return;
     this.descriptor = { ...this.descriptor, ...patch };
     if (this.everMaterialized) void this.deps.saveIntent();
   }
