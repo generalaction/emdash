@@ -419,6 +419,7 @@ describe('PullRequestsRegistration', () => {
   });
 
   it('uses capped backoff and one warning for repeated remotes failures', async () => {
+    vi.mocked(log.warn).mockClear();
     const clock = createManualClock();
     const resolve = vi.fn(async () => {
       throw new Error('git unavailable');
