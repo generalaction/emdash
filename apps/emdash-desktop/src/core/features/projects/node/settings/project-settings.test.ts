@@ -13,9 +13,7 @@ import type { StoredProjectSettings } from './project-settings-storage';
 import type { ProjectSettingsStorage } from './project-settings-storage';
 import { HostProjectSettingsProvider } from './providers/host-project-settings-provider';
 
-const storageMockState = vi.hoisted(() => ({
-  storage: undefined as ProjectSettingsStorage | undefined,
-}));
+const storageMockState = { storage: undefined as ProjectSettingsStorage | undefined };
 
 function makeTrackingGit(isFileCleanlyTracked: boolean) {
   return {
@@ -95,21 +93,6 @@ function makeLocalProvider(
     }
   );
 }
-
-vi.mock('./project-settings-storage', () => ({
-  ProjectSettingsRepository: vi.fn(function ProjectSettingsRepository() {
-    if (!storageMockState.storage) {
-      throw new Error('ProjectSettingsRepository test storage was not configured');
-    }
-    return storageMockState.storage;
-  }),
-}));
-
-vi.mock('electron', () => ({
-  app: {
-    getPath: vi.fn().mockReturnValue('/tmp'),
-  },
-}));
 
 describe('ProjectSettingsProvider worktreeDirectory validation', () => {
   const tempDirs: string[] = [];

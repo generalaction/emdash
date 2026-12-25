@@ -184,7 +184,7 @@ export abstract class DbProjectSettingsProvider
       legacyBaseProjectSettingsSchema,
       'base project settings'
     );
-    const { next } = migrateStoredBaseProjectSettings(raw, context.repoFacts, context);
+    const next = migrateStoredBaseProjectSettings(raw, context.repoFacts, context);
     // Reads and attachments run this, so they must not replace a row they could not read.
     const base = !isStoredProjectSettingsReadable(row.baseProjectSettingsJson)
       ? row.baseProjectSettingsJson
