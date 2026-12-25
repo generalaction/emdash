@@ -168,19 +168,13 @@ function lastChar(out: string[]): string | undefined {
   return chunk === undefined ? undefined : chunk[chunk.length - 1];
 }
 
-export type HtmlToTextOptions = {
-  /** Replace non-breaking spaces with ordinary spaces. Defaults to true. */
-  normalizeNbsp?: boolean;
-};
-
 /**
  * Convert an HTML fragment to plain text: tags and comments are dropped, block elements and `<br>`
  * start a new line, table cells on a row are separated by tabs, inline elements (`b`, `span`,
  * `a`, `code`, …) add nothing, `<script>`/`<style>` bodies are dropped, and character references
  * are decoded. A `<` that does not start a tag is kept as text, as browsers do.
  */
-export function htmlToText(html: string, options: HtmlToTextOptions = {}): string {
-  const normalizeNbsp = options.normalizeNbsp ?? true;
+export function htmlToText(html: string): string {
   const out: string[] = [];
   let index = 0;
   // Cells opened on the current table row, so each cell after the first gets a tab even when
@@ -250,6 +244,5 @@ export function htmlToText(html: string, options: HtmlToTextOptions = {}): strin
     index = end;
   }
 
-  const text = out.join('');
-  return normalizeNbsp ? text.replace(/\u00a0/g, ' ') : text;
+  return out.join('').replace(/\u00a0/g, ' ');
 }

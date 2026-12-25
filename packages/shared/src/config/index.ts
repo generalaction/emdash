@@ -13,7 +13,7 @@ export type ConfigLayer = Record<string, unknown>;
 
 export type ConfigArgOption = {
   type: 'boolean' | 'string';
-  key?: string | false;
+  key: string | false;
   optionalValue?: boolean;
   whenPresent?: ConfigLayer;
   group?: string;
@@ -21,7 +21,6 @@ export type ConfigArgOption = {
 
 export type ConfigArgsOptions = {
   options: Record<string, ConfigArgOption>;
-  allowPositionals?: boolean;
 };
 
 export type ParseConfigOptions<Schema extends z.ZodTypeAny> = {
@@ -132,7 +131,6 @@ function readArgLayer(
     const arg = argv[index];
 
     if (!arg.startsWith('--')) {
-      if (options.allowPositionals) continue;
       return err({ type: 'args', message: `Unexpected positional argument '${arg}'` });
     }
 
@@ -169,18 +167,18 @@ function readOption(
     if (inlineValue !== undefined) {
       return err({ type: 'args', message: `Option '--${name}' does not take a value` });
     }
-    setOptionValue(parsed.layer, name, option, true);
+    setOptionValue(parsed.layer, option, true);
     return ok(index);
   }
 
   if (inlineValue !== undefined) {
-    setOptionValue(parsed.layer, name, option, inlineValue);
+    setOptionValue(parsed.layer, option, inlineValue);
     return ok(index);
   }
 
   const next = argv[index + 1];
   if (next !== undefined && !next.startsWith('--')) {
-    setOptionValue(parsed.layer, name, option, next);
+    setOptionValue(parsed.layer, option, next);
     return ok(index + 1);
   }
 
@@ -212,20 +210,15 @@ function checkOptionGroup(
 
 function setOptionValue(
   layer: ConfigLayer,
-  optionName: string,
   option: ConfigArgOption,
   value: string | boolean
 ): void {
   if (option.key === false) return;
-  layer[option.key ?? argNameToConfigKey(optionName)] = value;
+  layer[option.key] = value;
 }
 
 function envNameToConfigKey(name: string): string {
   return name.toLowerCase().replace(/_([a-z0-9])/g, (_, value: string) => value.toUpperCase());
-}
-
-function argNameToConfigKey(name: string): string {
-  return name.replace(/-([a-z0-9])/g, (_, value: string) => value.toUpperCase());
 }
 
 function stripUndefined(value: ConfigLayer): ConfigLayer {

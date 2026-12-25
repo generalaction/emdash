@@ -97,7 +97,7 @@ EMDASH_TEST_SOCKET_PATH=/tmp/from-file.sock
       args: {
         options: {
           stdio: { type: 'boolean', key: false, whenPresent: { mode: 'stdio' }, group: 'serve' },
-          socket: { type: 'string', optionalValue: true, group: 'serve' },
+          socket: { type: 'string', key: 'socket', optionalValue: true, group: 'serve' },
         },
       },
     });
