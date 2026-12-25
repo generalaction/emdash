@@ -14,7 +14,7 @@ function desktopWorkerBuildInputs(): Record<string, string> {
   );
 }
 
-function copyAdapterAssetsPlugin() {
+function copyAdapterAssetsPlugin(command: 'build' | 'serve') {
   return {
     name: 'copy-plugin-adapter-assets',
     async closeBundle(): Promise<void> {
@@ -24,7 +24,9 @@ function copyAdapterAssetsPlugin() {
         await rm(target, { recursive: true, force: true });
         await cp(source, target, { recursive: true });
       } catch (error) {
-        if (isNodeError(error) && error.code === 'ENOENT') return;
+        // In dev the plugins package may still be building; adapters then resolve from npm.
+        // A packaged app has no such fallback, so a build must not omit them silently.
+        if (command === 'serve' && isNodeError(error) && error.code === 'ENOENT') return;
         throw error;
       }
     },
@@ -52,7 +54,7 @@ export default defineConfig(({ command }) => ({
   main: {
     root: 'src/main',
     envDir: resolve('.'),
-    plugins: [copyAdapterAssetsPlugin()],
+    plugins: [copyAdapterAssetsPlugin(command)],
     // formidable (bundled via @emdash/plugins -> asana) reassigns `require`
     // behind a `global.GENTLY` guard, which Rollup rejects. Defining it false
     // makes the branch dead code so the bundle builds.
@@ -98,11 +100,6 @@ export default defineConfig(({ command }) => ({
         input: {
           index: resolve('src/entry/preload.ts'),
         },
-      },
-    },
-    resolve: {
-      alias: {
-        '@root': resolve('.'),
       },
     },
   },

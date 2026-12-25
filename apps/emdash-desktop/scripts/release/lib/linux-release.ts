@@ -68,10 +68,7 @@ export function isLinuxArch(value: string): value is LinuxArch {
 
 export function parseLinuxTargets(value: string): LinuxTarget[] | null {
   const targets = value.split(',');
-  if (
-    targets.length === 0 ||
-    targets.some((target) => !LINUX_TARGETS.some((knownTarget) => knownTarget === target))
-  ) {
+  if (targets.some((target) => !LINUX_TARGETS.some((knownTarget) => knownTarget === target))) {
     return null;
   }
   return [...new Set(targets)] as LinuxTarget[];
