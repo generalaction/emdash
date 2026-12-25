@@ -1,8 +1,9 @@
+import { isDeepEqual } from '@emdash/shared';
 import { Button, Collapsible, Field, Input, Label, Tooltip } from '@emdash/ui/react/primitives';
 import { useForm } from '@tanstack/react-form';
 import { ChevronRight, Info, RotateCcw } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { ProviderCustomConfig } from '@core/primitives/app-settings/api';
 import {
   EnvironmentVariableInputs,
@@ -58,6 +59,11 @@ function makeDefaultValues(cfg: ProviderCustomConfig | undefined) {
   };
 }
 
+/** The part of a stored config that this form edits. */
+function editedFields(cfg: ProviderCustomConfig | undefined) {
+  return { extraArgs: cfg?.extraArgs ?? '', env: cfg?.env ?? {} };
+}
+
 export const InstalledAgentContent = observer(function InstalledAgentContent({
   storedConfig,
   isOverridden,
@@ -69,13 +75,28 @@ export const InstalledAgentContent = observer(function InstalledAgentContent({
 
   const form = useForm({ defaultValues: makeDefaultValues(storedConfig) });
 
-  // Re-sync form when external config changes (e.g. after a reset from outside).
+  /** Configs this form saved that have not come back as `storedConfig` yet, oldest first. */
+  const ownSaves = useRef<ReturnType<typeof editedFields>[]>([]);
+  const trackSave = useCallback((config: ProviderCustomConfig | undefined) => {
+    const save = editedFields(config);
+    ownSaves.current.push(save);
+    return () => {
+      ownSaves.current = ownSaves.current.filter((candidate) => candidate !== save);
+    };
+  }, []);
+
+  // Re-sync the form when the config changes elsewhere. A save of this form coming back must not
+  // re-sync: the user may have typed more since, and blank rows are not stored.
   useEffect(() => {
     if (isLoading) return;
+    const stored = editedFields(storedConfig);
+    const ownSave = ownSaves.current.findIndex((save) => isDeepEqual(save, stored));
+    ownSaves.current = ownSave === -1 ? [] : ownSaves.current.slice(ownSave + 1);
+    if (ownSave !== -1) return;
     const next = makeDefaultValues(storedConfig);
     form.setFieldValue('extraArgs', next.extraArgs);
     form.setFieldValue('envEntries', next.envEntries);
-  }, [isLoading, storedConfig, isOverridden, form]);
+  }, [isLoading, storedConfig, form]);
 
   const commit = useCallback(
     (entries?: EnvironmentVariableEntry[]) => {
@@ -92,8 +113,12 @@ export const InstalledAgentContent = observer(function InstalledAgentContent({
       const isAtDefaults = extraArgs.trim() === '' && envEntries.every((e) => !e.key.trim());
 
       if (isAtDefaults) {
+        const forgetSave = trackSave(undefined);
         reset(undefined, {
-          onError: (err) => log.error('Failed to reset agent config:', err),
+          onError: (err) => {
+            forgetSave();
+            log.error('Failed to reset agent config:', err);
+          },
         });
       } else {
         const config: ProviderCustomConfig = {
@@ -101,12 +126,16 @@ export const InstalledAgentContent = observer(function InstalledAgentContent({
           extraArgs: extraArgs.trim() || undefined,
           env: Object.keys(envRecord).length > 0 ? envRecord : undefined,
         };
+        const forgetSave = trackSave(config);
         update(config, {
-          onError: (err) => log.error('Failed to save agent config:', err),
+          onError: (err) => {
+            forgetSave();
+            log.error('Failed to save agent config:', err);
+          },
         });
       }
     },
-    [form, storedConfig, reset, update]
+    [form, storedConfig, reset, trackSave, update]
   );
 
   const handleResetToDefaults = useCallback(() => {
