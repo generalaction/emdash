@@ -107,7 +107,9 @@ describe('state kernel', () => {
     );
 
     current.set(1);
-    await vi.waitFor(() => expect(consoleError).toHaveBeenCalledWith('State observer failed', error));
+    await vi.waitFor(() =>
+      expect(consoleError).toHaveBeenCalledWith('State observer failed', error)
+    );
     consoleError.mockRestore();
     await scope.dispose();
   });

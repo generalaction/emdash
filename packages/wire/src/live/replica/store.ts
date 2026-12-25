@@ -3,8 +3,8 @@ import type { LiveSnapshot, LiveUpdate } from '../../api/channel';
 import { takeReceivedCopy } from '../../api/ownership';
 import type { LiveFollowerApplyResult, LiveMaterializer } from '../follower';
 import type { Patch } from '../state/immer-setup';
-import { applyPatchesSafely, assertPatchShape, clonePlainData } from '../state/patch-safety';
 import { readNodeEnv } from '../state/node-env';
+import { applyPatchesSafely, assertPatchShape, clonePlainData } from '../state/patch-safety';
 
 /**
  * Local storage for a replicated live state.

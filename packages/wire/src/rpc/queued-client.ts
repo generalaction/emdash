@@ -97,7 +97,7 @@ function buildQueuedContractClient(
           kind: 'liveLogClientHandle',
           def,
           handle: (key) =>
-              queuedLiveHandle(encodeTopic(def.id, key), async (signal) =>
+            queuedLiveHandle(encodeTopic(def.id, key), async (signal) =>
               ((await leaf({ signal })) as LiveLogClientHandle).handle(key)
             ),
         };
@@ -214,7 +214,8 @@ function waitForReady(
     options?.signal?.addEventListener('abort', abort, { once: true });
     if (timeoutMs !== undefined && timeoutMs > 0) {
       timer = setTimeout(
-        () => finish(() => reject(new WireError('TIMEOUT', 'Queued call timed out before readiness'))),
+        () =>
+          finish(() => reject(new WireError('TIMEOUT', 'Queued call timed out before readiness'))),
         timeoutMs
       );
     }

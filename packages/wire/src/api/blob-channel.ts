@@ -127,9 +127,7 @@ export function createBlobProducer(options: {
             });
             close();
           },
-          {
-          unref: true,
-          }
+          { unref: true }
         );
 
   function safePost(message: Parameters<WireTransport['post']>[0]): void {

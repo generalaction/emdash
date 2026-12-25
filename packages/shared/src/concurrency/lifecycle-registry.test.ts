@@ -312,7 +312,11 @@ describe('LifecycleRegistry', () => {
     await registry.register('task-1', resource);
 
     await expect(registry.stop('task-1')).resolves.toEqual(err(thrown));
-    expect(registry.state('task-1')).toEqual({ kind: 'stop-failed', value: resource, error: thrown });
+    expect(registry.state('task-1')).toEqual({
+      kind: 'stop-failed',
+      value: resource,
+      error: thrown,
+    });
 
     shouldThrow = false;
     await expect(registry.start({ id: 'task-1' })).resolves.toEqual(ok(resource));
