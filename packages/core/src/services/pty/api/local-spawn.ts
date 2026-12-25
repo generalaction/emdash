@@ -1,4 +1,3 @@
-import path from 'node:path';
 import {
   assertFitsOneArgument,
   formatCommandLine,
@@ -205,10 +204,6 @@ function windowsShellLineSpawn({
   };
 }
 
-function isRelativeWindowsPath(command: string): boolean {
-  return /^(?:\.\.?[\\/])/.test(command);
-}
-
 function assertBalancedWindowsCmdSetup(setup: string): void {
   let quoted = false;
   for (let index = 0; index < setup.length; index += 1) {
@@ -221,20 +216,6 @@ function assertBalancedWindowsCmdSetup(setup: string): void {
   if (quoted) {
     throw new Error('Windows cmd shell setup has unbalanced quotes');
   }
-}
-
-function relativeWindowsSetupCommand(
-  command: string,
-  args: readonly string[],
-  invocation: Extract<NativeInvocation, { kind: 'argv' }>
-): { command: string; args: string[] } {
-  if (path.win32.extname(command).toLowerCase() !== '.ps1') {
-    return { command, args: [...args] };
-  }
-  const plannedArgs = [...invocation.argv];
-  const fileIndex = plannedArgs.indexOf('-File');
-  if (fileIndex >= 0 && fileIndex + 1 < plannedArgs.length) plannedArgs[fileIndex + 1] = command;
-  return { command: invocation.executable, args: plannedArgs };
 }
 
 function resolveWindowsSpawn(
@@ -314,12 +295,10 @@ function resolveWindowsSpawn(
           ? formatWindowsBatchCommandLine({ command, args })
           : planned.invocation.kind === 'argv'
             ? formatWindowsCmdSetupCommandLine(
-                isRelativeWindowsPath(command)
-                  ? relativeWindowsSetupCommand(command, args, planned.invocation)
-                  : { command: planned.invocation.executable, args: [...planned.invocation.argv] }
+                { command: planned.invocation.executable, args: [...planned.invocation.argv] }
               )
             : formatWindowsBatchCommandLine({
-                command: planned.resolvedExecutable ?? command,
+                command,
                 args,
               })
         : planned.diagnostics.length === 0 && planned.invocation.kind === 'argv'
@@ -327,7 +306,7 @@ function resolveWindowsSpawn(
               { command: planned.invocation.executable, args: [...planned.invocation.argv] },
               family
             )
-          : formatCommandLine({ command: planned.resolvedExecutable ?? command, args }, family);
+          : formatCommandLine({ command, args }, family);
     const batchFile = family === 'windows-cmd';
     return windowsShellLineSpawn({
       commandLine: combineShellSetup(intent.shellSetup, plannedCommandLine, family),
