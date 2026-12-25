@@ -1,4 +1,5 @@
 import type { Patch } from './immer-setup';
+import { readNodeEnv } from './node-env';
 
 /**
  * Patch deltas arrive from the other end of a Wire connection, which may be a remote workspace
@@ -25,7 +26,6 @@ export class UnsafePatchError extends Error {
     this.name = 'UnsafePatchError';
   }
 }
-
 const PATCH_OPS = new Set(['add', 'replace', 'remove']);
 const CANONICAL_INDEX = /^(?:0|[1-9]\d*)$/;
 
@@ -353,12 +353,4 @@ function describe(value: unknown): string {
 
 function describePath(path: Patch['path']): string {
   return JSON.stringify(path);
-}
-
-// Structural declaration keeps this browser-reachable file free of node
-// ambient types; the typeof guard already handles environments without it.
-declare const process: { env: Record<string, string | undefined> } | undefined;
-
-function readNodeEnv(): string | undefined {
-  return typeof process !== 'undefined' ? process.env['NODE_ENV'] : undefined;
 }

@@ -1,4 +1,5 @@
 import { ManualClock } from '@emdash/shared/testing';
+import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LOCAL_HOST_REF } from '#primitives/host/api';
 import type { TempStoreHandle } from '#primitives/sqlite-store/api';
@@ -6,6 +7,7 @@ import type { AutomationDeployment } from '../../api/deployment';
 import type { AutomationRun } from '../../api/run';
 import { AutomationDeploymentStore } from '../persistence/deployment-store';
 import { AutomationRunStore } from '../persistence/run-store';
+import { automationRuns } from '../persistence/schema';
 import type { AutomationsDb } from '../persistence/store';
 import { automationsStore } from '../persistence/store';
 import { AutomationRunTransitions } from '../runs/transitions';
@@ -440,12 +442,105 @@ describe('AutomationScheduler', () => {
     expect(scheduled).not.toBeNull();
     if (!scheduled) return;
 
-    harness.scheduler.cancelRun(scheduled.id);
+    expect(harness.scheduler.cancelRun(scheduled.id)).toMatchObject({
+      status: 'skipped',
+      error: { code: 'cancelled' },
+    });
     harness.scheduler.reconcile();
 
     const replacement = harness.runStore.getScheduledRun('auto-1');
     expect(replacement).not.toBeNull();
     expect(replacement?.scheduledAt).toBeGreaterThan(scheduled.scheduledAt!);
+  });
+
+  it('does not carry a cancelled run across timezones', async () => {
+    const harness = await createHarness({
+      deployments: [deployment({ schedule: { expr: '0 9 * * *', tz: 'America/New_York' } })],
+    });
+    schedulers.push(harness.scheduler);
+    handles.push(harness.handle);
+    harness.scheduler.start();
+    const scheduled = harness.runStore.getScheduledRun('auto-1');
+    expect(scheduled?.scheduledAt).toBe(Date.UTC(2026, 6, 16, 13));
+    if (!scheduled) return;
+
+    expect(harness.scheduler.cancelRun(scheduled.id)).toMatchObject({
+      status: 'skipped',
+      error: { code: 'cancelled' },
+    });
+    harness.deploymentStore.upsertDeployment(
+      deployment({ revision: 2, schedule: { expr: '0 9 * * *', tz: 'UTC' } }),
+      START
+    );
+    harness.scheduler.reconcile();
+
+    expect(harness.runStore.getScheduledRun('auto-1')?.scheduledAt).toBe(START + MINUTE);
+  });
+
+  it('uses the latest cancelled run for the current schedule', async () => {
+    const harness = await createHarness({
+      deployments: [deployment({ schedule: { expr: '* * * * *', tz: 'UTC' } })],
+    });
+    schedulers.push(harness.scheduler);
+    handles.push(harness.handle);
+    const cancelled = (id: string, scheduledAt: number): Omit<AutomationRun, 'seq'> => ({
+      id,
+      automationId: 'auto-1',
+      status: 'skipped',
+      triggerKind: 'cron',
+      configSnapshot: deployment({ schedule: { expr: '* * * * *', tz: 'UTC' } }),
+      generatedName: id,
+      scheduledAt,
+      deadlineAt: scheduledAt + MINUTE,
+      startedAt: null,
+      finishedAt: scheduledAt,
+      workspace: null,
+      branchName: null,
+      conversationId: null,
+      sessionId: null,
+      error: { step: 'queue', code: 'cancelled' },
+    });
+    harness.runStore.insertRun(cancelled('cancelled-earlier', START + MINUTE));
+    harness.runStore.insertRun(cancelled('cancelled-later', START + 2 * MINUTE));
+
+    harness.scheduler.start();
+
+    expect(harness.runStore.getScheduledRun('auto-1')?.scheduledAt).toBe(START + 3 * MINUTE);
+  });
+
+  it('continues scheduling other automations when a skipped run payload is damaged', async () => {
+    const harness = await createHarness({
+      deployments: [deployment(), deployment({ automationId: 'auto-2' })],
+    });
+    schedulers.push(harness.scheduler);
+    handles.push(harness.handle);
+    harness.runStore.insertRun({
+      id: 'damaged-run',
+      automationId: 'auto-1',
+      status: 'skipped',
+      triggerKind: 'cron',
+      configSnapshot: deployment(),
+      generatedName: 'damaged-run',
+      scheduledAt: START + MINUTE,
+      deadlineAt: START + 2 * MINUTE,
+      startedAt: null,
+      finishedAt: START,
+      workspace: null,
+      branchName: null,
+      conversationId: null,
+      sessionId: null,
+      error: { step: 'queue', code: 'cancelled' },
+    });
+    harness.handle.db
+      .update(automationRuns)
+      .set({ payload: '{broken' })
+      .where(eq(automationRuns.id, 'damaged-run'))
+      .run();
+
+    harness.scheduler.start();
+
+    expect(harness.runStore.getScheduledRun('auto-1')?.scheduledAt).toBe(START + MINUTE);
+    expect(harness.runStore.getScheduledRun('auto-2')?.scheduledAt).toBe(START + MINUTE);
   });
 
   it('does not advance a schedule after disable and re-enable', async () => {
