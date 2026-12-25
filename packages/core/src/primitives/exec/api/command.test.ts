@@ -49,14 +49,23 @@ describe('quoteArg', () => {
     expect(
       formatWindowsBatchCommandLine({
         command: 'C:\\Program Files\\provider.cmd',
-        args: ['a&b', 'a^b', '%PATH%', 'a|b', 'space here', 'trailing\\', 'a\\"b', 'embedded"quote'],
+        args: [
+          'a&b',
+          'a^b',
+          '%PATH%',
+          'a|b',
+          'space here',
+          'trailing\\',
+          'a\\"b',
+          'embedded"quote',
+        ],
       })
     ).toBe(
       '"C:\\Program Files\\provider.cmd" "a&b" "a^b" "%%cd:~,%%PATH%%cd:~,%%" "a|b" "space here" "trailing\\\\" "a\\\\""b" "embedded""quote"'
     );
-    expect(() => formatWindowsBatchCommandLine({ command: 'provider.cmd', args: ['line\nbreak'] })).toThrow(
-      'Windows cmd arguments cannot contain carriage returns or line feeds'
-    );
+    expect(() =>
+      formatWindowsBatchCommandLine({ command: 'provider.cmd', args: ['line\nbreak'] })
+    ).toThrow('Windows cmd arguments cannot contain carriage returns or line feeds');
   });
 
   it('quotes PowerShell arguments', () => {

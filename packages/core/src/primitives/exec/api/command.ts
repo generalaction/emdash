@@ -16,7 +16,10 @@ export type Command = {
 export class UnquotableShellArgumentError extends Error {
   override readonly name = 'UnquotableShellArgumentError';
 
-  constructor(readonly family: ShellFamily, message?: string) {
+  constructor(
+    readonly family: ShellFamily,
+    message?: string
+  ) {
     super(message ?? `An argument contains a character that cannot be passed to a ${family} shell`);
   }
 }
