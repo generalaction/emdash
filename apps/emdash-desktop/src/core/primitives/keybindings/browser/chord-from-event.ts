@@ -44,7 +44,7 @@ export function shouldIgnoreForOptions(
   context: PlatformContext = detectPlatformContext()
 ): boolean {
   if (event.isComposing) return true;
-  if (event.repeat && !options?.allowRepeat) return true;
+  if (event.repeat) return true;
   if (options?.ignoreWhenTextInputFocused && focus.textInputFocused) return true;
   if (options?.ignoreWhenEditorFocused && focus.editorFocused) return true;
   if (focus.terminalFocused && context.os !== 'mac' && !options?.allowWhenTerminalFocused) {
@@ -77,7 +77,7 @@ export function chordFromCaptureEvent(
   if (event.isComposing || MODIFIER_KEYS.has(event.key)) return null;
 
   const modifiers = captureModifiers(event, context);
-  if ((event.key.length === 1 || event.key === ' ') && isKeyCode(event.code)) {
+  if (event.key.length === 1 && isKeyCode(event.code)) {
     return code(modifiers, event.code);
   }
 

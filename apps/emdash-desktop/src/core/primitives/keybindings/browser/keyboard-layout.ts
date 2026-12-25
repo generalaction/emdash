@@ -129,8 +129,10 @@ export class KeyboardLayoutService {
 
 type NavigatorWithKeyboard = Navigator & { readonly keyboard?: KeyboardLayoutApi };
 
-export function createKeyboardLayoutService(): KeyboardLayoutService {
+function createKeyboardLayoutService(): KeyboardLayoutService {
   const keyboard =
     typeof navigator === 'undefined' ? undefined : (navigator as NavigatorWithKeyboard).keyboard;
   return new KeyboardLayoutService(keyboard);
 }
+
+export const keyboardLayoutService = createKeyboardLayoutService();
