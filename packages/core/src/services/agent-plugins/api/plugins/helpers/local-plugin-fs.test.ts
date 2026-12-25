@@ -11,9 +11,9 @@ describe('local plugin fs Windows retries', () => {
   it('does not retry errors that are not transient', async () => {
     const root = mkdtempSync(join(tmpdir(), 'plugin-fs-non-transient-'));
     const fs = createLocalPluginFs(root);
-    const readFile = vi.spyOn(promises, 'readFile').mockRejectedValue(
-      Object.assign(new Error('invalid argument'), { code: 'EINVAL' })
-    );
+    const readFile = vi
+      .spyOn(promises, 'readFile')
+      .mockRejectedValue(Object.assign(new Error('invalid argument'), { code: 'EINVAL' }));
     const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
     try {
       await expect(fs.read('settings.json')).rejects.toMatchObject({ code: 'EINVAL' });
@@ -28,9 +28,9 @@ describe('local plugin fs Windows retries', () => {
   it('does not retry a directory after its transient read error', async () => {
     const root = mkdtempSync(join(tmpdir(), 'plugin-fs-directory-'));
     const fs = createLocalPluginFs(root);
-    const readFile = vi.spyOn(promises, 'readFile').mockRejectedValue(
-      Object.assign(new Error('sharing violation'), { code: 'EACCES' })
-    );
+    const readFile = vi
+      .spyOn(promises, 'readFile')
+      .mockRejectedValue(Object.assign(new Error('sharing violation'), { code: 'EACCES' }));
     const lstat = vi
       .spyOn(promises, 'lstat')
       .mockResolvedValue({ isDirectory: () => true } as never);

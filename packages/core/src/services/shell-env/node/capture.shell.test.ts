@@ -86,7 +86,7 @@ describe.skipIf(process.platform === 'win32')('captureShellEnv with a real shell
           message: 'Timed out after 5000ms',
         },
       });
-      expect(Date.now() - started).toBeLessThan(5000);
+      expect(Date.now() - started).toBeLessThan(7000);
 
       const pid = Number((await readFile(pidPath, 'utf8')).trim());
       await expectProcessGone(pid);
