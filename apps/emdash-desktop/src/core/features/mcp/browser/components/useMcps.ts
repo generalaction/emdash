@@ -96,9 +96,7 @@ export function useMcps(host: HostRef) {
 
   const refreshMutation = useMutation({
     mutationFn: async () => {
-      await new Promise<void>((resolve) => {
-        probeAll(undefined, { onSettled: () => resolve() });
-      });
+      await probeAll();
       await queryClient.invalidateQueries({ queryKey: MCP_CATALOG_QUERY_KEY });
     },
     onError: () => {
