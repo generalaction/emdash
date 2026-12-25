@@ -30,22 +30,6 @@ async function createTerminal(
   });
 }
 
-describe('AgentTerminalManager.supportsTerminals()', () => {
-  it('returns true when host.spawnTerminal is present', () => {
-    const { manager } = makeManager();
-    expect(manager.supportsTerminals()).toBe(true);
-  });
-
-  it('returns false when host.spawnTerminal is absent', () => {
-    const host = new FakeAcpProcessHost();
-    const recording = createRecordingListener();
-    // Remove the optional method
-    (host as { spawnTerminal?: unknown }).spawnTerminal = undefined;
-    const manager = new AgentTerminalManager(host, recording.listener);
-    expect(manager.supportsTerminals()).toBe(false);
-  });
-});
-
 describe('AgentTerminalManager.create()', () => {
   it('spawns via host and emits onTerminalCreated', async () => {
     const { host, recording, manager } = makeManager();
@@ -196,14 +180,6 @@ describe('AgentTerminalManager listing', () => {
     expect(manager.listByConversation('conv-unknown')).toHaveLength(0);
   });
 
-  it('listAll returns terminals across all conversations', async () => {
-    const { host, manager } = makeManager();
-    await createTerminal(manager, host, 'conv-1');
-    await createTerminal(manager, host, 'conv-2');
-
-    expect(manager.listAll()).toHaveLength(2);
-  });
-
   it('snapshots contain the right metadata', async () => {
     const { host, manager } = makeManager();
     const terminalId = await createTerminal(manager, host, 'conv-1', 'grep');
@@ -268,7 +244,7 @@ describe('AgentTerminalManager.disposeConversation()', () => {
     expect(manager.listByConversation('conv-1')).toHaveLength(0);
     // conv-2 untouched
     expect(manager.listByConversation('conv-2')).toHaveLength(1);
-    expect(manager.listAll()).toHaveLength(1);
+    expect(manager.listByConversation('conv-2')).toHaveLength(1);
   });
 
   it('is a no-op for unknown conversation', async () => {
@@ -291,7 +267,7 @@ describe('AgentTerminalManager.killAll()', () => {
     expect(proc1.killFn).toHaveBeenCalledWith('SIGTERM');
     expect(proc2.killFn).toHaveBeenCalledWith('SIGTERM');
     expect(recording.terminalReleased).toHaveLength(2);
-    expect(manager.listAll()).toHaveLength(0);
+    expect(manager.listByConversation('conv-1')).toHaveLength(0);
   });
 
   it('leaves the manager empty after being called', async () => {
@@ -299,7 +275,7 @@ describe('AgentTerminalManager.killAll()', () => {
     await createTerminal(manager, host, 'conv-1');
     await manager.killAll();
     await manager.killAll(); // idempotent — no throw
-    expect(manager.listAll()).toHaveLength(0);
+    expect(manager.listByConversation('conv-1')).toHaveLength(0);
   });
 
   it('awaits asynchronous process-tree cleanup during shutdown', async () => {

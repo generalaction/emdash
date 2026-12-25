@@ -1,14 +1,9 @@
-import type { Logger } from '@emdash/shared/logger';
+import { noopLogger } from '@emdash/shared/logger';
 import { describe, expect, it, vi } from 'vitest';
 import type { ResolvedTuiProvider } from '#services/agent-plugins/api/plugins';
 import { TuiHookPipeline } from './hook-pipeline';
 
-const logger = {
-  debug: vi.fn(),
-  info: vi.fn(),
-  warn: vi.fn(),
-  error: vi.fn(),
-} as unknown as Logger;
+const logger = noopLogger;
 
 function createPipeline(validateSessionId?: (id: string) => boolean) {
   const applyCanonicalEvent = vi.fn();

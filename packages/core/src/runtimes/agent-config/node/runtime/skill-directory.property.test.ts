@@ -248,7 +248,7 @@ async function readsOutside(home: string, reads: string[]): Promise<string[]> {
       if (p === '.agents/skills' || p === '.claude/skills') return null;
       if (
         root === '.agentskills' &&
-        isFolderName(child ?? '') &&
+        isSkillFolderName(child ?? '') &&
         file === 'SKILL.md' &&
         !rest.length
       ) {
@@ -305,7 +305,6 @@ function outsideSkill(
 }
 
 /** One path segment naming a direct child: what any existing skill folder can be called. */
-const isFolderName = (name: string) => isSkillFolderName(name);
 const isWindowsFixtureName = (name: string) =>
   process.platform !== 'win32' ||
   (!/[<>:"/\\|?*\u0000-\u001f]/.test(name) &&
@@ -318,7 +317,7 @@ const acceptedFor = {
   installById: writable,
   // Create makes a new skill only: an existing one (SKILL.md present) is refused.
   create: (name: string) => writable(name) && !['existing', FILE_LINK, EMPTY_MD].includes(name),
-  remove: isFolderName,
+  remove: isSkillFolderName,
 };
 
 const operations = {
@@ -407,7 +406,7 @@ describe('skill operations by name', () => {
         .string({ minLength: 1, maxLength: 10 })
         .filter(
           (n) =>
-            isFolderName(n) &&
+            isSkillFolderName(n) &&
             isWindowsFixtureName(n) &&
             !['existing', LINKED, EMPTY_LINK, FILE_LINK, EMPTY_MD].includes(n.toLowerCase()) &&
             Buffer.byteLength(n) < 200

@@ -12,7 +12,7 @@ import {
 } from '#primitives/skills/api';
 import type { AgentConfigSkillsError } from '#runtimes/agent-config/api';
 import type { AgentConfigSkillsModel } from '#runtimes/agent-config/node/state/live-models';
-import { publishLiveModelState } from '#runtimes/agent-config/node/state/live-models';
+import { publishStructural } from '@emdash/wire/state';
 import type { PluginFs } from '#services/agent-plugins/api/plugins';
 import type { AgentConfigRuntimeDeps } from './types';
 
@@ -29,16 +29,8 @@ const AGENT_SKILL_DIRS = [
 ] as const;
 type AgentDir = (typeof AGENT_SKILL_DIRS)[number];
 
-type SkillInstallPayload = {
-  id: string;
-  installId?: string;
-  skillMdContent: string;
-  source?: CatalogSkill['source'];
-  sourceRef?: string;
-  catalogSkillId?: string;
-  skillShPath?: string;
-  iconUrl?: string;
-};
+type { SkillInstallPayload, CreateSkillInput } from '#primitives/skills/api';
+
 
 type SkillShInstallRecord = {
   sourceRef: string;
@@ -56,9 +48,6 @@ export class AgentSkillsManager {
     private readonly model: AgentConfigSkillsModel
   ) {}
 
-  async initialize(): Promise<void> {
-    await this.refresh();
-  }
 
   async refresh(): Promise<CatalogSkill[]> {
     const run = this.refreshQueue.then(() => this.refreshNow());
@@ -134,11 +123,7 @@ export class AgentSkillsManager {
     }
   }
 
-  async createSkill(input: {
-    name: string;
-    description: string;
-    content?: string;
-  }): Promise<Result<CatalogSkill[], AgentConfigSkillsError>> {
+  async createSkill(input: CreateSkillInput): Promise<Result<CatalogSkill[], AgentConfigSkillsError>> {
     try {
       const dir = await writableSkillDirectory(this.deps.agentHost.fs, input.name);
       if (!dir.success) return dir;
@@ -157,9 +142,8 @@ export class AgentSkillsManager {
   }
 
   private publish(list: CatalogSkill[]): void {
-    const previous = this.list;
     this.list = list;
-    publishLiveModelState(this.model.states.list, list, previous);
+    publishStructural(this.model.states.list, list);
   }
 
   private updateSkillShInstalls(

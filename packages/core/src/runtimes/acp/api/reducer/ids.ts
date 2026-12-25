@@ -5,9 +5,6 @@
  * Content ids distinguish roles and provider/generated origins. Provider ids
  * are JSON-encoded opaque strings; generated ordinals never share their namespace.
  *
- * All functions are pure and total — no nullable returns. When a provider
- * messageId is absent the reducer's segmenter synthesizes a stable messageId
- * before item folding, ensuring every item always has a non-null internal id.
  */
 
 /**
@@ -58,14 +55,6 @@ export function makeToolId(turnId: string, toolCallId: string): string {
  */
 export function makeToolGroupId(firstChildId: string): string {
   return `${firstChildId}:group`;
-}
-
-/**
- * Stable parent id for nested tool calls, scoped to the same turn.
- * Returns undefined when parentToolCallId is null (no parent).
- */
-export function makeParentId(turnId: string, parentToolCallId: string | null): string | undefined {
-  return parentToolCallId != null ? makeToolId(turnId, parentToolCallId) : undefined;
 }
 
 /**

@@ -585,7 +585,7 @@ export class ConversationHandle {
       if (this.recordValue?.clearedOptions) delete this.recordValue.clearedOptions[configId];
     }
     this.updateConfigured({ options });
-    this.updateDescriptor({ options }, true);
+    this.updateDescriptor({ options });
   }
 
   updateProviderSessionId(sessionId: string): void {
@@ -741,12 +741,12 @@ export class ConversationHandle {
     }
   }
 
-  private updateDescriptor(patch: Partial<AcpStartInput>, persistEvenUnchanged = false): void {
+  private updateDescriptor(patch: Partial<AcpStartInput>): void {
     if (!this.isCurrent()) return;
     const changed = Object.entries(patch).some(
       ([key, value]) => this.descriptor[key as keyof AcpStartInput] !== value
     );
-    if (!changed && !persistEvenUnchanged) return;
+    if (!changed) return;
     this.descriptor = { ...this.descriptor, ...patch };
     if (this.everMaterialized) void this.deps.saveIntent();
   }

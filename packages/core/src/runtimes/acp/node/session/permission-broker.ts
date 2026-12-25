@@ -12,20 +12,18 @@ export class PermissionBroker {
     });
   }
 
-  settle(requestId: string, optionId: string): boolean {
+  settle(requestId: string, optionId: string): void {
     const resolver = this.resolvers.get(requestId);
-    if (!resolver) return false;
+    if (!resolver) return;
     this.resolvers.delete(requestId);
     resolver({ outcome: { outcome: 'selected', optionId } });
-    return true;
   }
 
-  cancel(requestId: string): boolean {
+  cancel(requestId: string): void {
     const resolver = this.resolvers.get(requestId);
-    if (!resolver) return false;
+    if (!resolver) return;
     this.resolvers.delete(requestId);
     resolver({ outcome: { outcome: 'cancelled' } });
-    return true;
   }
 
   drain(requests: readonly AcpPermissionRequest[]): void {

@@ -22,15 +22,15 @@ import type { AcpSetOptionResult } from '#runtimes/acp/api/schemas';
 import type { AcpRuntime } from '#runtimes/acp/node/runtime/runtime';
 import { isAcpWakeFailure, type AcpWakeFailure } from '#runtimes/acp/node/runtime/session-manager';
 
-export type SessionDescriptorInput = AcpStartInputWire;
+
 
 export function createAcpProcedures(runtime: AcpRuntime) {
   return {
-    attach(input: SessionDescriptorInput): ReturnType<AcpRuntime['attachSession']> {
+    attach(input: AcpStartInputWire): ReturnType<AcpRuntime['attachSession']> {
       return runtime.attachSession(input);
     },
     startSession(
-      input: SessionDescriptorInput & { mode: AcpSessionStartMode }
+      input: AcpStartInputWire & { mode: AcpSessionStartMode }
     ): ReturnType<AcpRuntime['startSession']> {
       const { mode, ...descriptor } = input;
       return runtime.startSession(descriptor, mode);

@@ -92,9 +92,6 @@ describe('ACP zod models', () => {
     const parser = buildParserOutput();
 
     expect(() => transcriptTurnSchema.array().parse(parser.history)).not.toThrow();
-    expect(() =>
-      parser.activeTurn === null ? null : transcriptTurnSchema.parse(parser.activeTurn)
-    ).not.toThrow();
     expect(() => sessionConfigStateSchema.parse(parser.config)).not.toThrow();
     expect(
       parser.config.options?.find((option) => option.category === 'collaboration_mode')

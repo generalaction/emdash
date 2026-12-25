@@ -520,10 +520,7 @@ export type ExplorationResult = {
   counterexamples: Map<string, string[]>;
 };
 
-export function explore(
-  bounds: ModelBounds = DEFAULT_BOUNDS,
-  extraTransitionCheck?: (t: Transition) => Violation[]
-): ExplorationResult {
+export function explore(bounds: ModelBounds = DEFAULT_BOUNDS): ExplorationResult {
   const start = initialModel();
   const seen = new Map<string, string[]>([[key(start), []]]);
   const frontier: Array<{ s: ModelState; trace: string[] }> = [{ s: start, trace: [] }];
@@ -547,7 +544,6 @@ export function explore(
         const where = s.activated ? 'T5-sent-prompt-starts' : 'T5-sent-prompt-starts(activation)';
         record([{ invariant: where, detail: '' }], nextTrace);
       }
-      if (extraTransitionCheck) record(extraTransitionCheck(t), nextTrace);
       const k = key(t.next);
       if (seen.has(k)) continue;
       seen.set(k, nextTrace);

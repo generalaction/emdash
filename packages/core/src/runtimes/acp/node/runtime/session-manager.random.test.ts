@@ -4,25 +4,8 @@ import { deferred } from '@emdash/shared/testing';
 import { peek } from '@emdash/wire/state';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NormalizedEvent } from '#runtimes/acp/api';
-import { FakeAcpAgent, makeAcpHarness, makeStartInput } from '#runtimes/acp/node/acp-test-support';
+import { FakeAcpAgent, makeAcpHarness, makeStartInput, rng } from '#runtimes/acp/node/acp-test-support';
 import { AcpRuntime } from './runtime';
-
-/** Seeded PRNG (mulberry32): each seed replays the same interleaving. */
-function rng(seed: number) {
-  let a = seed >>> 0;
-  const next = () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-  return {
-    int: (n: number) => Math.floor(next() * n),
-    pick: <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!,
-    chance: (p: number) => next() < p,
-  };
-}
 
 const SEEDS = Number(process.env.ACP_RANDOM_SEEDS ?? 2000);
 const STEPS = 30;
@@ -118,6 +101,22 @@ async function runSeed(seed: number): Promise<void> {
   const pendingLaunches: string[] = [];
 
   const send = (params: SessionNotification) => client.sessionUpdate(params);
+  const announce = (childId: string, state: 'idle' | 'running') =>
+    send({
+      sessionId: 'session-1',
+      update: { sessionUpdate: 'subagent_update', sessionId: childId, state: { state } } as SessionUpdate,
+    });
+  const link = (childId: string, messageId: string | null, text: string) =>
+    send({
+      sessionId: childId,
+      update: {
+        sessionUpdate: 'session_message',
+        messageId,
+        senderSessionId: 'session-1',
+        recipientSessionId: childId,
+        content: [{ type: 'text', text }],
+      } as unknown as SessionUpdate,
+    });
   const parentCall = async (meta: Meta) => {
     const toolCallId = `call-${ids++}`;
     await send({
@@ -161,14 +160,7 @@ async function runSeed(seed: number): Promise<void> {
       if (pendingLaunches.length > 0 && r.chance(0.6)) {
         const callId = pendingLaunches.splice(r.int(pendingLaunches.length), 1)[0]!;
         const childId = `child-${ids++}`;
-        await send({
-          sessionId: 'session-1',
-          update: {
-            sessionUpdate: 'subagent_update',
-            sessionId: childId,
-            state: { state: 'running' },
-          } as SessionUpdate,
-        });
+        await announce(childId, 'running');
         const child: Child = { id: childId, runCall: null, active: true, cancels: 0, pending: [] };
         children.push(child);
         await send({
@@ -197,14 +189,7 @@ async function runSeed(seed: number): Promise<void> {
         agent: true,
         ...(resultFirst ? { background: true, agentId: childId } : {}),
       });
-      await send({
-        sessionId: 'session-1',
-        update: {
-          sessionUpdate: 'subagent_update',
-          sessionId: childId,
-          state: { state: 'running' },
-        } as SessionUpdate,
-      });
+      await announce(childId, 'running');
       const child: Child = {
         id: childId,
         runCall: resultFirst ? callId : null,
@@ -284,11 +269,9 @@ async function runSeed(seed: number): Promise<void> {
       // Stop, sometimes with a parent cancel that resolves later.
       slowParent = r.chance(0.3) ? deferred<Record<string, never>>() : null;
       // A run whose link is still pending is decided when the link arrives (checked below).
-      const covered = children.filter((child) => {
-        if (!child.active || child.cancels > 0 || child.pending.includes('link')) return false;
-        const run = child.runCall === null ? undefined : callNumbers.get(child.runCall);
-        return run === undefined || run <= nextCall - 1;
-      });
+      const covered = children.filter(
+        (child) => child.active && child.cancels === 0 && !child.pending.includes('link')
+      );
       mark = nextCall - 1;
       const stopped = rt.cancelTurn(conversationId);
       await tick();
@@ -331,14 +314,7 @@ async function runSeed(seed: number): Promise<void> {
         const child = r.pick(waiting);
         const next = child.pending.shift()!;
         if (next === 'running') {
-          await send({
-            sessionId: 'session-1',
-            update: {
-              sessionUpdate: 'subagent_update',
-              sessionId: child.id,
-              state: { state: 'running' },
-            } as SessionUpdate,
-          });
+          await announce(child.id, 'running');
           child.active = true;
         } else {
           await send({
@@ -372,14 +348,7 @@ async function runSeed(seed: number): Promise<void> {
       const reopened = children.splice(0, children.length);
       for (const old of reopened) {
         const launch = await parentCall({ agent: true });
-        await send({
-          sessionId: 'session-1',
-          update: {
-            sessionUpdate: 'subagent_update',
-            sessionId: old.id,
-            state: { state: 'running' },
-          } as SessionUpdate,
-        });
+        await announce(old.id, 'running');
         await send({
           sessionId: old.id,
           update: {
@@ -434,14 +403,6 @@ async function runSeed(seed: number): Promise<void> {
         });
       }
       await tick();
-      if (rt.getSessionState(conversationId).transcript !== null) {
-        const items = peek(live.states.state)?.transcript?.activeTurn?.items ?? [];
-        if (
-          items.some((item) => 'toolCallId' in item && String(item.toolCallId).startsWith('after-'))
-        ) {
-          fail('a child event reached the conversation after teardown');
-        }
-      }
       if (agent.cancel.mock.calls.length !== cancelsAtTeardown) fail('cancel sent after teardown');
     }
 

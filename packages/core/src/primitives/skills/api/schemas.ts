@@ -74,8 +74,11 @@ export const skillInstallPayloadSchema = z
     },
   });
 
+export type SkillInstallPayload = z.infer<typeof skillInstallPayloadSchema>;
+
 export const createSkillInputSchema = z.object({
   name: skillNameSchema,
   description: z.string(),
   content: z.string().optional(),
 });
+export type CreateSkillInput = z.infer<typeof createSkillInputSchema>;

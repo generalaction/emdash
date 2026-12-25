@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { terminalsContract } from './contract';
 import { startTerminalSpecSchema } from './schemas';
 
 describe('startTerminalSpecSchema shell intent', () => {
@@ -29,8 +28,4 @@ describe('startTerminalSpecSchema shell intent', () => {
     expect(result.success).toBe(false);
   });
 
-  it('exposes a host-agnostic getShellAvailability procedure', () => {
-    expect(terminalsContract.getShellAvailability).toBeDefined();
-    expect(terminalsContract.getShellAvailability.input.safeParse(undefined).success).toBe(true);
-  });
 });

@@ -239,18 +239,5 @@ export const toolGroupSchema = z.object({
 });
 
 export const toolNodeSchema: z.ZodType<ToolNode> = z.lazy(() =>
-  z.discriminatedUnion('kind', [
-    executeToolCallSchema,
-    readToolCallSchema,
-    createFileToolCallSchema,
-    modifyFileToolCallSchema,
-    deleteFileToolCallSchema,
-    searchToolCallSchema,
-    mcpToolCallSchema,
-    webFetchToolCallSchema,
-    spawnSubagentToolCallSchema,
-    createPlanToolCallSchema,
-    unknownToolCallSchema,
-    toolGroupSchema,
-  ])
+  z.discriminatedUnion('kind', [...toolCallItemSchema.options, toolGroupSchema])
 );

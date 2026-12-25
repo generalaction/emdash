@@ -50,17 +50,13 @@ const definition: MachineDefinition<State, Command, Event, Effect, CommandError>
         };
     }
   },
-  validate(state) {
-    if (state.count < 0) {
-      throw new Error('count must be non-negative');
-    }
-  },
 };
 
 describe('createMachine', () => {
   it('folds decided events and accumulates effects', () => {
+    const machine = createMachine(definition, { count: 0, label: 'initial' });
     const onBatch = vi.fn();
-    const machine = createMachine(definition, { count: 0, label: 'initial' }, { onBatch });
+    machine.subscribe(onBatch);
 
     const result = machine.dispatch({ type: 'double' }, undefined);
 
@@ -86,8 +82,9 @@ describe('createMachine', () => {
   });
 
   it('leaves state unchanged when decide rejects', () => {
+    const machine = createMachine(definition, { count: 0, label: 'initial' });
     const onBatch = vi.fn();
-    const machine = createMachine(definition, { count: 0, label: 'initial' }, { onBatch });
+    machine.subscribe(onBatch);
 
     expect(machine.dispatch({ type: 'reject' }, undefined)).toEqual(err({ type: 'rejected' }));
     expect(machine.current()).toEqual({ count: 0, label: 'initial' });
@@ -95,8 +92,9 @@ describe('createMachine', () => {
   });
 
   it('does not emit a batch for zero decided events', () => {
+    const machine = createMachine(definition, { count: 0, label: 'initial' });
     const onBatch = vi.fn();
-    const machine = createMachine(definition, { count: 0, label: 'initial' }, { onBatch });
+    machine.subscribe(onBatch);
 
     expect(machine.dispatch({ type: 'noop' }, undefined)).toEqual(ok([]));
     expect(onBatch).not.toHaveBeenCalled();
@@ -111,61 +109,15 @@ describe('createMachine', () => {
     expect(machine.current()).toEqual({ count: 0, label: 'ready' });
   });
 
-  it('notifies subscribers and isolates subscriber errors', () => {
-    const errors: unknown[] = [];
-    const machine = createMachine(
-      definition,
-      { count: 0, label: 'initial' },
-      { onSubscriberError: (error) => errors.push(error) }
-    );
-    const subscriber = vi.fn(() => {
-      throw new Error('subscriber failed');
-    });
+  it('notifies subscribers', () => {
+    const machine = createMachine(definition, { count: 0, label: 'initial' });
+    const subscriber = vi.fn();
 
     machine.subscribe(subscriber);
     machine.apply({ type: 'Incremented', by: 1 });
 
     expect(subscriber).toHaveBeenCalledOnce();
-    expect(errors).toHaveLength(1);
     expect(machine.current()).toEqual({ count: 1, label: 'initial' });
   });
 
-  it('replaces state for hydration', () => {
-    const onBatch = vi.fn();
-    const machine = createMachine(definition, { count: 0, label: 'initial' }, { onBatch });
-
-    machine.replace({ count: 3, label: 'restored' });
-
-    expect(machine.current()).toEqual({ count: 3, label: 'restored' });
-    expect(onBatch).toHaveBeenCalledWith(
-      expect.objectContaining({
-        previous: { count: 0, label: 'initial' },
-        state: { count: 3, label: 'restored' },
-        events: [],
-        effects: [],
-        trigger: { kind: 'replace' },
-      })
-    );
-  });
-
-  it('validates initial and transitioned states', () => {
-    expect(() => createMachine(definition, { count: -1, label: 'bad' })).toThrow(
-      'count must be non-negative'
-    );
-
-    const machine = createMachine(definition, { count: 0, label: 'initial' });
-    expect(() => machine.apply({ type: 'Incremented', by: -1 })).toThrow(
-      'count must be non-negative'
-    );
-  });
-
-  it('rejects use after disposal', () => {
-    const machine = createMachine(definition, { count: 0, label: 'initial' });
-    machine.dispose();
-
-    expect(() => machine.current()).not.toThrow();
-    expect(() => machine.dispatch({ type: 'increment', by: 1 }, undefined)).toThrow(
-      'Machine is disposed'
-    );
-  });
 });

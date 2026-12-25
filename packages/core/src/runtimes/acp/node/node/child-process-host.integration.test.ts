@@ -87,7 +87,7 @@ describe('ACP terminal process lifecycle', () => {
         })
       ).rejects.toMatchObject({ code: missing === 'permission' ? 'EACCES' : 'ENOENT' });
       expect(created).toEqual([]);
-      expect(manager.listAll()).toEqual([]);
+      expect(manager.listByConversation('failed')).toEqual([]);
 
       const id = await manager.create('healthy', {
         command: {

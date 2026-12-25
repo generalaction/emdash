@@ -1,4 +1,5 @@
 import { err, ok, type Result } from '@emdash/shared';
+import { KeyedMutex } from '@emdash/shared/concurrency';
 import {
   mcpServerFieldCount,
   mcpServerToRegistration,
@@ -7,7 +8,7 @@ import {
 } from '#primitives/mcp/api';
 import type { AgentConfigMcpError } from '#runtimes/agent-config/api';
 import type { AgentConfigMcpModel } from '#runtimes/agent-config/node/state/live-models';
-import { publishLiveModelState } from '#runtimes/agent-config/node/state/live-models';
+import { publishStructural } from '@emdash/wire/state';
 import type { AgentEnv, AgentHostError } from '#services/agent-plugins/api/plugins';
 import type { AgentConfigRuntimeDeps } from './types';
 
@@ -15,7 +16,7 @@ import type { AgentConfigRuntimeDeps } from './types';
 export type ProviderEnvs = Record<string, AgentEnv>;
 
 export class AgentMcpConfigManager {
-  private writeLock = Promise.resolve();
+  private readonly writeMutex = new KeyedMutex();
   private list: McpServer[] = [];
 
   constructor(
@@ -23,9 +24,6 @@ export class AgentMcpConfigManager {
     private readonly model: AgentConfigMcpModel
   ) {}
 
-  async initialize(): Promise<void> {
-    await this.refresh();
-  }
 
   refresh(providerEnvs?: ProviderEnvs): Promise<McpServer[]> {
     return this.withWriteLock(() => this.readAndPublish(providerEnvs));
@@ -213,24 +211,13 @@ export class AgentMcpConfigManager {
       );
   }
 
-  private async withWriteLock<T>(fn: () => Promise<T>): Promise<T> {
-    const prev = this.writeLock;
-    let release: () => void;
-    this.writeLock = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    await prev;
-    try {
-      return await fn();
-    } finally {
-      release!();
-    }
+  private withWriteLock<T>(fn: () => Promise<T>): Promise<T> {
+    return this.writeMutex.runExclusive('mcp', fn);
   }
 
   private publish(list: McpServer[]): void {
-    const previous = this.list;
     this.list = list;
-    publishLiveModelState(this.model.states.list, list, previous);
+    publishStructural(this.model.states.list, list);
   }
 }
 

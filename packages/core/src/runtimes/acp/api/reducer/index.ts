@@ -25,7 +25,6 @@ export type {
 export type { AgentState } from '../models/agents';
 export type {
   PlanEntry,
-  PlanEntryInput,
   PlanEntryPriority,
   PlanEntryStatus,
   PlanState,
@@ -42,7 +41,6 @@ export type {
 export {
   makeDiffId,
   makeMessageId,
-  makeParentId,
   makePlanId,
   makeThinkingId,
   makeToolId,

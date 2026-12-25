@@ -10,23 +10,6 @@ import {
   type SessionRouteTarget,
 } from './session-router';
 
-/** Seeded PRNG (mulberry32): each seed replays the same interleaving. */
-function rng(seed: number) {
-  let a = seed >>> 0;
-  const next = () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-  return {
-    int: (n: number) => Math.floor(next() * n),
-    pick: <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!,
-    chance: (p: number) => next() < p,
-  };
-}
-
 const SEEDS = Number(process.env.ACP_RANDOM_SEEDS ?? 10000);
 const STEPS = 70;
 const OWNERS = ['claude:/repo:1', 'claude:/repo:2'] as const;

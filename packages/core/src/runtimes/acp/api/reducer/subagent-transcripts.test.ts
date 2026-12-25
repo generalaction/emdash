@@ -4,6 +4,7 @@ import type { TranscriptSubagent } from '../models/turns';
 import { decodeSessionUpdate } from './decode';
 import { isToolEvent } from './event-routing';
 import type { NormalizedEvent } from './normalized-event';
+import { rng } from '#runtimes/acp/node/acp-test-support';
 import { AcpTranscriptParser } from './parser';
 import { SubagentTranscripts } from './subagent-transcripts';
 
@@ -398,22 +399,6 @@ function referenceRowIn(parser: AcpTranscriptParser, sessionId: string): Transcr
     if (row) return row;
   }
   return null;
-}
-
-/** Seeded PRNG (mulberry32): each seed replays the same interleaving. */
-function rng(seed: number) {
-  let a = seed >>> 0;
-  const next = () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-  return {
-    int: (n: number) => Math.floor(next() * n),
-    pick: <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!,
-  };
 }
 
 describe('SubagentTranscripts differential vs main reference', () => {

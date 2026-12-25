@@ -18,10 +18,6 @@ export const planEntrySchema = z.object({
 });
 export type PlanEntry = z.infer<typeof planEntrySchema>;
 
-/** Raw provider plan entry before the reducer assigns a stable session-local id. */
-export const planEntryInputSchema = planEntrySchema.omit({ id: true });
-export type PlanEntryInput = z.infer<typeof planEntryInputSchema>;
-
 export const planStateSchema = z.object({
   /** Stable id of the session-scoped plan slice referenced by transcript markers. */
   id: z.string(),

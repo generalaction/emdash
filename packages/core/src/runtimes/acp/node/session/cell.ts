@@ -72,7 +72,6 @@ export class SessionCell {
   /** Diagnostics belong to this activation, not to transcript history or retained config. */
   readonly mcpStartupFailures = new Map<string, string>();
   private readonly permissions = new PermissionBroker();
-  private _acpSessionId: string;
   private configCatalogState: SessionConfigCatalog['kind'] = 'pending';
   private quiesceTimer: ReturnType<typeof setTimeout> | null = null;
   /** Queued prompts dequeued after the connection closed: they never reached the agent. */
@@ -94,7 +93,6 @@ export class SessionCell {
   private disposed = false;
 
   constructor(private readonly deps: SessionCellDeps) {
-    this._acpSessionId = deps.acpSessionId;
     this.machine = new SessionMachine(deps.conversationId);
     this.transcript = new AcpTranscriptParser({ conversationId: deps.conversationId });
     this.subagents = new SubagentTranscripts(
@@ -130,7 +128,7 @@ export class SessionCell {
   }
 
   get acpSessionId(): string {
-    return this._acpSessionId;
+    return this.deps.acpSessionId;
   }
 
   get sessionGone(): boolean {
@@ -139,11 +137,6 @@ export class SessionCell {
 
   get finalHistory() {
     return this.finalHistoryValue;
-  }
-
-  setAcpSessionId(sessionId: string): void {
-    this._acpSessionId = sessionId;
-    this.rawLog.setAcpSessionId(sessionId);
   }
 
   get sessionState(): SessionState {

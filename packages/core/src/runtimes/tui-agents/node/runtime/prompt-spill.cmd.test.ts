@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  MAX_CMD_PROMPT_CHARS,
   MAX_INLINE_PROMPT_CHARS,
   isCmdPlain,
   spillLargePrompt,
@@ -92,17 +91,8 @@ describe('spillPromptForCmd', () => {
     expect(await readFile(pointedFile(result.prompt), 'utf8')).toBe(prompt);
   });
 
-  it('writes a plain prompt longer than the inline limit to a file too', async () => {
-    const prompt = 'a'.repeat(MAX_INLINE_PROMPT_CHARS + 1);
-    const result = await spill(prompt);
-    expect(result.spilled).toBe(true);
-    expect(isCmdPlain(result.prompt)).toBe(true);
-    expect(await readFile(pointedFile(result.prompt), 'utf8')).toBe(prompt);
-  });
-
   it('keeps a plain prompt within the cmd.exe limit on the line and writes a longer one to a file', async () => {
     const fits = 'ab '.repeat(2_000).slice(0, 4_096);
-    expect(MAX_CMD_PROMPT_CHARS).toBe(4_096);
     expect(await spill(fits)).toMatchObject({ prompt: fits, spilled: false });
     const longer = `${fits}x`;
     const result = await spill(longer);

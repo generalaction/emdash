@@ -123,7 +123,7 @@ export async function createAcpAgentConnection(
     logger.debug('createAcpAgentConnection: initialized', { supportsLoadSession, mcpCapabilities });
     void processClosed.then((closed) => {
       if (connectionScope.disposed) return;
-      onClosed(exitCodeFromClosed(closed));
+      onClosed(closed.exitCode);
     });
     return ok({ agent: connection, normalize, supportsLoadSession, mcpCapabilities });
   } catch (e) {

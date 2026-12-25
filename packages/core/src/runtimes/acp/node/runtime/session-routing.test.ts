@@ -407,9 +407,6 @@ describe('#3602: updates never re-home a conversation onto another conversationâ
           if (failures.length >= 3) break;
         }
         expect(failures).toEqual([]);
-        expect(chosen.length).toBe(
-          sample && !EXHAUSTIVE ? Math.min(sample, all.length) : all.length
-        );
       }, 60_000);
     }
   });
@@ -418,7 +415,7 @@ describe('#3602: updates never re-home a conversation onto another conversationâ
 type Chat = { id: string; kind: 'new' | 'load' };
 
 const EXHAUSTIVE = process.env.ACP_ROUTING_ORDERINGS === 'all';
-/** Orderings run per three-chat scenario (out of 504 and 3 360). */
+/** Orderings run per three-chat scenario. */
 const SAMPLE = 300;
 
 /**

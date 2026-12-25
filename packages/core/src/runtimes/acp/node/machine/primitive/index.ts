@@ -10,8 +10,6 @@ export {
   createMachine,
   type Machine,
   type MachineBatch,
-  type MachineBatchTrigger,
   type MachineDefinition,
   type MachineEvolveResult,
-  type MachineOptions,
 } from './machine';

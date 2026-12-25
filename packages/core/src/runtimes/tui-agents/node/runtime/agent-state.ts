@@ -5,9 +5,7 @@ import {
   type TuiAgentStatesListModel,
   type TuiSessionsListModel,
 } from '#runtimes/tui-agents/node/state/live-models';
-import type { ResolvedTuiProvider } from '#services/agent-plugins/api/plugins';
 import type { CanonicalHookEvent } from '#services/agent-plugins/api/plugins';
-import { defaultHookEventParser } from '#services/agent-plugins/api/plugins/helpers';
 
 const ATTENTION_NOTIFICATION_TYPES = new Set([
   'permission_prompt',
@@ -30,17 +28,6 @@ export class TuiAgentStates {
     private readonly onProviderSessionIdChanged?: ProviderSessionIdChangedHandler,
     private readonly onAgentStateChanged?: AgentStateChangedHandler
   ) {}
-
-  applyRawHookEvent(
-    conversationId: string,
-    provider: Pick<ResolvedTuiProvider, 'parseHookEvent'> | null,
-    eventType: string,
-    body: Record<string, unknown>
-  ): void {
-    const event =
-      provider?.parseHookEvent?.(eventType, body) ?? defaultHookEventParser(eventType, body);
-    this.applyCanonicalEvent(conversationId, undefined, event);
-  }
 
   applyCanonicalEvent(
     conversationId: string,
