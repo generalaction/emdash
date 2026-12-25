@@ -27,6 +27,7 @@ import {
 } from '../migrations/legacy-stored-project-settings';
 import type { ProjectSettingsMigrationReader } from '../migrations/migration-reader';
 import {
+  isStoredProjectSettingsReadable,
   migrateStoredBaseProjectSettings,
   readStoredProjectSettings,
   serializeStoredProjectSettings,
@@ -184,9 +185,12 @@ export abstract class DbProjectSettingsProvider
       'base project settings'
     );
     const { next } = migrateStoredBaseProjectSettings(raw, context.repoFacts, context);
-    const base = finalize
-      ? JSON.stringify(compactUndefined(next))
-      : serializeStoredProjectSettings(next, row.baseProjectSettingsJson);
+    // Reads and attachments run this, so they must not replace a row they could not read.
+    const base = !isStoredProjectSettingsReadable(row.baseProjectSettingsJson)
+      ? row.baseProjectSettingsJson
+      : finalize
+        ? JSON.stringify(compactUndefined(next))
+        : serializeStoredProjectSettings(next, row.baseProjectSettingsJson);
     const shareable = finalize
       ? serializeShareableProjectSettings({}, { previousRaw: row.shareableProjectSettingsJson })
       : row.shareableProjectSettingsJson;

@@ -1,11 +1,12 @@
 import { isDeepEqual } from '@emdash/shared';
+import { log } from '@emdash/shared/logger';
 import {
   resolveEffectiveSettings,
   type RepoFacts,
   type StoredBaseProjectSettings,
   type StoredDefaultBranch,
 } from '@core/primitives/project-settings/api';
-import { compactUndefined } from '../project-settings-json';
+import { compactUndefined, readJson } from '../project-settings-json';
 import {
   legacyBaseProjectSettingsSchema,
   legacyLifecycleSettingsFromStored,
@@ -18,15 +19,27 @@ export type StoredSettingsMigrationResult = {
   changed: boolean;
 };
 
-/** Canonical tolerant-version reader shared by execution, settings pages and account usage. */
+/**
+ * Canonical tolerant-version reader shared by execution, settings pages and account usage.
+ * An unreadable row reads as empty settings.
+ */
 export function readStoredProjectSettings(
   json: string,
   repoFacts: RepoFacts | null = null
 ): StoredBaseProjectSettings {
   return migrateStoredBaseProjectSettings(
-    legacyBaseProjectSettingsSchema.parse(JSON.parse(json)),
+    readJson(json, legacyBaseProjectSettingsSchema, 'base project settings'),
     repoFacts
   ).next;
+}
+
+/** Whether a stored row parses. Only an explicit save may replace a row that does not. */
+export function isStoredProjectSettingsReadable(json: string): boolean {
+  try {
+    return legacyBaseProjectSettingsSchema.safeParse(JSON.parse(json)).success;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -138,7 +151,10 @@ export function serializeStoredProjectSettings(
   stored: StoredBaseProjectSettings,
   previousJson: string
 ): string {
-  const legacy = legacyBaseProjectSettingsSchema.parse(JSON.parse(previousJson));
+  if (!isStoredProjectSettingsReadable(previousJson)) {
+    log.error('Replacing an unreadable project settings row', { previousJson });
+  }
+  const legacy = readJson(previousJson, legacyBaseProjectSettingsSchema, 'base project settings');
   return JSON.stringify(
     compactUndefined(
       withLegacyLifecycleSettings(stored, legacyLifecycleSettingsFromStored(legacy, {}))
