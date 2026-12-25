@@ -362,11 +362,7 @@ export function usePty(
       // ── DECRQM xterm.js 6.0 bug workaround ────────────────────────────────
       const terminal = frontendPty.terminal;
       try {
-        const parser = (
-          terminal as unknown as {
-            parser?: { registerCsiHandler?: (...args: unknown[]) => { dispose(): void } };
-          }
-        ).parser;
+        const parser = terminal.parser;
         if (parser?.registerCsiHandler) {
           const ansiDisp = parser.registerCsiHandler(
             { intermediates: '$', final: 'p' },

@@ -80,13 +80,12 @@ export const TerminalPtyContent = observer(function TerminalPtyContent({
     }
   }, [autoFocus, activeSessionId]);
 
-  const sessionIds = useMemo(() => allSessionIds, [allSessionIds]);
   const dimensionSink = useMemo(() => createPaneDimensionSink(), []);
   // The resize controller already accounts for uniform padding; pass only the
   // delta so its row count stays aligned with the drawer-specific CSS inset.
   const gridBottomPadding = terminalPaddingBottom - TERMINAL_PADDING_PX;
 
-  const hasSessions = sessionIds.length > 0;
+  const hasSessions = allSessionIds.length > 0;
 
   // This panel can mount while its resizable panel still has a transient
   // zero-height layout — the panel group assigns real sizes only after the
@@ -124,7 +123,7 @@ export const TerminalPtyContent = observer(function TerminalPtyContent({
       }}
     >
       <PaneDimensionProvider sink={dimensionSink}>
-        <PaneSizingContextProvider sessionIds={sessionIds} bottomPadding={gridBottomPadding}>
+        <PaneSizingContextProvider sessionIds={allSessionIds} bottomPadding={gridBottomPadding}>
           {disabledReason && activeSession?.status !== 'ready' ? (
             (unavailableState ?? emptyState)
           ) : !hasSessions || !activeSession ? (

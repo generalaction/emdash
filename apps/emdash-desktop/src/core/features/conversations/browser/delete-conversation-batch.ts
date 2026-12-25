@@ -14,10 +14,7 @@ export async function deleteConversationBatch(
 ): Promise<ConversationBatchDeleteResult> {
   const uniqueIds = [...new Set(conversationIds)];
   const results = await Promise.allSettled(
-    uniqueIds.map(async (conversationId) => {
-      await deleteConversation(conversationId);
-      return conversationId;
-    })
+    uniqueIds.map(async (conversationId) => deleteConversation(conversationId))
   );
 
   const succeededIds: string[] = [];

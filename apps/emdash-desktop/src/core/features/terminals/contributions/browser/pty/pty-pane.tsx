@@ -425,7 +425,7 @@ PtyPaneInner.displayName = 'TerminalPane';
  * a provider scoped to its own single session ID so there is always exactly one
  * measurement path through the controller.
  */
-const PtyPaneComponent = forwardRef<{ focus: () => void }, Props>((props, ref) => {
+export const PtyPane = forwardRef<{ focus: () => void }, Props>((props, ref) => {
   const existing = usePaneSizingContext();
   const sink = useMemo(() => createPaneDimensionSink(), []);
   const sessionIds = useMemo(() => [props.sessionId], [props.sessionId]);
@@ -439,6 +439,4 @@ const PtyPaneComponent = forwardRef<{ focus: () => void }, Props>((props, ref) =
     </PaneDimensionProvider>
   );
 });
-PtyPaneComponent.displayName = 'PtyPane';
-
-export const PtyPane = React.memo(PtyPaneComponent);
+PtyPane.displayName = 'PtyPane';

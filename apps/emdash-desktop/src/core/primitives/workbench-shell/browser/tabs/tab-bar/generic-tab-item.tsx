@@ -1,5 +1,5 @@
 import { observer } from 'mobx-react-lite';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { cn } from '@core/primitives/styling/browser/cn';
 import type { TabHost } from '@core/primitives/workbench-shell/browser/tabs/core/tab-host';
@@ -71,29 +71,22 @@ export const GenericTabItem = observer(function GenericTabItem({
   const [isEditing, setIsEditing] = useState(false);
   const committedRef = useRef(false);
 
-  const startRename = useCallback(() => {
-    committedRef.current = false;
-    window.setTimeout(() => setIsEditing(true), 0);
-  }, []);
-
   const renameRequested = host.renameRequest?.tabId === tab.tabId;
   useEffect(() => {
     if (!renameRequested) return;
-    startRename();
+    committedRef.current = false;
+    window.setTimeout(() => setIsEditing(true), 0);
     host.clearRenameRequest();
-  }, [renameRequested, startRename, host]);
+  }, [renameRequested, host]);
 
-  const commit = useCallback(
-    (value: string) => {
-      if (committedRef.current) return;
-      committedRef.current = true;
-      let next = value.trim();
-      if (renameMaxLength != null) next = next.slice(0, renameMaxLength);
-      if (next && next !== (renameValue ?? label)) host.commitRename(tab.tabId, next);
-      setIsEditing(false);
-    },
-    [host, label, renameMaxLength, renameValue, tab.tabId]
-  );
+  const commit = (value: string) => {
+    if (committedRef.current) return;
+    committedRef.current = true;
+    let next = value.trim();
+    if (renameMaxLength != null) next = next.slice(0, renameMaxLength);
+    if (next && next !== (renameValue ?? label)) host.commitRename(tab.tabId, next);
+    setIsEditing(false);
+  };
 
   const handleSelect = () => {
     host.setActiveTab(tab.tabId);

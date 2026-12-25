@@ -150,11 +150,6 @@ export const ConversationsPanel = observer(function ConversationsPanel() {
           onFocus={() => {
             if (isActive) taskView.setFocusedRegion('main');
           }}
-          onBlur={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-              // focus left the panel — no region change needed
-            }
-          }}
         >
           <PaneSizingContextProvider sessionIds={allSessionIds} bottomPadding={contextBarHeight}>
             <div className="flex min-h-0 flex-1 flex-col">
