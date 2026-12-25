@@ -10,7 +10,6 @@ import type {
   TabViewContext,
   TabContentProps,
 } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
-import { createTabProvider } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider-registry';
 import { DiffTabBarItem, DiffTabBarItemDragPreview } from './diff-tab-item';
 import { DiffView } from './main-panel/diff-view';
 import type { DiffPayload } from './stores/diff-tab-resource';
@@ -64,37 +63,36 @@ const DiffTabContent = observer(function DiffTabContent({ host }: TabContentProp
   return <DiffView tab={activeTab.resource as DiffTabResource} />;
 });
 
-export const diffTabProvider: TabProvider<'diff', DiffPayload, DiffTabResource, DiffOpenArgs> =
-  createTabProvider({
-    kind: 'diff',
-    mount: 'single',
-    resourceKey: diffResourceKey,
+export const diffTabProvider: TabProvider<'diff', DiffPayload, DiffTabResource, DiffOpenArgs> = {
+  kind: 'diff',
+  mount: 'single',
+  resourceKey: diffResourceKey,
 
-    onBeforeOpen(args: DiffOpenArgs, _ctx: TabViewContext): DiffPayload | null {
-      return activeFileToDiffPayload(args.activeFile, args.status);
-    },
+  onBeforeOpen(args: DiffOpenArgs, _ctx: TabViewContext): DiffPayload | null {
+    return activeFileToDiffPayload(args.activeFile, args.status);
+  },
 
-    initialize(
-      entry: TabEntry<DiffPayload>,
-      handle: TabHandle,
-      ctx: TabViewContext
-    ): DiffTabResource {
-      const taskCtx = ctx as TaskTabContext;
-      const manager = getDiffTabManagerStore(taskCtx.workspaceId);
-      if (!manager) {
-        throw new Error(`Diff tab manager unavailable for workspace ${taskCtx.workspaceId}`);
-      }
-      return new DiffTabResource(entry.tabId, entry.state, manager, handle);
-    },
+  initialize(
+    entry: TabEntry<DiffPayload>,
+    handle: TabHandle,
+    ctx: TabViewContext
+  ): DiffTabResource {
+    const taskCtx = ctx as TaskTabContext;
+    const manager = getDiffTabManagerStore(taskCtx.workspaceId);
+    if (!manager) {
+      throw new Error(`Diff tab manager unavailable for workspace ${taskCtx.workspaceId}`);
+    }
+    return new DiffTabResource(entry.tabId, entry.state, manager, handle);
+  },
 
-    dispose(_entry: TabEntry<DiffPayload>, resource: DiffTabResource): void {
-      resource.dispose();
-    },
+  dispose(_entry: TabEntry<DiffPayload>, resource: DiffTabResource): void {
+    resource.dispose();
+  },
 
-    TabBarItem: DiffTabBarItem,
-    TabBarItemDragPreview: DiffTabBarItemDragPreview,
-    TabContent: DiffTabContent,
-  });
+  TabBarItem: DiffTabBarItem,
+  TabBarItemDragPreview: DiffTabBarItemDragPreview,
+  TabContent: DiffTabContent,
+};
 
 export function diffGroupSuffix(diffGroup: DiffPayload['diffGroup']): string {
   switch (diffGroup) {

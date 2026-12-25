@@ -20,7 +20,6 @@ import type {
   TabResource,
   TabViewContext,
 } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
-import { createTabProvider } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider-registry';
 import {
   GenericTabDragPreview,
   GenericTabItem,
@@ -179,7 +178,7 @@ export const terminalTabProvider: TabProvider<
   TerminalTabState,
   TerminalTabResourceView,
   TerminalTabOpenArgs
-> = createTabProvider({
+> = {
   kind: 'terminal',
   mount: 'single',
   resourceKey: (state: TerminalTabState) => state.terminalId,
@@ -212,4 +211,4 @@ export const terminalTabProvider: TabProvider<
   TabBarItem: TerminalTabBarItem,
   TabBarItemDragPreview: TerminalTabBarItemDragPreview,
   TabContent: TerminalTabContent,
-});
+};

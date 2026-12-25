@@ -16,7 +16,6 @@ import type {
   TabContentProps,
   ResolvedTab,
 } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
-import { createTabProvider } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider-registry';
 import { BrowserTabBarItem, BrowserTabBarItemDragPreview } from './browser-tab-item';
 
 export interface BrowserState {
@@ -73,7 +72,7 @@ export const browserTabProvider: TabProvider<
   BrowserState,
   BrowserTabResource,
   BrowserOpenArgs
-> = createTabProvider({
+> = {
   kind: 'browser',
   resourceKey: (s: BrowserState) => s.browserId,
 
@@ -115,4 +114,4 @@ export const browserTabProvider: TabProvider<
   TabBarItem: BrowserTabBarItem,
   TabBarItemDragPreview: BrowserTabBarItemDragPreview,
   TabContent: BrowserTabContent,
-});
+};

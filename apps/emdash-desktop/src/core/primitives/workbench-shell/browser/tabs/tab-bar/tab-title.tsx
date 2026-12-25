@@ -6,14 +6,12 @@ export const TabTitle = observer(function TabTitle({
   isActive,
   isPreview,
   hasError,
-  maxWidth = 'max-w-[200px]',
   className,
   children,
 }: {
   isActive: boolean;
   isPreview?: boolean;
   hasError?: boolean;
-  maxWidth?: string;
   className?: string;
   children: React.ReactNode;
 }) {
@@ -22,8 +20,7 @@ export const TabTitle = observer(function TabTitle({
   return (
     <span
       className={cn(
-        'truncate p-1 text-sm opacity-85 group-hover:opacity-100 transition-opacity',
-        maxWidth,
+        'max-w-[200px] truncate p-1 text-sm opacity-85 group-hover:opacity-100 transition-opacity',
         isPreview && 'italic',
         isActive && isFocusedPane && 'opacity-100',
         hasError && 'text-foreground-destructive',

@@ -10,7 +10,6 @@ import type {
   TabResource,
   TabViewContext,
 } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
-import { createTabProvider } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider-registry';
 import {
   GenericTabDragPreview,
   GenericTabItem,
@@ -129,7 +128,7 @@ export const acpSubagentTabProvider: TabProvider<
   AcpSubagentState,
   AcpSubagentTab,
   AcpSubagentOpenArgs
-> = createTabProvider({
+> = {
   kind: ACP_SUBAGENT_TAB_KIND,
   mount: 'single',
   resourceKey: (state: AcpSubagentState) => `${state.conversationId}:${state.sessionId}`,
@@ -173,4 +172,4 @@ export const acpSubagentTabProvider: TabProvider<
   TabContent: observer(function AcpSubagentTabContent() {
     return <AcpSubagentPanel />;
   }),
-});
+};

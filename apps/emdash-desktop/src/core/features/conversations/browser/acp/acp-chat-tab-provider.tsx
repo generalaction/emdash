@@ -12,7 +12,6 @@ import type {
   TabBarItemProps,
   ResolvedTab,
 } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
-import { createTabProvider } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider-registry';
 import {
   GenericTabDragPreview,
   GenericTabItem,
@@ -113,7 +112,7 @@ export const acpChatTabProvider: TabProvider<
   AcpChatState,
   AcpChatTab,
   AcpChatOpenArgs
-> = createTabProvider({
+> = {
   kind: 'acp-chat',
   mount: 'single',
   resourceKey: (s: AcpChatState) => s.conversationId,
@@ -151,4 +150,4 @@ export const acpChatTabProvider: TabProvider<
   TabBarItem: AcpChatTabBarItem,
   TabBarItemDragPreview: AcpChatTabBarItemDragPreview,
   TabContent: AcpChatTabContent,
-});
+};
