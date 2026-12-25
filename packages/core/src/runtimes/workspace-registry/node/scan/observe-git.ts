@@ -119,7 +119,7 @@ export async function observeWorkspaceGit(
       readStatus(exec),
       readDivergence(exec),
     ]);
-    const identity = await readBranchIdentity(exec, branch, undefined);
+    const identity = await readBranchIdentity(exec, branch, options.remoteUrlCache);
     const untrackedAdded = await countUntrackedLines(workspacePath, status.untracked, options);
     const tracked = await readTrackedDiffStats(exec);
     const diffStats =
@@ -165,7 +165,7 @@ export async function observeWorkspaceGitRefs(
       readHeadOid(exec),
       readDivergence(exec),
     ]);
-    const identity = await readBranchIdentity(exec, branch, options.remoteUrlCache);
+    const identity = await readBranchIdentity(exec, branch, undefined);
     return {
       branch,
       dirty: previous?.dirty ?? false,

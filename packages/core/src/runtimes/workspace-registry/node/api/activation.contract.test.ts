@@ -62,7 +62,10 @@ describe('workspace registry activation lifecycle', () => {
   }
 
   function restartRegistry(): void {
-    restartRegistry();
+    wire.dispose();
+    runtime.dispose();
+    runtime = createRegistryRuntime();
+    wire = createTestWire(workspaceRegistryContract, createWorkspaceRegistryController(runtime));
   }
 
   beforeEach(async () => {
