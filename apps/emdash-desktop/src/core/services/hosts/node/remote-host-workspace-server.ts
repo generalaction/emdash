@@ -91,65 +91,59 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
   }
 
   refresh(options: RefreshOptions = {}): Promise<void> {
-    const connectionId = this.connectionId;
     const action = options.force ? 'refresh:force' : 'refresh';
-    return this.serialized(connectionId, action, (signal) =>
-      this.refreshUnserialized(connectionId, signal, options)
-    );
+    return this.serialized(action, (signal) => this.refreshUnserialized(signal, options));
   }
 
   install(): Promise<void> {
-    const connectionId = this.connectionId;
-    return this.serialized(connectionId, 'install', async (signal, noteFailure) => {
+    return this.serialized('install', async (signal, noteFailure) => {
       this.deps.provision.drop();
       this.deps.provision.resetAutomaticStarts();
       const layout = await this.resolveLayout(signal);
       throwIfAborted(signal);
-      this.deps.state.set(connectionId, {
+      this.deps.state.set(this.connectionId, {
         status: 'booting',
         detail: 'Installing workspace server',
       });
-      const version = await this.deps.installer.install({ connectionId, layout, signal });
+      const version = await this.deps.installer.install({ connectionId: this.connectionId, layout, signal });
       throwIfAborted(signal);
-      this.deps.state.set(connectionId, {
+      this.deps.state.set(this.connectionId, {
         status: 'booting',
         version,
         detail: 'Starting workspace server',
       });
-      await this.startAndVerify(connectionId, layout, version, signal, noteFailure);
+      await this.startAndVerify(layout, version, signal, noteFailure);
     });
   }
 
   start(): Promise<void> {
-    const connectionId = this.connectionId;
-    return this.serialized(connectionId, 'start', async (signal, noteFailure) => {
+    return this.serialized('start', async (signal, noteFailure) => {
       this.deps.provision.drop();
       this.deps.provision.resetAutomaticStarts();
-      const { layout, version } = await this.resolveInstalled(connectionId, signal);
+      const { layout, version } = await this.resolveInstalled(signal);
       throwIfAborted(signal);
-      this.deps.state.set(connectionId, {
+      this.deps.state.set(this.connectionId, {
         status: 'booting',
         version,
         detail: 'Starting workspace server',
       });
-      await this.startAndVerify(connectionId, layout, version, signal, noteFailure);
+      await this.startAndVerify(layout, version, signal, noteFailure);
     });
   }
 
   stop(): Promise<void> {
-    const connectionId = this.connectionId;
-    return this.serialized(connectionId, 'stop', async (signal) => {
+    return this.serialized('stop', async (signal) => {
       this.deps.provision.drop();
-      const { layout, version } = await this.resolveInstalled(connectionId, signal);
+      const { layout, version } = await this.resolveInstalled(signal);
       throwIfAborted(signal);
-      this.deps.state.set(connectionId, {
+      this.deps.state.set(this.connectionId, {
         status: 'shutting-down',
         version,
         detail: 'Shutting down workspace server',
       });
-      await this.deps.daemon.stop(connectionId, layout, signal);
+      await this.deps.daemon.stop(this.connectionId, layout, signal);
       throwIfAborted(signal);
-      this.deps.state.set(connectionId, {
+      this.deps.state.set(this.connectionId, {
         status: 'stopped',
         version,
         ...latestVersionState(this.cachedLatestVersion(), version),
@@ -158,59 +152,56 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
   }
 
   restart(): Promise<void> {
-    const connectionId = this.connectionId;
-    return this.serialized(connectionId, 'restart', async (signal, noteFailure) => {
+    return this.serialized('restart', async (signal, noteFailure) => {
       this.deps.provision.drop();
       this.deps.provision.resetAutomaticStarts();
-      const { layout, version } = await this.resolveInstalled(connectionId, signal);
+      const { layout, version } = await this.resolveInstalled(signal);
       throwIfAborted(signal);
-      this.deps.state.set(connectionId, {
+      this.deps.state.set(this.connectionId, {
         status: 'shutting-down',
         version,
         detail: 'Restarting workspace server',
       });
-      await this.deps.daemon.stop(connectionId, layout, signal).catch(rethrowSshFailure);
+      await this.deps.daemon.stop(this.connectionId, layout, signal).catch(rethrowSshFailure);
       throwIfAborted(signal);
-      this.deps.state.set(connectionId, {
+      this.deps.state.set(this.connectionId, {
         status: 'booting',
         version,
         detail: 'Restarting workspace server',
       });
-      await this.startAndVerify(connectionId, layout, version, signal, noteFailure);
+      await this.startAndVerify(layout, version, signal, noteFailure);
     });
   }
 
   update(): Promise<void> {
-    const connectionId = this.connectionId;
-    return this.serialized(connectionId, 'update', async (signal, noteFailure) => {
+    return this.serialized('update', async (signal, noteFailure) => {
       this.deps.provision.drop();
       this.deps.provision.resetAutomaticStarts();
       const layout = await this.resolveLayout(signal);
       throwIfAborted(signal);
-      this.deps.state.set(connectionId, {
+      this.deps.state.set(this.connectionId, {
         status: 'booting',
         detail: 'Updating workspace server',
       });
-      const version = await this.deps.installer.install({ connectionId, layout, signal });
+      const version = await this.deps.installer.install({ connectionId: this.connectionId, layout, signal });
       throwIfAborted(signal);
-      this.deps.state.set(connectionId, {
+      this.deps.state.set(this.connectionId, {
         status: 'shutting-down',
         version,
         detail: 'Restarting workspace server',
       });
-      await this.deps.daemon.stop(connectionId, layout, signal).catch(rethrowSshFailure);
+      await this.deps.daemon.stop(this.connectionId, layout, signal).catch(rethrowSshFailure);
       throwIfAborted(signal);
-      this.deps.state.set(connectionId, {
+      this.deps.state.set(this.connectionId, {
         status: 'booting',
         version,
         detail: 'Restarting workspace server',
       });
-      await this.startAndVerify(connectionId, layout, version, signal, noteFailure);
+      await this.startAndVerify(layout, version, signal, noteFailure);
     });
   }
 
   private async refreshUnserialized(
-    connectionId: string,
     signal: AbortSignal,
     options: RefreshOptions
   ): Promise<void> {
@@ -219,42 +210,42 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
     try {
       const layout = await this.resolveLayout(signal);
       throwIfAborted(signal);
-      const version = await this.deps.installer.installedVersion(connectionId, layout, signal);
+      const version = await this.deps.installer.installedVersion(this.connectionId, layout, signal);
       throwIfAborted(signal);
       if (!version) {
         this.deps.provision.drop();
-        this.deps.state.set(connectionId, { status: 'not-installed' });
+        this.deps.state.set(this.connectionId, { status: 'not-installed' });
         return;
       }
-      const latestVersion = await this.resolveLatestVersion(connectionId, signal, options);
+      const latestVersion = await this.resolveLatestVersion(signal, options);
       throwIfAborted(signal);
 
       try {
         const handshake = await this.deps.wire.dialOnce(
-          sshWorkspaceServerTarget(connectionId, layout),
+          sshWorkspaceServerTarget(this.connectionId, layout),
           { signal }
         );
         throwIfAborted(signal);
-        this.publishHealthy(connectionId, handshake, latestVersion);
+        this.publishHealthy(handshake, latestVersion);
       } catch (error) {
         throwIfAborted(signal);
         this.deps.provision.drop();
         if (error instanceof WorkspaceServerProtocolError) {
-          this.publishFailure(connectionId, error, { version, latestVersion });
+          this.publishFailure(error, { version, latestVersion });
         } else if (isMissingWorkspaceServerDialError(error)) {
-          this.deps.state.set(connectionId, {
+          this.deps.state.set(this.connectionId, {
             status: 'stopped',
             version,
             ...latestVersionState(latestVersion, version),
           });
         } else {
-          this.publishFailure(connectionId, error, { version, latestVersion });
+          this.publishFailure(error, { version, latestVersion });
         }
       }
     } catch (error) {
       throwIfAborted(signal);
       this.deps.provision.drop();
-      this.publishFailure(connectionId, error);
+      this.publishFailure(error);
       throw error;
     }
   }
@@ -269,30 +260,28 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
   }
 
   private async resolveInstalled(
-    connectionId: string,
     signal: AbortSignal
   ): Promise<{ layout: WorkspaceServerLayout; version: string }> {
     const layout = await this.resolveLayout(signal);
     throwIfAborted(signal);
-    const version = await this.deps.installer.installedVersion(connectionId, layout, signal);
+    const version = await this.deps.installer.installedVersion(this.connectionId, layout, signal);
     throwIfAborted(signal);
     if (!version) {
-      this.deps.state.set(connectionId, { status: 'not-installed' });
+      this.deps.state.set(this.connectionId, { status: 'not-installed' });
       throw new HostServerOperationError('not-installed', 'The workspace server is not installed');
     }
     return { layout, version };
   }
 
   private async startAndVerify(
-    connectionId: string,
     layout: WorkspaceServerLayout,
     version: string,
     signal: AbortSignal,
     noteFailure: (message: string) => void
   ): Promise<void> {
-    const target = sshWorkspaceServerTarget(connectionId, layout);
+    const target = sshWorkspaceServerTarget(this.connectionId, layout);
     const handshake = await launchAndWait({
-      launch: () => this.deps.daemon.start(connectionId, layout, signal),
+      launch: () => this.deps.daemon.start(this.connectionId, layout, signal),
       probe: () => this.deps.wire.dialOnce(target, { signal }),
       version,
       signal,
@@ -300,15 +289,14 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
       noteFailure,
     });
     throwIfAborted(signal);
-    this.publishHealthy(connectionId, handshake);
+    this.publishHealthy(handshake);
   }
 
   private publishHealthy(
-    connectionId: string,
     handshake: WireInitializeResult,
     latestVersion = this.cachedLatestVersion()
   ): void {
-    this.deps.state.set(connectionId, {
+    this.deps.state.set(this.connectionId, {
       status: 'healthy',
       version: handshake.server.appVersion,
       ...latestVersionState(latestVersion, handshake.server.appVersion),
@@ -317,17 +305,16 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
   }
 
   private publishFailure(
-    connectionId: string,
     error: unknown,
     metadata: { version?: string; latestVersion?: string } = {}
   ): void {
     const failure = operationFailure(error);
     if (failure.code === 'not-installed') return;
-    const current = this.deps.state.get(connectionId);
+    const current = this.deps.state.get(this.connectionId);
     const version = metadata.version ?? current?.version;
     const latestVersion = metadata.latestVersion ?? this.cachedLatestVersion();
     if (isProtocolFailure(failure.code)) {
-      this.deps.state.set(connectionId, {
+      this.deps.state.set(this.connectionId, {
         status: 'healthy',
         ...versionState(version),
         ...latestVersionState(latestVersion, version),
@@ -336,7 +323,7 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
       });
       return;
     }
-    this.deps.state.set(connectionId, {
+    this.deps.state.set(this.connectionId, {
       status: 'failed',
       ...versionState(version),
       ...latestVersionState(latestVersion, version),
@@ -345,7 +332,6 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
   }
 
   private async resolveLatestVersion(
-    connectionId: string,
     signal: AbortSignal,
     options: RefreshOptions
   ): Promise<string | undefined> {
@@ -359,7 +345,7 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
     }
 
     try {
-      const version = await this.deps.installer.availableVersion(connectionId, signal);
+      const version = await this.deps.installer.availableVersion(this.connectionId, signal);
       throwIfAborted(signal);
       this.latestVersion = { version, checkedAt: systemClock.now() };
       return version;
@@ -374,7 +360,6 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
   }
 
   private serialized(
-    connectionId: string,
     action: HostServerAction,
     operation: (signal: AbortSignal, noteFailure: (message: string) => void) => Promise<void>
   ): Promise<void> {
@@ -387,7 +372,7 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
     const promise = (predecessor ?? Promise.resolve())
       .then(async () => {
         const result = await scope
-          .run(`${action}:${connectionId}`, async (signal) => {
+          .run(`${action}:${this.connectionId}`, async (signal) => {
             let lastFailure: string | undefined;
             try {
               await runWithTimeout(
@@ -417,7 +402,7 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
         if (!result.success) throw result.error;
       })
       .catch((error: unknown) => {
-        if (!scope.disposed) this.publishFailure(connectionId, error);
+        if (!scope.disposed) this.publishFailure(error);
         throw error;
       })
       .finally(() => {

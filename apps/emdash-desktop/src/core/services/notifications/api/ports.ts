@@ -1,5 +1,4 @@
 import type { Result } from '@emdash/shared';
-import type { Clock } from '@emdash/shared/scheduling';
 import type { AppNotification, NotificationDeliveryEvent } from './schemas';
 
 export type NotificationSummary = {

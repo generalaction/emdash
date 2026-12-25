@@ -235,13 +235,12 @@ describe('RemoteHostWorkspaceServer', () => {
     await fixture.dispose();
   });
 
-  it('invalidates the wire client before stopping the daemon', async () => {
+  it('stops the daemon and publishes the stopped state', async () => {
     const fixture = createFixture();
 
     await fixture.operations.stop();
 
     expect(fixture.provision.drop).toHaveBeenCalledWith();
-    expect(fixture.wire.invalidateConnection).toHaveBeenCalledWith('ssh-1');
     expect(fixture.daemon.stop).toHaveBeenCalledOnce();
     expect(fixture.status('ssh-1')).toEqual({ status: 'stopped', version: '1.2.3' });
     await fixture.dispose();
@@ -282,7 +281,6 @@ describe('RemoteHostWorkspaceServer', () => {
       expect(fixture.daemon.start).not.toHaveBeenCalled();
       expect(fixture.daemon.stop).not.toHaveBeenCalled();
       expect(fixture.wire.dialOnce).not.toHaveBeenCalled();
-      expect(fixture.wire.invalidateConnection).not.toHaveBeenCalled();
       await fixture.dispose();
     }
   );
@@ -309,7 +307,6 @@ function createFixture(options: { platform?: 'posix' | 'win32' } = {}) {
   };
   const wire = {
     dialOnce: vi.fn(async () => handshake()),
-    invalidateConnection: vi.fn(async () => {}),
   };
   const provision = {
     drop: vi.fn(),

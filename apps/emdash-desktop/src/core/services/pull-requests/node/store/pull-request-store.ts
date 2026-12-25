@@ -455,18 +455,6 @@ export class PullRequestStore {
       .filter((number) => Number.isInteger(number) && number > 0);
   }
 
-  getChecksCommitSha(pullRequestUrl: string): string | null {
-    return (
-      this.handle.connection.get<{ commitSha: string }>(
-        `SELECT commit_sha AS commitSha
-        FROM pull_request_checks
-        WHERE pull_request_url = ?
-        LIMIT 1`,
-        [pullRequestUrl]
-      )?.commitSha ?? null
-    );
-  }
-
   replaceChecksForHead(
     pullRequestUrl: string,
     headRefOid: string,
@@ -484,10 +472,6 @@ export class PullRequestStore {
       this.writeChecks(pullRequestUrl, checks, fetchedAt);
       return true;
     });
-  }
-
-  replaceChecks(pullRequestUrl: string, checks: PullRequestCheck[], fetchedAt = Date.now()): void {
-    this.handle.transaction(() => this.writeChecks(pullRequestUrl, checks, fetchedAt));
   }
 
   private writeChecks(pullRequestUrl: string, checks: PullRequestCheck[], fetchedAt: number): void {
@@ -520,15 +504,6 @@ export class PullRequestStore {
         ]
       );
     }
-  }
-
-  clearChecks(pullRequestUrl: string): void {
-    this.handle.connection.run('UPDATE pull_requests SET checks_fetched_at = NULL WHERE url = ?', [
-      pullRequestUrl,
-    ]);
-    this.handle.connection.run('DELETE FROM pull_request_checks WHERE pull_request_url = ?', [
-      pullRequestUrl,
-    ]);
   }
 
   saveCommentObservation(

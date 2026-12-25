@@ -1,5 +1,5 @@
 import type { workspaceWireContract, WireInitializeResult } from '@emdash/core/workspace-server';
-import { runWithTimeout, waitWithSignal, type Clock } from '@emdash/shared/scheduling';
+import { runWithTimeout, waitWithSignal } from '@emdash/shared/scheduling';
 import type { Connection, ContractClient, WireTransport } from '@emdash/wire/rpc';
 import type { WorkspaceServerTarget } from '../../../api/targets';
 import type { WorkspaceServerSshPort } from '../ports';
@@ -19,16 +19,12 @@ export interface WorkspaceServerDialer {
     target: WorkspaceServerTarget,
     options?: { signal?: AbortSignal; timeoutMs?: number }
   ): Promise<WireInitializeResult>;
-  invalidateConnection(connectionId: string): Promise<void>;
 }
 
 export type WorkspaceServerDialerOptions = {
-  clock?: Clock;
-  protocolVersion?: string;
   client?: { id: string; appVersion: string };
   ssh?: WorkspaceServerSshPort;
   openTransport?: (target: WorkspaceServerTarget) => Promise<WireTransport>;
-  invalidateConnection?(connectionId: string): Promise<void>;
 };
 
 /** Provisioning probes only. Retained connections and retries belong to the Host supervisor. */
@@ -37,7 +33,6 @@ export function createWorkspaceServerDialer(
 ): WorkspaceServerDialer {
   return {
     dialOnce: (target, dialOptions = {}) => dialOnce(target, options, dialOptions),
-    invalidateConnection: (id) => options.invalidateConnection?.(id) ?? Promise.resolve(),
   };
 }
 
@@ -68,7 +63,6 @@ async function dialOnce(
         return await waitWithSignal(
           initializeWorkspaceServerTransport(
             candidate,
-            managerOptions.protocolVersion,
             managerOptions.client
           ),
           timeoutSignal
@@ -77,7 +71,6 @@ async function dialOnce(
       {
         timeoutMs: options.timeoutMs ?? 5_000,
         signal: options.signal,
-        clock: managerOptions.clock,
       }
     );
   } finally {

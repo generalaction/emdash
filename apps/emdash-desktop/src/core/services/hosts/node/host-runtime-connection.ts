@@ -1,5 +1,9 @@
 import { runsTeamCommands } from '@emdash/core/primitives/emdash-config/api';
-import { workspaceWireContract, type WireInitializeResult } from '@emdash/core/workspace-server';
+import {
+  PROTOCOL_VERSION,
+  workspaceWireContract,
+  type WireInitializeResult,
+} from '@emdash/core/workspace-server';
 import type { Unsubscribe } from '@emdash/shared';
 import type { Scope } from '@emdash/shared/concurrency';
 import { runWithTimeout, waitWithSignal, type Clock } from '@emdash/shared/scheduling';
@@ -243,7 +247,7 @@ export class HostRuntimeConnection {
       const handshake = await runWithTimeout(
         (inner) =>
           waitWithSignal(
-            initializeWorkspaceServerTransport(opened, undefined, this.options.client),
+            initializeWorkspaceServerTransport(opened, PROTOCOL_VERSION, this.options.client),
             inner
           ),
         { signal, clock: this.options.clock, timeoutMs: this.options.initializeTimeoutMs }
