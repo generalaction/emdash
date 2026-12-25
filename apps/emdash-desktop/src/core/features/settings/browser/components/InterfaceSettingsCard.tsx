@@ -19,7 +19,7 @@ const InterfaceSettingsCard: React.FC = () => {
 
   return (
     <SettingsCard>
-      <SeparatedList gap="1rem" direction="column">
+      <SeparatedList gap="1rem">
         <SettingRow
           title="Context bar"
           description="Hide the on-screen context trigger. The keyboard shortcut still works."

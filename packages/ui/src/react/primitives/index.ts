@@ -27,7 +27,7 @@ export { AbsoluteTime, type AbsoluteTimeProps } from './time/absolute-time';
 export { CountdownTime, type CountdownTimeProps } from './time/countdown-time';
 export { RelativeTime, type RelativeTimeProps } from './time/relative-time';
 export { Heading, type HeadingProps } from './typography/Heading';
-export { textVariants, type TextVariantProps } from './typography/typography.variants';
+export { textVariants, type TextVariantProps } from './typography/typography.variants.css';
 
 // ── Toggle (standalone) + ToggleGroup namespace ───────────────────────────────
 export { Toggle, ToggleGroup, type ToggleProps, type ToggleGroupProps } from './toggle';
@@ -106,7 +106,7 @@ export {
 export { resolveFileIconClass } from '../lib/file-icons';
 // Relative re-exports: the dts emitter rewrites aliased (`@styles/*`) imports
 // to a dangling relative path, silently degrading the exported types.
-export { controlVariants, type ControlVariantProps } from '../../styles/recipes/control';
-export { inputVariants, type InputVariantProps } from '../../styles/recipes/input';
+export { controlVariants, type ControlVariantProps } from '../../styles/recipes/control.css';
+export { inputVariants, type InputVariantProps } from '../../styles/recipes/input.css';
 
 export { Meter, type MeterProps } from './meter';

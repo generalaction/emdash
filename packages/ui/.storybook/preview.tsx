@@ -1,3 +1,5 @@
+import { SURFACE_LEVELS } from '@emdash/theme';
+import { THEME_MANIFEST } from '@emdash/theme/manifest';
 import type { Decorator, Preview } from '@storybook/react-vite';
 import React from 'react';
 import { ThemeProvider } from '../src/react/primitives/theme-provider';
@@ -11,14 +13,7 @@ import '../src/react/chat-ui/chat-theme.css';
 // Opt-in element-defaults (body bg/fg, scrollbars, selection) using --em-* tokens.
 import '../src/styles/base.css';
 
-const SURFACE_FAMILIES = [
-  'none',
-  'sunken',
-  'base',
-  'base-emphasis',
-  'elevated',
-  'elevated-emphasis',
-] as const;
+const SURFACE_FAMILIES = ['none', ...SURFACE_LEVELS] as const;
 type SurfaceFamily = (typeof SURFACE_FAMILIES)[number];
 
 const withTheme: Decorator = (Story, context) => {
@@ -64,12 +59,11 @@ const preview: Preview = {
       toolbar: {
         title: 'Color mode',
         icon: 'circlehollow',
-        items: [
-          { value: 'light', title: 'Light', icon: 'sun' },
-          { value: 'dark', title: 'Dark', icon: 'moon' },
-          { value: 'solarized-light', title: 'Solarized Light', icon: 'sun' },
-          { value: 'solarized-dark', title: 'Solarized Dark', icon: 'moon' },
-        ],
+        items: THEME_MANIFEST.map(({ id, label, polarity }) => ({
+          value: id,
+          title: label,
+          icon: polarity === 'dark' ? 'moon' : 'sun',
+        })),
         dynamicTitle: true,
       },
     },

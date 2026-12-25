@@ -20,7 +20,7 @@ import {
 } from '../contract/roles';
 import type { Scales, Surfaces, Polarity } from '../contract/roles';
 import { SEMANTIC_TEMPLATE } from '../contract/semantic-template';
-import { toP3String } from './color-format';
+import { resolveScaleRef, toP3String } from './color-format';
 import { shiftOklabL } from './surfaces';
 
 // ── Ref resolution ────────────────────────────────────────────────────────────
@@ -45,21 +45,7 @@ function resolveRef(ref: string, scales: Scales, _surfaces: Surfaces): string {
     return `color-mix(in srgb, ${resolved.join(', ')})`;
   }
 
-  const [scaleName, stepOrContrast] = ref.split('.') as [string, string];
-
-  const scale = scales[scaleName as keyof Scales];
-  if (!scale) {
-    throw new Error(`resolve: unknown scale "${scaleName}" in ref "${ref}"`);
-  }
-
-  if (stepOrContrast === 'contrast') return scale.contrast;
-
-  const stepNum = parseInt(stepOrContrast, 10);
-  if (isNaN(stepNum) || stepNum < 1 || stepNum > 12) {
-    throw new Error(`resolve: invalid step "${stepOrContrast}" in ref "${ref}"`);
-  }
-
-  return scale.steps[stepNum - 1];
+  return resolveScaleRef(ref, scales);
 }
 
 // ── Surface vars ──────────────────────────────────────────────────────────────

@@ -10,7 +10,7 @@ import * as styles from './search-results-tree.css';
 const ROW_HEIGHT = 28;
 const OVERSCAN = 12;
 
-export type { HighlightSegment, SearchResultRange } from './highlight';
+export type { SearchResultRange } from './highlight';
 
 export interface SearchResultMatch {
   lineNumber: number;

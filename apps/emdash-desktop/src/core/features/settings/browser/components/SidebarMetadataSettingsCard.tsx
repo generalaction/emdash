@@ -22,7 +22,7 @@ const SidebarMetadataSettingsCard: React.FC = () => {
 
   return (
     <SettingsCard>
-      <SeparatedList gap="1rem" direction="column">
+      <SeparatedList gap="1rem">
         <SettingRow
           title="Left sidebar line changes"
           description="Show added and removed line counts for tasks in the left sidebar."

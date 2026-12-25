@@ -54,11 +54,11 @@
       "default": "./dist/styles/utilities/sprinkles.js"
     },
     "./styles/recipes/control": {
-      "types": "./dist/src/styles/recipes/control.d.ts",
+      "types": "./dist/src/styles/recipes/control.css.d.ts",
       "default": "./dist/styles/recipes/control.js"
     },
     "./styles/recipes/input": {
-      "types": "./dist/src/styles/recipes/input.d.ts",
+      "types": "./dist/src/styles/recipes/input.css.d.ts",
       "default": "./dist/styles/recipes/input.js"
     },
     "./styles/recipes/card": {

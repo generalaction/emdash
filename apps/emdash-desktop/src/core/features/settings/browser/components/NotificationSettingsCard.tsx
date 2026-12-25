@@ -92,7 +92,7 @@ const NotificationSettingsCard: React.FC = () => {
 
   return (
     <SettingsCard>
-      <SeparatedList gap="0.75rem" direction="column">
+      <SeparatedList gap="0.75rem">
         <SettingRow
           title="Notifications"
           description="Get notified when agents need your attention."
@@ -118,7 +118,7 @@ const NotificationSettingsCard: React.FC = () => {
             !notifications?.enabled && 'pointer-events-none opacity-33'
           )}
         >
-          <SeparatedList gap="0.75rem" direction="column">
+          <SeparatedList gap="0.75rem">
             <SettingRow
               title="Sound"
               description="Play audio cues for agent events."

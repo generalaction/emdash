@@ -14,6 +14,35 @@ const meta: Meta<typeof SegmentedSpinnerIcon> = {
 export default meta;
 type Story = StoryObj<typeof SegmentedSpinnerIcon>;
 
+/** An icon above a small mono label. */
+function Captioned({
+  label,
+  gap = '0.5rem',
+  color,
+  children,
+}: {
+  label: string;
+  gap?: string;
+  color?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap, color }}>
+      {children}
+      <span
+        style={{
+          fontSize: 'var(--em-text-xs)',
+          color: 'var(--em-foreground-muted)',
+          fontFamily: 'var(--em-font-mono)',
+          whiteSpace: 'nowrap',
+        }}
+      >
+        {label}
+      </span>
+    </div>
+  );
+}
+
 // ── Single default ─────────────────────────────────────────────────────────────
 
 export const Default: Story = {
@@ -36,27 +65,9 @@ export const Sizes: Story = {
   render: () => (
     <div style={{ display: 'flex', alignItems: 'center', gap: '1.5rem' }}>
       {SIZES.map(({ label, size }) => (
-        <div
-          key={label}
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            gap: '0.5rem',
-          }}
-        >
+        <Captioned key={label} label={label}>
           <SegmentedSpinnerIcon size={size} />
-          <span
-            style={{
-              fontSize: 'var(--em-text-xs)',
-              color: 'var(--em-foreground-muted)',
-              fontFamily: 'var(--em-font-mono)',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {label}
-          </span>
-        </div>
+        </Captioned>
       ))}
     </div>
   ),
@@ -78,28 +89,9 @@ export const Colors: Story = {
   render: () => (
     <div style={{ display: 'flex', alignItems: 'center', gap: '1.5rem' }}>
       {COLORS.map(({ label, color }) => (
-        <div
-          key={label}
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            gap: '0.5rem',
-            color,
-          }}
-        >
+        <Captioned key={label} label={label} color={color}>
           <SegmentedSpinnerIcon size="1.5rem" />
-          <span
-            style={{
-              fontSize: 'var(--em-text-xs)',
-              color: 'var(--em-foreground-muted)',
-              fontFamily: 'var(--em-font-mono)',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {label}
-          </span>
-        </div>
+        </Captioned>
       ))}
     </div>
   ),
@@ -117,46 +109,12 @@ export const VsLucideLoader: Story = {
     <>
       <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
       <div style={{ display: 'flex', alignItems: 'center', gap: '3rem' }}>
-        <div
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            gap: '0.75rem',
-            color: 'var(--em-foreground-muted)',
-          }}
-        >
+        <Captioned label="Loader2Icon + rotate" gap="0.75rem" color="var(--em-foreground-muted)">
           <Loader2Icon width={32} height={32} style={spinStyle} />
-          <span
-            style={{
-              fontSize: 'var(--em-text-xs)',
-              color: 'var(--em-foreground-muted)',
-              fontFamily: 'var(--em-font-mono)',
-            }}
-          >
-            Loader2Icon + rotate
-          </span>
-        </div>
-        <div
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            gap: '0.75rem',
-            color: 'var(--em-foreground-muted)',
-          }}
-        >
+        </Captioned>
+        <Captioned label="SegmentedSpinnerIcon" gap="0.75rem" color="var(--em-foreground-muted)">
           <SegmentedSpinnerIcon size="2rem" />
-          <span
-            style={{
-              fontSize: 'var(--em-text-xs)',
-              color: 'var(--em-foreground-muted)',
-              fontFamily: 'var(--em-font-mono)',
-            }}
-          >
-            SegmentedSpinnerIcon
-          </span>
-        </div>
+        </Captioned>
       </div>
     </>
   ),

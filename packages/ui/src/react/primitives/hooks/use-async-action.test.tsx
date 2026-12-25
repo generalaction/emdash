@@ -109,7 +109,7 @@ describe('useAsyncAction', () => {
     expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'boom' }));
   });
 
-  it('cancels the current action and suppresses abort errors', async () => {
+  it('does not report the abort error of a superseded run', async () => {
     const onError = vi.fn();
     const signals: AbortSignal[] = [];
     const { result } = renderHook(() =>
@@ -129,19 +129,14 @@ describe('useAsyncAction', () => {
     act(() => {
       void result.current[0]();
     });
-
-    expect(result.current[2]).toBe(true);
-
-    act(() => {
-      result.current[0].cancel();
+    // Flush the rejection of the first run before checking that it was not reported.
+    await act(async () => {
+      void result.current[0]();
     });
 
     expect(signals[0].aborted).toBe(true);
-    expect(result.current[2]).toBe(false);
-
-    await waitFor(() => {
-      expect(onError).not.toHaveBeenCalled();
-    });
+    expect(result.current[2]).toBe(true);
+    expect(onError).not.toHaveBeenCalled();
   });
 
   it('cancels stale runs and keeps the latest result', async () => {

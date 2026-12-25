@@ -1,3 +1,4 @@
+import { SURFACE_LEVELS } from '@emdash/theme';
 import { Box } from '@react/primitives/box';
 import { ThemeProvider } from '@react/primitives/theme-provider';
 import type { Meta, StoryObj } from '@storybook/react-vite';
@@ -7,13 +8,13 @@ import { ScrollFade } from './scroll-fade';
 import * as s from '@react/story-layout.css';
 import { sx } from '@styles/utilities/sprinkles.css';
 
-const SURFACE_LEVELS = [
-  'sunken',
-  'base',
-  'base-emphasis',
-  'elevated',
-  'elevated-emphasis',
-] as const;
+const box = sx({
+  background: 'surface',
+  borderWidth: '1',
+  borderStyle: 'solid',
+  borderColor: 'border',
+  rounded: 'sm',
+});
 
 const meta: Meta<typeof ScrollFade> = {
   title: 'Primitives/ScrollFade',
@@ -40,19 +41,7 @@ function Paragraph({ n = 1 }: { n?: number }) {
 /** Vertical fade — content overflows, the top fade appears as you scroll down. */
 export const VerticalOverflow: Story = {
   render: () => (
-    <ScrollFade
-      className={cx(
-        sx({
-          background: 'surface',
-          borderWidth: '1',
-          borderStyle: 'solid',
-          borderColor: 'border',
-          rounded: 'sm',
-        }),
-        s.h48,
-        s.w80
-      )}
-    >
+    <ScrollFade className={cx(box, s.h48, s.w80)}>
       <Box display="flex" flexDirection="column" gap="3" padding="4">
         <Paragraph n={8} />
       </Box>
@@ -63,19 +52,7 @@ export const VerticalOverflow: Story = {
 /** No overflow — the top fade should not appear when content fits. */
 export const VerticalNoOverflow: Story = {
   render: () => (
-    <ScrollFade
-      className={cx(
-        sx({
-          background: 'surface',
-          borderWidth: '1',
-          borderStyle: 'solid',
-          borderColor: 'border',
-          rounded: 'sm',
-        }),
-        s.h48,
-        s.w80
-      )}
-    >
+    <ScrollFade className={cx(box, s.h48, s.w80)}>
       <Box display="flex" flexDirection="column" gap="3" padding="4">
         <Paragraph n={2} />
       </Box>
@@ -123,20 +100,7 @@ export const CustomSize: Story = {
     <Box display="flex" gap="6">
       <Box display="flex" flexDirection="column" gap="1">
         <p className={cx(sx({ fontSize: 'xs', color: 'foregroundMuted' }))}>size=12 (subtle)</p>
-        <ScrollFade
-          size={12}
-          className={cx(
-            sx({
-              background: 'surface',
-              borderWidth: '1',
-              borderStyle: 'solid',
-              borderColor: 'border',
-              rounded: 'sm',
-            }),
-            s.h48,
-            s.w52
-          )}
-        >
+        <ScrollFade size={12} className={cx(box, s.h48, s.w52)}>
           <Box display="flex" flexDirection="column" gap="3" padding="4">
             <Paragraph n={8} />
           </Box>
@@ -144,20 +108,7 @@ export const CustomSize: Story = {
       </Box>
       <Box display="flex" flexDirection="column" gap="1">
         <p className={cx(sx({ fontSize: 'xs', color: 'foregroundMuted' }))}>size=48 (dramatic)</p>
-        <ScrollFade
-          size={48}
-          className={cx(
-            sx({
-              background: 'surface',
-              borderWidth: '1',
-              borderStyle: 'solid',
-              borderColor: 'border',
-              rounded: 'sm',
-            }),
-            s.h48,
-            s.w52
-          )}
-        >
+        <ScrollFade size={48} className={cx(box, s.h48, s.w52)}>
           <Box display="flex" flexDirection="column" gap="3" padding="4">
             <Paragraph n={8} />
           </Box>
@@ -176,19 +127,7 @@ export const AllSurfaces: Story = {
           <p className={cx(sx({ marginBottom: '2', fontSize: 'xs', color: 'foregroundMuted' }))}>
             .surface-{level}
           </p>
-          <ScrollFade
-            className={cx(
-              sx({
-                background: 'surface',
-                borderWidth: '1',
-                borderStyle: 'solid',
-                borderColor: 'border',
-                rounded: 'sm',
-              }),
-              s.h40,
-              s.w44
-            )}
-          >
+          <ScrollFade className={cx(box, s.h40, s.w44)}>
             <Box display="flex" flexDirection="column" gap="3" padding="3">
               <Paragraph n={8} />
             </Box>
@@ -210,19 +149,7 @@ export const BothModes: Story = {
         <p className={cx(sx({ marginBottom: '4', fontSize: 'sm', color: 'foreground' }))}>
           Light mode
         </p>
-        <ScrollFade
-          className={cx(
-            sx({
-              background: 'surface',
-              borderWidth: '1',
-              borderStyle: 'solid',
-              borderColor: 'border',
-              rounded: 'sm',
-            }),
-            s.h48,
-            s.w80
-          )}
-        >
+        <ScrollFade className={cx(box, s.h48, s.w80)}>
           <Box display="flex" flexDirection="column" gap="3" padding="4">
             <Paragraph n={8} />
           </Box>
@@ -235,19 +162,7 @@ export const BothModes: Story = {
         <p className={cx(sx({ marginBottom: '4', fontSize: 'sm', color: 'foreground' }))}>
           Dark mode
         </p>
-        <ScrollFade
-          className={cx(
-            sx({
-              background: 'surface',
-              borderWidth: '1',
-              borderStyle: 'solid',
-              borderColor: 'border',
-              rounded: 'sm',
-            }),
-            s.h48,
-            s.w80
-          )}
-        >
+        <ScrollFade className={cx(box, s.h48, s.w80)}>
           <Box display="flex" flexDirection="column" gap="3" padding="4">
             <Paragraph n={8} />
           </Box>

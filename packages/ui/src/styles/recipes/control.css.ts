@@ -26,6 +26,54 @@ const inlineControlSize = {
   padding: 0,
 } as const;
 
+/** States that show an un-toned control as active. */
+const ACTIVE_STATES = [
+  '[aria-expanded="true"]',
+  '[aria-pressed="true"]',
+  '[aria-selected="true"]',
+  '[data-pressed]',
+  '[data-selected]',
+  '[data-popup-open]',
+  '[data-active="true"]',
+];
+
+/** Toned ghost controls react to fewer states: not to aria-expanded or data-selected. */
+const TONED_ACTIVE_STATES = [
+  '[data-active="true"]',
+  '[aria-pressed="true"]',
+  '[aria-selected="true"]',
+  '[data-pressed]',
+  '[data-popup-open]',
+];
+
+type StateStyle = { backgroundColor: string; color?: string };
+
+const onStates = (states: string[], rule: StateStyle): Record<string, StateStyle> =>
+  Object.fromEntries(states.map((state) => [`&${state}`, rule]));
+
+const ghostTones = {
+  destructive: {
+    foreground: vars.foregroundDestructive,
+    hover: vars.surfaceDestructiveHover,
+    selected: vars.surfaceDestructiveSelected,
+  },
+  warning: {
+    foreground: vars.foregroundWarning,
+    hover: vars.surfaceWarningHover,
+    selected: vars.surfaceWarningSelected,
+  },
+  info: {
+    foreground: vars.foregroundInfo,
+    hover: vars.surfaceInfoHover,
+    selected: vars.surfaceInfoSelected,
+  },
+  success: {
+    foreground: vars.foregroundSuccess,
+    hover: vars.surfaceSuccessHover,
+    selected: vars.surfaceSuccessSelected,
+  },
+};
+
 // Pre-create base style so we can attach globalStyle child selectors
 const controlBase = style({
   display: 'inline-flex',
@@ -73,25 +121,10 @@ export const controlVariants = recipe({
         color: vars.foregroundMuted,
         selectors: {
           '&:hover': { backgroundColor: vars.surfaceHover, color: vars.foreground },
-          '&[aria-expanded="true"]': {
+          ...onStates(ACTIVE_STATES, {
             backgroundColor: vars.surfaceSelected,
             color: vars.foreground,
-          },
-          '&[aria-pressed="true"]': {
-            backgroundColor: vars.surfaceSelected,
-            color: vars.foreground,
-          },
-          '&[aria-selected="true"]': {
-            backgroundColor: vars.surfaceSelected,
-            color: vars.foreground,
-          },
-          '&[data-pressed]': { backgroundColor: vars.surfaceSelected, color: vars.foreground },
-          '&[data-selected]': { backgroundColor: vars.surfaceSelected, color: vars.foreground },
-          '&[data-popup-open]': { backgroundColor: vars.surfaceSelected, color: vars.foreground },
-          '&[data-active="true"]': {
-            backgroundColor: vars.surfaceSelected,
-            color: vars.foreground,
-          },
+          }),
         },
       },
       primary: {
@@ -123,34 +156,10 @@ export const controlVariants = recipe({
             backgroundColor: secondaryBackgroundSelected,
             color: vars.foregroundMuted,
           },
-          '&[aria-expanded="true"]': {
+          ...onStates(ACTIVE_STATES, {
             backgroundColor: secondaryBackgroundSelected,
             color: vars.foregroundMuted,
-          },
-          '&[aria-pressed="true"]': {
-            backgroundColor: secondaryBackgroundSelected,
-            color: vars.foregroundMuted,
-          },
-          '&[aria-selected="true"]': {
-            backgroundColor: secondaryBackgroundSelected,
-            color: vars.foregroundMuted,
-          },
-          '&[data-pressed]': {
-            backgroundColor: secondaryBackgroundSelected,
-            color: vars.foregroundMuted,
-          },
-          '&[data-selected]': {
-            backgroundColor: secondaryBackgroundSelected,
-            color: vars.foregroundMuted,
-          },
-          '&[data-popup-open]': {
-            backgroundColor: secondaryBackgroundSelected,
-            color: vars.foregroundMuted,
-          },
-          '&[data-active="true"]': {
-            backgroundColor: secondaryBackgroundSelected,
-            color: vars.foregroundMuted,
-          },
+          }),
         },
       },
     },
@@ -216,88 +225,24 @@ export const controlVariants = recipe({
         backgroundColor: 'transparent',
         selectors: {
           '&:hover': { backgroundColor: 'transparent' },
-          '&[aria-expanded="true"]': { backgroundColor: 'transparent' },
-          '&[aria-pressed="true"]': { backgroundColor: 'transparent' },
-          '&[aria-selected="true"]': { backgroundColor: 'transparent' },
-          '&[data-pressed]': { backgroundColor: 'transparent' },
-          '&[data-selected]': { backgroundColor: 'transparent' },
-          '&[data-popup-open]': { backgroundColor: 'transparent' },
-          '&[data-active="true"]': { backgroundColor: 'transparent' },
+          ...onStates(ACTIVE_STATES, { backgroundColor: 'transparent' }),
         },
       },
     })),
-    // ghost + destructive
-    {
-      variants: { variant: 'ghost', tone: 'destructive' },
-      style: {
-        color: vars.foregroundDestructive,
-        selectors: {
-          '&:hover': {
-            backgroundColor: vars.surfaceDestructiveHover,
-            color: vars.foregroundDestructive,
+    // ghost + tone
+    ...(['destructive', 'warning', 'info', 'success'] as const).map((tone) => {
+      const { foreground, hover, selected } = ghostTones[tone];
+      return {
+        variants: { variant: 'ghost' as const, tone },
+        style: {
+          color: foreground,
+          selectors: {
+            '&:hover': { backgroundColor: hover, color: foreground },
+            ...onStates(TONED_ACTIVE_STATES, { backgroundColor: selected }),
           },
-          '&[data-active="true"]': { backgroundColor: vars.surfaceDestructiveSelected },
-          '&[aria-pressed="true"]': { backgroundColor: vars.surfaceDestructiveSelected },
-          '&[aria-selected="true"]': { backgroundColor: vars.surfaceDestructiveSelected },
-          '&[data-pressed]': { backgroundColor: vars.surfaceDestructiveSelected },
-          '&[data-popup-open]': { backgroundColor: vars.surfaceDestructiveSelected },
         },
-      },
-    },
-    // ghost + warning
-    {
-      variants: { variant: 'ghost', tone: 'warning' },
-      style: {
-        color: vars.foregroundWarning,
-        selectors: {
-          '&:hover': {
-            backgroundColor: vars.surfaceWarningHover,
-            color: vars.foregroundWarning,
-          },
-          '&[data-active="true"]': { backgroundColor: vars.surfaceWarningSelected },
-          '&[aria-pressed="true"]': { backgroundColor: vars.surfaceWarningSelected },
-          '&[aria-selected="true"]': { backgroundColor: vars.surfaceWarningSelected },
-          '&[data-pressed]': { backgroundColor: vars.surfaceWarningSelected },
-          '&[data-popup-open]': { backgroundColor: vars.surfaceWarningSelected },
-        },
-      },
-    },
-    // ghost + info
-    {
-      variants: { variant: 'ghost', tone: 'info' },
-      style: {
-        color: vars.foregroundInfo,
-        selectors: {
-          '&:hover': {
-            backgroundColor: vars.surfaceInfoHover,
-            color: vars.foregroundInfo,
-          },
-          '&[data-active="true"]': { backgroundColor: vars.surfaceInfoSelected },
-          '&[aria-pressed="true"]': { backgroundColor: vars.surfaceInfoSelected },
-          '&[aria-selected="true"]': { backgroundColor: vars.surfaceInfoSelected },
-          '&[data-pressed]': { backgroundColor: vars.surfaceInfoSelected },
-          '&[data-popup-open]': { backgroundColor: vars.surfaceInfoSelected },
-        },
-      },
-    },
-    // ghost + success
-    {
-      variants: { variant: 'ghost', tone: 'success' },
-      style: {
-        color: vars.foregroundSuccess,
-        selectors: {
-          '&:hover': {
-            backgroundColor: vars.surfaceSuccessHover,
-            color: vars.foregroundSuccess,
-          },
-          '&[data-active="true"]': { backgroundColor: vars.surfaceSuccessSelected },
-          '&[aria-pressed="true"]': { backgroundColor: vars.surfaceSuccessSelected },
-          '&[aria-selected="true"]': { backgroundColor: vars.surfaceSuccessSelected },
-          '&[data-pressed]': { backgroundColor: vars.surfaceSuccessSelected },
-          '&[data-popup-open]': { backgroundColor: vars.surfaceSuccessSelected },
-        },
-      },
-    },
+      };
+    }),
     // primary + destructive
     {
       variants: { variant: 'primary', tone: 'destructive' },

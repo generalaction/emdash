@@ -137,7 +137,7 @@ export function BrowserSettingsCard() {
   return (
     <div className="flex flex-col gap-8">
       <SettingsCard>
-        <SeparatedList gap="1rem" direction="column">
+        <SeparatedList gap="1rem">
           <SettingRow
             title="Default browser profile"
             description="New browser tabs open with this profile. You can switch an individual tab's profile from its toolbar menu."

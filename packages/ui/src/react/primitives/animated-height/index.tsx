@@ -9,8 +9,6 @@ import * as styles from './animated-height.css';
 export interface AnimatedHeightProps {
   children: React.ReactNode;
   className?: string;
-  /** Notified when the height transition starts and when it settles. */
-  onAnimatingChange?: (isAnimating: boolean) => void;
 }
 
 /**
@@ -19,7 +17,7 @@ export interface AnimatedHeightProps {
  * overflow is only clipped while a transition is running so popovers and
  * menus rendered inside can escape the box at rest.
  */
-export function AnimatedHeight({ children, className, onAnimatingChange }: AnimatedHeightProps) {
+export function AnimatedHeight({ children, className }: AnimatedHeightProps) {
   const contentRef = useRef<HTMLDivElement>(null);
   // Track the last observed height in a ref so the ResizeObserver callback
   // can seed its change tracker after remounts (React StrictMode re-runs
@@ -66,10 +64,6 @@ export function AnimatedHeight({ children, className, onAnimatingChange }: Anima
       clearTimeout(settleTimerRef.current);
     };
   }, []);
-
-  useEffect(() => {
-    onAnimatingChange?.(isAnimating);
-  }, [isAnimating, onAnimatingChange]);
 
   return (
     <div

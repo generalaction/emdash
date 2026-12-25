@@ -49,28 +49,3 @@ export const StatePreservation: Story = {
     );
   },
 };
-
-function MountTimestamp() {
-  const [mountedAt] = useState(() => new Date().toLocaleTimeString());
-  return <Text variant="description">Mounted at {mountedAt}</Text>;
-}
-
-export const Lazy: Story = {
-  render: function LazyStory() {
-    const [visible, setVisible] = useState(false);
-    return (
-      <Box display="flex" flexDirection="column" gap="3" style={{ width: '22rem' }}>
-        <Text variant="description" tone="muted">
-          With `lazy`, children stay unmounted until the first time they become visible; after that
-          they stay mounted (the timestamp doesn't change when re-shown).
-        </Text>
-        <Button size="sm" onClick={() => setVisible((v) => !v)}>
-          {visible ? 'Hide' : 'Show'} lazy content
-        </Button>
-        <ShowHide visible={visible} lazy>
-          <MountTimestamp />
-        </ShowHide>
-      </Box>
-    );
-  },
-};

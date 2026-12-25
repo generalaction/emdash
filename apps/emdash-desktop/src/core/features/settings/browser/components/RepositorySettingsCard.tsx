@@ -22,7 +22,7 @@ const RepositorySettingsCard: React.FC = () => {
 
   return (
     <SettingsCard>
-      <SeparatedList gap="1rem" direction="column">
+      <SeparatedList gap="1rem">
         <div className="grid gap-2">
           <div className="flex items-center gap-2">
             <Input

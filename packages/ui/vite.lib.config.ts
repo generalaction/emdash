@@ -57,8 +57,8 @@ export default defineConfig({
         'react/components': resolve(__dirname, 'src/react/components/index.ts'),
         'react/patterns': resolve(__dirname, 'src/react/patterns/index.ts'),
         'react/form': resolve(__dirname, 'src/react/patterns/form/index.ts'),
-        'styles/recipes/control': resolve(__dirname, 'src/styles/recipes/control.ts'),
-        'styles/recipes/input': resolve(__dirname, 'src/styles/recipes/input.ts'),
+        'styles/recipes/control': resolve(__dirname, 'src/styles/recipes/control.css.ts'),
+        'styles/recipes/input': resolve(__dirname, 'src/styles/recipes/input.css.ts'),
         'styles/recipes/card': resolve(__dirname, 'src/styles/recipes/card.css.ts'),
         'styles/recipes/menu-item': resolve(__dirname, 'src/styles/recipes/menu-item.css.ts'),
         // VE theme utilities — exports sx (Sprinkles) and vars (theme contract).

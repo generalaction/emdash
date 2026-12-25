@@ -1,8 +1,8 @@
-import { controlVariants } from '@styles/recipes/control';
 import { cx } from '@styles/utilities/cx';
 import { FolderIcon } from 'lucide-react';
 import * as React from 'react';
 import * as styles from './directory-field.css';
+import { controlVariants } from '@styles/recipes/control.css';
 import { fieldShellBase } from '@styles/recipes/field-shell.css';
 
 export type DirectoryFieldSize = 'base' | 'sm';

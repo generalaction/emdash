@@ -12,10 +12,6 @@ export interface SegmentedSpinnerIconProps extends React.SVGProps<SVGSVGElement>
   size?: string | number;
 }
 
-// ── Constants ─────────────────────────────────────────────────────────────────
-
-const SEGMENTS = 8;
-
 // ── Component ─────────────────────────────────────────────────────────────────
 
 /**
@@ -48,7 +44,7 @@ function SegmentedSpinnerIcon({
 
   return (
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" width={w} height={h} {...props}>
-      {Array.from({ length: SEGMENTS }, (_, index) => (
+      {styles.segment.map((className, index) => (
         <line
           key={index}
           x1="12"
@@ -58,8 +54,8 @@ function SegmentedSpinnerIcon({
           stroke="currentColor"
           strokeWidth="2.5"
           strokeLinecap="round"
-          transform={`rotate(${index * (360 / SEGMENTS)} 12 12)`}
-          className={styles.segment[index]}
+          transform={`rotate(${index * (360 / styles.segment.length)} 12 12)`}
+          className={className}
         />
       ))}
     </svg>

@@ -107,7 +107,7 @@ export interface PromptEditorRef {
   removeMention(id: string): void;
 }
 
-export type PromptSubmitShortcut = 'enter' | 'mod-enter' | 'none';
+export type PromptSubmitShortcut = 'enter' | 'mod-enter';
 
 export interface PromptEditorProps {
   /** Owner-managed editing model, retained across view unmounts. Mutually exclusive with value. */

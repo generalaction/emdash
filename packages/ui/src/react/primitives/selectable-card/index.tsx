@@ -43,12 +43,7 @@ export const SelectableCard = React.forwardRef<HTMLButtonElement, SelectableCard
     },
     ref
   ) {
-    const sprinkles: Partial<Sprinkles> = {};
-    if (justifyContent != null) sprinkles.justifyContent = justifyContent;
-    if (padding != null) sprinkles.padding = padding;
-    if (borderRadius != null) sprinkles.borderRadius = borderRadius;
-    const sprinkleClass =
-      Object.keys(sprinkles).length > 0 ? sx(sprinkles as Sprinkles) : undefined;
+    const sprinkleClass = sx({ justifyContent, padding, borderRadius });
 
     return (
       <button
