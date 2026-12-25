@@ -39,7 +39,6 @@ const src: FileTreeNode = {
   name: 'src',
   parentId: null,
   parentPath: '',
-  depth: 0,
   type: 'directory',
 };
 
@@ -49,7 +48,6 @@ const components: FileTreeNode = {
   name: 'components',
   parentId: 'src',
   parentPath: 'src',
-  depth: 1,
   type: 'directory',
 };
 
@@ -59,7 +57,6 @@ const app: FileTreeNode = {
   name: 'app.tsx',
   parentId: 'src',
   parentPath: 'src',
-  depth: 1,
   type: 'file',
 };
 
@@ -69,7 +66,6 @@ const button: FileTreeNode = {
   name: 'button.tsx',
   parentId: 'src/components',
   parentPath: 'src/components',
-  depth: 2,
   type: 'file',
 };
 
@@ -79,7 +75,6 @@ const readme: FileTreeNode = {
   name: 'README.md',
   parentId: null,
   parentPath: '',
-  depth: 0,
   type: 'file',
 };
 
@@ -104,9 +99,7 @@ describe('file-tree utils', () => {
       name: 'linked-components',
       parentId: null,
       parentPath: '',
-      depth: 0,
       type: 'symlink',
-      symlink: true,
       symlinkTargetKind: 'directory',
     };
     const fileLink: FileTreeNode = {
@@ -115,7 +108,6 @@ describe('file-tree utils', () => {
       path: 'README-link.md',
       name: 'README-link.md',
       type: 'symlink',
-      symlink: true,
       symlinkTargetKind: 'file',
     };
 

@@ -35,7 +35,6 @@ function node(relative: string, type: FileTreeNode['type'] = 'file'): FileTreeNo
     type,
     parentId: parent || null,
     parentPath: `/repo${parent ? `/${parent}` : ''}`,
-    depth: segments.length - 1,
   };
 }
 

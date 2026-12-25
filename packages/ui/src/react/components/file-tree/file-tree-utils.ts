@@ -9,12 +9,9 @@ export interface FileTreeNode {
   name: string;
   parentId: string | null;
   parentPath: string | null;
-  depth: number;
   type: FileTreeNodeType;
-  symlink?: boolean;
   symlinkTargetKind?: FileTreeSymlinkTargetKind;
   isHidden?: boolean;
-  extension?: string;
 }
 
 export type ChildrenById = ReadonlyMap<string | null, readonly FileTreeNode[]>;

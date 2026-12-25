@@ -649,7 +649,7 @@ function symlink(
   path: string,
   symlinkTargetKind: NonNullable<FileTreeNode['symlinkTargetKind']>
 ): FileTreeNode {
-  return { ...node(path, 'symlink'), symlink: true, symlinkTargetKind };
+  return { ...node(path, 'symlink'), symlinkTargetKind };
 }
 
 function node(path: string, type: FileTreeNode['type']): FileTreeNode {
@@ -663,7 +663,6 @@ function node(path: string, type: FileTreeNode['type']): FileTreeNode {
     name,
     parentId: parentPath || null,
     parentPath,
-    depth: parentPath ? parentPath.split('/').length : 0,
     type,
   };
 }
@@ -728,7 +727,6 @@ function renameNode(
     return {
       ...current,
       ...next,
-      symlink: current.symlink,
       symlinkTargetKind: current.symlinkTargetKind,
     };
   });

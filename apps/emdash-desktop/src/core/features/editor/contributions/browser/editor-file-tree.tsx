@@ -1129,12 +1129,9 @@ function toFileTreeNode(node: RenderableFileNode): FileTreeNode {
     name: node.name,
     parentId: node.parentId,
     parentPath: node.parentPath,
-    depth: node.depth,
     type: node.type,
-    symlink: Boolean(node.symlink),
     symlinkTargetKind: node.symlink?.targetType,
     isHidden: node.isHidden,
-    extension: node.extension,
   };
 }
 

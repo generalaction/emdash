@@ -115,7 +115,6 @@ describe('FileTreeHeaderBar layout', () => {
       name: 'src',
       parentId: null,
       parentPath: '/repo',
-      depth: 0,
       type: 'directory',
     };
 
@@ -184,7 +183,6 @@ describe('FileTree Git decorations', () => {
       name: 'tooling',
       parentId: null,
       parentPath: '/repo',
-      depth: 0,
       type: 'directory',
     };
 
