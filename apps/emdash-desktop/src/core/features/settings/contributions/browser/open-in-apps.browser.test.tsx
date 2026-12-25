@@ -25,9 +25,6 @@ vi.mock('@core/features/settings/api/browser/use-app-settings-key', () => ({
     isSaving: false,
   }),
 }));
-vi.mock('@core/primitives/theme/browser', () => ({
-  useTheme: () => ({ effectiveTheme: 'emlight' }),
-}));
 vi.mock('@core/primitives/keybindings/browser/shortcut', () => ({ BoundShortcut: () => null }));
 vi.mock('@core/primitives/desktop-host/browser/host-client', () => ({
   getHostClient: async () => ({ openIn: mocks.openIn }),

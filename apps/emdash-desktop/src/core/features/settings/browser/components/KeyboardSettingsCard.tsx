@@ -175,64 +175,62 @@ const KeyboardSettingsCard: React.FC = observer(function KeyboardSettingsCard() 
                         </>
                       ) : (
                         <>
-                          {(showClear || showReset) && (
-                            <div className="pointer-events-none flex items-center gap-1 opacity-0 transition-opacity group-hover/shortcut:pointer-events-auto group-hover/shortcut:opacity-100">
-                              <Tooltip.Provider delay={150}>
-                                {showReset && (
-                                  <Tooltip.Root>
-                                    <Tooltip.Trigger
-                                      render={
-                                        <Button
-                                          type="button"
-                                          variant="ghost"
-                                          icon
-                                          className="text-muted-foreground hover:text-foreground"
-                                          onClick={() => {
-                                            void reportSave(
-                                              resetFieldAsync(key),
-                                              'Shortcut reset',
-                                              `${entry.command.title} reset to default.`
-                                            );
-                                          }}
-                                          disabled={loading || saving}
-                                          aria-label="Reset to default"
-                                        >
-                                          <RotateCcw className="h-3.5 w-3.5" />
-                                        </Button>
-                                      }
-                                    />
-                                    <Tooltip.Content side="top">Reset to default</Tooltip.Content>
-                                  </Tooltip.Root>
-                                )}
-                                {showClear && (
-                                  <Tooltip.Root>
-                                    <Tooltip.Trigger
-                                      render={
-                                        <Button
-                                          type="button"
-                                          variant="ghost"
-                                          icon
-                                          className="text-muted-foreground hover:text-foreground"
-                                          onClick={() => {
-                                            void reportSave(
-                                              updateAsync({ [key]: null }),
-                                              'Shortcut removed',
-                                              `${entry.command.title} no longer has a key binding.`
-                                            );
-                                          }}
-                                          disabled={loading || saving}
-                                          aria-label="Remove shortcut"
-                                        >
-                                          <X className="h-3.5 w-3.5" />
-                                        </Button>
-                                      }
-                                    />
-                                    <Tooltip.Content side="top">Remove shortcut</Tooltip.Content>
-                                  </Tooltip.Root>
-                                )}
-                              </Tooltip.Provider>
-                            </div>
-                          )}
+                          <div className="pointer-events-none flex items-center gap-1 opacity-0 transition-opacity group-hover/shortcut:pointer-events-auto group-hover/shortcut:opacity-100">
+                            <Tooltip.Provider delay={150}>
+                              {showReset && (
+                                <Tooltip.Root>
+                                  <Tooltip.Trigger
+                                    render={
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        icon
+                                        className="text-muted-foreground hover:text-foreground"
+                                        onClick={() => {
+                                          void reportSave(
+                                            resetFieldAsync(key),
+                                            'Shortcut reset',
+                                            `${entry.command.title} reset to default.`
+                                          );
+                                        }}
+                                        disabled={loading || saving}
+                                        aria-label="Reset to default"
+                                      >
+                                        <RotateCcw className="h-3.5 w-3.5" />
+                                      </Button>
+                                    }
+                                  />
+                                  <Tooltip.Content side="top">Reset to default</Tooltip.Content>
+                                </Tooltip.Root>
+                              )}
+                              {showClear && (
+                                <Tooltip.Root>
+                                  <Tooltip.Trigger
+                                    render={
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        icon
+                                        className="text-muted-foreground hover:text-foreground"
+                                        onClick={() => {
+                                          void reportSave(
+                                            updateAsync({ [key]: null }),
+                                            'Shortcut removed',
+                                            `${entry.command.title} no longer has a key binding.`
+                                          );
+                                        }}
+                                        disabled={loading || saving}
+                                        aria-label="Remove shortcut"
+                                      >
+                                        <X className="h-3.5 w-3.5" />
+                                      </Button>
+                                    }
+                                  />
+                                  <Tooltip.Content side="top">Remove shortcut</Tooltip.Content>
+                                </Tooltip.Root>
+                              )}
+                            </Tooltip.Provider>
+                          </div>
                           <Button
                             type="button"
                             variant="ghost"

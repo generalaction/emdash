@@ -46,7 +46,7 @@ export function IntegrationGridCard({
   );
 }
 
-export function ConnectionIssueIndicator({
+function ConnectionIssueIndicator({
   providerName,
   error,
 }: {
@@ -65,7 +65,7 @@ export function ConnectionIssueIndicator({
           </span>
         }
       />
-      <Tooltip.Content side="top">{error || 'Connection issue'}</Tooltip.Content>
+      <Tooltip.Content side="top">{error}</Tooltip.Content>
     </Tooltip.Root>
   );
 }
