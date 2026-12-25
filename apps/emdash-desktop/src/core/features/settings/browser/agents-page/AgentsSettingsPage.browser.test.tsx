@@ -51,7 +51,7 @@ vi.mock('@core/manifests/browser/settings-page-contributions', async () => {
     settingsPageContributions: Object.entries(labels).map(([id, label]) => ({
       id,
       label,
-      component: id === 'clis-models' ? AgentsSettingsPage : () => <h1>{label}</h1>,
+      component: id === 'clis-models' ? AgentsSettingsPage : () => <h2>{label}</h2>,
     })),
   };
 });
@@ -123,7 +123,7 @@ function shownAgents(): string[] {
 }
 
 async function expectActivePage(name: string) {
-  await expect.element(page.getByRole('heading', { level: 1, name, exact: true })).toBeVisible();
+  await expect.element(page.getByRole('heading', { level: 2, name, exact: true })).toBeVisible();
 }
 
 /** Global Settings search is `query`, and the sidebar lists exactly `pages`. */
@@ -240,7 +240,10 @@ describe('Agents search inside Settings', () => {
     await expectSettingsSearch('claude', CLAUDE_PAGES);
     await expectActivePage('General');
 
-    await page.getByRole('navigation').getByRole('button', { name: /^Agents/ }).click();
+    await page
+      .getByRole('navigation')
+      .getByRole('button', { name: /^Agents/ })
+      .click();
     await expect.element(agentsSearch).toHaveValue('claude');
     await expect.poll(shownAgents).toEqual(['Claude Code']);
     visitedTabs = [];
@@ -295,7 +298,9 @@ describe('Agents search inside Settings', () => {
     await expect.element(agentsSearch).toHaveFocus();
     await expectSettingsSearch('', ALL_PAGES);
 
-    (page.getByRole('button', { name: 'Refresh agent detection' }).element() as HTMLElement).focus();
+    (
+      page.getByRole('button', { name: 'Refresh agent detection' }).element() as HTMLElement
+    ).focus();
     await userEvent.keyboard('/');
     await expect.element(settingsSearch).toHaveFocus();
     await expect.element(settingsSearch).toHaveValue('');
