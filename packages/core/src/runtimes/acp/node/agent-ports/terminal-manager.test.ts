@@ -101,6 +101,7 @@ describe('AgentTerminalManager.create()', () => {
     proc.stdout.push(Buffer.from('\xac', 'hex'));
     await new Promise<void>((resolve) => setImmediate(resolve));
     proc.triggerExit({ exitCode: 0, signal: null });
+    await new Promise<void>((resolve) => setImmediate(resolve));
 
     expect(manager.get(terminalId)!.outputSnapshot().output).toContain('€');
     expect(manager.get(terminalId)!.outputSnapshot().output).not.toContain('\ufffd');
