@@ -367,7 +367,10 @@ describe('HTML preview resource inlining', () => {
 
 describe('user-opened files', () => {
   it('still follow a symlink out of the workspace in the editor content model', async () => {
-    const key = { uri: localUri(path.join(project, 'leak.css')), source: 'disk' as const };
+    const key = {
+      uri: encodeResourceUri(hostFileRefFromNativePath(path.join(project, 'leak.css'))),
+      source: 'disk' as const,
+    };
     const lease = wireController.acquireLive(
       encodeTopic(filesWireContract.content.states.content.id, key)
     );
@@ -388,9 +391,6 @@ function decodeDataUrl(url: string): string {
   return match ? Buffer.from(match[1] ?? '', 'base64').toString('utf8') : url;
 }
 
-function localUri(nativePath: string) {
-  return encodeResourceUri(hostFileRefFromNativePath(nativePath));
-}
 
 class NoopWatcher implements IWatchService {
   watch() {

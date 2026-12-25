@@ -2,6 +2,11 @@ import { createElement } from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  disposeAllPtys,
+  FrontendPty,
+  getFrontendPty,
+} from '@core/features/terminals/api/browser/pty/pty';
 import { measureTerminalCell } from '@core/features/terminals/api/browser/pty/pty-dimensions';
 import {
   PaneDimensionProvider,
@@ -69,6 +74,34 @@ describe('PaneDimensionProvider', () => {
     zeroHost.remove();
     vi.stubGlobal('ResizeObserver', realResizeObserver);
   });
+
+  it('seeds dimensions before a ResizeObserver callback can run', async () => {
+    const realResizeObserver = globalThis.ResizeObserver;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(_callback: ResizeObserverCallback) {}
+        observe() {}
+        disconnect() {}
+        unobserve() {}
+      }
+    );
+    try {
+      const sink = createPaneDimensionSink();
+      host.style.cssText = 'width: 120px; height: 80px';
+      await act(async () => {
+        root.render(
+          createElement(
+            PaneDimensionProvider,
+            Object.assign({ sink }, { children: createElement('span') })
+          )
+        );
+      });
+      expect(sink.dimensions).toEqual({ width: 120, height: 80 });
+    } finally {
+      vi.stubGlobal('ResizeObserver', realResizeObserver);
+    }
+  });
 });
 
 describe('measureTerminalCell', () => {
@@ -105,5 +138,36 @@ describe('measureTerminalCell', () => {
           `(charHeight=${charHeight}, lineHeight=${lineHeight}). Test is vacuously true on this platform.`
       );
     }
+  });
+});
+
+describe('FrontendPty registry lifecycle', () => {
+  const noopConnector = () => ({ connect: () => () => {} });
+
+  beforeEach(() => {
+    vi.stubGlobal('electronAPI', {
+      eventOn: vi.fn(() => () => {}),
+      eventSend: vi.fn(),
+      invoke: vi.fn(() => Promise.resolve({ success: true, data: { buffer: '' } })),
+    });
+  });
+
+  afterEach(() => {
+    disposeAllPtys();
+    document.querySelector('[data-terminal-host="true"]')?.remove();
+    vi.unstubAllGlobals();
+  });
+
+  it('registers a FrontendPty in bySession on construction', () => {
+    const pty = new FrontendPty('session-a', undefined, undefined, undefined, noopConnector());
+    expect(FrontendPty.bySession.get('session-a')).toBe(pty);
+    expect(getFrontendPty('session-a')).toBe(pty);
+  });
+
+  it('removes a FrontendPty from bySession on dispose', () => {
+    const pty = new FrontendPty('session-b', undefined, undefined, undefined, noopConnector());
+    expect(getFrontendPty('session-b')).toBe(pty);
+    pty.dispose();
+    expect(getFrontendPty('session-b')).toBeUndefined();
   });
 });

@@ -101,19 +101,6 @@ const RECOVERY_FILES = [
 
 describe('recovery module import isolation', () => {
   for (const file of RECOVERY_FILES) {
-    it(`${file.label} has no heavy static imports`, () => {
-      const imports = staticValueImports(file.path);
-      for (const imp of imports) {
-        for (const pattern of FORBIDDEN_PATTERNS) {
-          expect(imp, `forbidden import "${imp}" in ${file.label} matched ${pattern}`).not.toMatch(
-            pattern
-          );
-        }
-      }
-    });
-  }
-
-  for (const file of RECOVERY_FILES) {
     it(`${file.label} reaches no heavy module through its static import graph`, () => {
       const offending = transitiveStaticImports(file.path).filter(({ specifier }) =>
         FORBIDDEN_PATTERNS.some((pattern) => pattern.test(specifier))

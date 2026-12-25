@@ -491,8 +491,12 @@ describe('populated 0019 database replayed through every later migration', () =>
 
   it('keeps all tasks alive and bound to their projects', () => {
     const rows = sqlite
-      .prepare(`SELECT id, project_id, deleted_at FROM tasks WHERE deleted_at IS NULL ORDER BY id`)
+      .prepare(`SELECT id, project_id FROM tasks WHERE deleted_at IS NULL ORDER BY id`)
       .all() as Array<{ id: string; project_id: string }>;
-    expect(rows.map((row) => row.id)).toEqual([TASK_ALPHA_ID, TASK_BETA_ID, TASK_GAMMA_ID]);
+    expect(rows).toEqual([
+      { id: TASK_ALPHA_ID, project_id: PROJECT_LOCAL_ID },
+      { id: TASK_BETA_ID, project_id: PROJECT_REMOTE_LINKED_ID },
+      { id: TASK_GAMMA_ID, project_id: PROJECT_REMOTE_UNLINKED_ID },
+    ]);
   });
 });

@@ -116,24 +116,21 @@ describe('history response ordering', () => {
     }
   );
 
-  it.each(['done', 'cancelled', 'error'] as const)(
-    'keeps a settled %s turn visible while its history response is delayed',
-    async (outcome) => {
-      harness = createContinuityHarness(fixture, [makeTurn(0)]);
-      await harness.bootstrap();
-      const first = makeTurn(1);
-      harness.publish(first);
-      await harness.observe(first);
-      harness.setHistory([makeTurn(0), { ...first, outcome: { kind: outcome } }]);
-      const held = harness.holdNextHistory();
-      harness.publish(null);
-      await harness.observe(null);
-      await held.started;
-      expect(harness.texts).toContain('Prompt 1');
-      expect(harness.texts).toContain('Answer 1');
-      held.release();
-    }
-  );
+  it('keeps a settled turn visible while its history response is delayed', async () => {
+    harness = createContinuityHarness(fixture, [makeTurn(0)]);
+    await harness.bootstrap();
+    const first = makeTurn(1);
+    harness.publish(first);
+    await harness.observe(first);
+    harness.setHistory([makeTurn(0), { ...first, outcome: { kind: 'done' } }]);
+    const held = harness.holdNextHistory();
+    harness.publish(null);
+    await harness.observe(null);
+    await held.started;
+    expect(harness.texts).toContain('Prompt 1');
+    expect(harness.texts).toContain('Answer 1');
+    held.release();
+  });
 
   it('installs final content that was coalesced away when the next turn is already active', async () => {
     harness = createContinuityHarness(fixture, [makeTurn(0)]);

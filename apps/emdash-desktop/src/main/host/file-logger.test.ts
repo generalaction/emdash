@@ -1,4 +1,4 @@
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -180,12 +180,8 @@ describe('diagnostic attachment', () => {
       delete process.env.EMDASH_LOG_FILE;
     });
 
-    writeRendererLogEntry({
-      level: 'error',
-      source: 'renderer',
-      input: [`token ghp_${'a'.repeat(36)}`],
-    });
-    await flushLogWrites();
+    const token = `ghp_${'a'.repeat(36)}`;
+    await writeFile(logFile, `raw diagnostic token ${token}\n`);
 
     await expect(getDiagnosticLogAttachment()).resolves.toMatchObject({
       filename: 'emdash-diagnostics.log',

@@ -291,26 +291,7 @@ describe('AcpSubagentStore', () => {
     await vi.waitFor(() => expect(h!.store.historyDropped).toBe(true));
     await vi.waitFor(() => expect(h!.store.loading).toBe(false));
 
-    const pane = {
-      resolvedTabs: [
-        {
-          isActive: true,
-          kind: ACP_SUBAGENT_TAB_KIND,
-          resource: { store: h.store, retry: vi.fn() },
-        },
-      ],
-    };
-    await render(
-      createElement(
-        'div',
-        { style: { height: 420 } },
-        createElement(
-          PaneContext.Provider,
-          { value: { pane } as unknown as PaneContextValue },
-          createElement(AcpSubagentPanel)
-        )
-      )
-    );
+    await renderPanel(h.store);
     await expect
       .element(page.getByRole('status'))
       .toHaveTextContent('This subagent’s history was dropped to save memory.');
@@ -354,26 +335,7 @@ describe('AcpSubagentStore', () => {
     h.store.bootstrap();
     await vi.waitFor(() => expect(texts(h!.store)).toContain('It wraps the reducer.'));
 
-    const pane = {
-      resolvedTabs: [
-        {
-          isActive: true,
-          kind: ACP_SUBAGENT_TAB_KIND,
-          resource: { store: h.store, retry: vi.fn() },
-        },
-      ],
-    };
-    await render(
-      createElement(
-        'div',
-        { style: { height: 420 } },
-        createElement(
-          PaneContext.Provider,
-          { value: { pane } as unknown as PaneContextValue },
-          createElement(AcpSubagentPanel)
-        )
-      )
-    );
+    await renderPanel(h.store);
     h.drop();
     await expect
       .element(page.getByRole('status'))

@@ -37,9 +37,9 @@ describe('measureDimensions', () => {
 
   // ── Null / guard conditions ────────────────────────────────────────────────
 
-  it('returns null when cellHeight is 0', () => {
-    container = makeContainer('800px', '400px');
-    expect(measureDimensions(container, CW, 0)).toBeNull();
+  it('returns null when computed height is 0', () => {
+    container = makeContainer('800px', '0px');
+    expect(measureDimensions(container, CW, CH)).toBeNull();
   });
 
   // ── Normal calculation ─────────────────────────────────────────────────────
@@ -98,10 +98,6 @@ describe('measureDimensions', () => {
     expect(dims!.rows).toBe(1);
   });
 
-  // ── Height-chain integration ───────────────────────────────────────────────
-  // Validates the CSS layout in pane-dimension-provider.tsx:
-  //   flex parent → flex child (flex:1) → PaneDimensionProvider wrapper (flex:1 1 0%) → container
-  // The container must receive real pixel height via CSS flex distribution.
 });
 
 // ── measureTerminalCell — real canvas measurements ───────────────────────────

@@ -100,7 +100,6 @@ class DesktopTelemetryService implements Disposable, TelemetryServicePort {
       'from_view',
       'to_view',
       'main_panel',
-      'right_panel',
       'trigger',
       'event_ts_ms',
       'session_id',
@@ -128,7 +127,6 @@ class DesktopTelemetryService implements Disposable, TelemetryServicePort {
       'account_id',
       'enabled',
       'app',
-      'applied_migrations_bucket',
       'recovered',
       'date',
       'timezone',
@@ -199,7 +197,7 @@ class DesktopTelemetryService implements Disposable, TelemetryServicePort {
 
   private normalizeHost(h: string | undefined): string | undefined {
     if (!h) return undefined;
-    let s = String(h).trim();
+    let s = h.trim();
     if (!/^https?:\/\//i.test(s)) {
       s = 'https://' + s;
     }
@@ -216,7 +214,7 @@ class DesktopTelemetryService implements Disposable, TelemetryServicePort {
   ): Promise<void> {
     if (!this.isEnabled()) return;
     try {
-      const u = (this.host ?? '').replace(/\/$/, '') + '/capture/';
+      const u = this.host.replace(/\/$/, '') + '/capture/';
       const body = {
         api_key: this.apiKey,
         event,
@@ -240,7 +238,7 @@ class DesktopTelemetryService implements Disposable, TelemetryServicePort {
   private async posthogIdentify(email?: string): Promise<void> {
     if (!this.isEnabled()) return;
     try {
-      const u = (this.host ?? '').replace(/\/$/, '') + '/capture/';
+      const u = this.host.replace(/\/$/, '') + '/capture/';
       const body = {
         api_key: this.apiKey,
         event: '$identify',
@@ -266,7 +264,7 @@ class DesktopTelemetryService implements Disposable, TelemetryServicePort {
   private async posthogDecide(): Promise<void> {
     if (!this.isEnabled()) return;
     try {
-      const u = (this.host ?? '').replace(/\/$/, '') + '/decide/?v=3';
+      const u = this.host.replace(/\/$/, '') + '/decide/?v=3';
       const body = {
         api_key: this.apiKey,
         distinct_id: this.instanceId,
