@@ -21,6 +21,7 @@ const state = vi.hoisted(() => ({
     updatedAt: '2026-08-14T00:00:00.000Z',
     connectionId: undefined as string | undefined,
   },
+  remote: { url: '', canonical: '' },
 }));
 
 vi.mock('@core/features/projects/api/browser/stores/project-selectors', () => ({
@@ -38,8 +39,8 @@ vi.mock('@core/manifests/browser/modal-api', () => ({
 
 vi.mock('@core/features/source-control/api/browser/stores/source-control-selectors', () => ({
   getGitRepositoryStore: () => ({
-    baseRemote: { url: 'https://github.com/emdash-ai/emdash.git' },
-    canonicalRepositoryUrl: 'https://github.com/emdash-ai/emdash',
+    baseRemote: { url: state.remote.url },
+    canonicalRepositoryUrl: state.remote.canonical,
   }),
 }));
 
@@ -83,6 +84,10 @@ describe('ProjectHeader', () => {
     mocks.openRenameProject.mockReset();
     state.project.type = 'local';
     state.project.connectionId = undefined;
+    state.remote = {
+      url: 'https://github.com/emdash-ai/emdash.git',
+      canonical: 'https://github.com/emdash-ai/emdash',
+    };
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);
@@ -153,5 +158,38 @@ describe('ProjectHeader', () => {
     const openIn = host.querySelector<HTMLButtonElement>('[aria-label="Open In"]');
     expect(openIn?.dataset.remote).toBe('true');
     expect(openIn?.dataset.connection).toBe('machine-1');
+  });
+
+  const repositoryButton = () =>
+    [...host.querySelectorAll<HTMLButtonElement>('button')].find((button) =>
+      button.querySelector('.lucide-globe')
+    );
+
+  it.each([
+    ['links GitLab SSH remotes to the web URL', 'git@gitlab.com:o/r.git', 'https://gitlab.com/o/r'],
+    [
+      'drops the SSH port of a self-hosted remote',
+      'ssh://git@git.example.com:2222/team/o/r.git',
+      'https://git.example.com/team/o/r',
+    ],
+    [
+      'keeps the scheme of a plain-http instance',
+      'http://git.local:8080/o/r.git',
+      'http://git.local:8080/o/r.git',
+    ],
+  ])('%s', async (_name, url, expected) => {
+    state.remote = { url, canonical: url };
+    await act(async () => root.render(<ProjectHeader projectId="project-1" />));
+
+    await act(async () => repositoryButton()?.click());
+
+    expect(mocks.openExternal).toHaveBeenCalledExactlyOnceWith(expected);
+  });
+
+  it('shows no link for a remote without a web page', async () => {
+    state.remote = { url: '/srv/git/r.git', canonical: '/srv/git/r.git' };
+    await act(async () => root.render(<ProjectHeader projectId="project-1" />));
+
+    expect(repositoryButton()).toBeUndefined();
   });
 });

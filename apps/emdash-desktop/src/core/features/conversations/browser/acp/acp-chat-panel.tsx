@@ -303,9 +303,15 @@ const ComposerForStore = observer(function ComposerForStore({
     fileInputRef.current?.click();
   }, []);
 
+  // The composer reports a dropped image twice in one event: as an image, then with all files.
+  const mentionedFilesRef = useRef(new WeakSet<File>());
+
+  /** Attaches everything that is not a supported image; returns the files it attached. */
   const addFileMentions = useCallback(
-    async (files: File[]) => {
+    async (files: File[]): Promise<File[]> => {
       const regularFiles = files.filter((file) => !shouldUseAcpImageAttachment(file));
+      for (const file of regularFiles) mentionedFilesRef.current.add(file);
+      const attached: File[] = [];
       const refs = await Promise.all(
         regularFiles.map(async (file) => {
           try {
@@ -333,7 +339,9 @@ const ComposerForStore = observer(function ComposerForStore({
           name: ref.name,
           kind: 'file',
         });
+        attached.push(regularFiles[index]!);
       }
+      return attached;
     },
     [store]
   );
@@ -341,9 +349,14 @@ const ComposerForStore = observer(function ComposerForStore({
   const addImageFiles = useCallback(
     async (files: File[]) => {
       const supportedFiles = files.filter((file) => toAcpImageAttachmentMimeType(file) !== null);
-      if (supportedFiles.length < files.length) {
-        const unsupportedNames = files
-          .filter((file) => toAcpImageAttachmentMimeType(file) === null)
+      // Let the rest of a drop event run, so images it attaches as files are known by now.
+      await Promise.resolve();
+      const unsupportedFiles = files.filter(
+        (file) =>
+          toAcpImageAttachmentMimeType(file) === null && !mentionedFilesRef.current.has(file)
+      );
+      if (unsupportedFiles.length > 0) {
+        const unsupportedNames = unsupportedFiles
           .map((file) => file.name || 'unnamed image')
           .join(', ');
         toast.error('Unsupported image format', {
@@ -365,7 +378,21 @@ const ComposerForStore = observer(function ComposerForStore({
       const imagesMissingBrowserMime = files.filter(
         (file) => !file.type.toLowerCase().startsWith('image/') && shouldUseAcpImageAttachment(file)
       );
-      await Promise.all([addImageFiles(imagesMissingBrowserMime), addFileMentions(files)]);
+      const [, attached] = await Promise.all([
+        addImageFiles(imagesMissingBrowserMime),
+        addFileMentions(files),
+      ]);
+      const images = attached.filter((file) => file.type.toLowerCase().startsWith('image/'));
+      if (images.length > 0) {
+        const single = images.length === 1;
+        toast.info(single ? 'Image attached as a file' : 'Images attached as files', {
+          description: `${images.map((file) => file.name).join(', ')} ${
+            single
+              ? 'is not a PNG, JPEG, GIF, or WebP image'
+              : 'are not PNG, JPEG, GIF, or WebP images'
+          }.`,
+        });
+      }
     },
     [addFileMentions, addImageFiles]
   );

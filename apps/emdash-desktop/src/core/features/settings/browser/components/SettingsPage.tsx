@@ -208,7 +208,7 @@ export const SettingsPage = observer(function SettingsPage({
   );
 
   return (
-    <SettingsSearchProvider query={searchQuery} setQuery={setSearchQuery}>
+    <SettingsSearchProvider query={searchQuery}>
       <PageLayout
         responsiveSidebar
         sidebar={

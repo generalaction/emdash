@@ -178,18 +178,20 @@ const IntegrationRow: React.FC<IntegrationRowProps> = ({
         {showInstallCopy ? (
           <Tooltip.Provider>
             <Tooltip.Root>
-              <Tooltip.Trigger>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void handleCopyInstall();
-                  }}
-                  className={ICON_BUTTON}
-                  aria-label={copied ? 'Command copied' : `Copy install command for ${name}`}
-                >
-                  <CopyIcon className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </Tooltip.Trigger>
+              <Tooltip.Trigger
+                render={
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleCopyInstall();
+                    }}
+                    className={ICON_BUTTON}
+                    aria-label={copied ? 'Command copied' : `Copy install command for ${name}`}
+                  >
+                    <CopyIcon className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                }
+              />
               <Tooltip.Content side="top">
                 <div className="max-w-[240px] space-y-1">
                   <div className="text-xs font-medium text-foreground">Copy install command</div>

@@ -11,15 +11,17 @@ function InfoTooltip({ label, content }: { label: string; content: React.ReactNo
   return (
     <Tooltip.Provider delay={150}>
       <Tooltip.Root>
-        <Tooltip.Trigger>
-          <button
-            type="button"
-            className="inline-flex h-4 w-4 items-center justify-center text-muted-foreground hover:text-foreground"
-            aria-label={label}
-          >
-            <Info className="h-3.5 w-3.5" />
-          </button>
-        </Tooltip.Trigger>
+        <Tooltip.Trigger
+          render={
+            <button
+              type="button"
+              className="inline-flex h-4 w-4 items-center justify-center text-muted-foreground hover:text-foreground"
+              aria-label={label}
+            >
+              <Info className="h-3.5 w-3.5" />
+            </button>
+          }
+        />
         <Tooltip.Content side="top" className="max-w-xs text-xs">
           {content}
         </Tooltip.Content>

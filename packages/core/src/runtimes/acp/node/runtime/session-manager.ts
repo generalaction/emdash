@@ -124,6 +124,7 @@ export class SessionManager {
   private readonly lifecycle: ConversationSessionLifecycle;
   private readonly listProjector: SessionsListProjector;
   private readonly materializer: SessionMaterializer;
+  private initialReconcilePromise: Promise<void> | null = null;
 
   constructor(
     private readonly deps: AcpRuntimeDeps & { logger: Logger },
@@ -210,6 +211,7 @@ export class SessionManager {
   }
 
   async attach(input: AcpStartInput): Promise<Result<{ sessionId: string | null }, AcpStartError>> {
+    await this.waitForInitialReconcile();
     await this.retained.get(input.conversationId)?.waitForEviction();
     const existing = this.getOrRestoreHandle(input.conversationId);
     const entry =
@@ -235,6 +237,7 @@ export class SessionManager {
       AcpStartError
     >
   > {
+    await this.waitForInitialReconcile();
     await this.retained.get(input.conversationId)?.waitForEviction();
     const existing = this.retained.get(input.conversationId);
     const restored = existing ? null : this.getOrRestoreHandle(input.conversationId);
@@ -820,6 +823,14 @@ export class SessionManager {
   }
 
   async reconcile(): Promise<void> {
+    const run = this.reconcileNow();
+    if (!this.initialReconcilePromise) {
+      this.initialReconcilePromise = run;
+    }
+    return run;
+  }
+
+  private async reconcileNow(): Promise<void> {
     const listed = await this.deps.intents.list();
     if (listed.success) {
       const suspended = new Map<string, SuspendedIntentEntry>();
@@ -842,6 +853,10 @@ export class SessionManager {
         error: listed.error,
       });
     }
+  }
+
+  private waitForInitialReconcile(): Promise<void> {
+    return this.initialReconcilePromise?.catch(() => {}) ?? Promise.resolve();
   }
 
   /** Deterministic lifecycle sweep seam used by runtime tests. */

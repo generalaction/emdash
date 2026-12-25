@@ -14,14 +14,6 @@ export function UninstalledBadge() {
   );
 }
 
-export function UpdateAvailableBadge() {
-  return (
-    <span className="rounded-md bg-background-warning px-1.5 py-0.5 text-xs text-foreground-warning">
-      Update available
-    </span>
-  );
-}
-
 export function RecommendedBadge() {
   return (
     <span className="rounded-md bg-background-2 px-1.5 py-0.5 text-[10px] text-foreground-passive">

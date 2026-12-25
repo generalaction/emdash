@@ -18,9 +18,6 @@ function normalizePath(value) {
   return path.resolve(value).replaceAll('\\', '/');
 }
 
-function getFilename(context) {
-  return context.filename ?? context.getFilename?.() ?? context.physicalFilename ?? '';
-}
 
 function getOptions(context) {
   const [options] = context.options ?? [];
@@ -63,7 +60,7 @@ export const noTsxInApiRule = {
   },
   create(context) {
     const options = getOptions(context);
-    const filename = getFilename(context);
+    const filename = context.filename;
     if (!isTsxInApiFile(filename, options.coreSrcRoot ?? DEFAULT_DESKTOP_CORE_SRC_ROOT)) {
       return {};
     }

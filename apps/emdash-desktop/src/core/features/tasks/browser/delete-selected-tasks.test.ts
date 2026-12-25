@@ -10,8 +10,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@core/features/projects/api/browser/stores/project-selectors', () => ({
   getProjectViewStore: () => ({
     taskView: {
-      get selectedIds() {
-        return mocks.selectedIds;
+      get visibleSelectedIds() {
+        return [...mocks.selectedIds];
       },
       selectAll: (ids: string[]) => {
         mocks.selectedIds = new Set(ids);

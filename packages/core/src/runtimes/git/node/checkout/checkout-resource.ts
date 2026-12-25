@@ -169,25 +169,37 @@ export class CheckoutResource {
 
   async stage(context: CheckoutMutationContext<'stage'>) {
     const result = await this.execute(() => this.commands.stage(context.input.paths));
-    if (result.success) await this.settleIndexChange(context, context.input.paths);
+    if (result.success) {
+      await this.settleAfterMutation('status', () =>
+        this.settleIndexChange(context, context.input.paths)
+      );
+    }
     return result;
   }
 
   async unstage(context: CheckoutMutationContext<'unstage'>) {
     const result = await this.execute(() => this.commands.unstage(context.input.paths));
-    if (result.success) await this.settleIndexChange(context, context.input.paths);
+    if (result.success) {
+      await this.settleAfterMutation('status', () =>
+        this.settleIndexChange(context, context.input.paths)
+      );
+    }
     return result;
   }
 
   async stageAll(context: CheckoutMutationContext<'stageAll'>) {
     const result = await this.execute(() => this.commands.stageAll());
-    if (result.success) await this.settleIndexChange(context, 'all');
+    if (result.success) {
+      await this.settleAfterMutation('status', () => this.settleIndexChange(context, 'all'));
+    }
     return result;
   }
 
   async unstageAll(context: CheckoutMutationContext<'unstageAll'>) {
     const result = await this.execute(() => this.commands.unstageAll());
-    if (result.success) await this.settleIndexChange(context, 'all');
+    if (result.success) {
+      await this.settleAfterMutation('status', () => this.settleIndexChange(context, 'all'));
+    }
     return result;
   }
 
@@ -219,7 +231,7 @@ export class CheckoutResource {
   async push(options: Parameters<GitCheckout['push']>[0], context: GitOperationContext) {
     const result = await this.execute(() => this.commands.push(options, context));
     if (result.success) {
-      await this.refresh('head');
+      await this.settleAfterMutation('head', () => this.refresh('head'));
       this.repository.invalidate('refs');
     }
     return result;
@@ -228,7 +240,7 @@ export class CheckoutResource {
   async publish(remote: string, context: GitOperationContext) {
     const result = await this.execute(() => this.commands.publish(remote, context));
     if (result.success) {
-      await this.refresh('head');
+      await this.settleAfterMutation('head', () => this.refresh('head'));
       this.repository.invalidate('refs');
     }
     return result;
@@ -277,6 +289,18 @@ export class CheckoutResource {
   ): Promise<void> {
     await context.observed('status', this.refresh('status', context.mutationId));
     this.fileContents.invalidate(paths, 'index');
+  }
+
+  private async settleAfterMutation(
+    name: CheckoutStateName,
+    settle: () => Promise<void | Revision>
+  ): Promise<void> {
+    try {
+      await settle();
+    } catch (error) {
+      this.onError(`observe ${name} after mutation in ${this.identity.checkoutRoot}`, error);
+      this.invalidate(name);
+    }
   }
 
   private settleContentChange(
