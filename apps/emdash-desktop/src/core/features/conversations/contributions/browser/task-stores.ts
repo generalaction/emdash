@@ -1,7 +1,6 @@
 import { formatHostRef, hostRef, LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
 import type { ConversationManagerStore } from '@core/features/conversations/api/browser/conversation-manager';
 import { conversationRegistry } from '@core/features/conversations/api/browser/stores/conversation-registry';
-import { releaseAcpChatResourceManager } from '@core/features/conversations/browser/acp/acp-chat-resource-manager';
 import { releaseConversationSessionManager } from '@core/features/conversations/browser/stores/conversation-session-manager';
 import type { TaskScopedStoreContext } from '@core/features/tasks/contributions/browser/task-stores';
 import {
@@ -26,8 +25,7 @@ export const conversationTaskStoreContributions: readonly ScopedStoreContributio
           )
         ),
       dispose: (_, { taskId }) => {
-        // Both managers reach their conversations through the registry, so it goes last.
-        releaseAcpChatResourceManager(taskId);
+        // The session manager reaches its conversations through the registry, so it goes first.
         releaseConversationSessionManager(taskId);
         conversationRegistry.release(taskId);
       },

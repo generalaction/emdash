@@ -38,9 +38,13 @@ it('an unsent draft survives closing and reopening the task', async () => {
   const client = new MementoClient(wire.client, { registerBeforeUnload: false });
   mementos.client = client;
   const closeTask = () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    getAcpChatResourceManager('t', 'p').release('c');
     for (const { dispose } of conversationTaskStoreContributions) {
       dispose?.(undefined as never, { taskId: 't' } as never);
     }
+    vi.advanceTimersByTime(5_000);
+    vi.useRealTimers();
   };
   try {
     getAcpChatResourceManager('t', 'p').acquire('c').setDraftText('not sent yet');

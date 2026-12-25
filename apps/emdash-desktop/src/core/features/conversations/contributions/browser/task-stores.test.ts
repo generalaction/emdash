@@ -29,14 +29,24 @@ it('releases the session manager when the task store is disposed', () => {
   disposeTaskStores('t');
 });
 
-it('task teardown releases the ACP resource manager and the chats it holds', () => {
-  const manager = getAcpChatResourceManager('t', 'p');
-  const other = getAcpChatResourceManager('other', 'p');
-  const chat = manager.acquire('c');
-  disposeTaskStores('t');
-  expect(chat.dispose).toHaveBeenCalledOnce();
-  expect(getAcpChatResourceManager('t', 'p')).not.toBe(manager);
-  expect(getAcpChatResourceManager('other', 'p')).toBe(other);
-  disposeTaskStores('t');
-  disposeTaskStores('other');
+it('keeps a closed chat for a quick reopen of its task, then releases the ACP manager', () => {
+  vi.useFakeTimers();
+  try {
+    const manager = getAcpChatResourceManager('t', 'p');
+    const chat = manager.acquire('c');
+    manager.release('c');
+    disposeTaskStores('t');
+
+    // Reopened within the grace period: an unsaved edit to a queued message is still there.
+    expect(getAcpChatResourceManager('t', 'p').acquire('c')).toBe(chat);
+    expect(chat.dispose).not.toHaveBeenCalled();
+
+    getAcpChatResourceManager('t', 'p').release('c');
+    disposeTaskStores('t');
+    vi.advanceTimersByTime(5_000);
+    expect(chat.dispose).toHaveBeenCalledOnce();
+    expect(getAcpChatResourceManager('t', 'p')).not.toBe(manager);
+  } finally {
+    vi.useRealTimers();
+  }
 });
