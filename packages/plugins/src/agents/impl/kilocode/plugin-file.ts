@@ -3,6 +3,7 @@ export const KILOCODE_PLUGIN_CONTENT = `\
 /* global fetch, process */
 
 const settledSessions = new Set();
+const childSessions = new Set();
 
 export const EmdashNotifications = async () => ({
   event: async ({ event }) => {
@@ -12,6 +13,11 @@ export const EmdashNotifications = async () => ({
     if (!port || !token || !ptyId) return;
 
     const sessionId = getKiloSessionId(event);
+    recordChildSession(event);
+    if (sessionId && childSessions.has(sessionId)) {
+      if (event.type === 'session.deleted') childSessions.delete(sessionId);
+      return;
+    }
     if (sessionId) {
       await postToEmdash({ port, token, ptyId, type: 'session', body: { sessionId } });
     }
@@ -50,7 +56,20 @@ function getKiloSessionId(event) {
   const sessionId = event.properties?.sessionID;
   if (isKiloSessionId(sessionId)) return sessionId.trim();
 
+  const dataInfoId = event.data?.info?.id;
+  if (isKiloSessionId(dataInfoId)) return dataInfoId.trim();
+
+  const dataSessionId = event.data?.sessionID;
+  if (isKiloSessionId(dataSessionId)) return dataSessionId.trim();
+
   return undefined;
+}
+
+function recordChildSession(event) {
+  if (event.type !== 'session.created' && event.type !== 'session.updated') return;
+
+  const info = event.properties?.info ?? event.data?.info;
+  if (isKiloSessionId(info?.id) && info?.parentID) childSessions.add(info.id.trim());
 }
 
 function isKiloSessionId(value) {

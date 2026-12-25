@@ -47,20 +47,23 @@ export async function verifyTrelloCredentials(
       },
     });
   } catch (error) {
-    return err(mapTrelloError(error));
+    return err(mapTrelloError(error, 'Trello'));
   }
 }
 
-function mapTrelloError(error: unknown): IntegrationError {
+export function mapTrelloError(
+  error: unknown,
+  fallback = 'Trello request failed.'
+): IntegrationError {
   if (error instanceof Error) {
     const status = /^Request failed:\s*(\d{3})/.exec(error.message)?.[1];
     if (status) {
       const statusError = Object.assign(new Error(`Trello request failed with HTTP ${status}.`), {
         status: Number(status),
       });
-      return toIntegrationError(statusError, 'Trello');
+      return toIntegrationError(statusError, 'Trello', fallback);
     }
   }
 
-  return toIntegrationError(error, 'Trello');
+  return toIntegrationError(error, 'Trello', fallback);
 }

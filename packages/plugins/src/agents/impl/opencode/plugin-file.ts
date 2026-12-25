@@ -55,7 +55,7 @@ async function handleOpenCodeEvent({ event }) {
 function recordChildSession(event) {
   if (event.type !== 'session.created' && event.type !== 'session.updated') return;
 
-  const info = event.properties?.info;
+  const info = event.properties?.info ?? event.data?.info;
   if (isOpenCodeSessionId(info?.id) && info?.parentID) {
     childSessions.add(info.id.trim());
   }

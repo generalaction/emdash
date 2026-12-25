@@ -10,20 +10,21 @@ type ContextOptions = {
 };
 
 type RenderState = {
-  count: number;
+  nestedCount: number;
   omitted: boolean;
   seen: Set<string>;
 };
 
 const DEFAULT_MAX_DEPTH = 4;
-const DEFAULT_MAX_BLOCKS = 200;
+const DEFAULT_MAX_BLOCKS = 50;
 const OMISSION_NOTE = '[Some Notion content was omitted because the context limit was reached.]';
+const NESTED_READ_NOTE = '[Some nested Notion content could not be read.]';
 
 export async function formatNotionContext(
   blocks: NotionBlock[],
   options: ContextOptions = {}
 ): Promise<string | undefined> {
-  const state: RenderState = { count: 0, omitted: false, seen: new Set() };
+  const state: RenderState = { nestedCount: 0, omitted: false, seen: new Set() };
   const lines = await renderBlocks(blocks, 0, state, {
     fetchChildren: options.fetchChildren,
     maxDepth: options.maxDepth ?? DEFAULT_MAX_DEPTH,
@@ -39,16 +40,17 @@ async function renderBlocks(
   depth: number,
   state: RenderState,
   options: Required<Pick<ContextOptions, 'maxDepth' | 'maxBlocks'>> &
-    Pick<ContextOptions, 'fetchChildren'>
+    Pick<ContextOptions, 'fetchChildren'>,
+  nested = false
 ): Promise<string[]> {
   const lines: string[] = [];
 
   for (const block of blocks) {
-    if (state.count >= options.maxBlocks) {
+    if (nested && state.nestedCount >= options.maxBlocks) {
       state.omitted = true;
       break;
     }
-    state.count += 1;
+    if (nested) state.nestedCount += 1;
 
     const id = 'id' in block && typeof block.id === 'string' ? block.id : undefined;
     if (id) {
@@ -59,7 +61,7 @@ async function renderBlocks(
     const line = blockToMarkdown(block);
     if (line?.trim()) lines.push(...line.split('\n'));
 
-    if (!hasChildren(block) || !options.fetchChildren) continue;
+    if (!canDescend(block) || !options.fetchChildren) continue;
     if (depth >= options.maxDepth) {
       state.omitted = true;
       continue;
@@ -70,8 +72,14 @@ async function renderBlocks(
       continue;
     }
 
-    const children = await options.fetchChildren(id);
-    const childLines = await renderBlocks(children, depth + 1, state, options);
+    let children: NotionBlock[];
+    try {
+      children = await options.fetchChildren(id);
+    } catch {
+      lines.push(NESTED_READ_NOTE);
+      continue;
+    }
+    const childLines = await renderBlocks(children, depth + 1, state, options, true);
     lines.push(...childLines.map((childLine) => `  ${childLine}`));
   }
 
@@ -151,6 +159,11 @@ function blockToMarkdown(block: NotionBlock): string | undefined {
 
 function hasChildren(block: NotionBlock): boolean {
   return 'has_children' in block && block.has_children === true;
+}
+
+function canDescend(block: NotionBlock): boolean {
+  if (!hasChildren(block)) return false;
+  return block.type !== 'child_page' && block.type !== 'child_database';
 }
 
 function heading(prefix: string, text: string): string | undefined {

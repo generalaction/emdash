@@ -65,4 +65,27 @@ describe('kilocode plugin hooks', () => {
         .filter((type) => type !== 'session')
     ).toEqual(['error']);
   });
+
+  it('ignores child session events', async () => {
+    vi.stubEnv('EMDASH_HOOK_PORT', '9876');
+    vi.stubEnv('EMDASH_HOOK_NONCE', 'nonce');
+    vi.stubEnv('EMDASH_PTY_ID', 'pty-kilo-child');
+    const fetchMock = vi.fn().mockResolvedValue(new Response());
+    vi.stubGlobal('fetch', fetchMock);
+    const source = Buffer.from(KILOCODE_PLUGIN_CONTENT).toString('base64');
+    const plugin = await import(`data:text/javascript;base64,${source}#${crypto.randomUUID()}`);
+    const hooks = await plugin.EmdashNotifications();
+
+    await hooks.event({
+      event: {
+        type: 'session.created',
+        data: { info: { id: 'ses_child', parentID: 'ses_parent' } },
+      },
+    });
+    await hooks.event({
+      event: { type: 'session.idle', data: { sessionID: 'ses_child' } },
+    });
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });
