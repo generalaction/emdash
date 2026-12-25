@@ -51,7 +51,7 @@ const proxy = {
     async (command: { command: string; args: string[] }, options?: { signal?: AbortSignal }) => {
       if (command.args[1]?.includes('uname -s')) return framed('Linux\n');
       if (command.args[1]?.includes('"$HOME"')) return framed('/home/dev');
-      if (command.args[1]?.includes('command -v curl'))
+      if (command.args[1]?.includes('curl -fsSL -- "$1"'))
         return framed(
           JSON.stringify({ artifactVersion: '1.2.3', protocolVersion: PROTOCOL_VERSION })
         );

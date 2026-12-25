@@ -665,7 +665,7 @@ describe('WorkspaceServerProvisioner with a stopped server: manifest read × ins
         if (command.args[1]?.includes('readlink'))
           return framed(`versions/${remote.installs.length > 0 ? '1.2.3' : versions[installed]}\n`);
         if (command.args[1]?.includes('head')) return await reads[read]();
-        if (command.args[1]?.includes('command -v curl'))
+        if (command.args[1]?.includes('curl -fsSL -- "$1"'))
           return framed(
             JSON.stringify({ artifactVersion: '1.2.3', protocolVersion: PROTOCOL_VERSION })
           );
@@ -776,7 +776,7 @@ describe('WorkspaceServerProvisioner with a stopped server: manifest read × ins
     const proxy = {
       exec: vi.fn(async (command: { command: string; args: string[] }) => {
         if (command.args[1]?.includes('readlink')) return framed('versions/9.9.9\n');
-        if (command.args[1]?.includes('command -v curl'))
+        if (command.args[1]?.includes('curl -fsSL -- "$1"'))
           return framed(
             JSON.stringify({ artifactVersion: '1.2.3', protocolVersion: PROTOCOL_VERSION })
           );
