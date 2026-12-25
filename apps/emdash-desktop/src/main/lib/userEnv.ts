@@ -2,7 +2,6 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   createShellEnvManager,
-  ensureUserBinDirsInPath as ensureCoreUserBinDirsInPath,
   ensureWindowsNpmGlobalBinInPath,
 } from '@emdash/core/services/shell-env/node';
 import { log } from '@main/lib/logger';
@@ -44,10 +43,6 @@ export const userShellEnvManager = createShellEnvManager({
   },
   logger: log,
 });
-
-export function ensureUserBinDirsInPath(candidates: string[] = USER_BIN_DIRS): string[] {
-  return ensureCoreUserBinDirsInPath(process.env, candidates);
-}
 
 /**
  * Starts `$SHELL -ilc 'env'` with a 5 s timeout and returns immediately. On
