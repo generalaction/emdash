@@ -396,49 +396,34 @@ function LiveChatPanel({
 const meta: Meta = {
   title: 'Examples/ChatPanel',
   parameters: { layout: 'fullscreen' },
+  decorators: [
+    (Story) => (
+      <Box display="flex" className={s.hScreen} alignItems="stretch" padding="6">
+        <Box flex="1">
+          <Story />
+        </Box>
+      </Box>
+    ),
+  ],
 };
 export default meta;
 
 type Story = StoryObj;
 
 export const Live: Story = {
-  render: () => (
-    <Box display="flex" className={s.hScreen} alignItems="stretch" padding="6">
-      <Box flex="1">
-        <LiveChatPanel />
-      </Box>
-    </Box>
-  ),
+  render: () => <LiveChatPanel />,
 };
 
 export const MaxTurnRequests: Story = {
-  render: () => (
-    <Box display="flex" className={s.hScreen} alignItems="stretch" padding="6">
-      <Box flex="1">
-        <LiveChatPanel notice={stopReasonNotice('max_turn_requests')} />
-      </Box>
-    </Box>
-  ),
+  render: () => <LiveChatPanel notice={stopReasonNotice('max_turn_requests')} />,
 };
 
 export const Refusal: Story = {
-  render: () => (
-    <Box display="flex" className={s.hScreen} alignItems="stretch" padding="6">
-      <Box flex="1">
-        <LiveChatPanel notice={stopReasonNotice('refusal')} />
-      </Box>
-    </Box>
-  ),
+  render: () => <LiveChatPanel notice={stopReasonNotice('refusal')} />,
 };
 
 export const MaxTokens: Story = {
-  render: () => (
-    <Box display="flex" className={s.hScreen} alignItems="stretch" padding="6">
-      <Box flex="1">
-        <LiveChatPanel notice={stopReasonNotice('max_tokens')} />
-      </Box>
-    </Box>
-  ),
+  render: () => <LiveChatPanel notice={stopReasonNotice('max_tokens')} />,
 };
 
 const MOCK_PERMISSION: ComposerPermissionRequest = {
@@ -453,41 +438,25 @@ const MOCK_PERMISSION: ComposerPermissionRequest = {
 };
 
 export const PermissionSingle: Story = {
-  render: () => (
-    <Box display="flex" className={s.hScreen} alignItems="stretch" padding="6">
-      <Box flex="1">
-        <LiveChatPanel permissionRequest={MOCK_PERMISSION} permissionQueueCount={1} />
-      </Box>
-    </Box>
-  ),
+  render: () => <LiveChatPanel permissionRequest={MOCK_PERMISSION} permissionQueueCount={1} />,
 };
 
 export const PermissionQueued: Story = {
-  render: () => (
-    <Box display="flex" className={s.hScreen} alignItems="stretch" padding="6">
-      <Box flex="1">
-        <LiveChatPanel permissionRequest={MOCK_PERMISSION} permissionQueueCount={2} />
-      </Box>
-    </Box>
-  ),
+  render: () => <LiveChatPanel permissionRequest={MOCK_PERMISSION} permissionQueueCount={2} />,
 };
 
 export const PermissionExecute: Story = {
   render: () => (
-    <Box display="flex" className={s.hScreen} alignItems="stretch" padding="6">
-      <Box flex="1">
-        <LiveChatPanel
-          permissionRequest={{
-            requestId: 'req-exec',
-            title: 'Execute',
-            options: [
-              { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
-              { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' },
-            ],
-          }}
-          permissionQueueCount={1}
-        />
-      </Box>
-    </Box>
+    <LiveChatPanel
+      permissionRequest={{
+        requestId: 'req-exec',
+        title: 'Execute',
+        options: [
+          { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
+          { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' },
+        ],
+      }}
+      permissionQueueCount={1}
+    />
   ),
 };

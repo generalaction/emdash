@@ -1,3 +1,4 @@
+import { SURFACE_LEVELS } from '@emdash/theme';
 import { Box } from '@react/primitives/box';
 import { ThemeProvider } from '@react/primitives/theme-provider';
 import type { Meta, StoryObj } from '@storybook/react-vite';
@@ -7,13 +8,13 @@ import { ScrollContainer } from '.';
 import * as s from '@react/story-layout.css';
 import { sx } from '@styles/utilities/sprinkles.css';
 
-const SURFACE_LEVELS = [
-  'sunken',
-  'base',
-  'base-emphasis',
-  'elevated',
-  'elevated-emphasis',
-] as const;
+const box = sx({
+  background: 'surface',
+  borderWidth: '1',
+  borderStyle: 'solid',
+  borderColor: 'border',
+  rounded: 'sm',
+});
 
 const meta: Meta<typeof ScrollContainer> = {
   title: 'Primitives/ScrollContainer',
@@ -43,19 +44,7 @@ function Paragraph({ n = 1 }: { n?: number }) {
  */
 export const WithOverflow: Story = {
   render: () => (
-    <ScrollContainer
-      maxHeight={192}
-      className={cx(
-        sx({
-          background: 'surface',
-          borderWidth: '1',
-          borderStyle: 'solid',
-          borderColor: 'border',
-          rounded: 'sm',
-        }),
-        s.w80
-      )}
-    >
+    <ScrollContainer maxHeight={192} className={cx(box, s.w80)}>
       <Box display="flex" flexDirection="column" gap="3" padding="4">
         <Paragraph n={8} />
       </Box>
@@ -69,19 +58,7 @@ export const WithOverflow: Story = {
  */
 export const NoOverflow: Story = {
   render: () => (
-    <ScrollContainer
-      maxHeight={192}
-      className={cx(
-        sx({
-          background: 'surface',
-          borderWidth: '1',
-          borderStyle: 'solid',
-          borderColor: 'border',
-          rounded: 'sm',
-        }),
-        s.w80
-      )}
-    >
+    <ScrollContainer maxHeight={192} className={cx(box, s.w80)}>
       <Box display="flex" flexDirection="column" gap="3" padding="4">
         <Paragraph n={2} />
       </Box>
@@ -92,20 +69,7 @@ export const NoOverflow: Story = {
 /** Top fade disabled — scrollable, but no fade appears after scrolling down. */
 export const TopFadeDisabled: Story = {
   render: () => (
-    <ScrollContainer
-      maxHeight={192}
-      topFade={false}
-      className={cx(
-        sx({
-          background: 'surface',
-          borderWidth: '1',
-          borderStyle: 'solid',
-          borderColor: 'border',
-          rounded: 'sm',
-        }),
-        s.w80
-      )}
-    >
+    <ScrollContainer maxHeight={192} topFade={false} className={cx(box, s.w80)}>
       <Box display="flex" flexDirection="column" gap="3" padding="4">
         <Paragraph n={8} />
       </Box>
@@ -116,19 +80,7 @@ export const TopFadeDisabled: Story = {
 /** String maxHeight — CSS value passed directly (e.g. '50vh'). */
 export const MaxHeightString: Story = {
   render: () => (
-    <ScrollContainer
-      maxHeight="50vh"
-      className={cx(
-        sx({
-          background: 'surface',
-          borderWidth: '1',
-          borderStyle: 'solid',
-          borderColor: 'border',
-          rounded: 'sm',
-        }),
-        s.w80
-      )}
-    >
+    <ScrollContainer maxHeight="50vh" className={cx(box, s.w80)}>
       <Box display="flex" flexDirection="column" gap="3" padding="4">
         <Paragraph n={16} />
       </Box>
@@ -149,19 +101,7 @@ export const SurfaceAware: Story = {
           <p className={cx(sx({ marginBottom: '2', fontSize: 'xs', color: 'foregroundMuted' }))}>
             .surface-{level}
           </p>
-          <ScrollContainer
-            maxHeight={160}
-            className={cx(
-              sx({
-                background: 'surface',
-                borderWidth: '1',
-                borderStyle: 'solid',
-                borderColor: 'border',
-                rounded: 'sm',
-              }),
-              s.w44
-            )}
-          >
+          <ScrollContainer maxHeight={160} className={cx(box, s.w44)}>
             <Box display="flex" flexDirection="column" gap="3" padding="3">
               <Paragraph n={8} />
             </Box>
@@ -183,19 +123,7 @@ export const BothModes: Story = {
         <p className={cx(sx({ marginBottom: '4', fontSize: 'sm', color: 'foreground' }))}>
           Light mode
         </p>
-        <ScrollContainer
-          maxHeight={192}
-          className={cx(
-            sx({
-              background: 'surface',
-              borderWidth: '1',
-              borderStyle: 'solid',
-              borderColor: 'border',
-              rounded: 'sm',
-            }),
-            s.w80
-          )}
-        >
+        <ScrollContainer maxHeight={192} className={cx(box, s.w80)}>
           <Box display="flex" flexDirection="column" gap="3" padding="4">
             <Paragraph n={8} />
           </Box>
@@ -208,19 +136,7 @@ export const BothModes: Story = {
         <p className={cx(sx({ marginBottom: '4', fontSize: 'sm', color: 'foreground' }))}>
           Dark mode
         </p>
-        <ScrollContainer
-          maxHeight={192}
-          className={cx(
-            sx({
-              background: 'surface',
-              borderWidth: '1',
-              borderStyle: 'solid',
-              borderColor: 'border',
-              rounded: 'sm',
-            }),
-            s.w80
-          )}
-        >
+        <ScrollContainer maxHeight={192} className={cx(box, s.w80)}>
           <Box display="flex" flexDirection="column" gap="3" padding="4">
             <Paragraph n={8} />
           </Box>

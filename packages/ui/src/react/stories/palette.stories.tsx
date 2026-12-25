@@ -9,8 +9,15 @@ import { sx } from '@styles/utilities/sprinkles.css';
 
 type ScaleName = (typeof SCALE_NAMES)[number];
 
-function StepSwatch({ scale, step }: { scale: ScaleName; step: number }) {
-  const varName = `--em-${scale}-${step}`;
+function Swatch({
+  varName,
+  label,
+  style,
+}: {
+  varName: string;
+  label: React.ReactNode;
+  style?: React.CSSProperties;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const [resolved, setResolved] = useState('');
 
@@ -20,8 +27,6 @@ function StepSwatch({ scale, step }: { scale: ScaleName; step: number }) {
       setResolved((prev) => (val !== prev ? val : prev));
     }
   }, []);
-
-  const isStep9 = step === 9;
 
   return (
     <Box
@@ -36,12 +41,7 @@ function StepSwatch({ scale, step }: { scale: ScaleName; step: number }) {
         className={s.h10}
         width="full"
         rounded="sm"
-        style={{
-          background: `var(${varName})`,
-          boxShadow: isStep9
-            ? '0 0 0 2px var(--em-background), 0 0 0 4px var(--em-border-primary)'
-            : undefined,
-        }}
+        style={{ background: `var(${varName})`, ...style }}
       />
       <span
         className={cx(
@@ -49,48 +49,7 @@ function StepSwatch({ scale, step }: { scale: ScaleName; step: number }) {
           s.text9px
         )}
       >
-        {step}
-      </span>
-    </Box>
-  );
-}
-
-function ContrastSwatch({ scale }: { scale: ScaleName }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [resolved, setResolved] = useState('');
-
-  useEffect(() => {
-    if (ref.current) {
-      const val = getComputedStyle(ref.current).backgroundColor;
-      setResolved((prev) => (val !== prev ? val : prev));
-    }
-  }, []);
-
-  return (
-    <Box
-      display="flex"
-      flexDirection="column"
-      alignItems="center"
-      gap="1"
-      title={`--em-${scale}-contrast\n${resolved}`}
-    >
-      <Box
-        ref={ref as React.Ref<HTMLElement>}
-        className={s.h10}
-        width="full"
-        rounded="sm"
-        style={{
-          background: `var(--em-${scale}-contrast)`,
-          outline: '1px solid var(--em-border)',
-        }}
-      />
-      <span
-        className={cx(
-          sx({ fontFamily: 'mono', lineHeight: 'none', color: 'foregroundPassive' }),
-          s.text9px
-        )}
-      >
-        ctrst
+        {label}
       </span>
     </Box>
   );
@@ -107,12 +66,27 @@ function ScaleRow({ scale }: { scale: ScaleName }) {
 
       <Box display="grid" flex="1" className={s.cols12} gap="1">
         {STEPS.map((step) => (
-          <StepSwatch key={step} scale={scale} step={step} />
+          <Swatch
+            key={step}
+            varName={`--em-${scale}-${step}`}
+            label={step}
+            style={
+              step === 9
+                ? {
+                    boxShadow: '0 0 0 2px var(--em-background), 0 0 0 4px var(--em-border-primary)',
+                  }
+                : undefined
+            }
+          />
         ))}
       </Box>
 
       <Box flexShrink={0} className={s.w12}>
-        <ContrastSwatch scale={scale} />
+        <Swatch
+          varName={`--em-${scale}-contrast`}
+          label="ctrst"
+          style={{ outline: '1px solid var(--em-border)' }}
+        />
       </Box>
     </Box>
   );
