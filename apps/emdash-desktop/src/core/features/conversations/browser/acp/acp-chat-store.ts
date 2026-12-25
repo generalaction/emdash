@@ -59,9 +59,6 @@ import { watchReturnedPrompts } from './returned-prompts-handback';
 
 export interface AgentAffordances {
   isWorking: boolean;
-  isBusy: boolean;
-  isResuming: boolean;
-  hasPendingPermission: boolean;
   canSubmit: boolean;
   canCancel: boolean;
 }
@@ -374,12 +371,8 @@ export class AcpChatStore {
   get affordances(): AgentAffordances {
     const state = this.session?.sessionState.current();
     const liveActionsEnabled = this.liveActionsEnabled;
-    const isResuming = state?.lifecycle === 'starting' || state?.lifecycle === 'replaying';
     return {
       isWorking: state?.isGenerating ?? false,
-      isBusy: state?.isGenerating ?? false,
-      isResuming,
-      hasPendingPermission: (state?.pendingPermissions.length ?? 0) > 0,
       canSubmit:
         liveActionsEnabled &&
         this.loadError?.kind !== 'session_not_found' &&

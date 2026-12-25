@@ -1,40 +1,6 @@
-import { createScope } from '@emdash/shared/concurrency';
 import { WireError } from '@emdash/wire/rpc';
-import { cell, flushStateTurn } from '@emdash/wire/state';
-import { reaction } from 'mobx';
 import { describe, expect, it, vi } from 'vitest';
-import { z } from 'zod';
-import {
-  AcpLiveSession,
-  AcpPromptDeliveryUnknownError,
-  remoteValueState,
-} from './acp-live-session';
-
-describe('remoteValueState', () => {
-  it('invalidates MobX reactions when the Wire state changes', async () => {
-    const source = cell<number | undefined>(1);
-    const scope = createScope({ label: 'remote-value-state-test' });
-    const state = remoteValueState(source, z.number(), scope);
-    await state.ready;
-
-    const seen: number[] = [];
-    const dispose = reaction(
-      () => state.current(),
-      (value) => seen.push(value),
-      {
-        fireImmediately: true,
-      }
-    );
-
-    source.set(2);
-    flushStateTurn();
-
-    expect(seen).toEqual([1, 2]);
-
-    dispose();
-    await scope.dispose();
-  });
-});
+import { AcpLiveSession, AcpPromptDeliveryUnknownError } from './acp-live-session';
 
 describe('AcpLiveSession.sendPrompt', () => {
   it.each(['DISCONNECTED', 'TIMEOUT', 'CANCELLED', 'SERIALIZATION'] as const)(

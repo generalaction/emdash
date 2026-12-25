@@ -19,7 +19,6 @@ import { createScope, type Scope } from '@emdash/shared/concurrency';
 import { TimeoutError, runWithTimeout } from '@emdash/shared/scheduling';
 import { ReplicaLog, ReplicaState, createLineLogStore } from '@emdash/wire/live';
 import { WireError, type LiveClientHandle } from '@emdash/wire/rpc';
-import { observe, whenReady, type Readable } from '@emdash/wire/state';
 import { observable, runInAction } from 'mobx';
 import { z } from 'zod';
 import {
@@ -50,7 +49,6 @@ type RemoteValueState<T> = {
   readonly ready: Promise<void>;
   current(): T;
   onChange(cb: (value: T) => void): Unsubscribe;
-  dispose(): Promise<void>;
 };
 
 export function asValueSource<T>(replica: RemoteValueState<T>): LiveValueSource<T> {
@@ -362,7 +360,6 @@ export function replicaValueState<T>(
     },
     current: () => value.get() as T,
     onChange: (cb) => changes.subscribe(cb),
-    dispose: () => scope.dispose(),
     refresh() {
       refreshing ??= (async () => {
         try {
@@ -383,53 +380,6 @@ export function replicaValueState<T>(
       return refreshing;
     },
   };
-}
-
-export function remoteValueState<T>(
-  source: Readable<T | undefined>,
-  schema: z.ZodType<T>,
-  parentScope: Scope
-): RemoteValueState<T> {
-  const scope = parentScope.child('remote-value-state');
-  const changes = createEmitter<T>();
-  const value = observable.box<T | undefined>(undefined, { deep: false });
-  const update = (next: T): void => {
-    runInAction(() => value.set(next));
-  };
-  const ready = whenReady(source, { scope }).then((settled) => {
-    if (settled.status === 'error' && settled.value === undefined) {
-      throw readableError(settled.error);
-    }
-    if (settled.value !== undefined) update(schema.parse(settled.value));
-  });
-  observe(
-    source,
-    (snapshot) => {
-      if (snapshot.value !== undefined) {
-        const next = schema.parse(snapshot.value);
-        update(next);
-        changes.emit(next);
-      }
-    },
-    { scope }
-  );
-  return {
-    ready,
-    current() {
-      return value.get() as T;
-    },
-    onChange(cb) {
-      return changes.subscribe(cb);
-    },
-    dispose() {
-      return scope.dispose();
-    },
-  };
-}
-
-function readableError(error: unknown): Error {
-  if (error instanceof Error) return error;
-  return new Error(error === undefined ? 'Remote live model failed to load' : String(error));
 }
 
 function withTimeout<T>(
