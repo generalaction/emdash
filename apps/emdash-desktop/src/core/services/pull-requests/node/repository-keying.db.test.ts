@@ -201,7 +201,7 @@ function list(
 function numbers(service: PullRequestService, url: string, status?: 'open' | 'not-open') {
   return list(service, url, status)
     .map((pr) => Number(pr.identifier?.slice(1)))
-    .sort();
+    .sort((a, b) => a - b);
 }
 
 function count(handle: StoreHandle<SqliteConnection>, table: string): number {
