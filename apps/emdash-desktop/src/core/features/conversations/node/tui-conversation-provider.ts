@@ -1,7 +1,8 @@
 import type { GitCredentialsSessionSpec } from '@emdash/core/primitives/git-credentials/api';
 import type { HostRef } from '@emdash/core/primitives/host/api';
 import type { TuiAgentStartInput } from '@emdash/core/runtimes/tui-agents/api';
-import { and, eq, ne } from 'drizzle-orm';
+import { and, eq, isNull, ne, or } from 'drizzle-orm';
+import { getPlugin, isValidProviderId } from '@core/features/agents/api/node/plugin-registry';
 import {
   conversationRegistryTable as conversations,
   liveConversations,
@@ -32,12 +33,6 @@ const PROVIDER_SESSION_ID_REQUIRED_FOR_RESUME = new Set([
   'pi',
   'prime-agent',
 ]);
-
-/**
- * Without a session id these resume the latest session in the folder (`--continue`). That is only
- * certain to be the conversation's own when the task has no other conversation of the provider.
- */
-const PROVIDER_CONTINUES_LATEST_SESSION = new Set(['opencode', 'mimocode']);
 
 export type TuiConversationProviderOptions = {
   host: HostRef;
@@ -96,11 +91,15 @@ export class TuiConversationProvider implements ConversationProvider {
     initialSize = { cols: DEFAULT_COLS, rows: DEFAULT_ROWS },
     initialPrompt,
   }: EnsureConversationSessionRequest): Promise<EnsureConversationSessionResult> {
-    const agentSession = resolveAgentSession(
-      conversation,
-      mode,
-      mode === 'resume' && (await this.requiresSessionIdForResume(conversation))
-    );
+    let agentSession = resolveAgentSession(conversation, mode);
+    if (
+      agentSession.isResuming &&
+      resumesLatestSession(conversation, agentSession.sessionId) &&
+      (await this.hasSiblingInFolder(conversation))
+    ) {
+      // The latest session may be the sibling's.
+      agentSession = { sessionId: conversation.id, isResuming: false };
+    }
     const input = await this.buildStartInput(
       conversation,
       initialSize,
@@ -141,18 +140,25 @@ export class TuiConversationProvider implements ConversationProvider {
     // Runtime leases are held by renderer output bindings; no provider-owned PTY to detach.
   }
 
-  private async requiresSessionIdForResume({ id, providerId }: Conversation): Promise<boolean> {
-    if (PROVIDER_SESSION_ID_REQUIRED_FOR_RESUME.has(providerId)) return true;
-    if (!PROVIDER_CONTINUES_LATEST_SESSION.has(providerId)) return false;
+  /** Another live conversation of the provider in the folder this one runs in. */
+  private async hasSiblingInFolder({ id, providerId }: Conversation): Promise<boolean> {
+    const onThisHost =
+      this.host.type === 'remote'
+        ? eq(conversations.sshConnectionId, this.host.id)
+        : isNull(conversations.sshConnectionId);
     const siblings = await this.dependencies.db
       .select({ id: conversations.id })
       .from(conversations)
       .where(
         and(
-          eq(conversations.taskId, this.taskId),
           eq(conversations.provider, providerId),
           ne(conversations.id, id),
-          liveConversations()
+          liveConversations(),
+          or(
+            and(eq(conversations.cwd, this.taskPath), onThisHost),
+            // Rows from before folders were recorded: the task's conversations share its folder.
+            and(isNull(conversations.cwd), eq(conversations.taskId, this.taskId))
+          )
         )
       )
       .limit(1);
@@ -224,15 +230,36 @@ export class TuiConversationProvider implements ConversationProvider {
 
 type AgentSession = { sessionId: string; isResuming: boolean };
 
-function resolveAgentSession(
-  conversation: Conversation,
-  mode: 'start' | 'resume',
-  requiresSessionId: boolean
-): AgentSession {
+/**
+ * Whether the provider's resume command would reopen the latest session in the folder: it names no
+ * session, yet differs from a new start. Read from the command the runtime will build, so it holds
+ * for every provider, including those that ignore a session id they are given.
+ */
+export function resumesLatestSession(
+  { id, providerId }: Pick<Conversation, 'id' | 'providerId'>,
+  sessionId: string
+): boolean {
+  if (!isValidProviderId(providerId)) return false;
+  const { prompt } = getPlugin(providerId).behavior;
+  if (!prompt) return false;
+  const base = { cli: providerId, autoApprove: false, model: '' };
+  const resume = prompt.buildCommand({
+    ...base,
+    isResuming: true,
+    sessionId: id,
+    providerSessionId: sessionId,
+  }).args;
+  if (resume.some((arg) => arg.includes(sessionId) || arg.includes(id))) return false;
+  // No conversation id here, so that a new session's own id is not taken for a difference.
+  const start = prompt.buildCommand({ ...base, isResuming: false }).args;
+  return resume.join('\0') !== start.join('\0');
+}
+
+function resolveAgentSession(conversation: Conversation, mode: 'start' | 'resume'): AgentSession {
   const isResuming = mode === 'resume';
   const nativeSessionId = conversation.sessionId;
   const hasNativeSessionId = Boolean(nativeSessionId) && nativeSessionId !== conversation.id;
-  if (requiresSessionId && isResuming) {
+  if (PROVIDER_SESSION_ID_REQUIRED_FOR_RESUME.has(conversation.providerId) && isResuming) {
     if (hasNativeSessionId) return { sessionId: nativeSessionId!, isResuming: true };
     return { sessionId: conversation.id, isResuming: false };
   }
