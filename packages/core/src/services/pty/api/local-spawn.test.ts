@@ -362,8 +362,12 @@ describe('resolveLocalPtySpawn', () => {
       Path: 'C:\\tools',
       PATHEXT: '.EXE;.CMD',
     };
-    const fileExists = (candidate: string) =>
-      candidate === 'C:\\workspace\\direct.cmd' || candidate === 'C:\\tools\\claude.cmd';
+    const fileExists = (candidate: string) => {
+      const normalized = candidate.toLowerCase();
+      return (
+        normalized === 'c:\\workspace\\direct.cmd' || normalized === 'c:\\tools\\claude.cmd'
+      );
+    };
     for (const [command, expected] of [
       [relative, 'C:\\workspace\\direct.cmd'],
       [bare, 'C:\\tools\\claude.cmd'],
