@@ -1,4 +1,4 @@
-import { createElement } from 'react';
+import { createElement, type ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ExternalLinkProvider, openInPageFragment, useMarkdownLinkOpener } from './index';
@@ -37,9 +37,7 @@ describe('openInPageFragment', () => {
     renderToStaticMarkup(
       createElement(
         ExternalLinkProvider,
-        {
-          openExternalLink: openExternal,
-        },
+        { openExternalLink: openExternal } as ComponentProps<typeof ExternalLinkProvider>,
         createElement(Probe)
       )
     );
