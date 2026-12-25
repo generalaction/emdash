@@ -423,6 +423,111 @@ describe('GitLab pull request client', () => {
     });
   });
 
+  /** Holds the responses for these paths until released; like fetch, an abort rejects them. */
+  function holdResponses(fetcher: ReturnType<typeof setup>['fetcher'], paths: string[]) {
+    const respond = fetcher.getMockImplementation()!;
+    const held = new Map(
+      paths.map((path) => {
+        let resolve!: () => void;
+        const promise = new Promise<void>((done) => {
+          resolve = done;
+        });
+        return [path, { promise, resolve, signals: [] as AbortSignal[] }];
+      })
+    );
+    fetcher.mockImplementation(async (input, init) => {
+      const url = new URL(String(input));
+      const hold = url.searchParams.has('page') ? undefined : held.get(url.pathname);
+      const signal = init?.signal;
+      if (hold && signal) {
+        hold.signals.push(signal);
+        await Promise.race([
+          hold.promise,
+          new Promise((_, reject) =>
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+          ),
+        ]);
+      }
+      return await respond(input, init);
+    });
+    return {
+      release: (path: string) => held.get(path)!.resolve(),
+      signals: (path: string) => held.get(path)!.signals,
+    };
+  }
+
+  it.each([404, 500])('stops the other detail reads when approvals return %s', async (status) => {
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      const [approvals, commits, diffs] = ['approvals', 'commits', 'diffs'].map(
+        (name) => `${mergedMr}/${name}`
+      );
+      const nextPage = { headers: { 'x-next-page': '2' } };
+      const { client, requests, fetcher } = setup({
+        ...mergedMrResponses,
+        [approvals]: { data: {}, status },
+        [commits]: { data: [{ id: 'head' }], ...nextPage },
+        [`${commits}?per_page=100&page=2`]: { data: [] },
+        [diffs]: { data: [{ diff: '+line' }], ...nextPage },
+        [`${diffs}?per_page=100&page=2`]: { data: [] },
+      });
+      const { release, signals } = holdResponses(fetcher, [approvals, commits, diffs]);
+      const repo = await open(client);
+      const pending = repo.fetchPullRequest(42, new AbortController().signal);
+      await vi.waitFor(() =>
+        expect([approvals, commits, diffs].map((path) => signals(path).length)).toEqual([1, 1, 1])
+      );
+      release(approvals);
+      expect(await pending).toMatchObject({
+        success: false,
+        error: { type: 'refresh_failed', message: `GitLab request failed (${status})` },
+      });
+      release(commits);
+      release(diffs);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(requests.filter((request) => request.searchParams.has('page'))).toEqual([]);
+      expect([commits, diffs].map((path) => signals(path)[0]?.aborted)).toEqual([true, true]);
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+  });
+
+  it('keeps a request that another MR read still needs when one read fails', async () => {
+    const otherMr = '/api/v4/projects/99/merge_requests/43';
+    const source = '/api/v4/projects/100';
+    const approvals = `${mergedMr}/approvals`;
+    const { client, requests, fetcher } = setup({
+      ...mergedMrResponses,
+      [mergedMr]: { data: { ...mr, source_project_id: 100 } },
+      [approvals]: { data: {}, status: 404 },
+      [otherMr]: { data: { ...mr, iid: 43, source_project_id: 100 } },
+      [`${otherMr}/approvals`]: { data: {} },
+      [`${otherMr}/commits`]: { data: [] },
+      [`${otherMr}/diffs`]: { data: [] },
+      [source]: { data: { web_url: 'https://gitlab.com/fork/app' } },
+    });
+    const { release, signals } = holdResponses(fetcher, [approvals, source]);
+    const repo = await open(client);
+    const failing = repo.fetchPullRequest(42, new AbortController().signal);
+    await vi.waitFor(() => expect(signals(source)).toHaveLength(1));
+    // The second read joins the source project request that the first one started.
+    const other = repo.fetchPullRequest(43, new AbortController().signal);
+    await vi.waitFor(() =>
+      expect(requests.map((request) => request.pathname)).toContain(`${otherMr}/diffs`)
+    );
+    release(approvals);
+    expect(await failing).toMatchObject({ success: false, error: { type: 'refresh_failed' } });
+    expect(signals(source)[0]?.aborted).toBe(false);
+    release(source);
+    expect(await other).toMatchObject({
+      success: true,
+      data: { data: { identifier: '!43', headRepositoryUrl: 'https://gitlab.com/fork/app' } },
+    });
+    expect(signals(source)).toHaveLength(1);
+  });
+
   it('does not report complete diff counts when GitLab truncates a diff', async () => {
     const { client } = setup({
       ...project,
