@@ -48,6 +48,31 @@ describe('inspectWorkspacePath', () => {
     });
   });
 
+  it('worktree of a bare repo names the bare repo', async () => {
+    const source = path.join(root, 'source');
+    const bare = path.join(root, 'proj.git');
+    const worktree = path.join(root, 'linked-bare');
+    await fs.mkdir(source);
+    execFileSync('git', ['init', '--initial-branch=main', '--quiet'], { cwd: source });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: source });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: source });
+    await fs.writeFile(path.join(source, 'README.md'), 'repo\n');
+    execFileSync('git', ['add', '.'], { cwd: source });
+    execFileSync('git', ['commit', '-m', 'initial', '--quiet'], { cwd: source });
+    execFileSync('git', ['init', '--bare', '--quiet', bare], { cwd: root });
+    execFileSync('git', ['push', bare, 'main'], { cwd: source, stdio: 'ignore' });
+    execFileSync('git', ['--git-dir', bare, 'worktree', 'add', '-b', 'linked', worktree, 'main'], {
+      cwd: root,
+      stdio: 'ignore',
+    });
+
+    await expect(inspectWorkspacePath(await fs.realpath(worktree))).resolves.toEqual({
+      kind: 'worktree',
+      repositoryPath: await fs.realpath(bare),
+      gitAdminName: 'linked-bare',
+    });
+  });
+
   it('recognizes a plain directory and a bare repository as directory workspaces', async () => {
     await expect(inspectWorkspacePath(root)).resolves.toEqual({ kind: 'directory' });
     git('init', '--bare', '--quiet');

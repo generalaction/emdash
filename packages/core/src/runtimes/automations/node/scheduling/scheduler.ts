@@ -219,7 +219,14 @@ export class AutomationScheduler {
     const existing = this.runStore.getScheduledRun(deployment.automationId);
     if (existing) return existing;
 
-    const times = nextRunTimes(deployment.schedule, now);
+    const latestCronScheduledAt = this.runStore.getLatestCronScheduledAt(
+      deployment.automationId,
+      deployment.schedule
+    );
+    const times = nextRunTimes(
+      deployment.schedule,
+      Math.max(now, latestCronScheduledAt ?? Number.NEGATIVE_INFINITY)
+    );
     if (!times) return null;
     return this.insertRun(deployment, {
       status: 'scheduled',
@@ -320,11 +327,19 @@ export class AutomationScheduler {
           runId: run.id,
           error: errorMessage(error),
         });
-        this.transitions.markFailed(
-          run.id,
-          { step: 'run', code: 'unknown', message: errorMessage(error) },
-          this.clock.now()
-        );
+        try {
+          this.transitions.markFailed(
+            run.id,
+            { step: 'run', code: 'unknown', message: errorMessage(error) },
+            this.clock.now()
+          );
+        } catch (transitionError: unknown) {
+          this.logger.error('Automation run failure transition failed', {
+            automationId: run.automationId,
+            runId: run.id,
+            error: errorMessage(transitionError),
+          });
+        }
       })
       .finally(() => {
         this.workers.delete(run.id);
@@ -336,6 +351,13 @@ export class AutomationScheduler {
             error: errorMessage(error),
           });
         }
+      })
+      .catch((error: unknown) => {
+        this.logger.error('Automation worker promise failed', {
+          automationId: run.automationId,
+          runId: run.id,
+          error: errorMessage(error),
+        });
       });
 
     this.workers.set(run.id, {
