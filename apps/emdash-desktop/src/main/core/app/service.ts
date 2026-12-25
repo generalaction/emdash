@@ -156,9 +156,9 @@ class AppService implements Disposable {
     } catch {
       throw new Error('Invalid URL format');
     }
-    if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
+    if (!['http:', 'https:', 'mailto:'].includes(parsedUrl.protocol)) {
       throw new Error(
-        `Protocol "${parsedUrl.protocol}" is not allowed. Only http and https URLs are permitted.`
+        `Protocol "${parsedUrl.protocol}" is not allowed. Only http, https, and mailto URLs are permitted.`
       );
     }
     await shell.openExternal(url);
