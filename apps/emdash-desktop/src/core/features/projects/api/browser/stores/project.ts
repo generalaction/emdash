@@ -102,17 +102,8 @@ export type UnregisteredProject = ProjectStore & {
   mode: ProjectMode;
 };
 
-export type RegisteredProject = ProjectStore & {
-  state: 'registered';
-  data: LocalProject | SshProject;
-};
-
 export function isUnregisteredProject(p: ProjectStore): p is UnregisteredProject {
   return p.state === 'unregistered';
-}
-
-export function isRegisteredProject(p: ProjectStore): p is RegisteredProject {
-  return p.state === 'registered';
 }
 
 export function createUnregisteredProject(

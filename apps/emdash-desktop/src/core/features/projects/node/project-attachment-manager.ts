@@ -199,7 +199,7 @@ export class ProjectAttachmentManagerService implements ProjectAttachmentManager
     entry.hostScope = undefined;
     entry.project = undefined;
     entry.state.set({ kind: 'absent' });
-    if (cause !== 'deletion' && cause !== 'owner-released' && cause !== 'shutdown') {
+    if (cause !== 'deletion') {
       await this.initializeEntry(entry);
     }
     for (const result of cleanup) {
