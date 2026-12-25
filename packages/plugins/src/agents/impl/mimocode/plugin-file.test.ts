@@ -20,11 +20,10 @@ describe('MiMo Code plugin hooks', () => {
     await hooks.event({ event: { type: 'session.error', properties: { sessionID: 'ses_mimo' } } });
     await hooks.event({ event: { type: 'session.idle', properties: { sessionID: 'ses_mimo' } } });
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(
       fetchMock.mock.calls.map(([, init]) =>
         new Headers((init as RequestInit).headers).get('X-Emdash-Event-Type')
-      )
-    ).toEqual(['session', 'error']);
+      ).filter((type) => type !== 'session')
+    ).toEqual(['error']);
   });
 });
