@@ -185,6 +185,6 @@ function parseUncAbsolute(
   });
 }
 
-function isWindowsAbsolute(input: string): boolean {
+export function isWindowsAbsolute(input: string): boolean {
   return /^[A-Za-z]:[\\/]/u.test(input) || /^[/\\]{2}[^/\\]+[/\\][^/\\]+/u.test(input);
 }

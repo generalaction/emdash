@@ -26,11 +26,6 @@ export interface TabOpenOptions {
   /** When true, opens as a preview tab (replaced on next preview open). */
   preview?: boolean;
   /**
-   * When true and the tab is already open (single-mount hit), replace its
-   * current state with the new open args. Ignored for multi-mount providers.
-   */
-  overrideState?: boolean;
-  /**
    * Which pane to open into. Defaults to 'active' (focused pane).
    * 'right'/'left' will split if needed; { paneId } targets an explicit pane.
    */
