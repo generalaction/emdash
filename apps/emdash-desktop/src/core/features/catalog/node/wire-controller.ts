@@ -24,10 +24,6 @@ export function createCatalogWireController(): { impl: CatalogWireImpl; dispose(
   };
 }
 
-function wrap<T>(
-  fn: () => Promise<T>
-): Promise<Result<T, CatalogServiceError>> | Result<T, CatalogServiceError> {
+function wrap<T>(fn: () => Promise<T>): Promise<Result<T, CatalogServiceError>> {
   return fn().then(ok, (error) => err(toCatalogServiceError(error)));
 }
-
-export type CatalogWireController = ReturnType<typeof createCatalogWireController>;

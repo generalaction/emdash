@@ -125,20 +125,6 @@ export class AccountSessionStore {
     );
   }
 
-  async markValidated(
-    lastValidated: string
-  ): Promise<Result<void, AccountSessionPersistenceError>> {
-    if (!this.cachedProfile) return ok();
-
-    try {
-      this.cachedProfile = { ...this.cachedProfile, lastValidated };
-      await this.accountKV.setOrThrow('profile', this.cachedProfile);
-      return ok();
-    } catch (error) {
-      return err(toSessionPersistenceError(error, 'Failed to update account session'));
-    }
-  }
-
   async clearSessionPreservingAccount(): Promise<Result<void, AccountSessionPersistenceError>> {
     return await this.writes.runExclusive(SESSION_KEY, () => this.clearSession());
   }

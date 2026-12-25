@@ -42,15 +42,6 @@ export async function getAutomation(db: AppDb, id: string): Promise<Automation |
   return row ? mapAutomationRow(row) : null;
 }
 
-export async function automationExists(db: AppDb, id: string): Promise<boolean> {
-  const [row] = await db
-    .select({ id: automations.id })
-    .from(automations)
-    .where(eq(automations.id, id))
-    .limit(1);
-  return row !== undefined;
-}
-
 /** Rows carrying a pending deletion tombstone (`deletedAt`) — durable host-cleanup intent. */
 export async function listTombstonedAutomations(
   db: AppDb,

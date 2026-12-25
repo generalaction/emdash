@@ -45,14 +45,8 @@ export function useAgentSettings(id: string, host: HostRef) {
   return {
     ...query,
     value: data?.value,
-    defaults: data?.defaults,
-    overrides: data?.overrides,
-    isSaving: updateMutation.isPending || resetMutation.isPending,
     isOverridden: !!(data?.overrides && Object.keys(data.overrides).length > 0),
-    isFieldOverridden: (field: keyof ProviderCustomConfig) =>
-      !!(data?.overrides && field in data.overrides),
     update: updateMutation.mutate,
-    updateAsync: updateMutation.mutateAsync,
     reset: resetMutation.mutate,
   };
 }

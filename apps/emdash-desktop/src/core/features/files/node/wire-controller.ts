@@ -215,9 +215,6 @@ async function resolveGitContentState(
   const client = runtime.data;
   const fallbackPath = bestEffortRelativePath(fileRef.path);
 
-  // Requests that never reach the git machinery — an unusable ref, a path
-  // outside any checkout, an inspection failure — all classify onto the
-  // closed seam-error enum as `unavailable`.
   const source = toGitFileSource(key.source.ref);
   if (!source.success) return contentErrorState(fallbackPath, 'unavailable');
 

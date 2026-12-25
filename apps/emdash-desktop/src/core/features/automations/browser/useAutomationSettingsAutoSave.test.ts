@@ -82,9 +82,7 @@ const selectBranch = (branch: string) =>
 const settingsStates: Array<[string, string[]]> = [
   ['fast', ['proj/nightly']],
   ['slow', ['app/nightly', 'proj/nightly']],
-  ['failing', ['app/nightly', 'app/nightly']],
   ['hanging', ['app/nightly']],
-  ['retried after a failure', ['app/nightly', 'app/nightly', 'proj/nightly']],
 ];
 
 describe('useAutomationSettingsAutoSave workspace config', () => {

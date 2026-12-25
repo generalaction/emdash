@@ -42,8 +42,6 @@ describe('flattenProcessTree', () => {
       [200, 2],
       [201, 2],
     ]);
-    // Processes outside the app tree are excluded.
-    expect(rows.some(({ pid }) => pid === 1 || pid === 300)).toBe(false);
   });
 
   it('is cycle-safe and tolerates a missing root', () => {

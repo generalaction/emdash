@@ -5,13 +5,7 @@ import { defineViewRuntime } from '@core/primitives/views/react';
 import { AutomationsBreadcrumb } from './components/AutomationsBreadcrumb';
 import { AutomationsView } from './components/AutomationsView';
 
-export function AutomationsViewWrapper({
-  children,
-  automationId: _automationId,
-}: {
-  children: ReactNode;
-  automationId?: string;
-}) {
+export function AutomationsViewWrapper({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 

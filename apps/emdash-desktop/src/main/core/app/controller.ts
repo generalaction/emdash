@@ -195,8 +195,6 @@ export const appOperations = {
     return { success: true };
   },
   isWindowMaximized: () => appService.isWindowMaximized(),
-  getAppVersion: () => appService.getCachedAppVersion(),
-  getElectronVersion: () => process.versions.electron,
   getPlatform: () => process.platform,
   getPlatformDisplayName,
   getDiagnosticLogAttachment,

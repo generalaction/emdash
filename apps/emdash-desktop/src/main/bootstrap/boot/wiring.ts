@@ -95,8 +95,6 @@ export function createDesktopWireOptions(
       toggleMaximizeWindow: () => appOperations.toggleMaximizeWindow(),
       closeWindow: () => appOperations.closeWindow(),
       isWindowMaximized: () => appOperations.isWindowMaximized(),
-      getAppVersion: () => appOperations.getAppVersion(),
-      getElectronVersion: () => appOperations.getElectronVersion(),
       getPlatform: () => appOperations.getPlatform(),
       getPlatformDisplayName: () => appOperations.getPlatformDisplayName(),
       getDiagnosticLogAttachment: () => appOperations.getDiagnosticLogAttachment(),

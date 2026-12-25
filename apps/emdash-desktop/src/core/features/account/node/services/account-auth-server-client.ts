@@ -4,33 +4,14 @@ import {
   type AccountAuthServerError,
   type AccountLinkStartError,
   type AccountProviderTokenReadError,
-  type AccountSessionValidationError,
   unknownErrorMessage,
 } from '../account-errors';
-import type { SessionValidationResult } from '../account-types';
 import { ACCOUNT_CONFIG } from '../config';
 
 /** Renewal runs on credential reads; the server may wait up to 10s for an account lock. */
 const PROVIDER_TOKEN_TIMEOUT_MS = 30_000;
 
 export class AccountAuthServerClient {
-  async validateSession(
-    token: string
-  ): Promise<Result<SessionValidationResult, AccountSessionValidationError>> {
-    const { baseUrl } = ACCOUNT_CONFIG.authServer;
-    try {
-      const response = await fetch(`${baseUrl}/api/auth/get-session`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-        signal: AbortSignal.timeout(3000),
-      });
-
-      return ok(response.ok ? 'valid' : 'invalid');
-    } catch {
-      return ok('unknown');
-    }
-  }
-
   async startAccountLink(
     sessionToken: string,
     provider: string

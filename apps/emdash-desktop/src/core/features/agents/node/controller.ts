@@ -41,8 +41,6 @@ export function createAgentOperations(dependencies: {
   const { ensureAgentDependenciesProbed, getDependencyManager, providerOverrideSettings } =
     dependencies;
   return {
-    // ── Metadata ────────────────────────────────────────────────────────────────
-
     list: async (connectionId?: string, manager?: HostDependenciesClient) => {
       const mgr = await resolveDependencyManager(getDependencyManager, connectionId, manager);
       const snapshot = await snapshotFor(mgr);
@@ -55,8 +53,6 @@ export function createAgentOperations(dependencies: {
       return buildAgentPayload(providerOverrideSettings, id, snapshot, connectionId);
     },
 
-    // ── Installation status ──────────────────────────────────────────────────────
-
     listAgentInstallationStatus: async (
       connectionId?: string,
       manager?: HostDependenciesClient
@@ -67,18 +63,6 @@ export function createAgentOperations(dependencies: {
         .filter((view) => view.definition.category === 'agent')
         .map((view) => toAgentInstallationStatus(view.definition.id, connectionId, view));
     },
-
-    getAgentInstallationStatus: async (
-      id: string,
-      connectionId?: string,
-      manager?: HostDependenciesClient
-    ) => {
-      const mgr = await resolveDependencyManager(getDependencyManager, connectionId, manager);
-      const snapshot = await snapshotFor(mgr);
-      return toAgentInstallationStatus(id, connectionId, snapshot.dependencies[id]);
-    },
-
-    // ── Install / update ─────────────────────────────────────────────────────────
 
     update: async (
       id: AgentProviderId,
@@ -138,16 +122,12 @@ export function createAgentOperations(dependencies: {
       return { success: false as const, error: result.error };
     },
 
-    // ── Settings ─────────────────────────────────────────────────────────────────
-
     getSettings: async (id: string) => {
       return providerOverrideSettings.getItemWithMeta(id);
     },
 
     updateSettings: (id: string, config: Partial<ProviderCustomConfig>): Promise<void> =>
       providerOverrideSettings.updateItem(id, config),
-
-    // ── Selection + probe ────────────────────────────────────────────────────────
 
     setUsedInstallation: async (
       id: DependencyId,
@@ -161,15 +141,6 @@ export function createAgentOperations(dependencies: {
         input: { id, selection },
       });
       return result.success ? ok() : err(result.error);
-    },
-
-    probe: async (id: DependencyId, connectionId?: string, manager?: HostDependenciesClient) => {
-      const mgr = await resolveDependencyManager(getDependencyManager, connectionId, manager);
-      const result = await mgr.snapshot.mutate('refresh', {
-        key: undefined,
-        input: { id },
-      });
-      return result.success ? result.data.data.dependencies[id] : result;
     },
 
     resolveInstallation: async (

@@ -67,5 +67,3 @@ export const catalogWireContract = defineContract({
 });
 
 export type CatalogError = z.infer<typeof catalogErrorSchema>;
-export type McpCatalogInput = z.infer<typeof mcpCatalogInputSchema>;
-export type CatalogWireContract = typeof catalogWireContract;

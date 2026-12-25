@@ -13,12 +13,7 @@ import {
 } from '@core/features/settings/browser/agents-page/installation-sources';
 import { InstallationOverrideCard } from '@core/features/settings/browser/agents-page/InstallationOverrideCard';
 import { InstallDependencyCard } from '@core/features/settings/browser/agents-page/InstallDependencyCard';
-import type {
-  AgentPayload,
-  InstallMethod,
-  InstallOption,
-  SelectedSource,
-} from '@core/primitives/agents/api';
+import type { AgentPayload, InstallOption, SelectedSource } from '@core/primitives/agents/api';
 
 export type InstallSectionProps = {
   agentId: string;
@@ -54,7 +49,7 @@ function seedSource(
   if (liveRef.kind !== 'auto') return liveRef;
   if (status !== 'available') {
     const recommended = installOptions.find((o) => o.recommended);
-    if (recommended) return { kind: 'method', method: recommended.method as InstallMethod };
+    if (recommended) return { kind: 'method', method: recommended.method };
   }
   return { kind: 'auto' };
 }
@@ -139,13 +134,8 @@ const LocalInstallSection = observer(function LocalInstallSection({
   }, [vm.used, vm.status, vm.isInstalling]);
 
   // Persisted override values used as initial inputs for the override card.
-  const initialPath = useMemo(() => {
-    return vm.used?.kind === 'path' ? vm.used.path : '';
-  }, [vm.used]);
-
-  const initialCli = useMemo(() => {
-    return vm.used?.kind === 'cli' ? vm.used.command : '';
-  }, [vm.used]);
+  const initialPath = vm.used?.kind === 'path' ? vm.used.path : '';
+  const initialCli = vm.used?.kind === 'cli' ? vm.used.command : '';
 
   const selectedInstall = findInstallation(vm.installations, selectedSource);
 

@@ -87,7 +87,6 @@ describe('KeybindingService', () => {
     expect(service.snapshotForMenu()).toEqual([
       {
         commandId: settingsCommand.id,
-        title: settingsCommand.title,
         accelerator: 'CmdOrCtrl+K',
       },
     ]);

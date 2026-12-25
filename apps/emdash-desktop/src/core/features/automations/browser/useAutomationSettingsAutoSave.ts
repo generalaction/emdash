@@ -6,8 +6,6 @@ import { formatAutomationError } from './automation-run-format';
 import { useAutomationTargetAvailability, useUpdateAutomation } from './use-automations';
 import { useAutomationFormState, type AutomationFormState } from './useAutomationFormState';
 
-export type AutomationSettingsAutoSave = ReturnType<typeof useAutomationSettingsAutoSave>;
-
 export function useAutomationSettingsAutoSave(automation: Automation, editable = true) {
   const formState = useAutomationFormState(automation);
   const update = useUpdateAutomation();
@@ -196,7 +194,6 @@ export function useAutomationSettingsAutoSave(automation: Automation, editable =
     setCronExpr,
     handlePromptBlur,
     handleNameBlur,
-    isSaving: update.isPending,
     saveError,
   };
 }

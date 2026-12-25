@@ -30,7 +30,7 @@ export function createAutomationsWireController(options: {
     list: ({ projectId }) => automationsService.list(projectId),
     create: (input) => automationsService.create(input),
     update: ({ id, patch }) => automationsService.update(id, patch),
-    // Plain deletion (no kernel submit): host cleanup then desktop row purge.
+    // Host cleanup, then desktop row purge.
     delete: async ({ automationId }) => {
       const result = await deleteAutomation(
         {
@@ -42,17 +42,12 @@ export function createAutomationsWireController(options: {
         automationId
       );
       if (!result.success) return err(toAutomationDefinitionError(result.error, automationId));
-      automationsService.notifyDeleted(automationId);
       return ok(undefined);
     },
     adoptRun: ({ automationId, runId }) => adoptRun(options, automationId, runId),
     getTargetAvailability: ({ projectId }) => automationsService.getTargetAvailability(projectId),
     startRun: async ({ projectId, ...input }) =>
       (await resolveClient(projectId)).automations.startRun(input),
-    cancelRun: async ({ projectId, ...input }) =>
-      (await resolveClient(projectId)).automations.cancelRun(input),
-    getRun: async ({ projectId, ...input }) =>
-      (await resolveClient(projectId)).automations.getRun(input),
     listRuns: async ({ projectId, ...input }) =>
       (await resolveClient(projectId)).automations.listRuns(input),
     listChangedRuns: async ({ projectId, ...input }) =>
