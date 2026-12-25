@@ -17,7 +17,6 @@ interface IssueComboboxFieldProps {
   onValueChange: (issue: LinkedIssue | null) => void;
   projectId?: string;
   repositoryUrl?: string;
-  projectPath?: string;
   disabled?: boolean;
   className?: string;
 }
@@ -50,7 +49,6 @@ export function IssueComboboxField({
   onValueChange,
   projectId,
   repositoryUrl = '',
-  projectPath = '',
   disabled,
   className,
 }: IssueComboboxFieldProps) {
@@ -60,7 +58,6 @@ export function IssueComboboxField({
       onValueChange={onValueChange}
       projectId={projectId}
       repositoryUrl={repositoryUrl}
-      projectPath={projectPath}
       disabled={disabled}
       renderSelectedValue={(issue) => (
         <div

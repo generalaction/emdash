@@ -120,7 +120,6 @@ export interface IssueSelectorProps {
   onValueChange: (issue: LinkedIssue | null) => void;
   projectId?: string;
   repositoryUrl: string;
-  projectPath?: string;
   /** Skip "already linked" indicator for this task — useful when re-selecting the same task's issue. */
   excludeTaskId?: string;
   disabled?: boolean;
@@ -131,7 +130,6 @@ export interface IssueSelectorProps {
 export const IssueSelector = observer(function IssueSelector({
   projectId,
   repositoryUrl,
-  projectPath = '',
   value,
   onValueChange,
   excludeTaskId,
@@ -156,7 +154,7 @@ export const IssueSelector = observer(function IssueSelector({
     connectedProviderCount,
     handleSetSearchTerm,
     setSelectedIssueProvider,
-  } = useIssueSearch(repositoryUrl, projectPath, projectId);
+  } = useIssueSearch(repositoryUrl, projectId);
   const entityName = issueTerms(issueProvider);
 
   // §7 reporting matrix over the resolver provenance the Wire payload

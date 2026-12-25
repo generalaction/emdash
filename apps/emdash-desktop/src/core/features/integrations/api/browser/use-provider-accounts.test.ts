@@ -99,9 +99,9 @@ describe('invalidateProviderAccountState', () => {
       ['issues:connection-status'],
       // Issue queries carry the account-unavailable reporting state (§7), so
       // the issue picker's connect empty state must re-resolve after connect.
-      ['issues:initial', 'github', 'project-1', '', 'https://github.com/o/r', 50],
-      ['issues:search', 'github', 'project-1', '', 'https://github.com/o/r', 'bug', 20],
-      ['issues:initial', 'linear', 'project-1', '', '', 50],
+      ['issues:initial', 'github', 'project-1', 'https://github.com/o/r'],
+      ['issues:search', 'github', 'project-1', 'https://github.com/o/r', 'bug'],
+      ['issues:initial', 'linear', 'project-1', ''],
     ] as const;
     for (const queryKey of accountDependent) {
       queryClient.setQueryData(queryKey, {});

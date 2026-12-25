@@ -8,13 +8,13 @@ import type { LinkedIssue } from '@core/primitives/linked-issues/api';
 
 export type UseIssueSearchResult = ReturnType<typeof useIssueSearch>;
 
-export function useIssueSearch(repositoryUrl: string, projectPath = '', projectId?: string) {
+export function useIssueSearch(repositoryUrl: string, projectId?: string) {
   const repositoryProvider = projectId
     ? getGitRepositoryStore(projectId)?.providerRepository?.provider
     : undefined;
   const context = useMemo(
-    () => ({ projectId, projectPath, repositoryUrl, repositoryProvider }),
-    [projectId, projectPath, repositoryUrl, repositoryProvider]
+    () => ({ projectId, repositoryUrl, repositoryProvider }),
+    [projectId, repositoryUrl, repositoryProvider]
   );
 
   const {
@@ -51,7 +51,6 @@ export function useIssueSearch(repositoryUrl: string, projectPath = '', projectI
   const issuesHook = useIssues(issueProvider, {
     projectId,
     repositoryUrl,
-    projectPath,
     enabled: !!issueProvider,
   });
 
