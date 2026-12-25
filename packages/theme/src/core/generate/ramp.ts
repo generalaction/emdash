@@ -100,25 +100,17 @@ const BG_ZONE_END_L: Record<Polarity, number> = {
 
 function extractHue(seed: HueSeed): number {
   if (typeof seed === 'number') return seed;
-  try {
-    const c = new Color(seed).to('oklch');
-    const h = c.coords[2];
-    return typeof h === 'number' && !Number.isNaN(h) ? h : 0;
-  } catch {
-    return 0;
-  }
+  const c = new Color(seed).to('oklch');
+  const h = c.coords[2];
+  return typeof h === 'number' && !Number.isNaN(h) ? h : 0;
 }
 
 function inferChromaPeak(seed: HueSeed): number {
   if (typeof seed === 'string') {
-    try {
-      const c = new Color(seed).to('oklch');
-      const ch = c.coords[1];
-      if (typeof ch === 'number' && !Number.isNaN(ch) && ch > 0) {
-        return Math.max(0.06, Math.min(0.35, ch));
-      }
-    } catch {
-      // fall through
+    const c = new Color(seed).to('oklch');
+    const ch = c.coords[1];
+    if (typeof ch === 'number' && !Number.isNaN(ch) && ch > 0) {
+      return Math.max(0.06, Math.min(0.35, ch));
     }
   }
   return DEFAULT_CHROMA_PEAK;

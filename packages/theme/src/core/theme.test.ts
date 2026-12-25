@@ -14,8 +14,12 @@ import { darkTheme } from '../themes/dark.theme';
 import { lightTheme } from '../themes/light.theme';
 import { nsName } from './contract/namespace';
 import { SURFACE_LEVELS, SURFACE_STATUSES, STATUS_LEVEL_SCOPES } from './contract/roles';
+import type { Ramp } from './contract/roles';
 import { SEMANTIC_TEMPLATE } from './contract/semantic-template';
 import type { ResolvedTheme } from './define-theme';
+import { resolveScaleRef } from './generate/color-format';
+import { fillGaps } from './generate/fill-gaps';
+import { generateRamp } from './generate/ramp';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -316,6 +320,25 @@ describe('Theme generation', () => {
           `light ${status}: elevated (${elevatedL.toFixed(3)}) should be lighter than base (${baseL.toFixed(3)})`
         ).toBeGreaterThan(baseL);
       }
+    });
+  });
+
+  // 9. Mistyped theme inputs stop the build instead of producing a wrong color
+  describe('Invalid theme inputs', () => {
+    it('a palette ref with an unknown scale or an out-of-range step throws', () => {
+      expect(() => resolveScaleRef('nope.1', lightTheme.scales)).toThrow('unknown scale "nope"');
+      expect(() => resolveScaleRef('neutral.13', lightTheme.scales)).toThrow('invalid step "13"');
+    });
+
+    it('an unparseable hue seed throws', () => {
+      expect(() => generateRamp('#26zbd2', { polarity: 'light' })).toThrow();
+    });
+
+    it('an explicit scale with an unparseable solid step throws', () => {
+      const steps = lightTheme.scales.neutral.steps.map((color, i) =>
+        i === 8 ? '#83949z' : color
+      ) as unknown as Ramp['steps'];
+      expect(() => fillGaps(steps)).toThrow();
     });
   });
 

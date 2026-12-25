@@ -34,8 +34,6 @@ import type { SyntaxThemeInput } from './generate/syntax';
 
 export type HueSeed = number | string;
 
-type ExplicitScaleInput = string[] | { steps: string[]; contrast?: string };
-
 export interface ThemeInput {
   /** Unique identifier used as the CSS class name suffix: .em<id>. */
   id: string;
@@ -89,10 +87,10 @@ export interface ThemeInput {
   // ── Explicit scales escape hatch ──────────────────────────────────────────
   /**
    * Supply exact color values for one or more scales.
-   * Provide 12 strings for a full scale, or fewer to fill gaps by interpolation.
+   * Provide all 12 steps of the scale.
    * Takes precedence over generated values for the same scale.
    */
-  scales?: Partial<Record<ScaleName, ExplicitScaleInput>>;
+  scales?: Partial<Record<ScaleName, Ramp['steps']>>;
 
   // ── Syntax highlighting ───────────────────────────────────────────────────
   /**
@@ -147,7 +145,7 @@ function resolveContrast(c: ThemeInput['contrast']): number {
 function resolveScale(
   name: ScaleName,
   input: ThemeInput,
-  explicitInput: ExplicitScaleInput | undefined
+  explicitInput: Ramp['steps'] | undefined
 ): Ramp {
   // Explicit takes precedence
   if (explicitInput != null) return fillGaps(explicitInput);
