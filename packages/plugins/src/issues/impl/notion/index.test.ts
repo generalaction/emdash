@@ -621,6 +621,52 @@ describe('notion issues plugin', () => {
 
     expect(result.success).toBe(true);
     expect(notionSdk.blocksChildrenList).toHaveBeenCalledTimes(2);
+    if (result.success) {
+      expect(result.data.context).toContain('Some Notion content was omitted');
+    }
+  });
+
+  it('does not note omission when nested content exactly reaches the cap', async () => {
+    notionSdk.pagesRetrieve.mockResolvedValueOnce(notionPage('exact-table', 'Exact table'));
+    notionSdk.blocksChildrenList
+      .mockResolvedValueOnce({
+        object: 'list',
+        results: [
+          {
+            object: 'block',
+            id: 'exact-table-block',
+            type: 'table',
+            has_children: true,
+            table: { table_width: 1, has_column_header: false, has_row_header: false },
+          },
+        ],
+        next_cursor: null,
+        has_more: false,
+        type: 'block',
+        block: {},
+      })
+      .mockResolvedValueOnce({
+        object: 'list',
+        results: Array.from({ length: 50 }, (_, index) => ({
+          object: 'block',
+          id: `exact-row-${index}`,
+          type: 'table_row',
+          has_children: false,
+          table_row: { cells: [richText(`Exact row ${index}`)] },
+        })),
+        next_cursor: null,
+        has_more: false,
+        type: 'block',
+        block: {},
+      });
+
+    const result = await getIssue(host, { identifier: 'exact-table' });
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.context).toContain('Exact row 49');
+      expect(result.data.context).not.toContain('Some Notion content was omitted');
+    }
   });
 
   it('counts failed nested reads against the nested cap', async () => {
