@@ -406,10 +406,6 @@ export async function bootServices(
   };
   const sessionCleanupDependencies: SessionCleanupDependencies = {
     getAcpRuntimeClient: async (host) => (await getHostRuntimeClient(host)).acp,
-    getProjectTerminals: (projectId: string) => {
-      const attached = projectManager.requireAttached(projectId);
-      return attached.success ? attached.data.terminals : undefined;
-    },
     getTerminalsRuntimeClient: async (host) => (await getHostRuntimeClient(host)).terminals,
     getTuiAgentsRuntimeClient: async (host) => (await getHostRuntimeClient(host)).tuiAgents,
   };
