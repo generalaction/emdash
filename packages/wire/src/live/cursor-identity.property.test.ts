@@ -85,12 +85,7 @@ describe('a live cursor names one state', () => {
           snapshots.push(source.snapshot());
         }
         vi.restoreAllMocks();
-        checkCursorsNameOneState(
-          snapshots.map((snapshot) => ({
-            ...snapshot,
-            data: { ...snapshot.data, text: snapshot.data.text },
-          }))
-        );
+        checkCursorsNameOneState(snapshots);
       })
     );
   });

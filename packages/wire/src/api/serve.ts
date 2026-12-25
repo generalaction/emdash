@@ -22,6 +22,7 @@ import {
   isWireError,
   serializeWireError,
   WireError,
+  type WireFileMeta,
   type WireMessage,
   type WireTransport,
 } from './protocol';
@@ -380,7 +381,7 @@ export function serve(
     id: string,
     path: string,
     input: unknown,
-    upload?: { channel: string; meta: Record<string, unknown> }
+    upload?: { channel: string; meta: WireFileMeta }
   ): void {
     instrumentation?.callStart?.({ callId: id, path, input, side: 'server' });
     const logger = options.logger ?? getCurrentLogger();
@@ -396,9 +397,7 @@ export function serve(
           return await runWithLogger(logger.child({ wireCallId: id, wirePath: path }), () =>
             controller.call(path, input, {
               signal,
-              uploadFile: uploadConsumer
-                ? createWireFile(upload?.meta as never, uploadConsumer)
-                : undefined,
+              uploadFile: upload && uploadConsumer && createWireFile(upload.meta, uploadConsumer),
             })
           );
         } finally {
