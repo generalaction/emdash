@@ -1,6 +1,7 @@
 import type { JSX } from 'solid-js';
 import { Show } from 'solid-js';
-import { IconError, IconShieldAlert } from './icons';
+import { IconError } from './icons/IconError';
+import { IconShieldAlert } from './icons/IconShieldAlert';
 import {
   cardChevronExpanded,
   cardErrorIcon,

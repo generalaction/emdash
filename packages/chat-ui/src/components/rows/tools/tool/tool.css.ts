@@ -1,5 +1,4 @@
 import { style } from '@vanilla-extract/css';
-import { textShimmer } from '@styles/effects.css';
 import { sx } from '@styles/sprinkles.css';
 import { vars } from '@styles/theme.css';
 import { createVariableThemeContract } from '@styles/variable-theme-contract.css';
@@ -61,5 +60,3 @@ export const toolErrorIcon = style([
     color: vars.fgError,
   },
 ]);
-
-export { textShimmer };

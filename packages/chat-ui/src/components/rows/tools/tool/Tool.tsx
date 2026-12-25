@@ -11,17 +11,12 @@
  * This component only describes inner content.
  */
 
-import { IconError, IconShieldAlert } from '@components/primitives/icons';
+import { IconError } from '@components/primitives/icons/IconError';
+import { IconShieldAlert } from '@components/primitives/icons/IconShieldAlert';
 import { Show } from 'solid-js';
 import type { ChatToolCall } from '@/model';
-import {
-  textShimmer,
-  toolErrorIcon,
-  toolName,
-  toolPermissionIcon,
-  toolRow,
-  toolSummary,
-} from './tool.css';
+import { toolErrorIcon, toolName, toolPermissionIcon, toolRow, toolSummary } from './tool.css';
+import { textShimmer } from '@styles/effects.css';
 
 export type ToolProps = {
   item: ChatToolCall;

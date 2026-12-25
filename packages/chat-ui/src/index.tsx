@@ -87,14 +87,15 @@ export type { TurnStatus, TranscriptApi, ChatHistory } from './state/transcript'
 export type {
   ChatConfig,
   ChipConfig,
-  ChatTheme,
   FontConfig,
   FontFamilies,
   ResolvedTheme,
   RoleName,
   TypeRole,
-} from './core/theme';
-export { buildChatTheme, DEFAULT_CONFIG, DEFAULT_THEME } from './core/theme';
+} from './core/config';
+export { buildChatTheme, DEFAULT_CONFIG } from './core/config';
+export type { ChatTheme } from './core/theme';
+export { DEFAULT_THEME } from './core/theme';
 
 // ── Highlighter ───────────────────────────────────────────────────────────────
 

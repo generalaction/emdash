@@ -9,7 +9,9 @@
  */
 
 import { Show } from 'solid-js';
-import { IconCheck, IconCopy, IconError } from './icons';
+import { IconCheck } from './icons/IconCheck';
+import { IconCopy } from './icons/IconCopy';
+import { IconError } from './icons/IconError';
 import { createClipboard } from './use-clipboard';
 import { copyButtonInline, copyButtonOverlay } from './copy-button.css';
 

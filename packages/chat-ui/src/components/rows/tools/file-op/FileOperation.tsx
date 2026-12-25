@@ -1,6 +1,7 @@
 import { useCommands } from '@components/contexts/CommandsContext';
 import { CollapseHeader } from '@components/primitives/CollapseHeader';
-import { IconError, IconShieldAlert } from '@components/primitives/icons';
+import { IconError } from '@components/primitives/icons/IconError';
+import { IconShieldAlert } from '@components/primitives/icons/IconShieldAlert';
 import { basename } from '@lib/path';
 import { assignInlineVars } from '@vanilla-extract/dynamic';
 import { For, Show, createEffect } from 'solid-js';
