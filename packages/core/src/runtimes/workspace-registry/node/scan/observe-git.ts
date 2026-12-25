@@ -155,7 +155,7 @@ export async function observeWorkspaceGitRefs(
   git: RegistryGitContext,
   workspacePath: string,
   previous: WorkspaceGitObservations | null,
-  options: ObserveWorkspaceGitRefsOptions = {}
+  _options: ObserveWorkspaceGitRefsOptions = {}
 ): Promise<WorkspaceGitObservations | null> {
   await git.locks.whenUnlocked(workspacePath);
   const exec = git.exec(workspacePath);
