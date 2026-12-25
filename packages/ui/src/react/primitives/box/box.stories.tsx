@@ -2,7 +2,6 @@ import { Box } from '@react/primitives/box';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { cx } from '@styles/utilities/cx';
 import { card } from '@styles/recipes/card.css';
-import { row, stack } from '@styles/utilities/layout.css';
 
 const meta = {
   title: 'Primitives/Box',
@@ -33,11 +32,18 @@ export const Default: Story = {
 
 export const WithRecipe: Story = {
   render: () => (
-    <Box className={cx(stack)} gap="3" padding="4">
+    <Box display="flex" flexDirection="column" gap="3" padding="4">
       <Box className={cx(card())} padding="3">
         Card via recipe + Box
       </Box>
-      <Box className={cx(card({ level: 'elevated' }), row)} gap="2" padding="3">
+      <Box
+        className={card({ level: 'elevated' })}
+        display="flex"
+        flexDirection="row"
+        alignItems="center"
+        gap="2"
+        padding="3"
+      >
         Elevated card with row layout
       </Box>
     </Box>

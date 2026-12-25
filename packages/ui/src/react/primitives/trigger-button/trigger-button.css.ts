@@ -1,4 +1,4 @@
-import { globalStyle, style } from '@vanilla-extract/css';
+import { style } from '@vanilla-extract/css';
 import { vars } from '@theme/core/contract/contract.css';
 import { tokenVars } from '@theme/tokens.css';
 
@@ -43,12 +43,4 @@ export const triggerButtonExtra = style({
   selectors: {
     '&[data-placeholder]': { color: vars.foregroundPassive },
   },
-});
-globalStyle(`${triggerButtonExtra} > [data-slot="trigger-value"]`, {
-  display: 'flex',
-  alignItems: 'center',
-  gap: '0.375rem',
-  overflow: 'hidden',
-  whiteSpace: 'nowrap',
-  textOverflow: 'ellipsis',
 });
