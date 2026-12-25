@@ -29,14 +29,11 @@ type RadiusTokenName =
   | 'radius-2xl'
   | 'radius-full';
 
-type DensityTokenName = SpaceTokenName | RadiusTokenName;
-
 export interface DensityInput {
   id: DensityId;
   label: string;
   spaceScale?: number;
   radiusScale?: number;
-  overrides?: Partial<Record<DensityTokenName, string>>;
 }
 
 export interface ResolvedDensity {
@@ -89,19 +86,18 @@ function remToPx(value: string): number {
 }
 
 export function defineDensity(input: DensityInput): ResolvedDensity {
-  const { id, label, spaceScale = 1, radiusScale = 1, overrides = {} } = input;
+  const { id, label, spaceScale = 1, radiusScale = 1 } = input;
   const cssVars: Record<string, string> = {};
 
   for (const [name, value] of Object.entries(BASE_SPACE) as [SpaceTokenName, number][]) {
-    cssVars[nsName(name)] = overrides[name] ?? px(value * spaceScale);
+    cssVars[nsName(name)] = px(value * spaceScale);
   }
 
   for (const name of scalableRadiusNames) {
     cssVars[nsName(name)] =
-      overrides[name] ??
-      (radiusScale === 1 ? BASE_RADIUS[name] : px(remToPx(BASE_RADIUS[name]) * radiusScale));
+      radiusScale === 1 ? BASE_RADIUS[name] : px(remToPx(BASE_RADIUS[name]) * radiusScale);
   }
-  cssVars[nsName('radius-full')] = overrides['radius-full'] ?? BASE_RADIUS['radius-full'];
+  cssVars[nsName('radius-full')] = BASE_RADIUS['radius-full'];
 
   return {
     id,
