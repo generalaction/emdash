@@ -1,4 +1,5 @@
 import { KeyedMutex } from '@emdash/shared/concurrency';
+import type { Logger } from '@emdash/shared/logger';
 import type { Clock } from '@emdash/shared/scheduling';
 import type { EnvSource } from '#primitives/exec/api';
 import { GitAllocationGraph } from '#runtimes/git/node/allocation/allocation-graph';
@@ -24,6 +25,7 @@ export type GitRuntimeOptions = Readonly<{
   untrackedStats?: UntrackedStatsOptions;
   clock?: Clock;
   onError?: (context: string, error: unknown) => void;
+  logger?: Logger;
 }>;
 
 /** Host-scoped composition root for Git provisioning and canonical resource runtimes. */
@@ -60,6 +62,7 @@ export class GitRuntime {
       untrackedStats: options.untrackedStats,
       clock: options.clock,
       onError,
+      logger: options.logger,
     });
     this.repository = new GitRepositoryRuntime(this.allocations);
     this.checkout = new GitCheckoutRuntime(this.allocations);

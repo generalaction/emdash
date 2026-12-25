@@ -213,6 +213,39 @@ describe('AutomationRunStore overview', () => {
     releaseAgain();
   });
 });
+describe('AutomationRunStore re-acquired while connecting', () => {
+  it('release and re-acquire during first load keeps live events', async () => {
+    let resolveFirstOverview = (_result: unknown) => {};
+    mocks.getRunOverview
+      .mockReturnValueOnce(new Promise((resolve) => (resolveFirstOverview = resolve)))
+      .mockResolvedValue({ success: true, data: overview(runFixture(), { done: 1 }) });
+    mocks.listChangedRuns.mockResolvedValue({ success: true, data: { runs: [], nextSeq: 1 } });
+    const store = new AutomationRunStore('project-1', 'automation-1');
+    const release = store.acquire();
+    await vi.waitFor(() => expect(mocks.getRunOverview).toHaveBeenCalledOnce());
+
+    release();
+    const releaseAgain = store.acquire();
+    resolveFirstOverview({ success: true, data: overview(runFixture(), { done: 1 }) });
+
+    await vi.waitFor(() => expect(mocks.subscribe).toHaveBeenCalledTimes(2));
+    expect(mocks.unsubscribe).toHaveBeenCalledOnce();
+    mocks.onEvent?.({ run: runFixture({ seq: 2, status: 'failed' }) });
+    expect(store.run('run-1')?.status).toBe('failed');
+    releaseAgain();
+    expect(mocks.unsubscribe).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not retry a failing connect in a loop', async () => {
+    mocks.subscribe.mockRejectedValue(new Error('host dropped'));
+    const store = new AutomationRunStore('project-1', 'automation-1');
+    const release = store.acquire();
+    await vi.waitFor(() => expect(store.overviewState.error?.message).toBe('host dropped'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(mocks.subscribe).toHaveBeenCalledOnce();
+    release();
+  });
+});
 describe('AutomationRunStore change subscription', () => {
   it('keeps notifying later listeners when an earlier listener throws', async () => {
     mocks.getRunOverview.mockResolvedValue({ success: true, data: overview(null) });

@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { and, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, lt, or, sql } from 'drizzle-orm';
 import {
   parsePortableRelativePath,
   portableRelativePathBasename,
@@ -344,7 +344,10 @@ export class SqliteFileSearchStore implements RootCatalogStore, PathIndexStore {
         ? undefined
         : or(
             eq(pathEntries.relativePath, subtree),
-            sql<boolean>`${pathEntries.relativePath} LIKE ${`${escapeLike(subtree)}/%`} ESCAPE '\\'`
+            and(
+              gte(pathEntries.relativePath, `${subtree}/`),
+              lt(pathEntries.relativePath, `${subtree}0`)
+            )
           );
     this.handle.db
       .delete(pathEntries)
@@ -411,10 +414,6 @@ function placeholders(count: number): string {
 
 function assertPathKinds(kinds: readonly PathEntryKind[]): void {
   if (kinds.length < 1) throw new Error('At least one path kind is required');
-}
-
-function escapeLike(value: string): string {
-  return value.replace(/[\\%_]/g, (character) => `\\${character}`);
 }
 
 function changesAsNumber(changes: number | bigint): number {

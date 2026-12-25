@@ -2,7 +2,23 @@ import { Result } from '@emdash/shared';
 import type { Logger } from '@emdash/shared/logger';
 import type { GitHubRepositoryService } from '@core/features/github/node/services/repo-service';
 import type { GitHubImportCliAccountsResponse } from '@core/primitives/github/api';
-import type { GitHubCliAccountImportService } from './accounts/github-cli-account-import';
+import type {
+  GitHubCliAccountImportService,
+  GitHubCliImportError,
+} from './accounts/github-cli-account-import';
+
+function cliImportErrorMessage(error: GitHubCliImportError): string {
+  switch (error.type) {
+    case 'gh-not-found':
+      return 'GitHub CLI was not found. Install gh, then restart Emdash.';
+    case 'command-failed':
+      return error.timedOut
+        ? 'GitHub CLI did not respond in time. Try again.'
+        : 'GitHub CLI could not list its accounts. Update GitHub CLI, then try again.';
+    case 'identity-lookup-failed':
+      return 'Your GitHub CLI accounts could not be verified with GitHub. Check your connection and run gh auth status.';
+  }
+}
 
 export function createGithubOperations(dependencies: {
   cliAccountImporter: Pick<GitHubCliAccountImportService, 'importAccounts'>;
@@ -14,8 +30,19 @@ export function createGithubOperations(dependencies: {
     importCliAccounts: (): Promise<GitHubImportCliAccountsResponse> =>
       Result.tryAsync<GitHubImportCliAccountsResponse>(async () => {
         const imported = await cliAccountImporter.importAccounts();
-        const importedAccountIds = [...new Set(imported.map((account) => account.accountId))];
-        return { success: true, importedAccountIds };
+        if (!imported.success) {
+          logger.warn('GitHub CLI account import failed', { error: imported.error });
+          return { success: false, error: cliImportErrorMessage(imported.error) };
+        }
+        const { accounts, unverifiedCount } = imported.data;
+        const importedAccountIds = [...new Set(accounts.map((account) => account.accountId))];
+        if (unverifiedCount === 0) return { success: true, importedAccountIds };
+        logger.warn('Some GitHub CLI accounts were not imported', { unverifiedCount });
+        return {
+          success: true,
+          importedAccountIds,
+          warning: `${unverifiedCount} GitHub CLI ${unverifiedCount === 1 ? 'account' : 'accounts'} could not be verified with GitHub. Check your connection and run gh auth status.`,
+        };
       }).unwrapOrElse((error) => {
         logger.error('Failed to import GitHub CLI accounts', { error });
         return { success: false, error: 'Failed to import GitHub CLI accounts' };

@@ -138,17 +138,7 @@ export function createAgentOperations(dependencies: {
       return { success: false as const, error: result.error };
     },
 
-    uninstall: async (id: AgentProviderId, _connectionId?: string, _method?: InstallMethod) => ({
-      success: false as const,
-      error: { type: 'no-uninstall-strategy' as const, id },
-    }),
-
     // ── Settings ─────────────────────────────────────────────────────────────────
-
-    getDefaultSettings: async (id: string): Promise<ProviderCustomConfig> => {
-      const meta = await providerOverrideSettings.getItemWithMeta(id);
-      return meta.defaults;
-    },
 
     getSettings: async (id: string) => {
       return providerOverrideSettings.getItemWithMeta(id);
@@ -191,8 +181,6 @@ export function createAgentOperations(dependencies: {
       const mgr = await resolveDependencyManager(getDependencyManager, connectionId, manager);
       return mgr.resolver.resolve(selection === undefined ? { id } : { id, selection });
     },
-
-    refreshLatestVersion: async (_id: DependencyId, _connectionId?: string): Promise<void> => {},
 
     probeAll: async (connectionId?: string, manager?: HostDependenciesClient) => {
       const mgr = await resolveDependencyManager(getDependencyManager, connectionId, manager);

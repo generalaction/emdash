@@ -1,4 +1,7 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import type { TabHost } from '@core/primitives/workbench-shell/browser/tabs/core/tab-host';
 import { createTabRegistry } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider-registry';
 import { PaneStore } from '@core/primitives/workbench-shell/browser/tabs/pane-store';
 import { browserTabProvider } from './browser-tab-provider';
@@ -51,5 +54,28 @@ describe('browser tabs', () => {
     expect(browser.removeSession).toHaveBeenCalledTimes(1);
     expect(browser.clearBrowser).toHaveBeenCalledTimes(1);
     pane.dispose();
+  });
+
+  it('hidden browser tab is inert', () => {
+    const tab = (browserId: string, isActive: boolean) => ({
+      kind: 'browser',
+      tabId: browserId,
+      isPreview: false,
+      isActive,
+      resource: { browserId },
+    });
+    const host = { resolvedTabs: [tab('shown', true), tab('hidden', false)] };
+    const markup = renderToStaticMarkup(
+      createElement(browserTabProvider.TabContent, {
+        host: host as unknown as TabHost,
+        ctx: { viewId: 'task-1' },
+      })
+    );
+
+    const [shown, hidden] = markup.split('</div>');
+    expect(shown).toContain('visibility:visible');
+    expect(shown).not.toContain('inert');
+    expect(hidden).toContain('visibility:hidden');
+    expect(hidden).toContain('inert');
   });
 });

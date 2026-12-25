@@ -1,4 +1,8 @@
-import { isGitHubDotComHost, parseRepositoryRef } from '@emdash/core/primitives/repository/api';
+import {
+  isGitHubDotComHost,
+  parseRepositoryRef,
+  type RepositoryRef,
+} from '@emdash/core/primitives/repository/api';
 import { StatusIcon } from '@emdash/ui/react/components';
 import { EntityHeader } from '@emdash/ui/react/patterns';
 import { Button, DropdownMenu, Heading, Separator } from '@emdash/ui/react/primitives';
@@ -23,6 +27,16 @@ import { getGitRepositoryStore } from '@core/features/source-control/api/browser
 import { useOpenModal } from '@core/manifests/browser/modal-api';
 import { openExternal } from '@core/primitives/desktop-host/browser/host-client';
 
+/** The page to open in a browser; an SSH remote is not one. */
+function repositoryWebUrl(
+  repository: RepositoryRef | null,
+  remoteUrl: string | undefined
+): string | undefined {
+  // `repositoryUrl` is always https, which a plain-http instance may not serve.
+  if (remoteUrl?.startsWith('http://')) return remoteUrl;
+  return repository?.repositoryUrl ?? (remoteUrl?.startsWith('https://') ? remoteUrl : undefined);
+}
+
 export const ProjectHeader = observer(function ProjectHeader({ projectId }: { projectId: string }) {
   const store = getProjectStore(projectId);
   const project = store?.data;
@@ -33,7 +47,7 @@ export const ProjectHeader = observer(function ProjectHeader({ projectId }: { pr
   const baseRemoteUrl = repositoryStore?.baseRemote?.url;
   const repository = parseRepositoryRef(repositoryStore?.canonicalRepositoryUrl);
   const isGithubUrl = repository ? isGitHubDotComHost(repository.host) : false;
-  const repositoryUrl = isGithubUrl ? (repository?.repositoryUrl ?? baseRemoteUrl) : baseRemoteUrl;
+  const repositoryUrl = repositoryWebUrl(repository, baseRemoteUrl);
   const repositoryLabel = repository?.nameWithOwner ?? baseRemoteUrl?.replace(/^https?:\/\//, '');
 
   if (!project) return null;

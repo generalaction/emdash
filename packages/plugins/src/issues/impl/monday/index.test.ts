@@ -84,7 +84,7 @@ describe('monday issues plugin', () => {
         ],
       });
       const body = requestBody();
-      expect(body.query).toContain('boards(limit: 20)');
+      expect(body.query).toContain('boards(limit: 20, order_by: used_at)');
       expect(body.variables).not.toHaveProperty('boardIds');
     });
 
@@ -114,7 +114,7 @@ describe('monday issues plugin', () => {
 
       expect(result).toEqual({ success: true, data: [expect.any(Object)] });
       const body = requestBody();
-      expect(body.query).toContain('boards(limit: 20)');
+      expect(body.query).toContain('boards(limit: 20, order_by: used_at)');
       expect(body.variables).not.toHaveProperty('boardIds');
     });
 

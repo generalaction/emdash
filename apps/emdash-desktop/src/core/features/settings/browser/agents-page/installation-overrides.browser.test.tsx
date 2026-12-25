@@ -45,29 +45,17 @@ describe('installation override settings', () => {
           realpath: '/bin/claude',
           pathEntry: '/bin/claude',
           isActive: true,
-          manageable: false,
           provenance: { kind: 'unknown', confidence: 'inferred' },
           status: 'available',
           version: null,
-          latestVersion: null,
-          updateAvailable: false,
         },
       ],
       isInstalling: false,
-      isUpdating: false,
-      isUninstalling: false,
       installingMethod: undefined,
-      updatingMethod: undefined,
-      uninstallingMethod: undefined,
       installFailure: null,
-      updateFailure: null,
       install: vi.fn(),
-      update: vi.fn(),
-      uninstall: vi.fn(),
       dismissInstallFailure: vi.fn(),
-      dismissUpdateFailure: vi.fn(),
       refresh: vi.fn(),
-      fetchLatestVersion: vi.fn(),
       setUsed: vi.fn(async () => {}),
       resolve: vi.fn(async () => ({
         id: 'claude',
@@ -126,12 +114,9 @@ describe('installation override settings', () => {
         realpath: selection.path,
         pathEntry: selection.path,
         isActive: true,
-        manageable: false,
         provenance: { kind: 'manual', confidence: 'confirmed' },
         status: 'available',
         version: null,
-        latestVersion: null,
-        updateAvailable: false,
       });
     });
     await render();
@@ -153,6 +138,14 @@ describe('installation override settings', () => {
     await expect
       .element(page.getByRole('textbox', { name: 'Executable path' }))
       .toHaveValue('/custom/wrapper');
+  });
+
+  it('no check-for-updates item', async () => {
+    await render();
+    await page.getByRole('button', { name: 'Installation options' }).click();
+
+    await expect.element(page.getByRole('menuitem', { name: 'Refresh' })).toBeVisible();
+    expect(page.getByRole('menuitem', { name: 'Check for updates' }).query()).toBeNull();
   });
 
   it('shows validation failures and leaves the active selection untouched', async () => {

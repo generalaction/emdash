@@ -40,6 +40,7 @@ export const gitComponent = defineWireComponent({
       idleTtlMs: config.idleTtlMs,
       aliasTtlMs: config.aliasTtlMs,
       maxFileContentStates: config.maxFileContentStates,
+      logger,
       onError: (context, error) => logger.warn(context, { error }),
     });
     scope.add(() => runtime.dispose());

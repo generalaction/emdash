@@ -27,6 +27,12 @@
   --color-foreground-muted: var(--foreground-muted);
   --color-foreground-passive: var(--foreground-passive);
 
+  /* Names many components still use. One `destructive` serves text, borders and tinted
+     backgrounds (always at 5-60% opacity), so it is the foreground red. */
+  --color-muted: var(--background-1);
+  --color-muted-foreground: var(--foreground-muted);
+  --color-destructive: var(--foreground-destructive);
+
   --color-background-secondary: var(--background-secondary);
   --color-background-secondary-1: var(--background-secondary-1);
   --color-background-secondary-2: var(--background-secondary-2);
