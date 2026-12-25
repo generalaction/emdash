@@ -146,6 +146,16 @@ describe('PaneStore browser tabs', () => {
     terminalRegistryEntries().delete('task-1');
   });
 
+  it('replaces the preview tab when a standalone pane opens another preview', () => {
+    const manager = createTabManager();
+    manager.open('browser', {});
+    manager.open('browser', {}, { preview: true });
+    manager.open('browser', {}, { preview: true });
+
+    expect(manager.resolvedTabs.map((tab) => tab.isPreview)).toEqual([false, true]);
+    manager.dispose();
+  });
+
   it('opens browser tabs backed by the default browser profile session', () => {
     const manager = createTabManager();
 

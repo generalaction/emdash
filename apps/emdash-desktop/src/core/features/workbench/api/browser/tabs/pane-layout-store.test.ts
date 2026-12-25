@@ -236,6 +236,38 @@ function terminalRegistryEntries(): {
   ).entries;
 }
 
+it('keeps the state of an open single-mount tab when the same resource is opened again', () => {
+  const registry = createTabRegistry([
+    {
+      kind: 'test',
+      mount: 'single',
+      resourceKey: (state: { name: string; line: number }) => state.name,
+      initialize: () => ({ dispose() {} }),
+      dispose() {},
+      TabBarItem: () => null,
+      TabBarItemDragPreview: () => null,
+      TabContent: () => null,
+    },
+  ]);
+  const layout = new PaneLayoutStore(registry, testCtx);
+  layout.open('test', { name: 'a', line: 1 });
+  layout.open('test', { name: 'b', line: 1 });
+  const entry = layout.focusedPane.findSingleMountEntry('test', 'a')!;
+
+  layout.open('test', { name: 'a', line: 2 });
+  expect(entry.state).toEqual({ name: 'a', line: 1 });
+
+  layout.focusedPane.openWithState('test', { name: 'a', line: 3 });
+  expect(entry.state).toEqual({ name: 'a', line: 1 });
+
+  const paneId = layout.insertPane(layout.activePaneId, 'right')!;
+  layout.open('test', { name: 'a', line: 4 }, { target: { paneId } });
+  expect(layout.activePaneId).toBe(paneId);
+  expect(layout.focusedPane.activeEntry).toBe(entry);
+  expect(entry.state).toEqual({ name: 'a', line: 1 });
+  layout.dispose();
+});
+
 describe('PaneLayoutStore: isViewActive and onActivate', () => {
   beforeEach(() => {
     vi.clearAllMocks();
