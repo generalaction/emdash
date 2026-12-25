@@ -1,4 +1,5 @@
-import { ok } from '@emdash/shared';
+import { hostRef } from '@emdash/core/primitives/host/api';
+import { err, ok } from '@emdash/shared';
 import { openFixture } from '@tooling/utils/db';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -31,12 +32,27 @@ describe('deleteProjectWorkspaces', () => {
     fixture.close();
   });
 
-  async function seedWorktree(options: { adopted: boolean; linkedTask: boolean }): Promise<void> {
+  async function seedWorktree(options: {
+    adopted: boolean;
+    linkedTask: boolean;
+    sshConnectionId?: string;
+  }): Promise<void> {
+    if (options.sshConnectionId) {
+      fixture.sqlite
+        .prepare(`INSERT INTO ssh_connections (id, name, host, username) VALUES (?, ?, ?, ?)`)
+        .run(options.sshConnectionId, 'box', 'example.test', 'dev');
+    }
+    const host = options.sshConnectionId
+      ? {
+          type: 'project-ssh' as const,
+          location: 'remote' as const,
+          sshConnectionId: options.sshConnectionId,
+        }
+      : { type: 'local' as const, location: 'local' as const };
     await fixture.db.insert(workspaces).values({
       id: 'repo-root',
-      type: 'local',
+      ...host,
       kind: 'repository',
-      location: 'local',
       path: '/repo',
     });
     fixture.sqlite
@@ -46,9 +62,8 @@ describe('deleteProjectWorkspaces', () => {
       .run();
     await fixture.db.insert(workspaces).values({
       id: 'wt-1',
-      type: 'local',
+      ...host,
       kind: 'worktree',
-      location: 'local',
       path: WORKTREE_PATH,
       parentId: 'repo-root',
       observedStatus: 'present',
@@ -190,5 +205,36 @@ describe('deleteProjectWorkspaces', () => {
       deleteBranch: false,
     });
     expect(createWorkspaceRegistry(fixture.db).getLive('wt-1')).toBeUndefined();
+  });
+
+  it.each([true, false])(
+    'removes a worktree on an SSH host through that host (linked task: %s)',
+    async (linkedTask) => {
+      await seedWorktree({ adopted: false, linkedTask, sshConnectionId: 'ssh-1' });
+      const { registry, runtimes } = makeRuntimes();
+
+      const summary = await deleteProjectWorkspaces(makeDependencies(runtimes), DELETE_INPUT);
+
+      expect(summary).toMatchObject({ succeededCount: 1, failedCount: 0 });
+      expect(runtimes.client.mock.calls).toEqual([[hostRef('remote', 'ssh-1')]]);
+      expect(registry.deleteWorktree).toHaveBeenCalledExactlyOnceWith({
+        workspaceId: 'wt-1',
+        deleteBranch: false,
+      });
+    }
+  );
+
+  it('keeps the workspace of an unreachable SSH host registered for a retry', async () => {
+    await seedWorktree({ adopted: false, linkedTask: false, sshConnectionId: 'ssh-1' });
+    const { registry, runtimes } = makeRuntimes();
+    runtimes.client.mockResolvedValue(
+      err({ type: 'host-unavailable', message: 'offline' }) as never
+    );
+
+    const summary = await deleteProjectWorkspaces(makeDependencies(runtimes), DELETE_INPUT);
+
+    expect(summary).toMatchObject({ succeededCount: 0, failedCount: 1 });
+    expect(registry.deleteWorktree).not.toHaveBeenCalled();
+    expect(createWorkspaceRegistry(fixture.db).getLive('wt-1')).toBeDefined();
   });
 });
