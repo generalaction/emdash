@@ -23,17 +23,17 @@ describe('PtyRegistry', () => {
 
     expect(spawner.specs).toEqual([spec]);
     expect(registry.get('auth:claude')).toBe(session);
-    expect(registry.getLog('auth:claude')?.snapshot().data.text).toBe('hello world');
+    expect(session.output.snapshot().data.text).toBe('hello world');
   });
 
   it('forwards input, resize, and kill to the process', async () => {
     const spawner = new FakePtySpawner();
     const registry = new PtyRegistry(spawner);
 
-    await registry.create('auth:claude', spec);
+    const session = await registry.create('auth:claude', spec);
     registry.write('auth:claude', 'abc');
     registry.resize('auth:claude', 80, 24);
-    registry.kill('auth:claude');
+    session.kill();
 
     expect(spawner.processes[0]!.writes).toEqual(['abc']);
     expect(spawner.processes[0]!.resizes).toEqual([{ cols: 80, rows: 24 }]);

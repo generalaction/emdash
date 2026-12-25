@@ -1,6 +1,6 @@
 export type ShellEnvPlatform = 'posix' | 'windows';
 
-export type ShellEnvSource = 'login-shell' | 'windows' | 'process-fallback';
+export type ShellEnvSource = 'login-shell' | 'windows';
 
 export type ShellEnvCapture = {
   readonly env: Record<string, string>;

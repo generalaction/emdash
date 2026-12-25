@@ -1,3 +1,4 @@
+import { deferred } from '@emdash/shared/testing';
 import { createTestWire } from '@emdash/wire/testing';
 import { describe, expect, it } from 'vitest';
 import { userShellEnvContract } from '#services/shell-env/api';
@@ -23,21 +24,18 @@ describe('createUserShellEnvController', () => {
   });
 
   it('waits for an in-flight refresh before responding', async () => {
-    let release!: () => void;
-    const refresh = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const refresh = deferred<void>();
     const wire = createTestWire(
       userShellEnvContract,
       createUserShellEnvController(async () => {
-        await refresh;
+        await refresh.promise;
         return { PATH: '/tools/new', USER_VALUE: 'after-refresh' };
       })
     );
 
     try {
       const request = wire.client.get();
-      release();
+      refresh.resolve(undefined);
 
       await expect(request).resolves.toEqual({
         PATH: '/tools/new',

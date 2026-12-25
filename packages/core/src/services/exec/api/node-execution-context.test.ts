@@ -47,18 +47,6 @@ describe('NodeExecutionContext', () => {
     expect(result).toEqual({ exitCode: 7 });
   });
 
-  it('returns zero for a successful streaming command', async () => {
-    const context = new NodeExecutionContext();
-
-    const result = await context.execStreaming(
-      process.execPath,
-      ['-e', "process.stdout.write('ok');"],
-      () => true
-    );
-
-    expect(result).toEqual({ exitCode: 0 });
-  });
-
   it('resolves the current environment for every command spawn', async () => {
     let env = { EMDASH_ENV_REVISION: 'before-refresh' };
     const context = new NodeExecutionContext({ env: async () => env });

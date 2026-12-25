@@ -12,17 +12,12 @@ export const serializableValueSchema: z.ZodType<Serializable> = z.lazy(() =>
   ])
 );
 
-export const sessionIntentScopeSchema = z.enum(['acp', 'tui-agents']);
-
-export type SessionIntentScope = z.infer<typeof sessionIntentScopeSchema>;
-
-export const sessionIntentStatusSchema = z.enum(['active', 'suspended']);
-
-export type SessionIntentStatus = z.infer<typeof sessionIntentStatusSchema>;
+export type SessionIntentScope = 'acp' | 'tui-agents';
+export type SessionIntentStatus = 'active' | 'suspended';
 
 export const sessionIntentSchema = z.object({
   conversationId: z.string().min(1),
-  status: sessionIntentStatusSchema,
+  status: z.enum(['active', 'suspended']),
   suspendedCause: z.string().min(1).optional(),
   payload: serializableValueSchema,
   sessionId: z.string().nullable().optional(),
@@ -31,10 +26,8 @@ export const sessionIntentSchema = z.object({
 
 export type SessionIntent = z.infer<typeof sessionIntentSchema>;
 
-export const sessionIntentErrorSchema = z.object({
-  type: z.enum(['io', 'decode']),
-  message: z.string(),
-  key: z.string().optional(),
-});
-
-export type SessionIntentError = z.infer<typeof sessionIntentErrorSchema>;
+export type SessionIntentError = {
+  type: 'io' | 'decode';
+  message: string;
+  key?: string;
+};

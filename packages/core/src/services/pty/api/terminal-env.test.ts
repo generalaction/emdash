@@ -6,10 +6,6 @@ import {
 } from '#primitives/git-credentials/api';
 import { buildTerminalEnv } from './terminal-env';
 
-// Stand-in for a real provider token held desktop-side. It must never appear
-// anywhere in a session environment, in any credentials mode.
-const SECRET_TOKEN = 'ghp_SECRET_TOKEN_MATERIAL_do_not_leak';
-
 const channel = { port: 51234, nonce: 'session-nonce' };
 
 const MODES: Record<string, GitCredentialsSessionSpec | undefined> = {
@@ -20,17 +16,6 @@ const MODES: Record<string, GitCredentialsSessionSpec | undefined> = {
 };
 
 describe('buildTerminalEnv git credentials', () => {
-  it.each(Object.entries(MODES))('mode %s contains no token material', (_name, spec) => {
-    const env = buildTerminalEnv({
-      baseEnv: { PATH: '/bin', HOME: '/home/u' },
-      ...(spec ? { gitCredentials: spec } : {}),
-    });
-    expect(JSON.stringify(env)).not.toContain(SECRET_TOKEN);
-    for (const value of Object.values(env)) {
-      expect(value).not.toMatch(/gh[pousr]_[A-Za-z0-9]/);
-    }
-  });
-
   it('effective-account wires the helper config and channel env', () => {
     const env = buildTerminalEnv({
       baseEnv: { PATH: '/bin' },

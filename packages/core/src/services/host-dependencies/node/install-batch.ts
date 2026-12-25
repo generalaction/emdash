@@ -59,7 +59,7 @@ export function aptBatchElevation(requests: ResolvedBatchRequest[]): {
   policy: ElevationPolicy;
   elevate: boolean;
 } {
-  const policies = requests.map(({ option }) => option.elevation ?? 'never');
+  const policies = requests.map(({ option }) => option.elevation);
   const policy: ElevationPolicy = policies.includes('always')
     ? 'always'
     : policies.includes('on-failure')

@@ -39,7 +39,6 @@ type ActivityTracker = {
 function compileIdlePolicy(config: IdlePolicyConfig): IdlePolicy {
   switch (config.kind) {
     case 'always':
-    case 'until-complete':
       return () => ({ action: 'keep' });
     case 'while-attached':
       return (judgment, activity, now) => {
@@ -180,6 +179,26 @@ export function createSessionLifecycle<TResume, TCtx>(
     return next;
   }
 
+  async function writeIntent(
+    key: string,
+    message: string,
+    write: () => Promise<Result<void, SessionIntentError> | undefined>
+  ): Promise<Result<void, SessionIntentError> | undefined> {
+    let outcome: Result<void, SessionIntentError> | undefined;
+    await enqueueIntentWrite(key, async () => {
+      try {
+        outcome = await write();
+        if (outcome && !outcome.success) {
+          logger.warn(message, { conversationId: key, error: outcome.error });
+        }
+      } catch (error) {
+        outcome = err({ type: 'io', message: String(error) });
+        logger.warn(message, { conversationId: key, error: String(error) });
+      }
+    });
+    return outcome;
+  }
+
   async function drainIntents(): Promise<void> {
     // Writes enqueued while waiting extend a key's tail, so re-check until every queue is gone.
     while (intentQueues.size > 0) {
@@ -192,9 +211,10 @@ export function createSessionLifecycle<TResume, TCtx>(
     prepare?: () => SessionIntentUpdate | null
   ): Promise<Result<void, SessionIntentError>> {
     if (!conversation) return ok();
-    let outcome: Result<void, SessionIntentError> = ok();
-    await enqueueIntentWrite(key, async () => {
-      try {
+    const outcome = await writeIntent(
+      key,
+      `${name}: failed to persist active session intent`,
+      async () => {
         const update = prepare?.();
         const active = prepare ? update : conversation.activePayload(key);
         if (!active) return;
@@ -203,43 +223,18 @@ export function createSessionLifecycle<TResume, TCtx>(
           payload: active.payload,
           sessionId: active.sessionId,
         });
-        outcome = result;
         if (result.success) update?.onPersisted();
-        if (!result.success) {
-          logger.warn(`${name}: failed to persist active session intent`, {
-            conversationId: key,
-            error: result.error,
-          });
-        }
-      } catch (error) {
-        outcome = err({ type: 'io', message: String(error) });
-        logger.warn(`${name}: failed to persist active session intent`, {
-          conversationId: key,
-          error: String(error),
-        });
+        return result;
       }
-    });
-    return outcome;
+    );
+    return outcome ?? ok();
   }
 
   function writeSuspendedIntent(key: string, cause: string): void {
     if (!conversation) return;
-    enqueueIntentWrite(key, async () => {
-      try {
-        const result = await conversation.intents.markSuspended(key, cause);
-        if (!result.success) {
-          logger.warn(`${name}: failed to mark session intent suspended`, {
-            conversationId: key,
-            error: result.error,
-          });
-        }
-      } catch (error) {
-        logger.warn(`${name}: failed to mark session intent suspended`, {
-          conversationId: key,
-          error: String(error),
-        });
-      }
-    });
+    void writeIntent(key, `${name}: failed to mark session intent suspended`, () =>
+      conversation.intents.markSuspended(key, cause)
+    );
   }
 
   /**
@@ -252,52 +247,28 @@ export function createSessionLifecycle<TResume, TCtx>(
     cause: string
   ): Promise<Result<void, SessionIntentError>> {
     if (!conversation) return ok();
-    let outcome: Result<void, SessionIntentError> = ok();
-    await enqueueIntentWrite(key, async () => {
-      try {
+    const outcome = await writeIntent(
+      key,
+      `${name}: failed to persist suspended session intent state`,
+      async () => {
         const active = conversation.activePayload(key);
         if (!active) return;
-        outcome = await conversation.intents.saveIntentState({
+        return conversation.intents.saveIntentState({
           conversationId: key,
           payload: active.payload,
           sessionId: active.sessionId,
           suspendedCause: cause,
         });
-        if (!outcome.success) {
-          logger.warn(`${name}: failed to persist suspended session intent state`, {
-            conversationId: key,
-            error: outcome.error,
-          });
-        }
-      } catch (error) {
-        outcome = err({ type: 'io', message: String(error) });
-        logger.warn(`${name}: failed to persist suspended session intent state`, {
-          conversationId: key,
-          error: String(error),
-        });
       }
-    });
-    return outcome;
+    );
+    return outcome ?? ok();
   }
 
   function writeRemovedIntent(key: string): void {
     if (!conversation) return;
-    enqueueIntentWrite(key, async () => {
-      try {
-        const result = await conversation.intents.remove(key);
-        if (!result.success) {
-          logger.warn(`${name}: failed to remove session intent`, {
-            conversationId: key,
-            error: result.error,
-          });
-        }
-      } catch (error) {
-        logger.warn(`${name}: failed to remove session intent`, {
-          conversationId: key,
-          error: String(error),
-        });
-      }
-    });
+    void writeIntent(key, `${name}: failed to remove session intent`, () =>
+      conversation.intents.remove(key)
+    );
   }
 
   // --- eviction (contract 5) ---------------------------------------------------
@@ -515,7 +486,7 @@ export function createSessionLifecycle<TResume, TCtx>(
       if (report) reports.sessionStarted(report);
       void writeActiveIntent(key);
     },
-    providerSessionId(_key, input) {
+    providerSessionId(input) {
       reports.providerSessionId(input);
     },
     saveIntent(key, suspendedCause) {

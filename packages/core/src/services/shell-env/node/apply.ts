@@ -1,18 +1,14 @@
 import { statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { getWindowsEnvValue } from '#primitives/agent-env/api';
 import {
   DEFAULT_SHELL_ENV_PRESERVE_KEYS,
   type ShellEnvCapture,
   type ShellEnvPlatform,
   type ShellEnvPolicy,
 } from './types';
-import {
-  getWindowsEnvValue,
-  getWindowsPathEnvKey,
-  prependWindowsPathEntry,
-  windowsNpmGlobalBin,
-} from './windows-env';
+import { getWindowsPathEnvKey, prependWindowsPathEntry, windowsNpmGlobalBin } from './windows-env';
 
 export type ApplyShellEnvOptions = {
   readonly mergeBaseEnv?: NodeJS.ProcessEnv;
@@ -79,17 +75,6 @@ export function ensureUserBinDirsInPath(
   if (missing.length === 0) return [];
   env.PATH = [...missing, ...entries].join(path.posix.delimiter);
   return missing;
-}
-
-export function createDefaultShellEnvPolicy(
-  env: NodeJS.ProcessEnv = process.env,
-  platform = currentShellEnvPlatform()
-): ShellEnvPolicy {
-  return {
-    preserveKeys: DEFAULT_SHELL_ENV_PRESERVE_KEYS,
-    userBinDirs: defaultUserBinDirs(env, platform),
-    platform,
-  };
 }
 
 export function currentShellEnvPlatform(): ShellEnvPlatform {

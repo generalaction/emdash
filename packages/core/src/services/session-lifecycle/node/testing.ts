@@ -19,14 +19,6 @@ export function mapContainer(name: string, map: ReadonlyMap<string, unknown>): L
   return { name, has: (key) => map.has(key) };
 }
 
-/** Adapts a Record-shaped published list into a leak-check container. */
-export function recordContainer(
-  name: string,
-  read: () => Record<string, unknown>
-): LeakCheckContainer {
-  return { name, has: (key) => key in read() };
-}
-
 /**
  * Throws when any container still holds the key after eviction, naming the
  * leaking containers.

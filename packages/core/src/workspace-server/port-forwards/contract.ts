@@ -24,5 +24,3 @@ export const portForwardsContract = defineContract({
     error: portForwardInspectErrorSchema,
   }),
 });
-
-export type PortForwardsContract = typeof portForwardsContract;

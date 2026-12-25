@@ -3,7 +3,7 @@ import type { PluginIconAsset } from '@emdash/shared/plugins';
 import type { ProviderCustomConfig } from '@core/primitives/app-settings/api';
 
 // ---------------------------------------------------------------------------
-// Install methods — mirrors INSTALL_METHODS in @emdash/core/services/host-dependencies/api/capability.ts
+// Install methods — mirrors INSTALL_METHODS in @emdash/core/primitives/host-dependencies/api/capability.ts
 // ---------------------------------------------------------------------------
 
 export type InstallMethod =

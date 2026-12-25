@@ -6,7 +6,5 @@ export {
   conversationIndexTypeSchema,
   createConversationIndexRecordErrorSchema,
   createConversationIndexRecordInputSchema,
-  type ConversationIndexRecord,
-  type CreateConversationIndexRecordError,
   type CreateConversationIndexRecordInput,
 } from './schemas';

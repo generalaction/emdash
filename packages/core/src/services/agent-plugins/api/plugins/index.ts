@@ -50,7 +50,6 @@ const metadataSchema = z.object({
   name: z.string(),
   description: z.string(),
   websiteUrl: z.string(),
-  compatibleVersions: z.string().optional(),
 });
 
 export type CLIAgentPluginMetadata = z.infer<typeof metadataSchema>;

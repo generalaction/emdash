@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   channelPointerPath,
-  channelPointerSchema,
   isNewerRelease,
   parseChannelPointer,
   releaseChannelSchema,
@@ -129,8 +128,4 @@ describe('workspace-server release contracts', () => {
       expect(releaseVersionSchema.safeParse(version).success).toBe(false);
     }
   );
-
-  it('defines the pointer as separate artifact and protocol versions', () => {
-    expect(channelPointerSchema.parse(pointer)).toEqual(pointer);
-  });
 });

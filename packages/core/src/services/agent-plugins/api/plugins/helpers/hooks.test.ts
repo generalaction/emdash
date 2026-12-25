@@ -68,17 +68,12 @@ describe('hook command helpers', () => {
     expect(command).toMatch(
       /^powershell\.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand [A-Za-z0-9+/]+=*$/
     );
+    // The exact form prevents an outer shell from parsing >NUL and creating a stray NUL file.
     // Git Bash rewrites arguments that start with `/` into drive paths.
     expect(command.split(' ').filter((arg) => arg.startsWith('/'))).toEqual([]);
     expect(decodeWindowsHookScript(command)).toContain(
       `$payload = '{"notification_type":"idle_prompt"}'`
     );
-  });
-
-  it('emits no redirects (an outer shell parsing >NUL creates a stray NUL file)', () => {
-    const command = makeWindowsPowerShellHookCommand('Write-Output "ok"');
-
-    expect(command).not.toContain('>');
   });
 
   it.skipIf(process.platform === 'win32')(

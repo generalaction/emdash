@@ -16,10 +16,6 @@ export const hostDependenciesComponentConfigSchema = z.object({
   definitions: z.array(hostDependencyDefinitionSchema),
 });
 
-export type HostDependenciesComponentConfig = z.output<
-  typeof hostDependenciesComponentConfigSchema
->;
-
 export type CreateHostDependenciesComponentOptions = {
   store: KeyValueStore;
   exec: IExecutionContext;

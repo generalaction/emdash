@@ -12,4 +12,3 @@ export const userShellEnvContract = defineContract({
 });
 
 export type UserShellEnv = z.output<typeof userShellEnvSchema>;
-export type UserShellEnvContract = typeof userShellEnvContract;
