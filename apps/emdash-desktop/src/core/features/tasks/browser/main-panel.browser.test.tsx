@@ -21,7 +21,6 @@ vi.mock('@core/features/tasks/api/browser/task-state/task-selectors', () => ({
   getTaskManagerStore: () => panelState.manager,
   getTaskStore: () => panelState.taskStore,
   taskErrorMessage: () => 'Could not create task',
-  taskHostActionAvailability: () => ({ kind: 'enabled' }),
   taskViewKind: () => panelState.kind,
 }));
 
@@ -32,7 +31,6 @@ vi.mock('@core/features/tasks/contributions/browser/task-view-context', () => ({
 vi.mock('@core/manifests/browser/project-availability-ui', () => ({
   projectAvailabilityUi: {
     Boundary: ({ children }: { children: ReactNode }) => <>{children}</>,
-    defaultLiveActionDisabledReason: 'Project is unavailable.',
     getLiveActionDisabledReason: () => undefined,
   },
 }));

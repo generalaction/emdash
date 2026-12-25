@@ -42,9 +42,11 @@ export function useIssueSearch(repositoryUrl: string, projectId?: string) {
     [projectView]
   );
 
-  const issueProvider = useMemo(() => {
-    return preferredIssueProvider(selectedIssueProvider, connectedProviders, repositoryProvider);
-  }, [connectedProviders, repositoryProvider, selectedIssueProvider]);
+  const issueProvider = preferredIssueProvider(
+    selectedIssueProvider,
+    connectedProviders,
+    repositoryProvider
+  );
 
   const issuesHook = useIssues(issueProvider, {
     projectId,
@@ -52,13 +54,10 @@ export function useIssueSearch(repositoryUrl: string, projectId?: string) {
     enabled: !!issueProvider,
   });
 
-  const handleSetSearchTerm = useCallback(
-    (term: string) => {
-      if (!issueProvider) return;
-      issuesHook.setSearchTerm(term);
-    },
-    [issueProvider, issuesHook]
-  );
+  const handleSetSearchTerm = (term: string) => {
+    if (!issueProvider) return;
+    issuesHook.setSearchTerm(term);
+  };
 
   const isProviderDisabled = useCallback(
     (provider: LinkedIssue['provider']) => !isProviderUsable(provider),

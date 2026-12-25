@@ -168,10 +168,7 @@ export class TaskStore implements TaskState {
     workspaceId: string,
     sshConnectionId?: string
   ): void {
-    this.data = { ...withoutPullRequests(data), workspaceId };
-    this.workspaceId = workspaceId;
-    this.workspacePath = path;
-    this.workspaceSshConnectionId = sshConnectionId;
+    this.refreshWorkspaceBinding(data, path, workspaceId, sshConnectionId);
     this.state = 'provisioned';
     this.phase = null;
     this.errorMessage = undefined;
@@ -208,13 +205,7 @@ export class TaskStore implements TaskState {
   ): void {
     this.stores?.dispose();
     this.stores = undefined;
-    this.workspaceId = null;
-    this.workspacePath = null;
-    this.workspaceSshConnectionId = undefined;
-    this.data = withoutPullRequests(data);
-    this.state = 'unprovisioned';
-    this.phase = phase;
-    this.errorMessage = undefined;
+    this.transitionToUnprovisioned(data, phase);
   }
 
   activate(): void {
@@ -256,7 +247,6 @@ export class TaskStore implements TaskState {
   }
 
   async setPinned(isPinned: boolean): Promise<void> {
-    if (this.state === 'unregistered') return;
     const task = registeredTaskData(this);
     if (!task) return;
     try {
@@ -268,7 +258,6 @@ export class TaskStore implements TaskState {
   }
 
   async updateLinkedIssue(issue?: LinkedIssue): Promise<void> {
-    if (this.state === 'unregistered') return;
     const task = registeredTaskData(this);
     if (!task) return;
     try {
@@ -280,7 +269,6 @@ export class TaskStore implements TaskState {
   }
 
   async convertAutomationTask(): Promise<void> {
-    if (this.state === 'unregistered') return;
     const task = registeredTaskData(this);
     if (!task || task.type !== 'automation-run') return;
     try {

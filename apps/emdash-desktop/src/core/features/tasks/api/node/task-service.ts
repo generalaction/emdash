@@ -695,7 +695,7 @@ export class TaskService implements Hookable<TaskLifecycleHooks> {
       .returning();
     if (!row) return null;
 
-    const task: Task = { ...mapTaskRowToTask(row), prs: [], conversations: {} };
+    const task = mapTaskRowToTask(row);
     appDbPokes.tasks.poke({ projectId: row.projectId, taskId });
     this._hooks.callHookBackground('task:updated', task);
     return task;

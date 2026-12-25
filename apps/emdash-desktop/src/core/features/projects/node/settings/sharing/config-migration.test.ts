@@ -2,7 +2,7 @@ import {
   emdashExecutableConfig,
   type EmdashExecutableConfig,
 } from '@emdash/core/primitives/emdash-config/api';
-import { ok } from '@emdash/shared';
+import { err, ok } from '@emdash/shared';
 import { describe, expect, it, vi } from 'vitest';
 import type { ProjectProvider } from '@core/features/projects/api/node/project-provider';
 import {
@@ -156,6 +156,24 @@ describe('config migration', () => {
       },
     });
     expect(clearPersonalFields).toHaveBeenCalledWith(['scripts.setup']);
+  });
+
+  it.each([
+    ['fails', err({ type: 'io', path: 'conductor.json', message: 'permission denied' })],
+    ['is truncated', ok({ content: '{"scripts":', truncated: true, totalSize: 204_801 })],
+  ])('still imports .worktreeinclude when reading conductor.json %s', async (_case, read) => {
+    const fs = createFs({ 'conductor.json': '{}', '.worktreeinclude': '.env\n' });
+    vi.mocked(fs.client.fs.readText).mockResolvedValueOnce(read as never);
+
+    await expect(inspectProjectConfigMigrations(createProject(fs))).resolves.toEqual([
+      {
+        provider: 'conductor',
+        label: 'Conductor',
+        files: ['.worktreeinclude'],
+        fields: ['preservePatterns'],
+        settings: { preservePatterns: ['.env'] },
+      },
+    ]);
   });
 
   it('imports Conductor settings into local project settings', async () => {

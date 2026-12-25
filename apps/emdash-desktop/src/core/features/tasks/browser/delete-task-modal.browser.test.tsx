@@ -17,9 +17,6 @@ vi.mock('@core/features/tasks/api/browser/client', () => ({
 vi.mock('@core/features/tasks/api/browser/hooks/useTaskSettings', () => ({
   useTaskSettings: () => ({ deleteBranchByDefault: false }),
 }));
-vi.mock('@core/features/tasks/api/browser/task-state/task-selectors', () => ({
-  taskHostActionAvailability: () => ({ kind: 'enabled' }),
-}));
 vi.mock('@core/manifests/browser/modal-api', () => ({
   useModalController: () => ({ complete: mocks.complete, dismiss: mocks.dismiss }),
 }));

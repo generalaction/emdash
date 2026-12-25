@@ -6,7 +6,6 @@ import { TeamConfigNotice } from '@core/features/projects/contributions/browser/
 import {
   getTaskManagerStore,
   getTaskStore,
-  taskHostActionAvailability,
   taskErrorMessage,
   taskViewKind,
 } from '@core/features/tasks/api/browser/task-state/task-selectors';
@@ -45,12 +44,8 @@ const TaskMainPanelContent = observer(function TaskMainPanelContent() {
   const { projectId, taskId } = useTaskViewContext();
   const taskStore = getTaskStore(projectId, taskId);
   const kind = taskViewKind(taskStore, projectId);
-  const hostAction = taskHostActionAvailability(projectId);
   const hostActionDisabledReason =
-    hostAction.kind === 'disabled'
-      ? (projectAvailabilityUi.getLiveActionDisabledReason(projectId) ??
-        projectAvailabilityUi.defaultLiveActionDisabledReason)
-      : undefined;
+    projectAvailabilityUi.getLiveActionDisabledReason(projectId) ?? undefined;
   const workspaceId =
     taskStore && 'workspaceId' in taskStore.data ? taskStore.data.workspaceId : undefined;
 
@@ -73,7 +68,7 @@ const TaskMainPanelContent = observer(function TaskMainPanelContent() {
               <Button
                 variant="secondary"
                 size="sm"
-                disabled={hostAction.kind === 'disabled'}
+                disabled={!!hostActionDisabledReason}
                 title={hostActionDisabledReason}
                 onClick={() => {
                   void taskManager?.retryFailedCreate(taskId).catch(() => {});
@@ -291,12 +286,8 @@ const TaskProvisionLoader = observer(function TaskProvisionLoader({
   const retry = () => {
     void getTaskManagerStore(projectId)?.provisionTask(taskId);
   };
-  const action = taskHostActionAvailability(projectId);
   const retryDisabledReason =
-    action.kind === 'disabled'
-      ? (projectAvailabilityUi.getLiveActionDisabledReason(projectId) ??
-        projectAvailabilityUi.defaultLiveActionDisabledReason)
-      : undefined;
+    projectAvailabilityUi.getLiveActionDisabledReason(projectId) ?? undefined;
 
   if (!showLoader) {
     return null;

@@ -1,10 +1,13 @@
+import { err } from '@emdash/shared';
 import { Dialog } from '@emdash/ui/react/primitives';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { userEvent } from 'vitest/browser';
 
+const forwardManual = vi.hoisted(() => vi.fn());
 vi.mock('@core/features/workbench/api/browser/task-composition-context', () => ({
-  usePreviewServers: () => ({ forwardManual: vi.fn() }),
+  usePreviewServers: () => ({ forwardManual }),
 }));
 
 import { ManualForwardDialog } from './manual-forward-dialog';
@@ -49,5 +52,29 @@ describe('ManualForwardDialog', () => {
     await act(async () => httpsOption!.click());
 
     expect(trigger?.textContent?.trim()).toBe('HTTPS');
+  });
+
+  it('shows the message of a failure and stays open', async () => {
+    forwardManual.mockResolvedValue(
+      err({ type: 'host-identity-lost', message: 'The host was removed.' })
+    );
+    const onClose = vi.fn();
+    await act(async () => {
+      root.render(
+        <Dialog.Root open>
+          <ManualForwardDialog onClose={onClose} />
+        </Dialog.Root>
+      );
+    });
+
+    const port = document.body.querySelector<HTMLInputElement>('#preview-remote-port')!;
+    await act(async () => userEvent.fill(port, '5173'));
+    await act(async () =>
+      document.body.querySelector<HTMLButtonElement>('button[type="submit"]')!.click()
+    );
+
+    expect(forwardManual).toHaveBeenCalledWith({ protocol: 'http:', remotePort: 5173 });
+    expect(document.body.textContent).toContain('The host was removed.');
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

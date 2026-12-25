@@ -74,7 +74,7 @@ describe('provider resolution after a failed repository read', () => {
       resolveProjectEffectiveSettings({ settings: settings as never, repoFacts })
     );
     const providers = new ProviderRepositoryService({
-      projects: { requireAttached: () => ok(repository as never) },
+      projects: { requireAttached: () => ok({ gitRepository: repository } as never) },
       loadProject: async () => ({ id: 'project-1' }),
       router: {
         route: async (url) => ok({ integrationId: 'github', repository: parseRepositoryRef(url)! }),

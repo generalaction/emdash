@@ -434,6 +434,8 @@ describe('PrSelector', () => {
             onValueChange: vi.fn(),
             projectId: PROJECT_ID,
             repositoryUrl: REPOSITORY_URL,
+            renderSelectedValue: () => null,
+            renderPlaceholder: () => null,
           })
         )
       );

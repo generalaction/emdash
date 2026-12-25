@@ -240,7 +240,7 @@ async function adoptRunOnce(
       }
     });
 
-    const task: Task = mapTaskRowToTask(taskRow, [], {}, automationRunMetaForRun(runtimeRun.data));
+    const task: Task = mapTaskRowToTask(taskRow, {}, automationRunMetaForRun(runtimeRun.data));
     if (created) dependencies.taskService.notifyTaskCreated(task, taskParams);
     if (created && conversationRow) {
       const conversation = mapConversationRowToConversation(conversationRow);
