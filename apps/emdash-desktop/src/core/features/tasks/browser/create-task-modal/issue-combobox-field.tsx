@@ -18,8 +18,6 @@ interface IssueComboboxFieldProps {
   projectId?: string;
   repositoryUrl?: string;
   projectPath?: string;
-  disabled?: boolean;
-  className?: string;
 }
 
 function ModalPlaceholder({ issueProvider }: IssueSelectorTriggerContext) {
@@ -51,8 +49,6 @@ export function IssueComboboxField({
   projectId,
   repositoryUrl = '',
   projectPath = '',
-  disabled,
-  className,
 }: IssueComboboxFieldProps) {
   return (
     <IssueSelector
@@ -61,21 +57,18 @@ export function IssueComboboxField({
       projectId={projectId}
       repositoryUrl={repositoryUrl}
       projectPath={projectPath}
-      disabled={disabled}
       renderSelectedValue={(issue) => (
         <div
           className={cn(
             'flex w-full items-center justify-between gap-2 p-2 text-sm hover:bg-background-1 data-popup-open:bg-background-1',
-            disabled && 'pointer-events-none opacity-50',
-            issue.description && 'h-14',
-            className
+            issue.description && 'h-14'
           )}
         >
           <SelectedIssueValue issue={issue} />
         </div>
       )}
       renderPlaceholder={(ctx) => (
-        <div className={cn('w-full', disabled && 'pointer-events-none opacity-50', className)}>
+        <div className="w-full">
           <ModalPlaceholder {...ctx} />
         </div>
       )}

@@ -41,9 +41,8 @@ export interface PrSelectorProps {
   projectId?: string;
   repositoryUrl?: string;
   provider?: string;
-  disabled?: boolean;
-  renderSelectedValue?: (pr: PullRequest) => ReactNode;
-  renderPlaceholder?: () => ReactNode;
+  renderSelectedValue: (pr: PullRequest) => ReactNode;
+  renderPlaceholder: () => ReactNode;
 }
 
 export function PrRow({ pr }: { pr: PullRequest }) {
@@ -75,17 +74,12 @@ export function PrRow({ pr }: { pr: PullRequest }) {
   );
 }
 
-export function SelectedPrValue({ pr }: { pr: PullRequest }) {
-  return <PrRow pr={pr} />;
-}
-
 export const PrSelector = observer(function PrSelector({
   value,
   onValueChange,
   projectId,
   repositoryUrl = '',
   provider = 'github',
-  disabled,
   renderSelectedValue,
   renderPlaceholder,
 }: PrSelectorProps) {
@@ -175,22 +169,6 @@ export const PrSelector = observer(function PrSelector({
     </Button>
   );
 
-  const selectedContent = renderSelectedValue ? (
-    renderSelectedValue(value!)
-  ) : (
-    <div className="flex w-full min-w-0 items-start rounded-md border border-border p-3 text-left text-sm hover:bg-muted/30 hover:shadow-xs">
-      <SelectedPrValue pr={value!} />
-    </div>
-  );
-
-  const placeholderContent = renderPlaceholder ? (
-    renderPlaceholder()
-  ) : (
-    <div className="flex h-6 w-full items-center justify-center gap-1 rounded-md border border-dashed border-border p-3 text-center text-sm text-foreground-passive hover:bg-muted/30 hover:shadow-xs">
-      Click to select a {provider === 'gitlab' ? 'merge request' : 'pull request'}
-    </div>
-  );
-
   const statusAddon = (
     <Select.Root
       value={statusFilter}
@@ -232,13 +210,12 @@ export const PrSelector = observer(function PrSelector({
         onInputValueChange={(nextQuery: string, { reason }: { reason: string }) => {
           if (reason !== 'item-press') setQuery(nextQuery);
         }}
-        disabled={disabled}
       >
         <Combobox.Trigger
           render={
             <button className="flex w-full min-w-0 text-left outline-none">
-              <Combobox.Value placeholder={placeholderContent}>
-                {value ? selectedContent : null}
+              <Combobox.Value placeholder={renderPlaceholder()}>
+                {value ? renderSelectedValue(value) : null}
               </Combobox.Value>
             </button>
           }
@@ -253,7 +230,6 @@ export const PrSelector = observer(function PrSelector({
             showClear={!!value}
             showTrigger={false}
             placeholder={`Search ${requestsName}…`}
-            disabled={disabled}
           />
           <Combobox.Empty>
             {accountState && accountState.kind !== 'silent' ? (

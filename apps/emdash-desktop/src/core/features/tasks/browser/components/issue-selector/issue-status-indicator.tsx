@@ -1,5 +1,3 @@
-import { cn } from '@core/primitives/styling/browser/cn';
-
 export type IssueStatus =
   | 'todo'
   | 'in_progress'
@@ -10,13 +8,7 @@ export type IssueStatus =
   | 'duplicate'
   | 'triage';
 
-export function IssueStatusIndicator({
-  status,
-  className,
-}: {
-  status: IssueStatus;
-  className?: string;
-}) {
+export function IssueStatusIndicator({ status }: { status: IssueStatus }) {
   switch (status) {
     case 'done':
       return (
@@ -26,7 +18,7 @@ export function IssueStatusIndicator({
           fill="currentColor"
           strokeWidth="1.5"
           viewBox="0 0 512 512"
-          className={cn('size-3 fill-status-done shrink-0', className)}
+          className="size-3 shrink-0 fill-status-done"
           height="1em"
           width="1em"
         >
@@ -40,7 +32,7 @@ export function IssueStatusIndicator({
           fill="currentColor"
           strokeWidth="1.5"
           viewBox="0 0 512 512"
-          className={cn('size-3 fill-status-cancelled shrink-0', className)}
+          className="size-3 shrink-0 fill-status-cancelled"
           height="1em"
           width="1em"
           xmlns="http://www.w3.org/2000/svg"
@@ -53,10 +45,7 @@ export function IssueStatusIndicator({
         <svg
           viewBox="0 0 16 16"
           fill="currentColor"
-          className={cn(
-            'size-3 text-status-in-progress hover:text-status-in-progress-hover shrink-0',
-            className
-          )}
+          className="hover:text-status-in-progress-hover size-3 shrink-0 text-status-in-progress"
           strokeWidth="1.5"
         >
           <circle cx="8" cy="8" r="7" stroke="currentColor" strokeWidth="1.5" fill="none"></circle>
@@ -68,10 +57,7 @@ export function IssueStatusIndicator({
         <svg
           viewBox="0 0 16 16"
           fill="currentColor"
-          className={cn(
-            'size-3 text-status-in-review hover:text-status-in-review-hover shrink-0',
-            className
-          )}
+          className="hover:text-status-in-review-hover size-3 shrink-0 text-status-in-review"
           strokeWidth="1.5"
         >
           <circle cx="8" cy="8" r="7" stroke="currentColor" strokeWidth="1.5" fill="none"></circle>
@@ -80,7 +66,7 @@ export function IssueStatusIndicator({
       );
     case 'backlog':
       return (
-        <svg viewBox="0 0 14 14" fill="none" className={cn('shrink-0 size-3', className)}>
+        <svg viewBox="0 0 14 14" fill="none" className="size-3 shrink-0">
           <circle
             cx="7"
             cy="7"
@@ -106,7 +92,7 @@ export function IssueStatusIndicator({
       );
     case 'duplicate':
       return (
-        <svg viewBox="0 0 14 14" fill="none" className={cn('shrink-0 size-3', className)}>
+        <svg viewBox="0 0 14 14" fill="none" className="size-3 shrink-0">
           <circle
             cx="7"
             cy="7"
@@ -142,7 +128,7 @@ export function IssueStatusIndicator({
           role="img"
           focusable="false"
           aria-hidden="true"
-          className={cn('shrink-0 size-3', className)}
+          className="size-3 shrink-0"
         >
           <path
             fill="lch(66% 80 48)"
@@ -155,10 +141,7 @@ export function IssueStatusIndicator({
         <svg
           viewBox="0 0 16 16"
           fill="none"
-          className={cn(
-            'size-3 text-foreground-tertiary-muted hover:text-foreground-tertiary shrink-0',
-            className
-          )}
+          className="size-3 shrink-0 text-foreground-tertiary-muted hover:text-foreground-tertiary"
           strokeWidth="1.5"
         >
           <circle cx="8" cy="8" r="7" stroke="currentColor" strokeWidth="1.5" />
@@ -167,8 +150,7 @@ export function IssueStatusIndicator({
   }
 }
 
-export function toIssueStatus(raw: string | undefined): IssueStatus {
-  if (!raw) return 'todo';
+export function toIssueStatus(raw: string): IssueStatus {
   const s = raw.toLowerCase().trim();
   if (s === 'done' || s === 'closed' || s === 'completed' || s === 'resolved' || s === 'fixed') {
     return 'done';
@@ -203,9 +185,6 @@ export function toIssueStatus(raw: string | undefined): IssueStatus {
   }
   if (s === 'duplicate') {
     return 'duplicate';
-  }
-  if (s === 'todo' || s === 'to do' || s === 'to-do' || s === 'not started') {
-    return 'todo';
   }
 
   return 'todo';

@@ -1,6 +1,6 @@
 import { Button, Dialog, Field, Input } from '@emdash/ui/react/primitives';
 import { observer } from 'mobx-react-lite';
-import { useCallback, useState } from 'react';
+import { useState } from 'react';
 import { useTaskSettings } from '@core/features/tasks/api/browser/hooks/useTaskSettings';
 import { getTaskManagerStore } from '@core/features/tasks/api/browser/task-state/task-selectors';
 import {
@@ -51,19 +51,16 @@ export const RenameTaskModal = observer(function RenameTaskModal({
       ? 'Task name cannot be empty.'
       : undefined;
 
-  const handleNameChange = useCallback(
-    (value: string) => {
-      setName(
-        liveTransformTaskName(value, {
-          preserveCapitalization: preserveNameCapitalization,
-        })
-      );
-      setError(null);
-    },
-    [preserveNameCapitalization]
-  );
+  const handleNameChange = (value: string) => {
+    setName(
+      liveTransformTaskName(value, {
+        preserveCapitalization: preserveNameCapitalization,
+      })
+    );
+    setError(null);
+  };
 
-  const handleSubmit = useCallback(async () => {
+  const handleSubmit = async () => {
     if (!isValid) return;
     const task = taskManager?.tasks.get(taskId);
     if (!task) return;
@@ -81,7 +78,7 @@ export const RenameTaskModal = observer(function RenameTaskModal({
       setError(e instanceof Error ? e.message : 'Failed to rename task');
       setIsSubmitting(false);
     }
-  }, [isValid, taskManager, taskId, normalizedName, complete]);
+  };
 
   return (
     <>

@@ -2,7 +2,7 @@ import { InlineMarkdown } from '@emdash/ui/react/components';
 import { Button, Combobox, Select, Tooltip } from '@emdash/ui/react/primitives';
 import { ExternalLink, Link, Loader2 } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
-import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 import {
   providerAccountReportingState,
   type ProviderAccountReportingState,
@@ -26,21 +26,14 @@ import { useIssueSearch } from './useIssueSearch';
 
 export function IssueIdentifier({
   issue,
-  className,
 }: {
   issue: Pick<LinkedIssue, 'identifier' | 'displayIdentifier'>;
-  className?: string;
 }) {
   const identifier = linkedIssueDisplayIdentifier(issue);
   if (!identifier) return null;
 
   return (
-    <span
-      className={cn(
-        'shrink-0 font-sans text-xs font-medium whitespace-nowrap text-foreground-muted',
-        className
-      )}
-    >
+    <span className="shrink-0 font-sans text-xs font-medium whitespace-nowrap text-foreground-muted">
       {identifier}
     </span>
   );
@@ -110,9 +103,6 @@ export function IssueRow({ issue, linkedTo }: { issue: LinkedIssue; linkedTo?: L
 
 export type IssueSelectorTriggerContext = {
   issueProvider: LinkedIssue['provider'] | null;
-  connectedProviderCount: number;
-  isProviderDisabled: (p: LinkedIssue['provider']) => boolean;
-  setSelectedIssueProvider: (p: LinkedIssue['provider']) => void;
 };
 
 export interface IssueSelectorProps {
@@ -141,10 +131,9 @@ export const IssueSelector = observer(function IssueSelector({
 }: IssueSelectorProps) {
   const linkedIssueMap = getLinkedIssueMap(projectId, excludeTaskId);
   const { integrationById, integrations } = useIntegrationsContext();
-  const issueProviderOrder = useMemo(
-    () => integrations.filter(isIssueIntegration).map((integration) => integration.id),
-    [integrations]
-  );
+  const issueProviderOrder = integrations
+    .filter(isIssueIntegration)
+    .map((integration) => integration.id);
   const {
     issues,
     error,
@@ -177,15 +166,12 @@ export const IssueSelector = observer(function IssueSelector({
   const providerSelectOpenRef = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const handleSelectIssueProvider = useCallback(
-    (provider: LinkedIssue['provider']) => {
-      setSelectedIssueProvider(provider);
-      if (value?.provider !== provider) {
-        onValueChange(null);
-      }
-    },
-    [setSelectedIssueProvider, value, onValueChange]
-  );
+  const handleSelectIssueProvider = (provider: LinkedIssue['provider']) => {
+    setSelectedIssueProvider(provider);
+    if (value?.provider !== provider) {
+      onValueChange(null);
+    }
+  };
 
   const leftAddon = issueProvider ? (
     connectedProviderCount > 1 ? (
@@ -223,13 +209,6 @@ export const IssueSelector = observer(function IssueSelector({
     )
   ) : null;
 
-  const triggerContext: IssueSelectorTriggerContext = {
-    issueProvider,
-    connectedProviderCount,
-    isProviderDisabled,
-    setSelectedIssueProvider,
-  };
-
   const selectedContent = value ? (
     renderSelectedValue ? (
       renderSelectedValue(value)
@@ -241,7 +220,7 @@ export const IssueSelector = observer(function IssueSelector({
   ) : null;
 
   const placeholderContent = renderPlaceholder ? (
-    renderPlaceholder(triggerContext)
+    renderPlaceholder({ issueProvider })
   ) : (
     <div className="flex h-6 w-full items-center justify-center gap-1 rounded-md border border-dashed border-border p-3 text-center text-sm text-foreground-passive hover:bg-muted/30 hover:shadow-xs">
       Click to link {entityName.article} {entityName.singular}
@@ -263,7 +242,7 @@ export const IssueSelector = observer(function IssueSelector({
           onInputValueChange={(val: string, { reason }: { reason: string }) => {
             if (reason !== 'item-press') handleSetSearchTerm(val);
           }}
-          disabled={disabled || !hasAnyIntegration}
+          disabled={disabled}
           open={comboboxOpen}
           onOpenChange={(open) => {
             if (!open && providerSelectOpenRef.current) return;
@@ -273,9 +252,7 @@ export const IssueSelector = observer(function IssueSelector({
           <Combobox.Trigger
             render={
               <button className="flex w-full min-w-0 text-left outline-none">
-                <Combobox.Value placeholder={placeholderContent}>
-                  {value ? selectedContent : null}
-                </Combobox.Value>
+                <Combobox.Value placeholder={placeholderContent}>{selectedContent}</Combobox.Value>
               </button>
             }
           />
@@ -297,7 +274,6 @@ export const IssueSelector = observer(function IssueSelector({
               placeholder={`Search ${
                 issueProvider ? getIntegrationName(integrationById, issueProvider) : 'issues'
               }...`}
-              disabled={!hasAnyIntegration}
             />
             <Combobox.Empty>
               {accountState && accountState.kind !== 'silent' ? (
