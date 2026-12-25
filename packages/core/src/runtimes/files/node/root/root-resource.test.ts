@@ -25,7 +25,6 @@ describe('RootResource', () => {
     const root = await RootResource.create({ identity, watcher });
     cleanups.push(() => root.dispose());
 
-    expect(watcher.readyResolved).toBe(false);
     expect(root.subscribe(() => {})).toBeTypeOf('function');
   });
 
@@ -103,15 +102,8 @@ describe('RootResource', () => {
 class PendingWatcher implements IWatchService {
   readonly ready = deferred<Result<void, unknown>>();
   released = false;
-  readyResolved = false;
 
   watch(_root: string, _onEvents: (events: WatchEvent[]) => void, _options?: WatchOptions) {
-    void this.ready.promise.then(
-      () => {
-        this.readyResolved = true;
-      },
-      () => {}
-    );
     return {
       ready: () => this.ready.promise,
       release: async () => {

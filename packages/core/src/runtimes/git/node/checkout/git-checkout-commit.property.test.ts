@@ -17,7 +17,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import fc from 'fast-check';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { CheckoutIdentity } from '#runtimes/git/node/allocation/identity';
+import { checkoutIdentity } from '#runtimes/git/node/testing/paths';
 import { createBoundExec } from '#services/exec/api';
 import { GitCheckout } from './git-checkout';
 
@@ -39,16 +39,7 @@ beforeAll(async () => {
   await git('init', '-q', '-b', 'main');
   await git('config', 'user.email', 'test@example.com');
   await git('config', 'user.name', 'Test User');
-  const gitDir = path.join(repo, '.git');
-  const identity = {
-    repositoryId: gitDir,
-    objectStoreId: path.join(gitDir, 'objects'),
-    checkoutId: JSON.stringify([repo, gitDir]),
-    checkoutRoot: repo,
-    gitDir,
-    gitCommonDir: gitDir,
-    objectStoreDir: path.join(gitDir, 'objects'),
-  } as CheckoutIdentity;
+  const identity = checkoutIdentity(repo);
   checkout = new GitCheckout({ identity, exec: createBoundExec({ file: 'git', cwd: repo }) });
 });
 

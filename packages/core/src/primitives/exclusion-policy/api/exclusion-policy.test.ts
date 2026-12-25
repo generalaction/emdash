@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { PortableRelativePath } from '#primitives/path/api';
 import {
   canonicalExclusionPatterns,
+  DEFAULT_SEARCH_EXCLUDE,
   ExclusionPolicy,
   normalizeExclusionPatterns,
 } from './exclusion-policy';
@@ -9,6 +10,12 @@ import {
 const relative = (path: string) => path as PortableRelativePath;
 
 describe('ExclusionPolicy', () => {
+  it('includes .git in the default search exclusions', () => {
+    const policy = new ExclusionPolicy(DEFAULT_SEARCH_EXCLUDE, { caseSensitive: true });
+
+    expect(policy.excludes(relative('packages/app/.git/config'))).toBe(true);
+  });
+
   it('excludes bare segment names anywhere in the path', () => {
     const policy = new ExclusionPolicy(['node_modules', '.git'], { caseSensitive: true });
 

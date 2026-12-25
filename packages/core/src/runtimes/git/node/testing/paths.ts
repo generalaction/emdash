@@ -5,6 +5,7 @@ import {
   type HostAbsolutePath,
   type PortableRelativePath,
 } from '#primitives/path/api';
+import type { CheckoutIdentity } from '#runtimes/git/node/allocation/identity';
 
 export function hostPath(input: string): HostAbsolutePath {
   const parsed = parseAbsolute(input, {
@@ -21,4 +22,17 @@ export function gitPath(input: string): PortableRelativePath {
   const parsed = parsePortableRelativePath(input, { unicodeNormalization: 'preserve' });
   if (!parsed.success || !parsed.data) throw new Error(`Invalid Git path: ${input}`);
   return parsed.data;
+}
+
+export function checkoutIdentity(root: string): CheckoutIdentity {
+  const gitDir = path.join(root, '.git');
+  return {
+    repositoryId: gitDir,
+    objectStoreId: path.join(gitDir, 'objects'),
+    checkoutId: JSON.stringify([root, gitDir]),
+    checkoutRoot: root,
+    gitDir,
+    gitCommonDir: gitDir,
+    objectStoreDir: path.join(gitDir, 'objects'),
+  } as CheckoutIdentity;
 }

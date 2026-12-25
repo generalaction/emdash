@@ -18,7 +18,7 @@ import {
 } from '#services/fs-watch/api';
 import type { GitRepository } from './git-repository';
 import { RepositoryFamilyLane } from './repository-family-lane';
-import { classifyGitWatchEvents, type WorktreeWatchEffects } from './watch-classifier';
+import { classifyGitWatchEvents } from './watch-classifier';
 
 const WATCH_DEBOUNCE_MS = 100;
 const REVALIDATE_INTERVAL_MS = 5 * 60_000;
@@ -57,11 +57,7 @@ export class RepositoryResource {
   private readonly onError: (context: string, error: unknown) => void;
   private disposed = false;
 
-  static async create(options: RepositoryResourceOptions): Promise<RepositoryResource> {
-    return new RepositoryResource(options);
-  }
-
-  private constructor(private readonly options: RepositoryResourceOptions) {
+  constructor(private readonly options: RepositoryResourceOptions) {
     this.identity = options.identity;
     this.commands = options.commands;
     this.onError = options.onError ?? (() => {});
@@ -259,7 +255,7 @@ export class RepositoryResource {
     if (classification.repo.refs) this.refsChanged();
     if (classification.repo.remotes) this.invalidate('remotes');
     for (const [id, effects] of classification.worktrees) {
-      this.applyWorktreeWatchEffects(id as CheckoutId, effects);
+      this.checkouts.get(id as CheckoutId)?.applyRepositoryWatchEffects(effects);
     }
   }
 
@@ -268,10 +264,6 @@ export class RepositoryResource {
     for (const checkout of this.checkouts.values()) {
       checkout.applyRepositoryWatchEffects({ status: true, head: true });
     }
-  }
-
-  private applyWorktreeWatchEffects(id: CheckoutId, effects: WorktreeWatchEffects): void {
-    this.checkouts.get(id)?.applyRepositoryWatchEffects(effects);
   }
 
   private layout() {

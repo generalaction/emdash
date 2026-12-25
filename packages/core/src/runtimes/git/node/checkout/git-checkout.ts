@@ -314,7 +314,7 @@ export class GitCheckout {
 
   async blame(filePath: string, ref?: string): Promise<Result<BlameResult, GitCommandError>> {
     try {
-      return await readBlame(this.exec, this.toRelativePath(filePath), ref);
+      return ok(await readBlame(this.exec, this.toRelativePath(filePath), ref));
     } catch (error) {
       return checkoutFailures.command(error);
     }

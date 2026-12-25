@@ -2,7 +2,7 @@ import { compareFileNames } from '@emdash/shared/util';
 import type { TreeNode } from '../../patterns/tree-view';
 
 export type FileTreeNodeType = 'file' | 'directory' | 'symlink';
-export type FileTreeSymlinkTargetKind = 'file' | 'directory' | 'other' | 'missing' | 'outside-root';
+export type FileTreeSymlinkTargetKind = 'file' | 'directory' | 'other' | 'missing';
 
 export interface FileTreeNode {
   id: string;

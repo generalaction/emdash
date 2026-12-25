@@ -69,7 +69,7 @@ export class GitAllocationGraph {
           identity,
           exec: bindGitDir(options.exec, identity.gitCommonDir),
         });
-        const resource = await RepositoryResource.create({
+        const resource = new RepositoryResource({
           identity,
           commands,
           watcher: options.watcher,
@@ -94,7 +94,7 @@ export class GitAllocationGraph {
           exec: options.exec.withCwd(identity.checkoutRoot),
           untrackedStats: options.untrackedStats,
         });
-        const resource = await CheckoutResource.create({
+        const resource = new CheckoutResource({
           identity,
           commands,
           repository,

@@ -128,14 +128,6 @@ export async function execGitWithProgress(
   }
 }
 
-export function throwIfGitOpAborted(signal?: AbortSignal): void {
-  if (!signal?.aborted) return;
-  if (signal.reason instanceof Error) throw signal.reason;
-  const error = new Error('The operation was aborted');
-  error.name = 'AbortError';
-  throw error;
-}
-
 function stripRemotePrefix(line: string): string {
   let current = line;
   while (current.toLowerCase().startsWith('remote:')) {
