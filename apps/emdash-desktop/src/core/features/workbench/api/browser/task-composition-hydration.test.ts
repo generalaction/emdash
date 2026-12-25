@@ -8,7 +8,8 @@ import { TaskComposition } from './task-composition';
 
 const mocks = vi.hoisted(() => ({
   layoutSnapshot: undefined as PaneLayoutSnapshotDocument | undefined,
-  loadGate: undefined as Promise<void> | undefined,
+  conversationLoad: undefined as Promise<void> | undefined,
+  layoutReady: undefined as Promise<void> | undefined,
   workspaceAvailable: false,
 }));
 
@@ -111,7 +112,7 @@ vi.mock('@core/primitives/mementos/browser', async (importOriginal) => {
             set value(next: unknown) {
               value = next;
             },
-            ready: mocks.loadGate ?? Promise.resolve(),
+            ready: mocks.layoutReady ?? Promise.resolve(),
             isPending: false,
             hasStoredValue: definition.id === 'tasks.pane-layout' && !!mocks.layoutSnapshot,
             read: () => value,
@@ -134,77 +135,196 @@ vi.mock('@core/primitives/mementos/browser', async (importOriginal) => {
 afterEach(() => {
   browserSessionStore.clear();
   mocks.layoutSnapshot = undefined;
-  mocks.loadGate = undefined;
+  mocks.conversationLoad = undefined;
+  mocks.layoutReady = undefined;
   mocks.workspaceAvailable = false;
 });
 
-describe('TaskComposition pane hydration', () => {
-  it('keeps a tab opened before workspace hydration exactly once and active', async () => {
-    const restoredSession = browserSessionStore.createSession({
-      projectId: 'project-1',
-      workspaceId: 'workspace-1',
-      taskId: 'task-1',
-    });
-    mocks.layoutSnapshot = {
-      version: '2',
-      groups: [
-        {
-          groupId: 'default',
-          tabManager: {
-            tabs: [
-              {
-                kind: 'browser',
-                tabId: 'restored',
-                isPreview: false,
-                browserId: restoredSession.browserId,
-                session: restoredSession,
-              },
-            ],
-            activeTabId: 'restored',
-          },
+type TaskState = 'provisioned' | 'unprovisioned';
+
+function savedBrowserLayout(): PaneLayoutSnapshotDocument {
+  const restoredSession = browserSessionStore.createSession({
+    projectId: 'project-1',
+    workspaceId: 'workspace-1',
+    taskId: 'task-1',
+    initialUrl: 'https://saved.test',
+  });
+  return {
+    version: '2',
+    groups: [
+      {
+        groupId: 'default',
+        tabManager: {
+          tabs: [
+            {
+              kind: 'browser',
+              tabId: 'restored',
+              isPreview: false,
+              browserId: restoredSession.browserId,
+              session: restoredSession,
+            },
+          ],
+          activeTabId: 'restored',
         },
-      ],
-      activeGroupId: 'default',
-    };
-    const loading = deferred<void>();
-    mocks.loadGate = loading.promise;
-    const taskStore = makeAutoObservable({
-      state: 'provisioned' as const,
-      workspaceId: 'workspace-1',
-      workspacePath: '/workspace',
-      workspaceSshConnectionId: undefined as string | undefined,
-    });
-    const conversations = {
-      conversations: new Map(),
-      list: {
-        data: undefined,
-        load: vi.fn(() => mocks.loadGate!),
       },
-      setInitialSizeResolver: vi.fn(),
-    };
-    const composition = new TaskComposition(
-      'project-1',
-      'task-1',
-      'workspace-1',
-      taskStore as never,
-      { hostAccess: undefined, terminals: new Map(), isLoaded: true } as never,
-      conversations as never,
-      {} as never
+    ],
+    activeGroupId: 'default',
+  };
+}
+
+function createComposition(initialState: TaskState) {
+  const taskStore = makeAutoObservable({
+    state: initialState,
+    workspaceId: 'workspace-1',
+    workspacePath: initialState === 'provisioned' ? '/workspace' : undefined,
+    workspaceSshConnectionId: undefined as string | undefined,
+  });
+  const conversations = {
+    conversations: new Map(),
+    list: {
+      data: undefined,
+      load: vi.fn(() => mocks.conversationLoad ?? Promise.resolve()),
+    },
+    setInitialSizeResolver: vi.fn(),
+  };
+  const composition = new TaskComposition(
+    'project-1',
+    'task-1',
+    'workspace-1',
+    taskStore as never,
+    { hostAccess: undefined, terminals: new Map(), isLoaded: true } as never,
+    conversations as never,
+    {} as never
+  );
+  return { composition, taskStore, conversations };
+}
+
+function startWorkspace(taskStore: { state: TaskState; workspacePath?: string }): void {
+  mocks.workspaceAvailable = true;
+  runInAction(() => {
+    taskStore.state = 'provisioned';
+    taskStore.workspacePath = '/workspace-started';
+  });
+}
+
+function browserUrls(composition: TaskComposition): string[] {
+  return composition.paneLayout.focusedPane.tabOrder.map((tabId) => {
+    const entry = composition.paneLayout.focusedPane.entries.get(tabId);
+    return entry?.kind === 'browser'
+      ? (entry.state as { session: { currentUrl: string } }).session.currentUrl
+      : (entry?.kind ?? 'unknown');
+  });
+}
+
+describe('TaskComposition pane hydration', () => {
+  it('replays tabs opened while an idle task starts, in order, with the last active', async () => {
+    mocks.layoutSnapshot = savedBrowserLayout();
+    const layoutReady = deferred<void>();
+    mocks.layoutReady = layoutReady.promise;
+    const { composition, taskStore } = createComposition('unprovisioned');
+
+    composition.paneLayout.open('browser', { initialUrl: 'https://a.test' });
+    composition.paneLayout.open('browser', { initialUrl: 'https://b.test' });
+    expect(browserUrls(composition)).toEqual(['https://a.test/', 'https://b.test/']);
+
+    startWorkspace(taskStore);
+    layoutReady.resolve();
+    await vi.waitFor(() =>
+      expect(browserUrls(composition)).toEqual([
+        'https://saved.test/',
+        'https://a.test/',
+        'https://b.test/',
+      ])
     );
-
-    composition.paneLayout.open('browser', { initialUrl: 'https://example.test' });
-    expect(composition.paneLayout.focusedPane.tabOrder).toHaveLength(0);
-
-    mocks.workspaceAvailable = true;
-    runInAction(() => {
-      taskStore.workspacePath = '/workspace-reconnected';
+    expect(composition.paneLayout.focusedPane.activeEntry?.state).toMatchObject({
+      session: { currentUrl: 'https://b.test/' },
     });
-    loading.resolve();
-    await vi.waitFor(() => expect(composition.paneLayout.focusedPane.tabOrder).toHaveLength(2));
+    composition.dispose();
+  });
 
-    const pane = composition.paneLayout.focusedPane;
-    expect(pane.entries.get(pane.resolvedActiveTabId!)?.kind).toBe('browser');
-    expect(pane.entries.size).toBe(2);
+  it('keeps a tab opened during loading when teardown happens before restore', async () => {
+    mocks.layoutSnapshot = savedBrowserLayout();
+    const loading = deferred<void>();
+    mocks.conversationLoad = loading.promise;
+    mocks.workspaceAvailable = true;
+    const { composition, taskStore, conversations } = createComposition('provisioned');
+    await vi.waitFor(() => expect(conversations.list.load).toHaveBeenCalledOnce());
+
+    composition.paneLayout.open('browser', { initialUrl: 'https://a.test' });
+    runInAction(() => {
+      taskStore.state = 'unprovisioned';
+      taskStore.workspacePath = undefined;
+    });
+    await vi.waitFor(() => expect(browserUrls(composition)).toEqual(['https://a.test/']));
+
+    loading.resolve();
+    await vi.waitFor(() =>
+      expect(browserUrls(composition)).toEqual(['https://saved.test/', 'https://a.test/'])
+    );
+    composition.dispose();
+  });
+
+  it('keeps tabs across teardown and restart during the same load', async () => {
+    mocks.layoutSnapshot = savedBrowserLayout();
+    const loading = deferred<void>();
+    mocks.conversationLoad = loading.promise;
+    mocks.workspaceAvailable = true;
+    const { composition, taskStore, conversations } = createComposition('provisioned');
+    await vi.waitFor(() => expect(conversations.list.load).toHaveBeenCalledOnce());
+    composition.paneLayout.open('browser', { initialUrl: 'https://a.test' });
+
+    runInAction(() => {
+      taskStore.state = 'unprovisioned';
+      taskStore.workspacePath = undefined;
+    });
+    await vi.waitFor(() => expect(browserUrls(composition)).toEqual(['https://a.test/']));
+
+    startWorkspace(taskStore);
+    composition.paneLayout.open('browser', { initialUrl: 'https://b.test' });
+    expect(browserUrls(composition)).toEqual(['https://a.test/', 'https://b.test/']);
+
+    loading.resolve();
+    await vi.waitFor(() =>
+      expect(browserUrls(composition)).toEqual([
+        'https://saved.test/',
+        'https://a.test/',
+        'https://b.test/',
+      ])
+    );
+    expect(composition.paneLayout.focusedPane.activeEntry?.state).toMatchObject({
+      session: { currentUrl: 'https://b.test/' },
+    });
+    composition.dispose();
+  });
+
+  it('does not replay a tab closed before the saved layout is restored', async () => {
+    mocks.layoutSnapshot = savedBrowserLayout();
+    const layoutReady = deferred<void>();
+    mocks.layoutReady = layoutReady.promise;
+    const { composition, taskStore } = createComposition('unprovisioned');
+
+    composition.paneLayout.open('browser', { initialUrl: 'https://closed.test' });
+    const [tabId] = composition.paneLayout.focusedPane.tabOrder;
+    composition.paneLayout.focusedPane.closeTab(tabId!);
+
+    startWorkspace(taskStore);
+    layoutReady.resolve();
+    await vi.waitFor(() => expect(browserUrls(composition)).toEqual(['https://saved.test/']));
+    composition.dispose();
+  });
+
+  it('releases a queued tab when loading the saved layout fails', async () => {
+    const layoutReady = deferred<void>();
+    mocks.layoutReady = layoutReady.promise;
+    mocks.workspaceAvailable = true;
+    const { composition, conversations } = createComposition('provisioned');
+    await vi.waitFor(() => expect(conversations.list.load).toHaveBeenCalledOnce());
+    const releasePendingOpens = vi.spyOn(composition.paneLayout, 'releasePendingOpens');
+    composition.paneLayout.open('browser', { initialUrl: 'https://queued.test' });
+    layoutReady.reject(new Error('saved layout unavailable'));
+
+    await vi.waitFor(() => expect(browserUrls(composition)).toEqual(['https://queued.test/']));
+    expect(releasePendingOpens).toHaveBeenCalledOnce();
     composition.dispose();
   });
 });
