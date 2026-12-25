@@ -6,8 +6,6 @@ import { getProjectViewStore } from '@core/features/projects/api/browser/stores/
 import { getGitRepositoryStore } from '@core/features/source-control/api/browser/stores/source-control-selectors';
 import type { LinkedIssue } from '@core/primitives/linked-issues/api';
 
-export type UseIssueSearchResult = ReturnType<typeof useIssueSearch>;
-
 export function useIssueSearch(repositoryUrl: string, projectPath = '', projectId?: string) {
   const repositoryProvider = projectId
     ? getGitRepositoryStore(projectId)?.providerRepository?.provider

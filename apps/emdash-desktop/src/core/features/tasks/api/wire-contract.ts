@@ -140,4 +140,3 @@ export const tasksWireContract = defineContract({
 });
 
 export type DeleteTaskInput = z.infer<typeof deleteTaskInputSchema>;
-export type TasksWireContract = typeof tasksWireContract;

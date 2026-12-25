@@ -25,26 +25,3 @@ export const normalizeTaskName = (input: string, options?: TaskNameTransformOpti
 
 export const taskNameCollisionKey = (input: string): string =>
   normalizeTaskName(input).toLowerCase();
-
-export const ensureUniqueTaskName = (
-  baseName: string,
-  existingNames: Iterable<string>,
-  maxAttempts = 6,
-  options?: TaskNameTransformOptions
-): string => {
-  const normalizedExisting = new Set(
-    Array.from(existingNames, (name) => taskNameCollisionKey(name)).filter(Boolean)
-  );
-  const base = normalizeTaskName(baseName, options);
-  if (base && !normalizedExisting.has(taskNameCollisionKey(base))) return base;
-
-  for (let i = 2; i < 2 + maxAttempts; i++) {
-    const candidate = normalizeTaskName(`${baseName}-${i}`, options);
-    if (candidate && !normalizedExisting.has(taskNameCollisionKey(candidate))) {
-      return candidate;
-    }
-  }
-
-  const fallback = normalizeTaskName(`${baseName}-${Date.now().toString(36)}`, options);
-  return fallback || base;
-};
