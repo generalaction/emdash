@@ -44,9 +44,9 @@ describe('ACP initial queue persistence', () => {
     try {
       const starting = runtime.startSession(input, 'resume');
       await entered.promise;
-      expect((await runtime.setOption(input.conversationId, 'model', 'supported-model')).success).toBe(
-        true
-      );
+      expect(
+        (await runtime.setOption(input.conversationId, 'model', 'supported-model')).success
+      ).toBe(true);
       release.resolve();
       expect((await starting).success).toBe(true);
       await vi.waitFor(() => expect(h.agent.prompt).toHaveBeenCalled());
