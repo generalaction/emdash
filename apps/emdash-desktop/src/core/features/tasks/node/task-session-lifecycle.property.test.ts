@@ -97,7 +97,6 @@ class Real {
     return new ProjectProvider(
       { id: projectId, path: `/repo/${projectId}` } as never,
       {
-        kind: 'local',
         settings: { resolveTmux: async () => ({ value: tmux }) },
         repoFacts: { dispose: async () => undefined },
       } as never,

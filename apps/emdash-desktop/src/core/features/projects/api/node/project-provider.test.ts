@@ -39,7 +39,7 @@ function provider(worktrees: Worktree[]) {
       appDefaultTmux: false,
     }),
   };
-  const transport = { kind: 'local', settings } as unknown as ProjectProviderTransport;
+  const transport = { settings } as unknown as ProjectProviderTransport;
   return new ProjectProvider(
     project,
     transport,

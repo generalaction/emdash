@@ -97,8 +97,6 @@ function createFs(initialFiles: Record<string, string>) {
     repoPath
   );
   return Object.assign(scope, {
-    exists,
-    readText,
     writeText,
     content(filePath: string) {
       return files.get(filePath) ?? files.get(`${repoPath}/${filePath}`);

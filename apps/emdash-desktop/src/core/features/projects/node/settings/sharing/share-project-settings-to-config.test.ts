@@ -18,10 +18,6 @@ const mocks = vi.hoisted(() => ({
 const db = { select: mocks.select } as never;
 const workspaceIdentity = { resolve: mocks.workspaceGet } as never;
 
-vi.mock('../utils', () => ({
-  resolveWorkspace: vi.fn().mockReturnValue(null),
-}));
-
 vi.mock('@emdash/shared/logger', () => {
   const log = {
     child: vi.fn(),
@@ -147,7 +143,6 @@ function projectFixture(files: FilesClientScope, overrides: Record<string, unkno
     projectConfigPath: configPath,
     resolveProjectPath: (relativePath: string) => joinPath(repoPath, relativePath),
     configPathForDirectory,
-    defaultWorkspaceType: { kind: 'local' },
     ...overrides,
   };
 }
