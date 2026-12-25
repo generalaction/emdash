@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { resolveLocalPtySpawn } from '#services/pty/api';
 import { planExecutableLaunch, toChildProcessLaunch } from '#primitives/exec/api';
+import { resolveLocalPtySpawn } from '#services/pty/api';
 
 const scratch = process.platform === 'win32' ? mkdtempSync(join(tmpdir(), 'emdash-cmd-')) : '';
 afterAll(() => {
