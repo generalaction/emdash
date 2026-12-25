@@ -80,6 +80,7 @@ export class DesktopProjectSettingsAuthority implements DurableProjectSettingsAu
 
         return {
           baseProjectSettingsJson: serializeStoredProjectSettings(
+            projectId,
             next,
             row.baseProjectSettingsJson
           ),

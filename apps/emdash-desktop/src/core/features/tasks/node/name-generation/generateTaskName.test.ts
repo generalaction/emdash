@@ -34,6 +34,17 @@ describe('generateTaskName', () => {
     });
   });
 
+  it('non-Latin titles do not collapse to one name', () => {
+    const results = ['修复登录', '修复登录', 'Исправить вход', 'ログインを修正'].map((title) =>
+      generateTaskName({ title })
+    );
+    for (const result of results) {
+      expect(result).toMatch(/^[a-z0-9-]+$/);
+      expect(result).not.toContain('unknown');
+    }
+    expect(new Set(results).size).toBeGreaterThanOrEqual(3);
+  });
+
   describe('random generation (no title)', () => {
     it('generates a random friendly name when no input provided', () => {
       const result = generateTaskName({});

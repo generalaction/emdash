@@ -16,8 +16,7 @@ describe('file-search error mapping', () => {
       toExpectedStoreError(
         root,
         Object.assign(new Error('database corrupt'), {
-          code: 'ERR_SQLITE_ERROR',
-          errcode: 11,
+          code: 'SQLITE_CORRUPT_VTAB',
         }),
         'fallback'
       )
@@ -33,8 +32,7 @@ describe('file-search error mapping', () => {
       toExpectedStoreError(
         root,
         Object.assign(new Error('constraint failed'), {
-          code: 'ERR_SQLITE_ERROR',
-          errcode: 19,
+          code: 'SQLITE_CONSTRAINT_UNIQUE',
         }),
         'fallback'
       )

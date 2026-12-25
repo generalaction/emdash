@@ -1,68 +1,124 @@
-import type * as primitives from '@emdash/ui/react/primitives';
-import { act } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { cleanup, render } from 'vitest-browser-react';
+import { page } from 'vitest/browser';
+import { AccountTab } from './AccountTab';
 
-const mocks = vi.hoisted(() => ({ toastError: vi.fn(), signOut: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  toast: Object.assign(vi.fn(), { error: vi.fn(), warning: vi.fn() }),
+  getSession: vi.fn(),
+  signIn: vi.fn(),
+  signOut: vi.fn(),
+}));
 
 vi.mock('@emdash/ui/react/primitives', async (importOriginal) => ({
-  ...(await importOriginal<typeof primitives>()),
-  useToast: () => ({ toast: Object.assign(vi.fn(), { error: mocks.toastError }) }),
+  ...(await importOriginal<object>()),
+  useToast: () => ({ toast: mocks.toast }),
 }));
-vi.mock('@core/features/account/api/browser/useAccount', () => ({
-  useAccountSession: () => ({
-    data: { isSignedIn: true, hasAccount: true, user: { username: 'kim' } },
-    isLoading: false,
+vi.mock('@core/features/account/api/browser/client', () => ({
+  getAccountClient: async () => ({
+    getSession: mocks.getSession,
+    signIn: mocks.signIn,
+    signOut: mocks.signOut,
+    checkHealth: async () => true,
   }),
-  useAccountHealth: () => ({ data: true }),
-  useAccountSignIn: () => ({ isPending: false }),
-  useAccountSignOut: () => ({ mutateAsync: mocks.signOut, isPending: false }),
+}));
+vi.mock('@core/features/integrations/api/browser/use-provider-accounts', () => ({
+  invalidateProviderAccountState: async () => undefined,
 }));
 vi.mock('@core/manifests/browser/modal-api', () => ({
   useOpenModal: () => async () => ({ success: true }),
 }));
-vi.mock('./ServerUnavailableMessage', () => ({ ServerUnavailableMessage: () => null }));
 
-import { AccountTab } from './AccountTab';
-
-beforeAll(() => {
-  (
-    globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
-  ).IS_REACT_ACT_ENVIRONMENT = true;
-});
-
-let host: HTMLDivElement;
-let root: Root;
+const user = { userId: 'u1', username: 'ada', avatarUrl: '', email: '' };
 
 beforeEach(() => {
   vi.clearAllMocks();
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
 });
 
 afterEach(async () => {
-  await act(async () => root.unmount());
-  host.remove();
+  await cleanup();
+});
+
+async function renderTab() {
+  const queryClient = new QueryClient();
+  await render(
+    <QueryClientProvider client={queryClient}>
+      <AccountTab />
+    </QueryClientProvider>
+  );
+  return queryClient;
+}
+
+it('offers a retry next to the known account when a later session read fails', async () => {
+  mocks.getSession.mockResolvedValue({ user, isSignedIn: true, hasAccount: true });
+  const queryClient = await renderTab();
+  await expect.element(page.getByText('ada')).toBeVisible();
+
+  mocks.getSession.mockRejectedValue(new Error('database locked'));
+  void queryClient.invalidateQueries();
+
+  const retry = page.getByRole('button', { name: 'Try again' });
+  await expect.element(retry, { timeout: 5_000 }).toBeVisible();
+  await expect.element(page.getByText('ada')).toBeVisible();
+
+  mocks.getSession.mockResolvedValue({ user, isSignedIn: true, hasAccount: true });
+  await retry.click();
+  await expect.element(retry).not.toBeInTheDocument();
+  await expect.element(page.getByText('ada')).toBeVisible();
+});
+
+it('offers a retry instead of account creation when the session cannot be read', async () => {
+  mocks.getSession.mockRejectedValue(new Error('database locked'));
+  await renderTab();
+
+  const retry = page.getByRole('button', { name: 'Try again' });
+  await expect.element(retry, { timeout: 5_000 }).toBeVisible();
+  await expect.element(page.getByText('Create Account')).not.toBeInTheDocument();
+
+  mocks.getSession.mockResolvedValue({ user, isSignedIn: true, hasAccount: true });
+  await retry.click();
+  await expect.element(page.getByText('ada')).toBeVisible();
+});
+
+it('warns when sign-in succeeded but GitHub was not connected', async () => {
+  mocks.getSession.mockResolvedValue({ user: null, isSignedIn: false, hasAccount: false });
+  mocks.signIn.mockResolvedValue({
+    success: true,
+    user,
+    providerTokenWarning: 'secure storage failed',
+  });
+  await renderTab();
+
+  await page.getByRole('button', { name: 'Create Account' }).click();
+
+  await expect
+    .poll(() => mocks.toast.warning.mock.calls)
+    .toEqual([
+      ['Signed in, but GitHub was not connected', { description: 'secure storage failed' }],
+    ]);
+  expect(mocks.toast.error).not.toHaveBeenCalled();
 });
 
 async function signOut() {
-  await act(async () => root.render(<AccountTab />));
-  const button = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Sign Out')!;
-  await act(async () => button.click());
-  expect(mocks.signOut).toHaveBeenCalledOnce();
+  mocks.getSession.mockResolvedValue({ user, isSignedIn: true, hasAccount: true });
+  await renderTab();
+  await page.getByRole('button', { name: 'Sign Out' }).click();
+  await expect.poll(() => mocks.signOut.mock.calls.length).toBe(1);
+  // The session is read again once signing out has finished.
+  await expect.poll(() => mocks.getSession.mock.calls.length).toBe(2);
 }
 
 it('shows an error when sign-out fails', async () => {
   mocks.signOut.mockResolvedValue({ success: false, error: 'keychain is locked' });
   await signOut();
-  expect(mocks.toastError).toHaveBeenCalledWith('Sign out failed', {
-    description: 'keychain is locked',
-  });
+  await expect
+    .poll(() => mocks.toast.error.mock.calls)
+    .toEqual([['Sign out failed', { description: 'keychain is locked' }]]);
 });
 
 it('shows no error when sign-out succeeds', async () => {
   mocks.signOut.mockResolvedValue({ success: true });
   await signOut();
-  expect(mocks.toastError).not.toHaveBeenCalled();
+  expect(mocks.toast.error).not.toHaveBeenCalled();
 });
