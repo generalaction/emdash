@@ -22,7 +22,9 @@ describe('MiMo Code plugin hooks', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(
-      fetchMock.mock.calls.map(([, init]) => new Headers((init as RequestInit).headers).get('X-Emdash-Event-Type'))
+      fetchMock.mock.calls.map(([, init]) =>
+        new Headers((init as RequestInit).headers).get('X-Emdash-Event-Type')
+      )
     ).toEqual(['session', 'error']);
   });
 });

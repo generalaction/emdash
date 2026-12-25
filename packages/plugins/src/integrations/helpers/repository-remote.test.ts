@@ -87,9 +87,7 @@ describe('resolveInstanceRemote', () => {
       success: true,
       data: { host: 'h', slug: 'g/s/p' },
     });
-    expect(
-      resolveInstanceRemote('git@h:g/s/p.git', 'https://h/gitlab', 'GitLab')
-    ).toEqual({
+    expect(resolveInstanceRemote('git@h:g/s/p.git', 'https://h/gitlab', 'GitLab')).toEqual({
       success: true,
       data: { host: 'h', slug: 'g/s/p' },
     });

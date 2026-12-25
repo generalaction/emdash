@@ -2,8 +2,8 @@ import { noopLogger } from '@emdash/shared/logger';
 import type { PageObjectResponse } from '@notionhq/client';
 import type * as NotionSdk from '@notionhq/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { provider } from './index';
 import { formatNotionContext } from './context';
+import { provider } from './index';
 
 const notionSdk = vi.hoisted(() => ({
   blocksChildrenList: vi.fn(),
@@ -300,9 +300,7 @@ describe('notion issues plugin', () => {
       })
       .mockResolvedValueOnce({
         object: 'list',
-        results: [
-          paragraphBlock('toggle-child', 'Nested toggle text'),
-        ],
+        results: [paragraphBlock('toggle-child', 'Nested toggle text')],
         next_cursor: null,
         has_more: false,
         type: 'block',
@@ -340,10 +338,9 @@ describe('notion issues plugin', () => {
 
   it('notes omitted nested content after the context cap', async () => {
     await expect(
-      formatNotionContext(
-        [paragraphBlock('one', 'First'), paragraphBlock('two', 'Second')],
-        { maxBlocks: 1 }
-      )
+      formatNotionContext([paragraphBlock('one', 'First'), paragraphBlock('two', 'Second')], {
+        maxBlocks: 1,
+      })
     ).resolves.toContain('Some Notion content was omitted');
   });
 });

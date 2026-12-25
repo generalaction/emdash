@@ -1,5 +1,5 @@
-import { isAbortError, isNetworkError } from '../../helpers/errors';
 import { isGitHubRateLimited } from '../../../integrations/impl/github/error';
+import { isAbortError, isNetworkError } from '../../helpers/errors';
 import type { PullRequestAuthError, PullRequestError } from '../../schemas';
 import type { PullRequestOperationErrorType } from '../../types';
 

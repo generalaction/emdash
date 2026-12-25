@@ -287,7 +287,10 @@ describe('OpenCode plugin hooks', () => {
       },
     });
     await send({
-      event: { type: 'session.status', properties: { sessionID: 'ses_child', status: { type: 'idle' } } },
+      event: {
+        type: 'session.status',
+        properties: { sessionID: 'ses_child', status: { type: 'idle' } },
+      },
     });
 
     expect(fetchMock).not.toHaveBeenCalled();
