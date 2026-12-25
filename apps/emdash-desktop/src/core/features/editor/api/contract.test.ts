@@ -1,24 +1,11 @@
 import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
 import { encodeResourceUri, hostFileRef, parseAbsolute } from '@emdash/core/primitives/path/api';
 import { describe, expect, it } from 'vitest';
-import { editorContract, editorDomain } from './contract';
+import { editorContract } from './contract';
 
 const uri = resourceUri('/repo/worktree/src/index.ts');
-const rootUri = resourceUri('/repo/worktree');
 
 describe('editorContract', () => {
-  it('owns crash-recovery buffers and host language services', () => {
-    expect(editorDomain).toBe('editor');
-    expect(Object.keys(editorContract)).toEqual([
-      'lsp',
-      'saveBuffer',
-      'clearBuffer',
-      'retryFailedClears',
-      'getBuffer',
-      'listBuffers',
-    ]);
-  });
-
   it('keys buffers by ResourceUri with no workspace identity', () => {
     expect(editorContract.saveBuffer.input.parse({ uri, content: 'draft' })).toEqual({
       uri,
@@ -34,11 +21,6 @@ describe('editorContract', () => {
     expect(() =>
       editorContract.clearBuffer.input.parse({ uri: '/repo/worktree/src/index.ts' })
     ).toThrow();
-  });
-
-  it('scopes recovery enumeration by an optional root ResourceUri', () => {
-    expect(editorContract.listBuffers.input.parse({ root: rootUri })).toEqual({ root: rootUri });
-    expect(editorContract.listBuffers.input.parse({})).toEqual({});
   });
 });
 

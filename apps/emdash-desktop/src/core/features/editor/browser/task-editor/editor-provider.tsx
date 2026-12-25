@@ -26,7 +26,6 @@ import { installMonacoFacetBinder } from '../monaco/install-monaco-facet-binder'
 import { monacoBootstrap } from '../monaco/monaco-bootstrap';
 import { addMonacoKeyboardShortcuts, configureMonacoEditor } from '../monaco/monaco-config';
 import { mountWhenMonacoReady } from '../monaco/mount-when-monaco-ready';
-import { registerActiveCodeEditor } from '../renderers/activeCodeEditor';
 import { DEFAULT_EDITOR_OPTIONS } from '../renderers/utils';
 import { activeFileResource as getActiveFileResource } from './pane-selectors';
 
@@ -35,7 +34,7 @@ const BUFFER = { kind: 'buffer' } as const;
 interface EditorContextValue {
   /**
    * Ref callback that appends the pane's stable Monaco editor container to the
-   * given DOM element. Called by MonacoFileRenderer to position the editor host.
+   * given DOM element. Called by FileContentRenderer to position the editor host.
    */
   setEditorHost: (el: HTMLElement | null) => void;
 }
@@ -98,24 +97,20 @@ export const EditorProvider = observer(function EditorProvider({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const focusPendingRef = useRef(false);
 
-  // Stable host element provided by PaneContent via setEditorHost.
+  // Stable host element provided by FileContentRenderer via setEditorHost.
   const hostRef = useRef<HTMLElement | null>(null);
 
   // Tracks the previously-attached buffer facet URI so the binder can save
   // view state before switching models.
   const prevBufUriRef = useRef<string | undefined>(undefined);
 
-  // ---------------------------------------------------------------------------
   // Theme sync — update editor theme when app theme changes, and once Monaco has loaded:
   // setTheme does nothing before that.
-  // ---------------------------------------------------------------------------
   useEffect(() => {
     if (editor) monacoBootstrap.setTheme(effectiveTheme);
   }, [effectiveTheme, editor]);
 
-  // ---------------------------------------------------------------------------
   // Editor creation — once per mount, as soon as Monaco has loaded.
-  // ---------------------------------------------------------------------------
   const createEditor = (m: typeof monacoNS) => {
     const binder = installMonacoFacetBinder();
 
@@ -128,7 +123,6 @@ export const EditorProvider = observer(function EditorProvider({
 
     configureMonacoEditor(editor);
 
-    const cleanupActive = registerActiveCodeEditor(editor);
     const cleanupLanguage = getLanguageServices()?.bindEditor(editor, { projectId, taskId });
 
     addMonacoKeyboardShortcuts(editor, m, {
@@ -154,7 +148,6 @@ export const EditorProvider = observer(function EditorProvider({
 
     return () => {
       focusDisposable.dispose();
-      cleanupActive();
       cleanupLanguage?.();
       // Save the active file's view state before disposal. Must run here, not in
       // the attachment autorun's cleanup — that fires after the editor is disposed.
@@ -179,10 +172,8 @@ export const EditorProvider = observer(function EditorProvider({
     };
   }, [editorScopeInstance, editor]);
 
-  // ---------------------------------------------------------------------------
   // Model attachment — autorun that re-evaluates whenever the pane-local active
   // file, its OpenFileStore buffer handle, or the editor itself changes.
-  // ---------------------------------------------------------------------------
   useEffect(
     () =>
       autorun(() => {
@@ -233,9 +224,7 @@ export const EditorProvider = observer(function EditorProvider({
     []
   );
 
-  // ---------------------------------------------------------------------------
   // Conflict dialog — one prompt per task, shared by its panes.
-  // ---------------------------------------------------------------------------
   useEffect(
     () =>
       editorView.attachConflictPrompt((filePath, isFileOpen) =>
@@ -245,10 +234,8 @@ export const EditorProvider = observer(function EditorProvider({
     []
   );
 
-  // ---------------------------------------------------------------------------
   // Focus restore — when this task becomes active and focusedRegion is 'main',
   // focus Monaco if a model is loaded; otherwise queue the intent.
-  // ---------------------------------------------------------------------------
   const focusedRegion = taskView.focusedRegion;
   useEffect(() => {
     if (!isActive || focusedRegion !== 'main') return;
@@ -262,9 +249,7 @@ export const EditorProvider = observer(function EditorProvider({
     }
   }, [isActive, focusedRegion, paneId, paneLayout.activePaneId, editorBox]);
 
-  // ---------------------------------------------------------------------------
-  // setEditorHost — called by PaneContent to give the editor a stable DOM node.
-  // ---------------------------------------------------------------------------
+  // setEditorHost — called by FileContentRenderer to give the editor a stable DOM node.
   const setEditorHost = useCallback(
     (el: HTMLElement | null) => {
       hostRef.current = el;

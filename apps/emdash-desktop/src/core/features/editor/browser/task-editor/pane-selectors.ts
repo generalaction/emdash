@@ -12,14 +12,6 @@ export function activeFileResource(pane: PaneStore): FileTabResource | undefined
   return pane.activeResourceOfKind<FileTabResource>('file');
 }
 
-export function fileResourceByPath(pane: PaneStore, path: string): FileTabResource | undefined {
-  return pane.resourcesOfKind<FileTabResource>('file').find((r) => r.path === path);
-}
-
-export function activeFilePath(pane: PaneStore): string | null {
-  return activeFileResource(pane)?.path ?? null;
-}
-
 /** All open file tab resources for a single pane, in tab-order. */
 export function openFileResources(pane: PaneStore): FileTabResource[] {
   return pane.resourcesOfKind<FileTabResource>('file');
@@ -34,9 +26,4 @@ export function allOpenFileResources(paneLayout: PaneLayoutStore): FileTabResour
     }
   }
   return [...seen.values()];
-}
-
-/** Union of open file paths across all panes (de-duplicated). */
-export function allOpenFilePaths(paneLayout: PaneLayoutStore): string[] {
-  return allOpenFileResources(paneLayout).map((r) => r.path);
 }

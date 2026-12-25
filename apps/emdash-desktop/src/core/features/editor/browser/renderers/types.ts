@@ -6,5 +6,4 @@ export type ManagedFileKind =
   | 'html'
   | 'svg'
   | 'image'
-  | 'too-large'
   | 'binary';

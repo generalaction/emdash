@@ -69,7 +69,6 @@ export type EditorBufferServiceDeps = {
   };
 };
 
-export type EditorBufferEntry = { uri: ResourceUri; content: string };
 /** `baseEtag`: the disk version the unsaved edit started from. */
 export type EditorBufferBackup = { content: string; baseEtag?: string };
 
@@ -161,29 +160,6 @@ export class EditorBufferService {
     return true;
   }
 
-  /**
-   * Lists persisted buffers. With `root`, returns only buffers for files
-   * strictly under that root ResourceUri (same host, path prefix on segment
-   * boundaries); without it, returns every buffer — including files outside
-   * any workspace root.
-   */
-  async listBuffers(root?: ResourceUri): Promise<EditorBufferEntry[]> {
-    if (!this.deps.handle) return [];
-    if (root === undefined) {
-      return this.deps.handle.connection.all<EditorBufferEntry>(
-        `SELECT uri, content FROM editor_buffers`
-      );
-    }
-    // ResourceUri segments are percent-encoded, so `/` only occurs as the
-    // segment separator and a `<root>/` prefix match is boundary-safe. Uses
-    // substr() rather than LIKE because percent-encoding puts `%` in keys.
-    const prefix = `${canonicalResourceUri(root)}/`;
-    return this.deps.handle.connection.all<EditorBufferEntry>(
-      `SELECT uri, content FROM editor_buffers WHERE substr(uri, 1, ?) = ?`,
-      [prefix.length, prefix]
-    );
-  }
-
   async pruneStale(): Promise<void> {
     if (!this.deps.handle) return;
     try {
@@ -234,6 +210,9 @@ function runClear(connection: SqliteConnection, key: ResourceUri, scope: 'file' 
     connection.run(`DELETE FROM editor_buffers WHERE uri = ?`, [key]);
     return;
   }
+  // ResourceUri segments are percent-encoded, so `/` only occurs as the segment separator and a
+  // `<root>/` prefix match is boundary-safe. Uses substr() rather than LIKE because
+  // percent-encoding puts `%` in keys.
   const prefix = `${key}/`;
   connection.run(`DELETE FROM editor_buffers WHERE substr(uri, 1, ?) = ?`, [prefix.length, prefix]);
 }

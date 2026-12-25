@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { createEditorWireController } from './wire-controller';
 
 const uri = resourceUri('/repo/worktree/src/index.ts');
-const rootUri = resourceUri('/repo/worktree');
 
 describe('createEditorWireController', () => {
   it('forwards buffer procedures to the crash-recovery store', async () => {
@@ -12,7 +11,6 @@ describe('createEditorWireController', () => {
       saveBuffer: vi.fn(async () => undefined),
       clearBuffer: vi.fn(async () => undefined),
       getBuffer: vi.fn(async () => ({ content: 'recovered', baseEtag: 'e1' })),
-      listBuffers: vi.fn(async () => [{ uri, content: 'recovered' }]),
     };
     const controller = createEditorWireController({
       editorBuffer: editorBuffer as never,
@@ -29,14 +27,6 @@ describe('createEditorWireController', () => {
 
     await controller.call('clearBuffer', { uri });
     expect(editorBuffer.clearBuffer).toHaveBeenCalledWith(uri);
-
-    await expect(controller.call('listBuffers', { root: rootUri })).resolves.toEqual([
-      { uri, content: 'recovered' },
-    ]);
-    expect(editorBuffer.listBuffers).toHaveBeenCalledWith(rootUri);
-
-    await controller.call('listBuffers', {});
-    expect(editorBuffer.listBuffers).toHaveBeenLastCalledWith(undefined);
   });
 });
 
