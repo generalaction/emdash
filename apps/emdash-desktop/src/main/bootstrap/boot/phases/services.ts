@@ -288,6 +288,10 @@ export async function bootServices(
       return stored.worktreeRoot;
     },
   });
+  // An edited machine may have another login, and so another home directory.
+  appScope.add(
+    infrastructure.hosts.onInvalidate((event) => workspacePlacement.handleHostInvalidation(event))
+  );
   const lifecycleParticipants = createWorkspaceLifecycleParticipants({
     acquireFileSearchRoot: fileSearchRuntime.acquireRoot,
     releaseFileSearchRoot: fileSearchRuntime.releaseRoot,
