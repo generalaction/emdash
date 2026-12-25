@@ -77,7 +77,6 @@ describe('createAgentOperations update routing', () => {
 function createOperations() {
   return createAgentOperations({
     ensureAgentDependenciesProbed: vi.fn(),
-    getDependencyManager: vi.fn(),
     providerOverrideSettings: {} as never,
   });
 }
@@ -95,15 +94,10 @@ describe('executable overrides', () => {
     const mutate = vi.fn();
     const operations = createOperations();
     expect(
-      await operations.resolveInstallation(
-        'claude',
-        { kind: 'cli', command: 'wrapper' },
-        'remote',
-        {
-          resolver: { resolve },
-          snapshot: { mutate },
-        } as never
-      )
+      await operations.resolveInstallation('claude', { kind: 'cli', command: 'wrapper' }, {
+        resolver: { resolve },
+        snapshot: { mutate },
+      } as never)
     ).toEqual(ok(resolved));
     expect(resolve).toHaveBeenCalledWith({
       id: 'claude',
@@ -116,12 +110,9 @@ describe('executable overrides', () => {
     const failure = err({ type: 'io', message: 'disk full' });
     const mutate = vi.fn(async () => failure);
     expect(
-      await createOperations().setUsedInstallation(
-        'claude',
-        undefined,
-        { kind: 'cli', command: 'wrapper' },
-        { snapshot: { mutate } } as never
-      )
+      await createOperations().setUsedInstallation('claude', { kind: 'cli', command: 'wrapper' }, {
+        snapshot: { mutate },
+      } as never)
     ).toEqual(failure);
     expect(mutate).toHaveBeenCalledWith('setSelection', {
       key: undefined,
