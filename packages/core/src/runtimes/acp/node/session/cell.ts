@@ -558,8 +558,9 @@ export class SessionCell {
   /** Prompts prepared for dispatch but held until activation commits. */
   takePreparedPrompts(): QueuedPrompt[] {
     return (
-      this.preparedPromptEffects
-        ?.flatMap((effect) => (effect.type === 'sendPrompt' ? [effect.prompt] : [])) ?? []
+      this.preparedPromptEffects?.flatMap((effect) =>
+        effect.type === 'sendPrompt' ? [effect.prompt] : []
+      ) ?? []
     );
   }
 
