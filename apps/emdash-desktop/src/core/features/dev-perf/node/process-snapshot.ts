@@ -75,9 +75,7 @@ export const PROCESS_SNAPSHOT_SUPPORTED = process.platform !== 'win32';
  * Snapshot the app's live process tree via one `ps` invocation. Best-effort:
  * resolves an empty list when `ps` fails or the platform has no `ps`.
  */
-export async function snapshotProcessTree(
-  rootPid: number = process.pid
-): Promise<DevPerfProcess[]> {
+export async function snapshotProcessTree(): Promise<DevPerfProcess[]> {
   if (!PROCESS_SNAPSHOT_SUPPORTED) return [];
   const output = await new Promise<string>((resolve) => {
     recordSpawn('other', 'ps');
@@ -88,5 +86,5 @@ export async function snapshotProcessTree(
       (_error, stdout) => resolve(stdout ?? '')
     );
   });
-  return flattenProcessTree(parsePsSnapshot(output), rootPid);
+  return flattenProcessTree(parsePsSnapshot(output), process.pid);
 }

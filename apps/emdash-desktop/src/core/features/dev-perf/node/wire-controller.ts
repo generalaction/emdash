@@ -12,8 +12,7 @@ export type DevPerfOperations = {
   setWorkerSpawnLogging(enabled: boolean): void;
 };
 
-const DEFAULT_TRACE_DURATION_MS = 10_000;
-const MAX_TRACE_DURATION_MS = 120_000;
+const TRACE_DURATION_MS = 10_000;
 
 export function createDevPerfWireController(
   operations: DevPerfOperations,
@@ -26,13 +25,8 @@ export function createDevPerfWireController(
       supported: PROCESS_SNAPSHOT_SUPPORTED,
       processes: await snapshotProcessTree(),
     }),
-    captureTrace: async ({ durationMs }) => {
-      const clamped = Math.min(
-        MAX_TRACE_DURATION_MS,
-        Math.max(1_000, durationMs ?? DEFAULT_TRACE_DURATION_MS)
-      );
-      return map(await operations.captureTrace(clamped), (path) => ({ path }));
-    },
+    captureTrace: async () =>
+      map(await operations.captureTrace(TRACE_DURATION_MS), (path) => ({ path })),
     setVerboseSpawnLogging: ({ enabled }) => {
       verboseSpawnLogging = enabled;
       setVerboseSpawnLogging(logger, enabled);
