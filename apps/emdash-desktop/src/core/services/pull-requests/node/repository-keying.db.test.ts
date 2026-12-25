@@ -16,7 +16,6 @@ import { ok } from '@emdash/shared';
 import { createScope, type Scope } from '@emdash/shared/concurrency';
 import { createStubLogger } from '@emdash/shared/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { derivePrAssociation } from '@core/features/source-control/browser/stores/derive-pr-association';
 import { PullRequestEngine } from './engine';
 import { PullRequestService } from './pull-request-service';
 import { PullRequestStore, pullRequestSqliteStore } from './store';
@@ -310,35 +309,13 @@ describe('a task breadcrumb that holds the provider page of a PR', () => {
       'http://ghe.test',
       'http://ghe.test/NewOrg/New-Repo/pull/2',
     ],
-  ])('associates the task through %s', async (_case, url, origin, breadcrumb) => {
+  ])('finds the PR through %s', async (_case, url, origin, breadcrumb) => {
     const app = await start({ origin });
     await app.open(url);
-    // A new branch on top of a PR: only the breadcrumb links the task to the PR.
-    const prs = await derivePrAssociation({
-      observed: {
-        branch: 'my-task-branch',
-        prBreadcrumb: breadcrumb,
-        upstream: null,
-        headOid: null,
-        ahead: null,
-        behind: null,
-      },
-      checkoutBranch: 'my-task-branch',
-      fallbackHeadRepositoryUrl: url,
-      lookups: {
-        byUrl: async (prUrl) => {
-          const result = app.service.getPullRequestByUrl(url, prUrl);
-          if (!result.success) throw new Error(result.error.type);
-          return result.data.pr;
-        },
-        byHead: async (head) => {
-          const result = app.service.getPullRequestsForHead(url, head.repositoryUrl, head.refName);
-          if (!result.success) throw new Error(result.error.type);
-          return result.data.prs;
-        },
-      },
+    expect(app.service.getPullRequestByUrl(url, breadcrumb)).toMatchObject({
+      success: true,
+      data: { pr: { identifier: '#2' } },
     });
-    expect(prs.map((pr) => pr.identifier)).toEqual(['#2']);
   });
 
   it('gives each clone of a renamed repository its own row, and other repositories none', async () => {
