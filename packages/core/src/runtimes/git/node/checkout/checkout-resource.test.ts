@@ -1,7 +1,7 @@
 import { ok } from '@emdash/shared';
 import { describe, expect, it, vi } from 'vitest';
-import type { GitCheckout } from './git-checkout';
 import { CheckoutResource } from './checkout-resource';
+import type { GitCheckout } from './git-checkout';
 
 describe('CheckoutResource mutation settlement', () => {
   it('push success survives a head refresh failure', async () => {
@@ -29,10 +29,7 @@ describe('CheckoutResource mutation settlement', () => {
     });
 
     await expect(resource.push({}, {})).resolves.toEqual({ success: true, data: { output: '' } });
-    expect(onError).toHaveBeenCalledWith(
-      'observe head after mutation in /workspace',
-      refreshError
-    );
+    expect(onError).toHaveBeenCalledWith('observe head after mutation in /workspace', refreshError);
     expect(invalidate).toHaveBeenCalledWith('head');
     expect(repositoryInvalidate).toHaveBeenCalledWith('refs');
   });
