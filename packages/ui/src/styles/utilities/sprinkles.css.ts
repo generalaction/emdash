@@ -73,7 +73,6 @@ const layoutProps = defineProperties({
     zIndex: { '0': 0, '10': 10, '20': 20, '30': 30, '50': 50 },
     pointerEvents: ['none', 'auto', 'all'],
     visibility: ['visible', 'hidden'],
-    shrink: { '0': 0, '1': 1 },
   },
 });
 

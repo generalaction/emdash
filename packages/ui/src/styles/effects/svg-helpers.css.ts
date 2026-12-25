@@ -17,7 +17,3 @@ globalStyle(`${svgDefaultSize} svg:not([class*='size-'])`, { width: '1rem', heig
 /** Apply to elements whose un-sized child SVGs should be 0.75rem × 0.75rem (sm controls). */
 export const svgSmSize = style({});
 globalStyle(`${svgSmSize} svg:not([class*='size-'])`, { width: '0.75rem', height: '0.75rem' });
-
-/** Apply to elements whose un-sized child SVGs should be 1rem × 1rem (same as default). */
-export const svgTextSize = style({});
-globalStyle(`${svgTextSize} svg:not([class*='size-'])`, { width: '1rem', height: '1rem' });
