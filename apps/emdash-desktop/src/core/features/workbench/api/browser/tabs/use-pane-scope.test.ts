@@ -4,13 +4,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { usePaneScope } from './use-pane-scope';
 
 const mocks = vi.hoisted(() => ({
-  focusScope: vi.fn(),
   implementation: undefined as unknown,
-  instance: { id: 'pane-scope' },
+  instance: { focus: vi.fn() },
 }));
 
 vi.mock('@core/primitives/view-scopes/browser', () => ({
-  focusScope: mocks.focusScope,
   scopes: { isWithinActivePath: () => false },
 }));
 vi.mock('@core/primitives/view-scopes/react', () => ({
@@ -51,9 +49,9 @@ describe('usePaneScope', () => {
     implementation[commandId]().execute();
 
     expect(provider[method]).toHaveBeenCalledOnce();
-    expect(mocks.focusScope).toHaveBeenCalledExactlyOnceWith(mocks.instance);
+    expect(mocks.instance.focus).toHaveBeenCalledOnce();
     expect(provider[method].mock.invocationCallOrder[0]).toBeLessThan(
-      mocks.focusScope.mock.invocationCallOrder[0]
+      mocks.instance.focus.mock.invocationCallOrder[0]
     );
   });
 });
