@@ -98,6 +98,7 @@ export function execOnClient(
         stdout: Buffer.concat(stdout).toString('utf8'),
         stderr: Buffer.concat(stderr).toString('utf8'),
         exitCode: code ?? (signalNumber === undefined ? 255 : 128 + signalNumber),
+        ...(signal ? { signal } : {}),
       });
     };
 

@@ -110,21 +110,4 @@ export class OverrideSettings<TConfig extends object> {
     this.cache = null;
   }
 
-  async getRawOverrides(): Promise<Record<string, Record<string, unknown>>> {
-    const [row] = await this.db
-      .select()
-      .from(appSettings)
-      .where(eq(appSettings.key, this.storageKey))
-      .execute();
-    if (!row) return {};
-    try {
-      return JSON.parse(row.value) as Record<string, Record<string, unknown>>;
-    } catch {
-      return {};
-    }
-  }
-
-  invalidateCache(): void {
-    this.cache = null;
-  }
 }

@@ -202,7 +202,7 @@ describe('Host service when the workspace server stops', () => {
       message: expect.stringMatching(/connect ENOENT.*last probe: open failed/),
     });
     await refresh;
-    expect(peek(entry.service.server.state)).toMatchObject({ status: 'failed' });
+    expect(peek(entry.service.server.state)).toMatchObject({ status: 'stopped' });
     expect(availability()).toMatchObject({ kind: 'unavailable', recovery: 'manual' });
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith(

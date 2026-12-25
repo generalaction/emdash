@@ -140,7 +140,8 @@ export function projectHostReadiness(
 
 /** Upper bound of the random delay before deferred refreshes resume after a Host returns. */
 export const DEFERRED_REFRESH_JITTER_MS = 2_000;
-const FAILED_REMOTE_REFRESH_RETRY_MS = 1_000;
+const FAILED_REMOTE_REFRESH_RETRY_BASE_MS = 1_000;
+const FAILED_REMOTE_REFRESH_RETRY_CAP_MS = 30_000;
 
 type DeferredRefresh = {
   /** The Host the episode waits for. */
@@ -197,6 +198,7 @@ export class PullRequestsRegistration implements Disposable {
   private readonly repositoryLifecycle = new KeyedMutex();
   private readonly deferred = new Map<string, DeferredRefresh>();
   private readonly failedRemoteRefreshRetries = new Map<string, TimerHandle>();
+  private readonly failedRemoteRefreshAttempts = new Map<string, number>();
   private unsubscribes: Array<() => void> = [];
   private replayGeneration = 0;
 
@@ -261,6 +263,7 @@ export class PullRequestsRegistration implements Disposable {
     for (const projectId of [...this.deferred.keys()]) this.cancelDeferred(projectId);
     for (const timer of this.failedRemoteRefreshRetries.values()) void timer.dispose();
     this.failedRemoteRefreshRetries.clear();
+    this.failedRemoteRefreshAttempts.clear();
     this.openProjects.clear();
     this.resolvingProjects.clear();
     this.pendingAccountRefresh.clear();
@@ -337,7 +340,7 @@ export class PullRequestsRegistration implements Disposable {
     this.resolvingProjects.delete(projectId);
     this.pendingAccountRefresh.delete(projectId);
     this.cancelDeferred(projectId);
-    this.cancelFailedRemoteRefreshRetry(projectId);
+    this.clearFailedRemoteRefreshRetry(projectId);
     this.repositoryUnsubscribes.get(projectId)?.();
     this.repositoryUnsubscribes.delete(projectId);
     const removedUrls = this.projectRepositoryUrls.get(projectId);
@@ -478,15 +481,16 @@ export class PullRequestsRegistration implements Disposable {
     try {
       // Keyed like the worker, so clones that differ only in spelling share one registration.
       const urls = await this.options.resolveProjectRepositoryUrls(projectId);
-      this.cancelFailedRemoteRefreshRetry(projectId);
+      if (!isCurrent || isCurrent()) this.clearFailedRemoteRefreshRetry(projectId);
       return [...new Set(urls.map((url) => normalizeRepositoryUrl(url) ?? url))];
     } catch (error) {
       if (isCurrent && (!isCurrent() || this.deferWhileHostUnavailable(projectId)))
         return undefined;
-      log.warn('PullRequestsRegistration: failed to resolve project remotes', {
-        projectId,
-        error: String(error),
-      });
+      if (!this.failedRemoteRefreshAttempts.has(projectId))
+        log.warn('PullRequestsRegistration: failed to resolve project remotes', {
+          projectId,
+          error: String(error),
+        });
       this.scheduleFailedRemoteRefreshRetry(projectId);
       return undefined;
     }
@@ -494,29 +498,32 @@ export class PullRequestsRegistration implements Disposable {
 
   private scheduleFailedRemoteRefreshRetry(projectId: string): void {
     if (this.failedRemoteRefreshRetries.has(projectId)) return;
+    const attempt = (this.failedRemoteRefreshAttempts.get(projectId) ?? 0) + 1;
+    this.failedRemoteRefreshAttempts.set(projectId, attempt);
     const clock = this.options.clock ?? systemClock;
+    const delay = Math.min(
+      FAILED_REMOTE_REFRESH_RETRY_CAP_MS,
+      FAILED_REMOTE_REFRESH_RETRY_BASE_MS * 2 ** (attempt - 1)
+    );
     const timer = clock.schedule(
-      FAILED_REMOTE_REFRESH_RETRY_MS,
+      delay,
       () => {
         this.failedRemoteRefreshRetries.delete(projectId);
         if (!this.openProjects.has(projectId)) return;
-        void this.refreshProject(projectId).catch((error) => {
-          log.warn('PullRequestsRegistration: failed to refresh remotes after retry', {
-            projectId,
-            error: String(error),
-          });
-        });
+        void this.refreshProject(projectId).catch(() => {});
       },
       { unref: true }
     );
     this.failedRemoteRefreshRetries.set(projectId, timer);
   }
 
-  private cancelFailedRemoteRefreshRetry(projectId: string): void {
+  private clearFailedRemoteRefreshRetry(projectId: string): void {
     const timer = this.failedRemoteRefreshRetries.get(projectId);
-    if (!timer) return;
-    this.failedRemoteRefreshRetries.delete(projectId);
-    void timer.dispose();
+    if (timer) {
+      this.failedRemoteRefreshRetries.delete(projectId);
+      void timer.dispose();
+    }
+    this.failedRemoteRefreshAttempts.delete(projectId);
   }
 
   /**

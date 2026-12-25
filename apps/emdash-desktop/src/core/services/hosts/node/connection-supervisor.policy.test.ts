@@ -100,6 +100,26 @@ describe('Host supervisor lifecycle policy', () => {
     expect(driver.state).toMatchObject({ kind: 'unavailable', recovery: 'blocked' });
   });
 
+  it('does not let a stale intent-read failure clear a failed explicit Connect block', async () => {
+    await driver.dispose();
+    const establish = vi.fn(async () => {
+      throw new SshConnectionFailure('authentication', 'Credentials rejected');
+    });
+    driver = createSupervisorDriver(peer, {
+      intent: { read: async () => { throw new Error('intent unavailable'); }, write: async () => {} },
+      ssh: { connected: () => false, establish, reset() {}, probe: async () => {} },
+    });
+
+    await expect(driver.managed.restore()).rejects.toThrow('intent unavailable');
+    await expect(driver.connect()).resolves.toMatchObject({ success: false });
+    expect(establish).toHaveBeenCalledOnce();
+
+    await driver.managed.restore();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(establish).toHaveBeenCalledOnce();
+    expect(driver.state).toMatchObject({ kind: 'unavailable', recovery: 'blocked' });
+  });
+
   it('does not postpone health validation when readiness is repeatedly requested', async () => {
     await driver.connect();
     peer.current.dropReplies = true;

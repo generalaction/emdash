@@ -472,7 +472,7 @@ function operationFailure(error: unknown): { code: string; message: string } {
 function isMissingWorkspaceServerDialError(error: unknown): boolean {
   if (error instanceof SshConnectionFailure) return false;
   const message = error instanceof Error ? error.message : String(error);
-  return /(?:socket missing|socket not listening|connection refused|ECONNREFUSED|ENOENT)/i.test(
+  return /(?:socket missing|socket not listening|connection refused|ECONNREFUSED|ENOENT|channel open failure:\s*open failed)/i.test(
     message
   );
 }

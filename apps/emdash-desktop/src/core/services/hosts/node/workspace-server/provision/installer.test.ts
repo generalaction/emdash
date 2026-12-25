@@ -70,6 +70,38 @@ describe('workspace-server installer command', () => {
     ).resolves.toBe('wget-ran:1.2.3');
   });
 
+  it.skipIf(process.platform === 'win32')('maps curl download failures to exit 41', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'emdash-installer-curl-failure-'));
+    const bin = path.join(root, 'bin');
+    await mkdir(bin);
+    await writeFile(path.join(bin, 'curl'), '#!/bin/sh\nexit 22\n', { mode: 0o755 });
+    await writeFile(path.join(bin, 'rm'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+
+    const command = buildWorkspaceServerInstallCommand(installBaseUrl, '1.2.3');
+    expect(() =>
+      execFileSync('/bin/sh', command.args, {
+        env: { PATH: bin, TMPDIR: root },
+        stdio: 'pipe',
+      })
+    ).toThrow(expect.objectContaining({ status: 41 }));
+  });
+
+  it.skipIf(process.platform === 'win32')('maps wget download failures to exit 41', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'emdash-installer-wget-failure-'));
+    const bin = path.join(root, 'bin');
+    await mkdir(bin);
+    await writeFile(path.join(bin, 'wget'), '#!/bin/sh\nexit 8\n', { mode: 0o755 });
+    await writeFile(path.join(bin, 'rm'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+
+    const command = buildWorkspaceServerInstallCommand(installBaseUrl, '1.2.3');
+    expect(() =>
+      execFileSync('/bin/sh', command.args, {
+        env: { PATH: bin, TMPDIR: root },
+        stdio: 'pipe',
+      })
+    ).toThrow(expect.objectContaining({ status: 41 }));
+  });
+
   it('rejects unsupported install base URL protocols', () => {
     expect(() =>
       buildWorkspaceServerInstallCommand('ftp://releases.example.test', '1.2.3')

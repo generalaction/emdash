@@ -22,10 +22,10 @@ describe('execOnClient', () => {
     const { client, channel } = fakeExecClient();
     const result = execOnClient(client, 'killed');
 
-    channel.emit('close', undefined, 'TERM');
+    channel.emit('close', undefined, 'SIGTERM');
 
     const output = await result;
-    expect(output.exitCode).not.toBe(0);
+    expect(output).toMatchObject({ exitCode: 128 + 15, signal: 'SIGTERM' });
   });
 
   it('rejects and destroys the channel when output exceeds its bound', async () => {

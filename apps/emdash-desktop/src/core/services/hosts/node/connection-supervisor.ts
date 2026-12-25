@@ -314,6 +314,8 @@ export class HostConnectionSupervisor {
 
   activate(runtime: boolean): void {
     this.lastCause = 'connect';
+    // An explicit Connect supersedes any block caused by an earlier persisted-intent read.
+    this.intentReadFailed = false;
     if (this.operations.disposed) this.operations = this.scope.child('server-operations');
     if (runtime) {
       this.runtimePolicy = { kind: 'active' };

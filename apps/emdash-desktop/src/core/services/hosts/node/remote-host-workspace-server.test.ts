@@ -109,7 +109,9 @@ describe('RemoteHostWorkspaceServer', () => {
 
   it('reports an installed but unreachable workspace server as stopped', async () => {
     const fixture = createFixture();
-    fixture.wire.dialOnce.mockRejectedValueOnce(new Error('socket missing'));
+    fixture.wire.dialOnce.mockRejectedValueOnce(
+      new Error('(SSH) Channel open failure: open failed')
+    );
 
     await fixture.operations.refresh();
 
