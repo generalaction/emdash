@@ -22,16 +22,6 @@ export const plugin = definePlugin(
     },
     hostDependency: {
       ...npmDependency({ id: 'continue', package: '@continuedev/cli', binaryNames: ['cn'] }),
-      updates: {
-        kind: 'supported',
-        releaseSource: {
-          kind: 'npm',
-          package: '@continuedev/cli',
-        },
-        update: {
-          kind: 'package-manager',
-        },
-      },
     },
     prompt: {
       kind: 'argv',

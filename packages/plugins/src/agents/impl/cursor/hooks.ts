@@ -27,6 +27,9 @@ function cursorProviderSessionId(body: Record<string, unknown>): string | undefi
 }
 
 /**
+ * Cursor's `stop` payload includes `status: completed | aborted | error`.
+ * Map errors distinctly; treat aborted like a normal stop so the sidebar
+ * clears instead of staying on the input-inferred working spinner.
  */
 export function parseCursorHookEvent(
   eventType: string,
@@ -48,9 +51,6 @@ export function parseCursorHookEvent(
 
   const event = defaultHookEventParser(eventType, body);
   if (event.kind === 'ignore') return event;
-  if (event.kind === 'session') {
-    return providerSessionId ? { kind: 'session', providerSessionId } : event;
-  }
   return providerSessionId ? { ...event, providerSessionId } : event;
 }
 

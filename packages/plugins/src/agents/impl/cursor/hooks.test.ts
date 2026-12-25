@@ -1,5 +1,5 @@
-import type { PluginFs } from '@emdash/core/services/agent-plugins/api/plugins';
 import { describe, expect, it } from 'vitest';
+import { createMemoryFs } from '../../testing/memory-fs';
 import { buildCursorHookConfig, CURSOR_HOOKS_PATH, parseCursorHookEvent } from './hooks';
 import { provider } from './index';
 
@@ -7,17 +7,7 @@ function createFs(initial: Record<string, unknown> = {}) {
   const files = new Map(
     Object.entries(initial).map(([key, value]) => [key, JSON.stringify(value, null, 2) + '\n'])
   );
-  const fs: PluginFs = {
-    read: async (key) => files.get(key) ?? null,
-    write: async (key, value) => {
-      files.set(key, value);
-    },
-    delete: async (key) => {
-      files.delete(key);
-    },
-    exists: async (key) => files.has(key),
-    list: async () => [],
-  };
+  const fs = createMemoryFs(files);
   const read = (key: string) => JSON.parse(files.get(key)!);
   return { fs, files, read };
 }

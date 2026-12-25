@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { mapApiError, mapGitHubAuthError } from './errors';
+import { isAbortError, mapApiError, mapGitHubAuthError } from './errors';
 
 function httpError(status: number, headers: Record<string, string> = {}, message?: string) {
   return Object.assign(new Error(message ?? `HTTP ${status}`), { status, response: { headers } });
 }
 
 describe('mapApiError', () => {
+  it('recognizes AbortError instances from Error and DOMException', () => {
+    expect(isAbortError(Object.assign(new Error('cancelled'), { name: 'AbortError' }))).toBe(true);
+    expect(isAbortError(new DOMException('cancelled', 'AbortError'))).toBe(true);
+    expect(isAbortError(new Error('other'))).toBe(false);
+  });
+
   it('maps 401 to auth_required with a host-specific hint', () => {
     expect(mapApiError(httpError(401), 'fallback', 'github.com')).toEqual({
       type: 'auth_required',

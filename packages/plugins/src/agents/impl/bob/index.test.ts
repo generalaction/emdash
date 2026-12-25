@@ -40,6 +40,7 @@ function createMemoryFs(initial: Record<string, string> = {}): PluginFs & {
 
 describe('Bob plugin', () => {
   it('declares workspace-trust support', () => {
+    expect(provider.capabilities.autoApprove.kind).toBe('supported');
     expect(provider.capabilities.trust.kind).toBe('supported');
     expect(provider.capabilities.mcp).toEqual({
       kind: 'supported',

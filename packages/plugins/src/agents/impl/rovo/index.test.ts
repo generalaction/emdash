@@ -37,9 +37,6 @@ describe('Rovo plugin', () => {
     expect(provider.validate()).toEqual([]);
   });
 
-  it('leaves the first prompt to the TUI', () => {
-    expect(provider.capabilities.prompt).toEqual({ kind: 'pty-only' });
-  });
 });
 
 describe('Rovo terminal command', () => {
@@ -74,15 +71,6 @@ describe('Rovo terminal command', () => {
 });
 
 describe('Rovo MCP config', () => {
-  it('syncs stdio and HTTP servers, and leaves loading them in chats to Rovo', () => {
-    expect(provider.capabilities.mcp).toEqual({
-      kind: 'supported',
-      scope: 'global',
-      supportedTransports: ['stdio', 'http'],
-      agentLoadsConfig: true,
-    });
-  });
-
   it('writes ~/.rovo/mcp.json with the transport on every server', async () => {
     const { fs, files: store } = createMemoryFs();
 

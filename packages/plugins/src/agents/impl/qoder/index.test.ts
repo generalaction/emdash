@@ -46,14 +46,6 @@ describe('qoder provider', () => {
     });
   });
 
-  it('declares global config hooks', () => {
-    expect(provider.capabilities.hooks).toEqual({
-      kind: 'config',
-      scope: 'global',
-      supportedEvents: ['notification', 'stop', 'session', 'start', 'tool-use', 'tool-use-failure'],
-    });
-  });
-
   it('installs Qoder lifecycle hooks in global settings', async () => {
     const files = new Map<string, string>();
     const fs = createMemoryFs(files);

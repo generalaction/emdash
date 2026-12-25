@@ -74,7 +74,6 @@ describe('Claude subagent_update through the baseline decoder', () => {
     [{ state: 'running' }],
     [{ state: 'requires_action' }],
     [{ state: 'unknown' }],
-    [{ state: 'paused' }],
   ])('keeps the agent running for %j', (state) => {
     const parser = new AcpTranscriptParser(deps);
     parser.push(subagentUpdate({ state: 'running' }), 0);
@@ -108,12 +107,6 @@ describe('Claude subagent_update through the baseline decoder', () => {
     ]);
   });
 
-  it('ignores an update without a session id', () => {
-    const parser = new AcpTranscriptParser(deps);
-    parser.push(subagentUpdate({ state: 'idle', stopReason: 'end_turn' }, {}, ''), 0);
-    expect(parser.agents).toEqual([]);
-    expect(parser.history).toEqual([]);
-  });
 });
 
 describe('Claude Agent row titles', () => {

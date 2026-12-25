@@ -21,10 +21,6 @@ export function toIssueData(raw: LinearIssueSummaryNode): IssueData {
   };
 }
 
-export function toIssueSearchData(raw: LinearIssueSearchNode): IssueData {
-  return toIssueBaseData(raw);
-}
-
 export function toIssueDetail(
   raw: LinearIssueSummaryNode,
   context: string | undefined

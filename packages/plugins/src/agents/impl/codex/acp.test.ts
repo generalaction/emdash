@@ -33,6 +33,16 @@ describe('codex acp behavior', () => {
   describe('buildSpawn', () => {
     const spawnCtx = { cwd: '/home/user/worktrees/task-1', env: {}, cli: '/usr/local/bin/codex' };
 
+    it('passes CODEX_PATH from ctx.cli', () => {
+      const result = acpBehavior().buildSpawn(spawnCtx);
+      expect(result.env?.CODEX_PATH).toBe('/usr/local/bin/codex');
+    });
+
+    it('sets ELECTRON_RUN_AS_NODE=1', () => {
+      const result = acpBehavior().buildSpawn({ ...spawnCtx, cli: '/x/codex' });
+      expect(result.env?.ELECTRON_RUN_AS_NODE).toBe('1');
+    });
+
     it('uses process.execPath as command', () => {
       const result = acpBehavior().buildSpawn(spawnCtx);
       expect(result.command).toBe(process.execPath);

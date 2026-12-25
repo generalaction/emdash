@@ -31,7 +31,6 @@ export const gitLabCredentialsSchema = z.union([
 ]);
 
 export type GitLabCredentials = z.infer<typeof gitLabCredentialsSchema>;
-export type GitLabOAuthCredentials = z.infer<typeof gitLabOAuthCredentialsSchema>;
 
 export type GitLabClient = Gitlab;
 

@@ -2,7 +2,7 @@
  * Minimal standalone AcpProcessHost for fixture recording scripts.
  *
  * Deliberately avoids importing any `@main/*` / Electron-specific modules so
- * the scripts run in plain Node (--experimental-strip-types) without the full
+ * the scripts run in plain Node via tsx without the full
  * Electron main-process boot.
  *
  * CLI resolution priority for a given provider:

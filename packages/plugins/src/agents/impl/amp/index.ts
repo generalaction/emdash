@@ -42,7 +42,6 @@ export const plugin = definePlugin(
     hostDependency: npmDependency({
       id: 'amp',
       package: '@ampcode/cli',
-      versionSuffix: '@latest',
     }),
     mcp: {
       kind: 'supported',
