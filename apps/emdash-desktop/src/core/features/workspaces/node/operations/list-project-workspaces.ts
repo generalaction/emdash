@@ -146,27 +146,6 @@ export async function listProjectWorkspaces(
   return { rows, warnings: [] };
 }
 
-export async function mapWithConcurrency<T, U>(
-  items: readonly T[],
-  limit: number,
-  mapItem: (item: T) => Promise<U>
-): Promise<U[]> {
-  const results = new Array<U>(items.length);
-  let nextIndex = 0;
-
-  async function worker() {
-    while (nextIndex < items.length) {
-      const index = nextIndex;
-      nextIndex += 1;
-      results[index] = await mapItem(items[index]!);
-    }
-  }
-
-  const workers = Array.from({ length: Math.min(limit, items.length) }, () => worker());
-  await Promise.all(workers);
-  return results;
-}
-
 function buildCandidateRow(
   dependencies: Pick<ListProjectWorkspacesDependencies, 'taskSessions'>,
   project: ProjectWorkspaceProjectRow,

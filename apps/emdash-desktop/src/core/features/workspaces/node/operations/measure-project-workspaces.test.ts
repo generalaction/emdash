@@ -11,15 +11,6 @@ const mocks = vi.hoisted(() => ({
 vi.mock('./list-project-workspaces', () => ({
   getProjectWorkspaceProject: mocks.getProject,
   listProjectWorkspaces: mocks.list,
-  mapWithConcurrency: async <T, U>(
-    items: readonly T[],
-    _limit: number,
-    mapItem: (item: T) => Promise<U>
-  ) => {
-    const results: U[] = [];
-    for (const item of items) results.push(await mapItem(item));
-    return results;
-  },
   projectWorkspaceHost: (project: { sshConnectionId: string | null }) => ({
     type: project.sshConnectionId ? 'remote' : 'local',
     id: project.sshConnectionId ?? 'local',
@@ -143,10 +134,11 @@ describe('measureProjectWorkspaces', () => {
   });
 
   it('stops measuring once the request is cancelled', async () => {
-    listRows([
-      workspaceRow({ kind: 'root', workspaceId: 'ws-root', path: '/srv/repo' }),
-      workspaceRow({ workspaceId: 'ws-other', path: '/srv/other' }),
-    ]);
+    // More rows than are measured at once: the last ones wait for a free slot.
+    const rows = ['1', '2', '3', '4', '5', '6'].map((id) =>
+      workspaceRow({ workspaceId: `ws-${id}`, path: `/srv/${id}` })
+    );
+    listRows(rows);
     const controller = new AbortController();
     const measureUsage = vi.fn(async () => {
       controller.abort(new Error('view closed'));
@@ -157,14 +149,15 @@ describe('measureProjectWorkspaces', () => {
     await expect(
       measureProjectWorkspaces(
         { db: {} as never, runtimes: { client }, taskSessions: { getTask: vi.fn() } },
-        { projectId: 'project-1', paths: ['/srv/repo', '/srv/other'] },
+        { projectId: 'project-1', paths: rows.map((row) => row.path) },
         controller.signal
       )
     ).rejects.toThrow('view closed');
-    expect(measureUsage).toHaveBeenCalledTimes(1);
-    expect(measureUsage).toHaveBeenCalledWith(
-      { workspaceId: 'ws-root' },
-      { signal: controller.signal }
+    expect(measureUsage.mock.calls).toEqual(
+      ['ws-1', 'ws-2', 'ws-3', 'ws-4'].map((workspaceId) => [
+        { workspaceId },
+        { signal: controller.signal },
+      ])
     );
   });
 
