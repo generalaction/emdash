@@ -192,7 +192,7 @@ const ProviderAccountRow = observer(function ProviderAccountRow({
               <Select.Separator />
               <Select.Item value={CONNECT_OPTION} className="py-2">
                 <div className="flex min-w-0 items-center gap-2">
-                  <Plus className="text-muted-foreground h-4 w-4 shrink-0" />
+                  <Plus className="h-4 w-4 shrink-0 text-muted-foreground" />
                   <span className="relative -top-px shrink-0">Connect another account…</span>
                 </div>
               </Select.Item>

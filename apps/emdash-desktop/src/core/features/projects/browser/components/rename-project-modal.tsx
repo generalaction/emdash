@@ -59,9 +59,9 @@ export const RenameProjectModal = observer(function RenameProjectModal({
               autoFocus
             />
             {isEmpty && (
-              <p className="text-destructive mt-1 text-xs">Project name cannot be empty.</p>
+              <p className="mt-1 text-xs text-destructive">Project name cannot be empty.</p>
             )}
-            {error && <p className="text-destructive mt-1 text-xs">{error}</p>}
+            {error && <p className="mt-1 text-xs text-destructive">{error}</p>}
           </Field.Root>
         </Field.Group>
       </Dialog.Body>

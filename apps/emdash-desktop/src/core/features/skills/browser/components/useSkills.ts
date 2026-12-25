@@ -2,7 +2,7 @@ import type { HostRef } from '@emdash/core/primitives/host/api';
 import { mergeSkillsInstalledState, type CatalogIndex } from '@emdash/core/primitives/skills/api';
 import { useToast } from '@emdash/ui/react/primitives';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useMemo } from 'react';
+import { useMemo } from 'react';
 import { getCatalogClient } from '@core/features/catalog/api/browser/client';
 import { log } from '@core/primitives/logging/browser/logger';
 import { useDebounce } from '@core/primitives/react-hooks/browser/useDebounce';
@@ -50,7 +50,7 @@ export function useSkills({ host, searchQuery = '' }: { host: HostRef; searchQue
     },
   });
 
-  const refresh = useCallback(() => refreshMutation.mutate(), [refreshMutation]);
+  const refresh = () => refreshMutation.mutate();
 
   const installMutation = useMutation({
     mutationFn: async (skillId: string) => {
@@ -78,17 +78,14 @@ export function useSkills({ host, searchQuery = '' }: { host: HostRef; searchQue
     },
   });
 
-  const install = useCallback(
-    async (skillId: string): Promise<boolean> => {
-      try {
-        await installMutation.mutateAsync(skillId);
-        return true;
-      } catch {
-        return false;
-      }
-    },
-    [installMutation]
-  );
+  const install = async (skillId: string): Promise<boolean> => {
+    try {
+      await installMutation.mutateAsync(skillId);
+      return true;
+    } catch {
+      return false;
+    }
+  };
 
   const uninstallMutation = useMutation({
     mutationFn: async (skillId: string) => {
@@ -115,17 +112,14 @@ export function useSkills({ host, searchQuery = '' }: { host: HostRef; searchQue
     },
   });
 
-  const uninstall = useCallback(
-    async (skillId: string): Promise<boolean> => {
-      try {
-        await uninstallMutation.mutateAsync(skillId);
-        return true;
-      } catch {
-        return false;
-      }
-    },
-    [uninstallMutation]
-  );
+  const uninstall = async (skillId: string): Promise<boolean> => {
+    try {
+      await uninstallMutation.mutateAsync(skillId);
+      return true;
+    } catch {
+      return false;
+    }
+  };
 
   const skillShQuery = useDebounce(searchQuery.trim(), 300);
   const { data: skillShSkills = [], isFetching: isSearchingSkillSh } = useQuery({

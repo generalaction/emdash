@@ -23,7 +23,7 @@ export function resolveInstanceRemote(
     });
   }
 
-  const remote = parseGitRemoteUrl(remoteUrl);
+  const remote = parseGitRemoteUrl(stripInstancePathPrefix(remoteUrl, instanceUrl));
   if (!remote) {
     return err({
       type: 'invalid_input',
@@ -35,6 +35,34 @@ export function resolveInstanceRemote(
   if (!hostMatch.success) return err(hostMatch.error);
 
   return ok(remote);
+}
+
+function stripInstancePathPrefix(remoteUrl: string, instanceUrl: string): string {
+  if (!/^https?:\/\//i.test(remoteUrl)) return remoteUrl;
+
+  try {
+    const remote = new URL(remoteUrl);
+    const instance = new URL(instanceUrl);
+    const instancePath = trimPath(instance.pathname);
+    const remotePath = trimPath(remote.pathname);
+
+    if (
+      remote.origin !== instance.origin ||
+      !instancePath ||
+      (remotePath !== instancePath && !remotePath.startsWith(`${instancePath}/`))
+    ) {
+      return remoteUrl;
+    }
+
+    const slug = remotePath.slice(instancePath.length).replace(/^\/+/, '');
+    return `${remote.protocol}//${remote.host}/${slug}${remote.search}${remote.hash}`;
+  } catch {
+    return remoteUrl;
+  }
+}
+
+function trimPath(pathname: string): string {
+  return pathname.replace(/^\/+|\/+$/g, '');
 }
 
 /** Resolve an `owner/repo` repository from a remote URL on the configured instance. */

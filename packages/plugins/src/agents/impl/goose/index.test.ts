@@ -111,7 +111,7 @@ describe('goose provider', () => {
       buildNestedEntry(makeStdinHookCommand('tool-use')),
     ]);
     expect(hooksConfig.hooks.PostToolUseFailure).toEqual([
-      buildNestedEntry(makeStdinHookCommand('error')),
+      buildNestedEntry(makeStdinHookCommand('start')),
     ]);
     expect(hooksConfig.hooks.Stop).toEqual([buildNestedEntry(makeStdinHookCommand('stop'))]);
     expect(hooksConfig.hooks.SessionEnd).toEqual([buildNestedEntry(makeStdinHookCommand('stop'))]);
@@ -141,6 +141,36 @@ describe('goose provider', () => {
     expect(hooksConfig.hooks.SessionEnd).toEqual([
       userEntry,
       buildNestedEntry(makeStdinHookCommand('stop')),
+    ]);
+  });
+
+  it('rewrites an old PostToolUseFailure hook without duplicating the managed entry', async () => {
+    const userEntry = {
+      hooks: [{ type: 'command', command: '${PLUGIN_ROOT}/scripts/user-hook.sh' }],
+    };
+    const fs = createMemoryFs(
+      new Map([
+        [
+          GOOSE_HOOKS_PATH,
+          JSON.stringify({
+            hooks: {
+              PostToolUseFailure: [
+                userEntry,
+                buildNestedEntry(makeStdinHookCommand('error')),
+                buildNestedEntry(makeStdinHookCommand('start')),
+              ],
+            },
+          }),
+        ],
+      ])
+    );
+
+    await provider.behavior.hooks!.writeHooks(fs, []);
+
+    const hooksConfig = JSON.parse(fs.files.get(GOOSE_HOOKS_PATH)!);
+    expect(hooksConfig.hooks.PostToolUseFailure).toEqual([
+      userEntry,
+      buildNestedEntry(makeStdinHookCommand('start')),
     ]);
   });
 

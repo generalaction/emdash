@@ -129,7 +129,7 @@ const KeyboardSettingsCard: React.FC = observer(function KeyboardSettingsCard() 
       <div className="space-y-6">
         {groups.map((group) => (
           <div key={group.category}>
-            <div className="text-muted-foreground mb-3 text-xs font-medium tracking-wide uppercase">
+            <div className="mb-3 text-xs font-medium tracking-wide text-muted-foreground uppercase">
               {group.category}
             </div>
             <div className="space-y-3">
@@ -146,7 +146,7 @@ const KeyboardSettingsCard: React.FC = observer(function KeyboardSettingsCard() 
                   >
                     <div className="min-w-0 flex-1 basis-64 space-y-1">
                       <div className="text-sm wrap-break-word">{entry.command.title}</div>
-                      <div className="text-muted-foreground text-xs wrap-break-word">
+                      <div className="text-xs wrap-break-word text-muted-foreground">
                         {entry.command.description}
                       </div>
                     </div>
@@ -175,64 +175,62 @@ const KeyboardSettingsCard: React.FC = observer(function KeyboardSettingsCard() 
                         </>
                       ) : (
                         <>
-                          {(showClear || showReset) && (
-                            <div className="pointer-events-none flex items-center gap-1 opacity-0 transition-opacity group-hover/shortcut:pointer-events-auto group-hover/shortcut:opacity-100">
-                              <Tooltip.Provider delay={150}>
-                                {showReset && (
-                                  <Tooltip.Root>
-                                    <Tooltip.Trigger
-                                      render={
-                                        <Button
-                                          type="button"
-                                          variant="ghost"
-                                          icon
-                                          className="text-muted-foreground hover:text-foreground"
-                                          onClick={() => {
-                                            void reportSave(
-                                              resetFieldAsync(key),
-                                              'Shortcut reset',
-                                              `${entry.command.title} reset to default.`
-                                            );
-                                          }}
-                                          disabled={loading || saving}
-                                          aria-label="Reset to default"
-                                        >
-                                          <RotateCcw className="h-3.5 w-3.5" />
-                                        </Button>
-                                      }
-                                    />
-                                    <Tooltip.Content side="top">Reset to default</Tooltip.Content>
-                                  </Tooltip.Root>
-                                )}
-                                {showClear && (
-                                  <Tooltip.Root>
-                                    <Tooltip.Trigger
-                                      render={
-                                        <Button
-                                          type="button"
-                                          variant="ghost"
-                                          icon
-                                          className="text-muted-foreground hover:text-foreground"
-                                          onClick={() => {
-                                            void reportSave(
-                                              updateAsync({ [key]: null }),
-                                              'Shortcut removed',
-                                              `${entry.command.title} no longer has a key binding.`
-                                            );
-                                          }}
-                                          disabled={loading || saving}
-                                          aria-label="Remove shortcut"
-                                        >
-                                          <X className="h-3.5 w-3.5" />
-                                        </Button>
-                                      }
-                                    />
-                                    <Tooltip.Content side="top">Remove shortcut</Tooltip.Content>
-                                  </Tooltip.Root>
-                                )}
-                              </Tooltip.Provider>
-                            </div>
-                          )}
+                          <div className="pointer-events-none flex items-center gap-1 opacity-0 transition-opacity group-hover/shortcut:pointer-events-auto group-hover/shortcut:opacity-100">
+                            <Tooltip.Provider delay={150}>
+                              {showReset && (
+                                <Tooltip.Root>
+                                  <Tooltip.Trigger
+                                    render={
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        icon
+                                        className="text-muted-foreground hover:text-foreground"
+                                        onClick={() => {
+                                          void reportSave(
+                                            resetFieldAsync(key),
+                                            'Shortcut reset',
+                                            `${entry.command.title} reset to default.`
+                                          );
+                                        }}
+                                        disabled={loading || saving}
+                                        aria-label="Reset to default"
+                                      >
+                                        <RotateCcw className="h-3.5 w-3.5" />
+                                      </Button>
+                                    }
+                                  />
+                                  <Tooltip.Content side="top">Reset to default</Tooltip.Content>
+                                </Tooltip.Root>
+                              )}
+                              {showClear && (
+                                <Tooltip.Root>
+                                  <Tooltip.Trigger
+                                    render={
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        icon
+                                        className="text-muted-foreground hover:text-foreground"
+                                        onClick={() => {
+                                          void reportSave(
+                                            updateAsync({ [key]: null }),
+                                            'Shortcut removed',
+                                            `${entry.command.title} no longer has a key binding.`
+                                          );
+                                        }}
+                                        disabled={loading || saving}
+                                        aria-label="Remove shortcut"
+                                      >
+                                        <X className="h-3.5 w-3.5" />
+                                      </Button>
+                                    }
+                                  />
+                                  <Tooltip.Content side="top">Remove shortcut</Tooltip.Content>
+                                </Tooltip.Root>
+                              )}
+                            </Tooltip.Provider>
+                          </div>
                           <Button
                             type="button"
                             variant="ghost"

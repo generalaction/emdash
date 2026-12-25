@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ExecError } from '#services/exec/api';
 import { createRegistryGitContext } from '../git-context';
 import {
   createRemoteUrlCache,
@@ -76,6 +77,50 @@ describe('observeWorkspaceGit and the index', () => {
 
     expect(observed?.diffStats).toEqual({ added: 0, deleted: 0 });
   });
+
+  it('diff-index failure reports stats unavailable', async () => {
+    const context = createRegistryGitContext();
+    const originalExec = context.exec;
+    context.exec = (cwd, options) => {
+      const inner = originalExec(cwd, options);
+      return {
+        ...inner,
+        exec: async (args: string[], execOptions) => {
+          if (args[0] === 'diff-index') throw new Error('maxBuffer exceeded');
+          return inner.exec(args, execOptions);
+        },
+      };
+    };
+
+    const observed = await observeWorkspaceGit(context, repo, undefined, {
+      untrackedCache: createUntrackedLinesCache(),
+    });
+
+    expect(observed?.diffStats).toBeNull();
+  });
+
+  it('diff-index and HEAD timeouts report stats unavailable', async () => {
+    const context = createRegistryGitContext();
+    const originalExec = context.exec;
+    context.exec = (cwd, options) => {
+      const inner = originalExec(cwd, options);
+      return {
+        ...inner,
+        exec: async (args: string[], execOptions) => {
+          if (args[0] === 'diff-index' || args[0] === 'rev-parse') {
+            throw new ExecError('git', args, null, '', 'Timed out after 30000ms');
+          }
+          return inner.exec(args, execOptions);
+        },
+      };
+    };
+
+    const observed = await observeWorkspaceGit(context, repo, undefined, {
+      untrackedCache: createUntrackedLinesCache(),
+    });
+
+    expect(observed?.diffStats).toBeNull();
+  });
 });
 
 describe('observeWorkspaceGit untracked line counting', () => {
@@ -91,6 +136,22 @@ describe('observeWorkspaceGit untracked line counting', () => {
     expect(observed?.diffStats).toEqual({ added: 4, deleted: 0 });
     expect(cache.size).toBe(2);
     expect(cache.get('one.txt')?.lines).toBe(3);
+  });
+
+  it.skipIf(process.platform === 'win32')('untracked symlink counts as one line', async () => {
+    const outside = await mkdtemp(join(tmpdir(), 'emdash-observe-outside-'));
+    try {
+      await writeFile(join(outside, 'large.txt'), 'line\n'.repeat(100));
+      await symlink(join(outside, 'large.txt'), join(repo, 'link.txt'));
+
+      const observed = await observeWorkspaceGit(gitContext, repo, undefined, {
+        untrackedCache: createUntrackedLinesCache(),
+      });
+
+      expect(observed?.diffStats).toEqual({ added: 1, deleted: 0 });
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
   });
 
   it('serves unchanged files from the cache without re-reading them', async () => {

@@ -271,21 +271,24 @@ export const EditorFileTree = observer(function EditorFileTree() {
   const selectionTargetNode = selectionAnchorPath ? nodeByPath.get(selectionAnchorPath) : undefined;
   const creationTargetPath = creationTargetForNode(selectionTargetNode, workspace.path);
 
+  // The request may arrive before the input mounts, so both the ref and the effect serve it.
+  const focusRequestedSearch = useCallback(() => {
+    const input = searchInputRef.current;
+    if (!input || editorView.fileSearchFocusRequest === 0) return;
+    input.focus();
+    input.select();
+    editorView.consumeFileSearchFocusRequest();
+  }, [editorView]);
+
   const setSearchInputRef = useCallback(
     (input: HTMLInputElement | null) => {
       searchInputRef.current = input;
-      if (!input || focusRequest === 0) return;
-      input.focus();
-      input.select();
+      focusRequestedSearch();
     },
-    [focusRequest]
+    [focusRequestedSearch]
   );
 
-  React.useEffect(() => {
-    if (focusRequest === 0) return;
-    searchInputRef.current?.focus();
-    searchInputRef.current?.select();
-  }, [focusRequest]);
+  React.useEffect(focusRequestedSearch, [focusRequest, focusRequestedSearch]);
 
   React.useEffect(() => {
     files?.setExclusions(filesSettings?.treeExclude);
@@ -1036,7 +1039,7 @@ function HeaderAction({
       type="button"
       aria-label={label}
       title={label}
-      className="text-muted-foreground flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-background-1 hover:text-foreground"
+      className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-background-1 hover:text-foreground"
       disabled={disabled}
       onClick={onClick}
     >

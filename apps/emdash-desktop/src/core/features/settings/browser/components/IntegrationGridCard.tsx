@@ -46,7 +46,7 @@ export function IntegrationGridCard({
   );
 }
 
-export function ConnectionIssueIndicator({
+function ConnectionIssueIndicator({
   providerName,
   error,
 }: {
@@ -58,14 +58,14 @@ export function ConnectionIssueIndicator({
       <Tooltip.Trigger
         render={
           <span
-            className="text-destructive absolute top-3 right-3 inline-flex h-5 w-5 items-center justify-center rounded-full"
+            className="absolute top-3 right-3 inline-flex h-5 w-5 items-center justify-center rounded-full text-destructive"
             aria-label={`${providerName} connection issue`}
           >
             <CircleAlert className="h-4 w-4" />
           </span>
         }
       />
-      <Tooltip.Content side="top">{error || 'Connection issue'}</Tooltip.Content>
+      <Tooltip.Content side="top">{error}</Tooltip.Content>
     </Tooltip.Root>
   );
 }

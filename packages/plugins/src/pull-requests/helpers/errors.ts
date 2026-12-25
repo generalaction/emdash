@@ -1,3 +1,5 @@
+import { hasKnownNetworkErrorCode } from '../../integrations/helpers/hosted-instance';
+
 export function isAbortError(error: unknown): boolean {
   return (
     (error instanceof DOMException && error.name === 'AbortError') ||
@@ -6,9 +8,5 @@ export function isAbortError(error: unknown): boolean {
 }
 
 export function isNetworkError(error: unknown): boolean {
-  const code =
-    typeof error === 'object' && error !== null && 'code' in error
-      ? String((error as { code?: unknown }).code)
-      : '';
-  return ['ECONNREFUSED', 'ECONNRESET', 'ENETUNREACH', 'ENOTFOUND', 'ETIMEDOUT'].includes(code);
+  return hasKnownNetworkErrorCode(error);
 }

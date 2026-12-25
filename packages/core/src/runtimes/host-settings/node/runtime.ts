@@ -82,8 +82,16 @@ export class HostSettingsRuntime {
   }
 
   async get(): Promise<Result<HostSettingsState, HostSettingsError>> {
-    const entry = this.model.get(HOST_KEY) ?? (await this.refresh());
-    return ok(entry);
+    const cached = this.model.get(HOST_KEY);
+    if (cached) return ok(cached);
+    try {
+      return ok(await this.refresh());
+    } catch (error) {
+      return err({
+        type: 'io-failed',
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   update(input: UpdateHostSettingsInput): Promise<Result<HostSettingsState, HostSettingsError>> {

@@ -166,6 +166,8 @@ class OpenFileEntryImpl implements OpenFileEntry {
   /** Suppresses buffer change handling while the store itself writes text. */
   applyingStoreEdit = false;
   autosaveTimer: TimerHandle | null = null;
+  /** Settles, never rejecting, when the write in flight has finished. */
+  pendingWrite: Promise<void> | null = null;
 
   constructor(key: ResourceKey, uri: ResourceUri) {
     this.key = key;
@@ -337,13 +339,44 @@ export class OpenFileStore {
    * `conflicted` and the caller resolves via `{ overwrite: true }` or
    * {@link reloadFromDisk}. A successful save clears the crash-recovery
    * buffer.
+   *
+   * One write runs per file. A write sent during another would carry the etag
+   * that one is replacing and report a conflict with the app's own save, so a
+   * later save waits and then writes only what is still unsaved.
    */
   async save(
     entry: OpenFileEntry,
     options: { overwrite?: boolean } = {}
   ): Promise<Result<void, SaveFileError>> {
-    const impl = this.entries.get(entry.key);
-    if (!impl || impl !== entry) return err({ type: 'not-open' as const });
+    const current = () => {
+      const impl = this.entries.get(entry.key);
+      return impl === entry ? impl : undefined;
+    };
+    let impl = current();
+    let waited = false;
+    while (impl?.pendingWrite) {
+      await impl.pendingWrite;
+      waited = true;
+      impl = current();
+    }
+    if (!impl) return err({ type: 'not-open' as const });
+    if (waited && !impl.dirty) return ok(undefined);
+
+    const target = impl;
+    const write = this.writeBuffer(target, options).finally(() => {
+      target.pendingWrite = null;
+    });
+    target.pendingWrite = write.then(
+      () => undefined,
+      () => undefined
+    );
+    return write;
+  }
+
+  private async writeBuffer(
+    impl: OpenFileEntryImpl,
+    options: { overwrite?: boolean }
+  ): Promise<Result<void, SaveFileError>> {
     if (impl.readOnly) return err({ type: 'readonly' as const });
     const slot = impl.slots.get(BUFFER_SLOT);
     const handle = slot?.handle;
@@ -458,8 +491,12 @@ export class OpenFileStore {
    * renames implicitly — the owner re-keys). Buffer text and dirty state are
    * preserved; the crash-recovery row moves to the new ResourceUri; facet
    * handles and wire subscriptions restart under the new identity.
+   *
+   * A path holds one buffer and one backup. When both files have unsaved text
+   * the entry therefore stays at its old path, backed up there at once, and
+   * this resolves to 'kept-old-path': its tabs must not be retargeted.
    */
-  async rekey(from: HostFileRef, to: HostFileRef): Promise<void> {
+  async rekey(from: HostFileRef, to: HostFileRef): Promise<'kept-old-path' | undefined> {
     const oldKey = resourceKeyFromFileRef(from);
     const entry = this.entries.get(oldKey);
     if (!entry) return;
@@ -470,20 +507,24 @@ export class OpenFileStore {
     const oldUri = entry.uri;
     const bufferSlot = entry.slots.get(BUFFER_SLOT);
     // A buffer renamed again before it reloaded still holds its text in the carried seed.
-    const dirtyText = entry.dirty
-      ? (bufferSlot?.handle?.getText() ?? entry.pendingBufferSeed)
-      : undefined;
-    const movedBase = entry.baseEtag ?? entry.pendingBufferBaseEtag;
+    const unsavedText = () =>
+      entry.dirty ? (bufferSlot?.handle?.getText() ?? entry.pendingBufferSeed) : undefined;
+    const backedUpText = unsavedText();
+    const targetIsUnsaved = () => newKey !== oldKey && this.entries.get(newKey)?.dirty === true;
+    if (backedUpText !== undefined && targetIsUnsaved()) {
+      await this.writeBackupNow(entry);
+      return 'kept-old-path';
+    }
 
     // A rename always completes in the editor; a backup the store refuses stays pending.
     let backupRefused = false;
-    if (dirtyText !== undefined) {
+    if (backedUpText !== undefined) {
       const client = await getEditorClient();
       // The moved text stays recoverable as the new path's backup, even when that path is open
       // (restored on its next open). An open file there with unsaved edits keeps its own backup.
-      const target = newKey !== oldKey ? this.entries.get(newKey) : undefined;
-      if (!target?.dirty) {
-        backupRefused = !(await writeBackupRow(client, newUri, dirtyText, movedBase).then(
+      if (!targetIsUnsaved()) {
+        const base = entry.baseEtag ?? entry.pendingBufferBaseEtag;
+        backupRefused = !(await writeBackupRow(client, newUri, backedUpText, base).then(
           () => true,
           () => false
         ));
@@ -492,6 +533,16 @@ export class OpenFileStore {
     }
     if (this.entries.get(oldKey) !== entry) return;
 
+    // The buffer stays editable during the awaits above, so carry its text as it is now.
+    const dirtyText = unsavedText();
+    const movedBase = entry.baseEtag ?? entry.pendingBufferBaseEtag;
+    const editedMeanwhile = dirtyText !== backedUpText;
+    if (dirtyText !== undefined && targetIsUnsaved()) {
+      // The open file was edited during the awaits above, which cleared this entry's backup.
+      await this.writeBackupNow(entry);
+      return 'kept-old-path';
+    }
+
     this.entries.delete(oldKey);
     if (newKey !== oldKey && this.entries.has(newKey)) {
       // The target identity is already open; the moved entry cannot merge into
@@ -499,6 +550,9 @@ export class OpenFileStore {
       for (const slotKey of [...entry.slots.keys()]) this.teardownSlot(entry, slotKey);
       // A known limit: with the store locked, the moved text has nowhere to stay.
       if (backupRefused) log.warn('Backup store locked; text renamed onto an open file is lost');
+      else if (editedMeanwhile && !this.entries.get(newKey)?.dirty) {
+        void replaceBackupRow(newUri, dirtyText, movedBase);
+      }
       return;
     }
     this.entries.set(newKey, entry);
@@ -514,7 +568,8 @@ export class OpenFileStore {
     entry.pendingBufferBaseEtag = dirtyText === undefined ? undefined : movedBase;
     entry.autosaveTimer?.dispose();
     entry.autosaveTimer = null;
-    if (backupRefused) this.scheduleBackup(entry);
+    if (dirtyText !== undefined && (backupRefused || editedMeanwhile)) this.scheduleBackup(entry);
+    else if (editedMeanwhile) void replaceBackupRow(newUri, undefined, undefined);
     entry.lastDiskText = undefined;
     entry.lastDiskEtag = undefined;
     entry.baseEtag = undefined;
@@ -882,6 +937,11 @@ export class OpenFileStore {
       runInAction(() => {
         entry.conflicted = true;
       });
+    } else if (entry.baseEtag) {
+      // The version these edits started from is on disk again, for example after a failed read.
+      runInAction(() => {
+        entry.conflicted = false;
+      });
     }
   }
 
@@ -999,15 +1059,20 @@ export class OpenFileStore {
     try {
       if (!(await (await getEditorClient()).retryFailedClears())) return { written, refused: true };
       for (const entry of [...this.entries.values()].filter((e) => e.autosaveTimer)) {
-        entry.autosaveTimer?.dispose();
-        entry.autosaveTimer = null;
-        if (!(await this.writeBackup(entry))) return { written, refused: true };
+        if (!(await this.writeBackupNow(entry))) return { written, refused: true };
         written += 1;
       }
       return { written, refused: false };
     } catch {
       return { written, refused: true };
     }
+  }
+
+  /** Writes the backup without waiting for its delay; one the store refuses stays pending. */
+  private writeBackupNow(entry: OpenFileEntryImpl): Promise<boolean> {
+    entry.autosaveTimer?.dispose();
+    entry.autosaveTimer = null;
+    return this.writeBackup(entry);
   }
 
   private async writeBackup(entry: OpenFileEntryImpl): Promise<boolean> {
@@ -1247,6 +1312,21 @@ function writeBackupRow(
   return content.length <= MAX_BUFFER_BACKUP_CHARS
     ? client.saveBuffer({ uri, content, baseEtag })
     : client.clearBuffer({ uri });
+}
+
+/** Makes the backup at `uri` match `content`, removing it when nothing is unsaved. */
+async function replaceBackupRow(
+  uri: ResourceUri,
+  content: string | undefined,
+  baseEtag: string | undefined
+): Promise<void> {
+  try {
+    const client = await getEditorClient();
+    if (content === undefined) await client.clearBuffer({ uri });
+    else await writeBackupRow(client, uri, content, baseEtag);
+  } catch (error) {
+    log.warn('Failed to update the backup of a renamed file', error);
+  }
 }
 
 export const openFileStore = new OpenFileStore();

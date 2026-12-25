@@ -10,6 +10,7 @@ const skill = {
   id: 'review',
   displayName: 'Review',
   description: 'Reviews changes',
+  installed: false,
 } as unknown as CatalogSkill;
 
 afterEach(async () => {
@@ -20,13 +21,7 @@ async function renderCard() {
   const onClick = vi.fn();
   const onInstall = vi.fn();
   const { container } = await render(
-    <SkillCard
-      skill={skill}
-      isInstalled={false}
-      onInstall={onInstall}
-      onUninstall={vi.fn()}
-      onClick={onClick}
-    />
+    <SkillCard skill={skill} onInstall={onInstall} onUninstall={vi.fn()} onClick={onClick} />
   );
   return { container, onClick, onInstall };
 }

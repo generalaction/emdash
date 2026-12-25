@@ -32,6 +32,9 @@ describe('language IDs for LSP-capable models', () => {
   ])('uses the Monaco language for %s', (filename, language) => {
     expect(getLanguageFromPath(`/workspace/${filename}`)).toBe(language);
   });
+  it.each(['x.pl', 'x.pm'])('recognises Perl files: %s', (filename) => {
+    expect(getLanguageFromPath(`/workspace/${filename}`)).toBe('perl');
+  });
   it.each(['ts', 'tsx', 'mts', 'cts', 'MTS'])(
     'uses the TypeScript providers for .%s files',
     (extension) => {
