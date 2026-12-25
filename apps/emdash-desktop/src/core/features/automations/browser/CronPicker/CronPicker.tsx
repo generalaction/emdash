@@ -44,7 +44,6 @@ function sanitizeTimeSegmentDraft(raw: string, max: number) {
   const digits = raw.replace(/\D/g, '').slice(0, 2);
   if (!digits) return '';
   const parsed = parseInt(digits, 10);
-  if (Number.isNaN(parsed)) return '';
   return String(Math.min(max, parsed));
 }
 
@@ -130,7 +129,6 @@ function TimeSegment({
     setDraft(null);
     if (!raw) return;
     const parsed = parseInt(raw, 10);
-    if (Number.isNaN(parsed)) return;
     onChange(Math.max(min, Math.min(max, parsed)));
   }
 
