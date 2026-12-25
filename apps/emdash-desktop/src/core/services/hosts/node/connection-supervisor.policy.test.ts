@@ -283,6 +283,7 @@ describe('Host supervisor lifecycle policy', () => {
           if (reads === 1) throw new Error('intent unavailable');
           return true;
         },
+        write: async () => {},
       },
     });
 

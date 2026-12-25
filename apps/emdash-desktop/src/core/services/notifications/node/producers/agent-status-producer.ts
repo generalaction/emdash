@@ -7,7 +7,7 @@ import type { NotificationService } from '../notification-service';
 import { agentNotificationInputFromEvent, notificationMapping } from './agent-status-mapping';
 
 export function installAgentStatusNotificationProducer(
-  service: NotificationService,
+  service: Pick<NotificationService, 'publish'>,
   deps: {
     db: AppDb;
     onAgentEvent(handler: (event: AgentEvent) => void): () => void;

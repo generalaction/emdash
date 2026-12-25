@@ -91,7 +91,9 @@ export function execOnClient(
       if (settled) return;
       settled = true;
       cleanup();
-      const signalNumber = signal ? constants.signals[signal] : undefined;
+      const signalNumber = signal
+        ? (constants.signals as Record<string, number | undefined>)[signal]
+        : undefined;
       resolve({
         stdout: Buffer.concat(stdout).toString('utf8'),
         stderr: Buffer.concat(stderr).toString('utf8'),
