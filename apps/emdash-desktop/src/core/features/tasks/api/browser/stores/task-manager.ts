@@ -112,7 +112,6 @@ export class TaskManagerStore {
   private _taskListView: OptimisticView<TaskListData> | null = null;
   private _taskListData: TaskListData | null = null;
   private _taskStats: TaskStatsData = { byWorkspaceId: {}, observedAt: null };
-  private _taskListAttemptScope: Scope | null = null;
   private readonly _taskMutations: TaskStoreMutations = {
     rename: (task, name) => this._renameTask(task, name),
     setPinned: (task, isPinned) => this._setTaskPinned(task, isPinned),
@@ -203,7 +202,6 @@ export class TaskManagerStore {
     );
     try {
       await ready;
-      this._taskListAttemptScope = attemptScope;
     } catch (error) {
       if (this._taskListRemote === taskListRemote) this._taskListRemote = null;
       if (this._taskStatsRemote === taskStatsRemote) this._taskStatsRemote = null;
@@ -561,36 +559,6 @@ export class TaskManagerStore {
       : { kind: 'skipped', reason: current ? 'task-not-provisionable' : 'task-missing' };
   }
 
-  private async _doHandleProvisioned(
-    taskId: string,
-    path: string,
-    workspaceId: string,
-    sshConnectionId?: string
-  ): Promise<void> {
-    const taskBeforeTransition = this.tasks.get(taskId);
-    if (taskBeforeTransition && isUnprovisioned(taskBeforeTransition)) {
-      await taskBeforeTransition.ready();
-    }
-    runInAction(() => {
-      const current = this.tasks.get(taskId);
-      if (current && isUnprovisioned(current)) {
-        current.transitionToProvisioned(
-          { ...current.data, lastInteractedAt: new Date().toISOString() },
-          path,
-          workspaceId,
-          sshConnectionId
-        );
-        current.activate();
-      }
-    });
-  }
-
-  async setTaskPinned(taskId: string, isPinned: boolean): Promise<void> {
-    const task = this.tasks.get(taskId);
-    if (!task) return;
-    await task.setPinned(isPinned);
-  }
-
   private async _renameTask(
     task: RegisteredTaskData,
     name: string
@@ -717,10 +685,6 @@ export class TaskManagerStore {
     return await view.run(selectMutation(member), input, recipe);
   }
 
-  async deleteTask(taskId: string, opts?: DeleteTaskOptions): Promise<void> {
-    return this.deleteTasks([taskId], opts);
-  }
-
   async deleteTasks(taskIds: string[], opts?: DeleteTaskOptions): Promise<void> {
     const removed = new Map<string, TaskStore>();
     const tasksClient = await getTasksWireClient();
@@ -786,7 +750,6 @@ export class TaskManagerStore {
     }
     this.tasks.clear();
     void this._taskListScope.dispose();
-    void this._taskListAttemptScope?.dispose();
     void this._taskListRemote?.dispose();
     void this._taskStatsRemote?.dispose();
   }
