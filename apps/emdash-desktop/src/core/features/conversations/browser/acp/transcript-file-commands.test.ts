@@ -32,6 +32,15 @@ describe('classifyTranscriptLink', () => {
     expect(classifyTranscriptLink(href)).toEqual({ kind: 'workspace-file', path, line });
   });
 
+  it.each([
+    ['src/my%20file.ts:3', { path: 'src/my file.ts', line: 3 }],
+    ['/repo/caf%C3%A9.md#L2', { path: '/repo/café.md', line: 2 }],
+    ['docs/issue%231.md', { path: 'docs/issue#1.md' }],
+    ['a%ZZ.ts', { path: 'a%ZZ.ts' }],
+  ])('decodes percent-encoded file links: %s', (href, target) => {
+    expect(classifyTranscriptLink(href)).toEqual({ kind: 'workspace-file', ...target });
+  });
+
   it.each(['src/app.ts:0', 'src/app.ts:9007199254740992'])(
     'opens %s without an invalid line selection',
     (href) => {
