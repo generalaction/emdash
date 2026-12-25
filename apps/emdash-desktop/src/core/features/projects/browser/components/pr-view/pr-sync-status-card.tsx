@@ -27,13 +27,7 @@ function SyncStatusCard({ icon, label, content, actions, status, className }: Sy
   );
 }
 
-function SyncErrorStatusCard({
-  error,
-  actions,
-}: {
-  error: string | null | undefined;
-  actions?: ReactNode;
-}) {
+function SyncErrorStatusCard({ error, actions }: { error: string; actions?: ReactNode }) {
   return (
     <SyncStatusCard
       status="destructive"
@@ -41,8 +35,8 @@ function SyncErrorStatusCard({
       icon={<AlertCircle className="size-3.5 shrink-0 text-foreground-destructive" />}
       label={<span className="font-medium text-foreground-destructive">Sync failed</span>}
       content={
-        <span className="block truncate text-foreground-destructive/80" title={error ?? undefined}>
-          {error ?? 'Unknown error'}
+        <span className="block truncate text-foreground-destructive/80" title={error}>
+          {error}
         </span>
       }
       actions={actions}

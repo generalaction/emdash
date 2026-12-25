@@ -67,11 +67,9 @@ export const PendingProjectStatus = observer(function PendingProjectStatus({
           actions={actions}
         />
       </div>
-      {isError && (
+      {project.creation.kind === 'failed' && (
         <p className="max-w-full text-sm wrap-break-word text-destructive">
-          {project.creation.kind === 'failed'
-            ? project.creation.message
-            : 'Project creation failed'}
+          {project.creation.message}
         </p>
       )}
     </div>

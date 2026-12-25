@@ -1,5 +1,4 @@
-import { Button, Field, Input, Separator, Switch, Textarea } from '@emdash/ui/react/primitives';
-import { Fragment } from 'react';
+import { Button, Field, Separator, Switch, Textarea } from '@emdash/ui/react/primitives';
 import { openExternal } from '@core/primitives/desktop-host/browser/host-client';
 import { EnvironmentVariableInputs } from '@core/primitives/environment-variables/browser/environment-variable-inputs';
 import type {
@@ -79,20 +78,12 @@ function ShareableField({
         </Field.Description>
       ) : null}
       {beforeInput}
-      {descriptor.multiline ? (
-        <Textarea
-          rows={descriptor.id === 'preservePatterns' ? 5 : 3}
-          placeholder={descriptor.placeholder}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-        />
-      ) : (
-        <Input
-          placeholder={descriptor.placeholder}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-        />
-      )}
+      <Textarea
+        rows={descriptor.id === 'preservePatterns' ? 5 : 3}
+        placeholder={descriptor.placeholder}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      />
     </Field.Root>
   );
 }
@@ -106,10 +97,7 @@ function AutoRunToggle({
 }: {
   label: string;
   value: boolean | undefined;
-  resolved: {
-    value: boolean;
-    from: ProjectLifecycleDomainSnapshot['resolved']['autoRunSetup']['from'];
-  };
+  resolved: boolean;
   onCheckedChange: (checked: boolean) => void;
   onReset: () => void;
 }) {
@@ -123,7 +111,7 @@ function AutoRunToggle({
           </Button>
         ) : null}
         <Switch
-          checked={effectiveAutoRunToggleValue(value, resolved.value)}
+          checked={effectiveAutoRunToggleValue(value, resolved)}
           onCheckedChange={onCheckedChange}
         />
       </div>
@@ -220,17 +208,15 @@ export function ShareableSettingsSection({
 
       <Separator />
 
-      {topLevelFields.map((descriptor, index) => (
-        <Fragment key={descriptor.id}>
-          {index > 0 ? <Separator /> : null}
-          <ShareableField
-            descriptor={descriptor}
-            value={valueFor(descriptor)}
-            isPersonal={hasPersonalValue(descriptor)}
-            onChange={(value) => updateField(descriptor, value)}
-            getOverrideSources={getOverrideSources}
-          />
-        </Fragment>
+      {topLevelFields.map((descriptor) => (
+        <ShareableField
+          key={descriptor.id}
+          descriptor={descriptor}
+          value={valueFor(descriptor)}
+          isPersonal={hasPersonalValue(descriptor)}
+          onChange={(value) => updateField(descriptor, value)}
+          getOverrideSources={getOverrideSources}
+        />
       ))}
 
       <Separator />
@@ -281,7 +267,7 @@ export function ShareableSettingsSection({
                 <AutoRunToggle
                   label="Auto-run on task creation"
                   value={lifecycleForm.autoRunSetupScriptOnTaskCreation}
-                  resolved={lifecycle.resolved.autoRunSetup}
+                  resolved={lifecycle.resolved.autoRunSetup.value}
                   onCheckedChange={(checked) =>
                     updateLifecycle('autoRunSetupScriptOnTaskCreation', checked)
                   }
@@ -291,7 +277,7 @@ export function ShareableSettingsSection({
                 <AutoRunToggle
                   label="Auto-run on task creation"
                   value={lifecycleForm.autoRunRunScriptOnTaskCreation}
-                  resolved={lifecycle.resolved.autoRunRun}
+                  resolved={lifecycle.resolved.autoRunRun.value}
                   onCheckedChange={(checked) =>
                     updateLifecycle('autoRunRunScriptOnTaskCreation', checked)
                   }

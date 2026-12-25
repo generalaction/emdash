@@ -19,7 +19,6 @@ export function ShareableSettingTitle({
   const overrideWorkingDirectoryCount = `${overrideSources.length} ${
     overrideSources.length === 1 ? 'working directory' : 'working directories'
   }`;
-  const teamConfigLabel = overrideSources.length === 1 ? 'team settings' : 'team settings';
 
   return (
     <div className="flex min-h-5 items-center justify-between gap-3">
@@ -35,7 +34,7 @@ export function ShareableSettingTitle({
                   </Badge>
                 </Tooltip.Trigger>
                 <Tooltip.Content side="top" align="start" className="max-w-sm">
-                  This overrides {teamConfigLabel} in {overrideWorkingDirectoryCount}.
+                  This overrides team settings in {overrideWorkingDirectoryCount}.
                 </Tooltip.Content>
               </Tooltip.Root>
             ) : null}
