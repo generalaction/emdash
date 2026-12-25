@@ -24,6 +24,9 @@ export function initNotificationDeliveryListener(playSound: PlayNotificationSoun
             runNotificationOpenHandler(event.target, event.notificationId);
           }
         },
+        onError(error) {
+          log.error('Notification delivery subscription failed', { error });
+        },
       })
     )
     .then((nextUnsubscribe) => {
