@@ -145,7 +145,6 @@ describe('PullRequestsStore', () => {
                 labels: [],
                 assignees: [],
               }),
-            getPullRequestsForBranch: () => ok({ prs: [] }),
             getPullRequestsForHead: () => ok({ prs: [] }),
             registerRepository: () => ok(),
             unregisterRepository: () => ok(),
@@ -155,7 +154,6 @@ describe('PullRequestsStore', () => {
             createPullRequest: () => ok({ url: `${repositoryUrl}/pull/1`, number: 1 }),
             mergePullRequest: () => ok({ sha: null, merged: true }),
             markReadyForReview: () => ok(),
-            getPullRequestFiles: () => ok({ files: [] }),
             syncState,
             details,
           }),
@@ -186,31 +184,26 @@ describe('PullRequestsStore', () => {
     });
 
     await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
-    await expect(store.mergePullRequest(repositoryUrl, 1, { strategy: 'merge' })).resolves.toEqual(
-      ok({ sha: null, merged: true })
-    );
-    await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(2));
     await store.dispose();
     await component.dispose();
   });
 
-  it('ignores stale filter options after repositories change', async () => {
+  it('ignores stale filter options after overlapping reloads', async () => {
     const refreshRepository = vi.fn(() => ok(undefined));
-    const secondRepositoryUrl = 'https://github.com/emdash/second';
     const scope = createScope({ label: 'pull-requests-filter-race-test' });
     type FilterOptionsResult = Awaited<
       ReturnType<ContractClient<PullRequestsContract>['getFilterOptions']>
     >;
-    const pending = new Map<string, () => void>();
+    const pending: Array<() => void> = [];
     const getFilterOptions = vi.fn(
       ({ repositoryUrls }: { repositoryUrls: string[] }) =>
         new Promise<FilterOptionsResult>((resolve) => {
-          const repository = repositoryUrls[0]!;
-          pending.set(repository, () =>
+          const call = pending.length;
+          pending.push(() =>
             resolve(
               ok({
                 authors: [],
-                labels: [{ name: repository, color: null }],
+                labels: [{ name: `call-${call}`, color: null }],
                 assignees: [],
               })
             )
@@ -241,13 +234,11 @@ describe('PullRequestsStore', () => {
         });
         componentScope.add(() => details.dispose());
         syncCell(syncCells, repositoryUrl);
-        syncCell(syncCells, secondRepositoryUrl);
         return instance({
           scope: componentScope,
           controller: createController(pullRequestsContract, {
             listPullRequests: () => ok({ prs: [], nextCursor: null }),
             getFilterOptions,
-            getPullRequestsForBranch: () => ok({ prs: [] }),
             getPullRequestsForHead: () => ok({ prs: [] }),
             registerRepository: () => ok(),
             unregisterRepository: () => ok(),
@@ -270,19 +261,21 @@ describe('PullRequestsStore', () => {
       config: {},
     });
     const store = new PullRequestsStore(component.client, [repositoryUrl]);
-    await vi.waitFor(() => expect(pending.has(repositoryUrl)).toBe(true));
-
-    store.setRepositoryUrls([secondRepositoryUrl]);
-    await vi.waitFor(() => expect(pending.has(secondRepositoryUrl)).toBe(true));
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
     expect(refreshRepository).not.toHaveBeenCalled();
-    pending.get(secondRepositoryUrl)!();
-    await vi.waitFor(() =>
-      expect(store.filterOptions.labels).toEqual([{ name: secondRepositoryUrl, color: null }])
-    );
-    pending.get(repositoryUrl)!();
+    pending[0]!();
     await store.ready;
 
-    expect(store.filterOptions.labels).toEqual([{ name: secondRepositoryUrl, color: null }]);
+    const first = store.reload();
+    const second = store.reload();
+    await vi.waitFor(() => expect(pending).toHaveLength(3));
+    pending[2]!();
+    await second;
+    expect(store.filterOptions.labels).toEqual([{ name: 'call-2', color: null }]);
+    pending[1]!();
+    await first;
+
+    expect(store.filterOptions.labels).toEqual([{ name: 'call-2', color: null }]);
     await store.dispose();
     await component.dispose();
   });

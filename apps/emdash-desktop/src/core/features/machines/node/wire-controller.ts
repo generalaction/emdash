@@ -9,7 +9,7 @@ import { err, ok } from '@emdash/shared';
 import { createController, type Controller, type LiveModelProvider } from '@emdash/wire/rpc';
 import type { MachinesService } from '@core/features/machines/api/node/machines-service';
 import { forwardLiveModel } from '@core/services/runtime-clients/node/forward-live-model';
-import { runRuntimeLiveJob } from '@core/services/runtime-clients/node/live-job';
+import { runLiveJob } from '@core/primitives/wire/api/run-live-job';
 import type { InstallMachineSystemDependenciesResult } from '../api';
 import { machinesContract } from '../api';
 import { mapSystemDependencyView, systemDependencyIds } from '../api/system-dependencies';
@@ -39,7 +39,7 @@ export function createMachinesWireController(
         if (requests.length === 0) return ok(mapped);
 
         const runtime = await resolveMachineRuntime(runtimes, machineId);
-        const result = await runRuntimeLiveJob(
+        const result = await runLiveJob(
           hostDependenciesContract.runInstallBatch,
           runtime.hostDependencies.runInstallBatch,
           { requests },

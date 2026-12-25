@@ -81,7 +81,7 @@ import { mementoSweepPolicies } from '@core/manifests/shared/memento-catalog';
 import { mementosWireContract, type MementosWireContract } from '@core/primitives/mementos/api';
 import { mementosComponent } from '@core/services/mementos/node';
 import { pullRequestsContract, type PullRequestsContract } from '@core/services/pull-requests/api';
-import { pullRequestsComponent } from '@core/services/pull-requests/node';
+import { pullRequestsComponent } from '@core/services/pull-requests/node/component';
 import { createPullRequestsAuthController } from '@core/services/pull-requests/node/pull-requests-auth';
 import {
   resolvePullRequestIntegration,

@@ -12,7 +12,7 @@ import { snapshot } from '@emdash/wire/state';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GitPlatformAuthContract } from '../api';
 import type { PullRequestError } from '../api/errors';
-import type { PullRequestEngine } from './engine';
+import type { PullRequestEngine } from './engine/pull-request-engine';
 import { PullRequestService } from './pull-request-service';
 import { PullRequestStore, pullRequestSqliteStore } from './store';
 

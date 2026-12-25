@@ -67,15 +67,6 @@ vi.mock('@core/services/pull-requests/api/client', () => ({
             pr.headRefName === input.headRefName
         ),
       }),
-    getPullRequestsForBranch: async (input: { repositoryUrl: string; branch: string }) =>
-      ok({
-        prs: cache.prs.filter(
-          (pr) =>
-            pr.headRefName === input.branch &&
-            (pr.repositoryUrl === input.repositoryUrl ||
-              pr.headRepositoryUrl === input.repositoryUrl)
-        ),
-      }),
     syncState: undefined,
   }),
 }));

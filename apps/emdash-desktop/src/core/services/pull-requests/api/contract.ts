@@ -1,9 +1,8 @@
-import { pullRequestFileSchema, pullRequestSchema } from '@emdash/plugins/pull-requests/schemas';
+import { pullRequestSchema } from '@emdash/plugins/pull-requests/schemas';
 import { defineContract, fallible, liveModel, liveState } from '@emdash/wire/rpc';
 import { z } from 'zod';
 import { pullRequestErrorSchema } from './errors';
 import {
-  branchPullRequestsInputSchema,
   createPullRequestInputSchema,
   headPullRequestsInputSchema,
   listPullRequestsInputSchema,
@@ -36,11 +35,6 @@ export const pullRequestsContract = defineContract({
     error: pullRequestErrorSchema,
   }),
   /** Broad cache-refresh discovery; checkout association must use the exact-head read below. */
-  getPullRequestsForBranch: fallible({
-    input: branchPullRequestsInputSchema,
-    data: z.object({ prs: z.array(pullRequestSchema) }),
-    error: pullRequestErrorSchema,
-  }),
   /** Exact head identity lookup used for checkout-to-PR association. */
   getPullRequestsForHead: fallible({
     input: headPullRequestsInputSchema,
@@ -105,11 +99,6 @@ export const pullRequestsContract = defineContract({
   markReadyForReview: fallible({
     input: pullRequestNumberInputSchema,
     data: z.void(),
-    error: pullRequestErrorSchema,
-  }),
-  getPullRequestFiles: fallible({
-    input: pullRequestNumberInputSchema,
-    data: z.object({ files: z.array(pullRequestFileSchema) }),
     error: pullRequestErrorSchema,
   }),
   syncState: liveModel({

@@ -23,8 +23,6 @@ export function createPullRequestsWireController(
   return createController(pullRequestsContract, {
     listPullRequests: (input) => service.listPullRequests(input),
     getFilterOptions: (input) => service.getFilterOptions(input.repositoryUrls),
-    getPullRequestsForBranch: (input) =>
-      service.getPullRequestsForBranch(input.repositoryUrl, input.branch),
     getPullRequestsForHead: (input) =>
       service.getPullRequestsForHead(
         input.repositoryUrl,
@@ -56,10 +54,6 @@ export function createPullRequestsWireController(
     markReadyForReview: (input, meta) =>
       service.runOperation('mark-ready-for-review', meta.signal, (signal) =>
         service.markReadyForReview(input.repositoryUrl, input.number, signal)
-      ),
-    getPullRequestFiles: (input, meta) =>
-      service.runOperation('get-pull-request-files', meta.signal, (signal) =>
-        service.getPullRequestFiles(input.repositoryUrl, input.number, signal)
       ),
     syncState,
   });

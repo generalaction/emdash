@@ -29,7 +29,7 @@ type PullRequestsRegistrationClient = Pick<
  * error taxonomy.
  */
 type ProjectAccountResolution = Result<
-  { accountId?: string },
+  { accountId: string },
   {
     type?: 'project_not_found' | 'unconfigured' | 'disabled' | 'account_selection_failed';
     message: string;
@@ -275,11 +275,11 @@ export class PullRequestsRegistration implements Disposable {
     await this.refreshProject(projectId);
   }
 
-  private async refreshAllProjects(providerId?: string): Promise<void> {
+  private async refreshAllProjects(providerId: string): Promise<void> {
     const refreshed = new Set<string>();
     const projectIds = await Promise.all(
       [...this.openProjects].map(async (projectId) => {
-        if (!providerId || !this.options.projectUsesProvider) return projectId;
+        if (!this.options.projectUsesProvider) return projectId;
         try {
           return (await this.options.projectUsesProvider(projectId, providerId)) ? projectId : null;
         } catch {
@@ -427,12 +427,7 @@ export class PullRequestsRegistration implements Disposable {
     for (const projectId of projectIds) {
       const resolved = await this.options.resolveProjectAuthContext(projectId, integrationId);
       if (resolved.success) {
-        // The blessed resolver returns an account on success; treat a missing
-        // id defensively as "keep looking" rather than an implicit default.
-        if (resolved.data.accountId) {
-          return ok({ integrationId, accountId: resolved.data.accountId });
-        }
-        continue;
+        return ok({ integrationId, accountId: resolved.data.accountId });
       }
       failure ??= resolved.error;
     }

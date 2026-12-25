@@ -85,15 +85,9 @@ export type PullRequestCommentState = {
 export class PullRequestStore {
   constructor(private readonly handle: StoreHandle<SqliteConnection>) {}
 
-  registerRepository(repositoryUrl: string): RegisteredRepository {
+  registerRepository(repositoryUrl: string): void {
     const now = Date.now();
-    const existing = this.handle.connection.get<{ id: string }>(
-      `SELECT id
-      FROM registered_repositories
-      WHERE repository_url = ?`,
-      [repositoryUrl]
-    );
-    const id = existing?.id ?? randomUUID();
+    const id = randomUUID();
     this.handle.connection.run(
       `INSERT INTO registered_repositories (
         id, repository_url, created_at, updated_at
@@ -102,7 +96,6 @@ export class PullRequestStore {
         updated_at = excluded.updated_at`,
       [id, repositoryUrl, now, now]
     );
-    return { id, repositoryUrl };
   }
 
   unregisterRepository(repositoryUrl: string): void {
@@ -129,16 +122,6 @@ export class PullRequestStore {
         WHERE repository_url = ?`,
         [repositoryUrl]
       ) ?? null
-    );
-  }
-
-  listRegisteredRepositories(): RegisteredRepository[] {
-    return this.handle.connection.all<RegisteredRepository>(
-      `SELECT
-        id,
-        repository_url AS repositoryUrl
-      FROM registered_repositories
-      ORDER BY repository_url`
     );
   }
 
@@ -443,56 +426,6 @@ export class PullRequestStore {
     return row ? this.assembleRows([row])[0] : null;
   }
 
-  /** The repository's PR with that provider page. The page can name the repository differently. */
-  getPullRequestByWebUrl(repositoryUrl: string, webUrl: string): PullRequest | null {
-    const row = this.handle.connection.get<PullRequestDbRow>(
-      `${pullRequestSelectSql}
-      WHERE repository_url = ? AND lower(web_url) = lower(rtrim(?, '/'))
-      LIMIT 1`,
-      [repositoryUrl, webUrl]
-    );
-    return row ? this.assembleRows([row])[0] : null;
-  }
-
-  getPullRequestByNumber(repositoryUrl: string, number: number): PullRequest | null {
-    const row = this.handle.connection.get<PullRequestDbRow>(
-      `${pullRequestSelectSql} WHERE repository_url = ? AND identifier IN (?, ?) LIMIT 1`,
-      [repositoryUrl, `#${number}`, `!${number}`]
-    );
-    return row ? this.assembleRows([row])[0] : null;
-  }
-
-  getPullRequestIdentity(url: string): { repositoryUrl: string; identifier: string | null } | null {
-    return (
-      this.handle.connection.get<{ repositoryUrl: string; identifier: string | null }>(
-        `SELECT repository_url AS repositoryUrl, identifier
-        FROM pull_requests WHERE url = ?`,
-        [url]
-      ) ?? null
-    );
-  }
-
-  getNewestPullRequestUpdatedAt(repositoryUrl: string): string | null {
-    return (
-      this.handle.connection.get<{ updatedAt: string | null }>(
-        `SELECT MAX(pull_request_updated_at) AS updatedAt
-        FROM pull_requests
-        WHERE repository_url = ?`,
-        [repositoryUrl]
-      )?.updatedAt ?? null
-    );
-  }
-
-  getOpenPullRequestNumbers(repositoryUrl: string): number[] {
-    return this.handle.connection
-      .all<{ identifier: string }>(
-        "SELECT identifier FROM pull_requests WHERE repository_url = ? AND status = 'open'",
-        [repositoryUrl]
-      )
-      .map(({ identifier }) => Number(identifier?.replace(/^[#!]/, '')))
-      .filter((number) => Number.isInteger(number) && number > 0);
-  }
-
   getChecksCommitSha(pullRequestUrl: string): string | null {
     return (
       this.handle.connection.get<{ commitSha: string }>(
@@ -579,10 +512,6 @@ export class PullRequestStore {
       this.writeComments(pullRequestUrl, comments);
       this.setCommentState(pullRequestUrl, null, fetchedAt);
     });
-  }
-
-  replaceComments(pullRequestUrl: string, comments: PullRequestComment[]): void {
-    this.handle.transaction(() => this.writeComments(pullRequestUrl, comments));
   }
 
   private writeComments(pullRequestUrl: string, comments: PullRequestComment[]): void {

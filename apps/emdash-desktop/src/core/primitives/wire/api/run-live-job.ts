@@ -9,7 +9,7 @@ import {
   type LiveJobEndpointDef,
 } from '@emdash/wire/rpc';
 
-export async function runRuntimeLiveJob<Def extends LiveJobEndpointDef>(
+export async function runLiveJob<Def extends LiveJobEndpointDef>(
   definition: Def,
   handle: LiveJobClientHandle<Def>,
   input: JobInput<Def>,
@@ -20,8 +20,11 @@ export async function runRuntimeLiveJob<Def extends LiveJobEndpointDef>(
   const lease = await jobs.start(input);
   try {
     const job = await lease.ready();
-    // Cancellation surfaces to the caller as a thrown LiveJobCancelledError.
     const cancel = () => void job.cancel().catch(() => undefined);
+    // Deliberately hand-rolled instead of `abortableWait`: abort here means
+    // "request job.cancel() and keep awaiting the job's own settled result",
+    // while abortableWait rejects the wait on abort and never runs its
+    // executor for a pre-aborted signal (renderer-shared-adoption ticket 05).
     if (options.signal?.aborted) cancel();
     options.signal?.addEventListener('abort', cancel, { once: true });
     const unsubscribe = onProgress ? job.onProgress(onProgress) : undefined;

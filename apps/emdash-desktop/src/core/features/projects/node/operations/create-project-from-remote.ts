@@ -21,7 +21,7 @@ import { formatCloneErrorDetail } from '@core/features/source-control/api/git-er
 import { fileKeyForAbsolutePath, hostPathFromNative } from '@core/primitives/desktop-runtime/api';
 import type { Project } from '@core/primitives/projects/api';
 import { fsErrorMessage } from '@core/services/runtime-broker/node/files';
-import { runRuntimeLiveJob } from '@core/services/runtime-clients/node/live-job';
+import { runLiveJob } from '@core/primitives/wire/api/run-live-job';
 import { getProjectByPath } from './getProjects';
 
 export type ProjectCreationPublisher = (projectId: string, state: ProjectCreationState) => void;
@@ -74,9 +74,9 @@ export async function createProjectFromRemote(
     host,
     account: input.account,
   });
-  let clone: Awaited<ReturnType<typeof runRuntimeLiveJob<typeof gitContract.cloneRepository>>>;
+  let clone: Awaited<ReturnType<typeof runLiveJob<typeof gitContract.cloneRepository>>>;
   try {
-    clone = await runRuntimeLiveJob(
+    clone = await runLiveJob(
       gitContract.cloneRepository,
       runtime.data.git.cloneRepository,
       {
@@ -201,7 +201,7 @@ async function inspectTarget(
   }
   if (pathEntry.data.type !== 'directory') return ok('non-empty');
 
-  const listed = await runRuntimeLiveJob(filesContract.fs.enumerate, files.fs.enumerate, {
+  const listed = await runLiveJob(filesContract.fs.enumerate, files.fs.enumerate, {
     path: hostPathFromNative(path),
   });
   if (!listed.success) {

@@ -1,7 +1,6 @@
 import { parseRepositoryRef, repositoryUrlKey } from '@emdash/core/primitives/repository/api';
 import type {
   PullRequest,
-  PullRequestFile,
   PullRequestMergeOptions,
 } from '@emdash/plugins/pull-requests/schemas';
 import type {
@@ -38,7 +37,7 @@ import {
   type RefreshPullRequestInput,
 } from '../api';
 import type { PullRequestError } from '../api/errors';
-import { PullRequestEngine } from './engine';
+import { PullRequestEngine } from './engine/pull-request-engine';
 import type { PullRequestStore } from './store';
 
 type SyncResult = Result<void, PullRequestError>;
@@ -641,19 +640,6 @@ export class PullRequestService {
       await this.refreshAfterMutation(normalized, number, signal);
     }
     return result;
-  }
-
-  async getPullRequestFiles(
-    repositoryUrl: string,
-    number: number,
-    signal: AbortSignal
-  ): Promise<Result<{ files: PullRequestFile[] }, PullRequestError>> {
-    const normalized = normalizeRepositoryUrl(repositoryUrl);
-    if (!normalized) return err({ type: 'invalid_repository', input: repositoryUrl });
-    if (!this.options.store.getRegisteredRepository(normalized))
-      return err({ type: 'repository_not_registered', repositoryUrl: normalized });
-    const result = await this.engine.getPullRequestFiles(normalized, number, signal);
-    return result.success ? ok({ files: result.data }) : result;
   }
 
   private async refreshAfterMutation(

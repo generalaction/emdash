@@ -15,7 +15,7 @@ import type {
   SshConfigHost,
   SshHealthState,
 } from '@core/primitives/ssh/api';
-import { runDesktopLiveJob } from '@core/primitives/wire/browser/run-live-job';
+import { runLiveJob } from '@core/primitives/wire/api/run-live-job';
 import { getHostsClient, type HostsClient } from '@core/services/hosts/api/client';
 import { sshContract, type SshConnectionsRuntime } from '@core/services/ssh/api';
 import { getSshClient as getSshDomainClient, type SshClient } from '@core/services/ssh/api/client';
@@ -310,7 +310,7 @@ async function runSystemDependencyInstall(
   client: MachinesClient,
   input: InstallMachineSystemDependenciesInput
 ): Promise<InstallMachineSystemDependenciesResult> {
-  const result = await runDesktopLiveJob(
+  const result = await runLiveJob(
     machinesContract.installSystemDependencies,
     client.installSystemDependencies,
     input
