@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { isAbortError, mapApiError, mapGitHubAuthError } from './errors';
+import { isAbortError } from '../../helpers/errors';
+import { mapApiError, mapGitHubAuthError } from './errors';
 
 function httpError(status: number, headers: Record<string, string> = {}, message?: string) {
   return Object.assign(new Error(message ?? `HTTP ${status}`), { status, response: { headers } });
