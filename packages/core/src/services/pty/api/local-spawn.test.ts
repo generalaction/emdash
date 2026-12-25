@@ -224,7 +224,7 @@ describe('resolveLocalPtySpawn', () => {
     expect(resolved.invocation.rawArguments).toContain(
       '"C:\\Program Files\\Provider\\provider.cmd"'
     );
-    expect(resolved.invocation.rawArguments).not.toContain('\"\"C:\\Program Files');
+    expect(resolved.invocation.rawArguments).not.toContain('""C:\\Program Files');
     expect(resolved.invocation.rawArguments).toContain('hello world');
     expect(resolved.invocation.rawArguments).toContain('100^^^%');
   });
