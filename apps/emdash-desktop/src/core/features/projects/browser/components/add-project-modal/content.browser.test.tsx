@@ -1,11 +1,10 @@
 import '@emdash/ui/style.css';
-import { act } from 'react';
+import { act, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { CreateRepositoryPanel } from './content';
 import type { CreateRepositoryModeState } from './modes';
-import type { ProjectDirectoryPickerClient } from './project-directory-picker';
 
 describe('CreateRepositoryPanel layout', () => {
   let container: HTMLDivElement;
@@ -44,10 +43,16 @@ describe('CreateRepositoryPanel layout', () => {
     style.remove();
   });
 
-  it('keeps the owner and repository name fields within the row', () => {
-    const owner = { value: 'octocat', label: 'octocat', avatarUrl: '' };
+  async function renderPanel(options: {
+    repositoryName: string;
+    owner: string;
+    isValid: boolean;
+    provider: 'github' | 'gitlab';
+    onProviderChange?: ComponentProps<typeof CreateRepositoryPanel>['onProviderChange'];
+  }) {
+    const owner = { value: options.owner, label: options.owner, avatarUrl: '' };
     const state: CreateRepositoryModeState = {
-      repositoryName: '',
+      repositoryName: options.repositoryName,
       repositoryOwner: owner,
       repositoryVisibility: 'private',
       owners: [owner],
@@ -57,27 +62,29 @@ describe('CreateRepositoryPanel layout', () => {
       setPath: vi.fn(),
       handleRepositoryNameChange: vi.fn(),
       handleOwnerChange: vi.fn(),
-      isValid: false,
+      isValid: options.isValid,
     };
-    const getProjectsClient = vi.fn<() => Promise<ProjectDirectoryPickerClient>>();
-
-    act(() => {
+    await act(async () =>
       root.render(
         <CreateRepositoryPanel
           strategy="local"
           state={state}
-          getProjectsClient={getProjectsClient}
+          getProjectsClient={vi.fn()}
           accounts={[]}
           selectedAccount={null}
           defaultAccount={null}
           onAccountChange={vi.fn()}
           onConnectProvider={vi.fn()}
-          provider="github"
-          onProviderChange={vi.fn()}
+          provider={options.provider}
+          onProviderChange={options.onProviderChange ?? vi.fn()}
           ensureDefaultRoot={false}
         />
-      );
-    });
+      )
+    );
+  }
+
+  it('keeps the owner and repository name fields within the row', async () => {
+    await renderPanel({ repositoryName: '', owner: 'octocat', isValid: false, provider: 'github' });
 
     const ownerControl = container.querySelector<HTMLElement>('[aria-label="Repository owner"]');
     const repositoryInput = container.querySelector<HTMLElement>(
@@ -102,37 +109,13 @@ describe('CreateRepositoryPanel layout', () => {
 
   it('offers GitLab as a repository provider', async () => {
     const onProviderChange = vi.fn();
-    const owner = { value: 'parent/nested', label: 'parent/nested', avatarUrl: '' };
-    const state: CreateRepositoryModeState = {
+    await renderPanel({
       repositoryName: 'repo',
-      repositoryOwner: owner,
-      repositoryVisibility: 'private',
-      owners: [owner],
-      repositoryOwnersErrorMessage: null,
-      setRepositoryVisibility: vi.fn(),
-      path: '/tmp/projects',
-      setPath: vi.fn(),
-      handleRepositoryNameChange: vi.fn(),
-      handleOwnerChange: vi.fn(),
+      owner: 'parent/nested',
       isValid: true,
-    };
-    await act(async () =>
-      root.render(
-        <CreateRepositoryPanel
-          strategy="local"
-          state={state}
-          getProjectsClient={vi.fn()}
-          accounts={[]}
-          selectedAccount={null}
-          defaultAccount={null}
-          onAccountChange={vi.fn()}
-          onConnectProvider={vi.fn()}
-          provider="gitlab"
-          onProviderChange={onProviderChange}
-          ensureDefaultRoot={false}
-        />
-      )
-    );
+      provider: 'gitlab',
+      onProviderChange,
+    });
     await expect.element(page.getByText('GitLab', { exact: true }).first()).toBeVisible();
     const providerTrigger = container.querySelector<HTMLElement>(
       '[aria-label="Repository provider"]'
@@ -144,37 +127,12 @@ describe('CreateRepositoryPanel layout', () => {
   });
 
   it('explains that a GitLab group path belongs in Owner', async () => {
-    const owner = { value: 'parent/nested', label: 'parent/nested', avatarUrl: '' };
-    const state: CreateRepositoryModeState = {
+    await renderPanel({
       repositoryName: 'nested/fun/excitement',
-      repositoryOwner: owner,
-      repositoryVisibility: 'private',
-      owners: [owner],
-      repositoryOwnersErrorMessage: null,
-      setRepositoryVisibility: vi.fn(),
-      path: '/tmp/projects',
-      setPath: vi.fn(),
-      handleRepositoryNameChange: vi.fn(),
-      handleOwnerChange: vi.fn(),
+      owner: 'parent/nested',
       isValid: false,
-    };
-    await act(async () =>
-      root.render(
-        <CreateRepositoryPanel
-          strategy="local"
-          state={state}
-          getProjectsClient={vi.fn()}
-          accounts={[]}
-          selectedAccount={null}
-          defaultAccount={null}
-          onAccountChange={vi.fn()}
-          onConnectProvider={vi.fn()}
-          provider="gitlab"
-          onProviderChange={vi.fn()}
-          ensureDefaultRoot={false}
-        />
-      )
-    );
+      provider: 'gitlab',
+    });
     await expect
       .element(page.getByRole('alert'))
       .toHaveTextContent(

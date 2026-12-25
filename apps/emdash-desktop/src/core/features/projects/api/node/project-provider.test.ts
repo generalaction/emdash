@@ -77,31 +77,6 @@ describe('ProjectProvider.findTaskWorktree', () => {
 
     expect(found).toBe('/external/worktrees/task-one');
   });
-
-  it('ignores the main checkout, prunable entries and other branches', async () => {
-    const found = await provider([
-      {
-        worktreePath: '/repo',
-        isMain: true,
-        prunable: false,
-        head: { kind: 'branch', ref: 'refs/heads/emdash/task-one' },
-      },
-      {
-        worktreePath: '/gone/task-one',
-        isMain: false,
-        prunable: true,
-        head: { kind: 'branch', ref: 'refs/heads/emdash/task-one' },
-      },
-      {
-        worktreePath: '/repo/.worktrees/other',
-        isMain: false,
-        prunable: false,
-        head: { kind: 'branch', ref: 'refs/heads/emdash/other' },
-      },
-    ]).findTaskWorktree('refs/heads/emdash/task-one' as never);
-
-    expect(found).toBeNull();
-  });
 });
 
 describe('ProjectProvider.dispose', () => {

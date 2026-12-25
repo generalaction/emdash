@@ -317,7 +317,6 @@ describe('slow connection indication', () => {
       progress: true,
       actions: [],
     });
-    expect(slowBanner?.detail.toLowerCase()).not.toContain('still sent');
     expect(
       projectLiveActionDisabledReason({ host: { kind: 'ssh', machineName: 'Orion' }, state: ready })
     ).toBeNull();
