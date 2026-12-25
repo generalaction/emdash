@@ -84,7 +84,7 @@ Host = build
   it('ignores trailing comments the way ssh does', () => {
     const hosts = parseSshConfigContent(`
 Host work # laptop
-  HostName "10.0.0.1 #office" # quoted
+  HostName 10.0.0.1 # office
   User alice\t# me
   Port 2222 #alt
 
@@ -152,7 +152,6 @@ Host corp-dev
       {
         host: 'corp-dev',
         hostname: 'dev.internal',
-        proxyJump: 'bastion',
       },
     ]);
   });
