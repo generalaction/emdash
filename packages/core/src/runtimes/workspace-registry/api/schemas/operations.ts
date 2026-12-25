@@ -1,5 +1,13 @@
 import { z } from 'zod';
 
+/**
+ * Durable trace of the last failed removal attempt (ADR 0006): written by the delete
+ * verbs before they return a failure; removed with the record on success — no explicit
+ * clear. `stage` names the removal step that failed ('teardown' | 'remove' |
+ * 'unregister'); `class` is host-decided — 'transient' failures ride silent sweep
+ * retries, 'terminal' ones stop auto-retry and need user attention. The client never
+ * classifies.
+ */
 export const workspaceRemovalAttemptSchema = z.object({
   stage: z.string(),
   class: z.enum(['transient', 'terminal']),

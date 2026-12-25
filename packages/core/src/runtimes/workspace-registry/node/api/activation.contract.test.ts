@@ -664,6 +664,42 @@ describe('workspace registry activation lifecycle', () => {
     await expect(fs.stat(path.join(workspacePath, 'team-marker'))).rejects.toThrow();
   });
 
+  it('runScript brokers a manual run host-side and it lands in the timeline', async () => {
+    const workspacePath = await makeWorkspace(
+      'brokered',
+      { setup: 'printf "$STRICT_EXECUTOR_VALUE" > shell-setup-marker' },
+      'export STRICT_EXECUTOR_VALUE=resolved'
+    );
+
+    const started = await wire.client.runScript({
+      workspaceId: 'ws-brokered',
+      script: 'setup',
+      provenance: 'retry',
+    });
+    expect(started.success).toBe(true);
+
+    // The host resolves shell setup before handing the command to the strict executor.
+    await eventually(async () => {
+      await expect(
+        fs.readFile(path.join(workspacePath, 'shell-setup-marker'), 'utf8')
+      ).resolves.toBe('resolved');
+    });
+
+    // Provenance is carried through the executor and the durable observation.
+    await eventually(async () => {
+      const records = await listRecords();
+      expect(records['ws-brokered']?.runtime?.lifecycle).toEqual([
+        expect.objectContaining({
+          id: 'setup',
+          status: 'succeeded',
+          params: { provenance: 'retry' },
+        }),
+      ]);
+    });
+    const run = await scriptsWire.client.wait({ workspacePath, script: 'setup' });
+    expect(run.success && run.data.provenance === 'retry').toBe(true);
+  });
+
   it('runScript rejects unknown workspaces and unconfigured scripts', async () => {
     await makeWorkspace('rejects', { setup: 'echo ok' });
 

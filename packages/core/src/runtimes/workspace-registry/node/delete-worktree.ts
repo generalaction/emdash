@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { ExecError } from '#services/exec/api';
 import type { RegistryGitContext } from './git-context';
-import { defaultPathExists, validateWorktreePath } from './worktree-path-safety';
+import { validateWorktreePath } from './worktree-path-safety';
 
 export type DeleteWorktreeExecution = {
   /** The owning runtime's git context — budget slots and the per-worktree writer lock. */
@@ -204,7 +204,7 @@ export async function leftoverRemovalRefusal(
     ) {
       return `its .git file names ${adminEntry}, not this worktree's entry in this repository`;
     }
-    if (await defaultPathExists(adminEntry)) return `git still has its admin entry ${adminEntry}`;
+    if (await pathExists(adminEntry)) return `git still has its admin entry ${adminEntry}`;
 
     for (const listed of await listedWorktrees(execution, repository)) {
       const found = overlap(target, listed, 'the worktree');
@@ -246,7 +246,7 @@ async function listedWorktrees(
 ): Promise<string[]> {
   const repositories = [repository];
   for (const other of execution.otherRepositoryPaths ?? []) {
-    if (await defaultPathExists(other)) repositories.push(other);
+    if (await pathExists(other)) repositories.push(other);
   }
   const listed: string[] = [];
   for (const repo of repositories) {

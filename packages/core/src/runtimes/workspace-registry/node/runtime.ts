@@ -1226,10 +1226,6 @@ export class WorkspaceRegistryRuntime {
   }
 
   /** Scheduler entry point; the pass bodies live on the scanner. */
-  executeScanRequest(request: ScanRequest): Promise<void> {
-    return this.scanner.executeScanRequest(request);
-  }
-
   /** The scheduler's view of the registry: present paths to watch, staleness to bound. */
   scanTargets(): ScanTarget[] {
     return this.store.list().map((record) => ({
@@ -1348,6 +1344,11 @@ export class WorkspaceRegistryRuntime {
     const existing = this.store.get(input.workspaceId);
     if (existing) {
       const spec = existing.creation;
+      /**
+       * Replay-identity comparison of two gitSetup blocks, key-order independent: durable
+       * records round-trip through JSON, so the stable serialized form is compared instead
+       * of the raw objects.
+       */
       const matches =
         spec !== null &&
         spec.branch === input.branch &&
@@ -2256,11 +2257,6 @@ function errorMessage(error: unknown): string {
   return `${code}${error.message}`;
 }
 
-/**
- * Replay-identity comparison of two gitSetup blocks, key-order independent: durable
- * records round-trip through JSON, so a field-by-field canonical form is compared
- * instead of the raw objects.
- */
 function isUntrustedWorkspace(record: DurableWorkspaceRecord): boolean {
   if (record.creation?.untrusted !== undefined) return record.creation.untrusted;
   return /^refs\/(pull|merge-requests)\//.test(
