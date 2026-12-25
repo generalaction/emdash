@@ -69,26 +69,29 @@ describe('AutomationsRuntime', () => {
   it('drops run events when no subscriber is attached', () => {
     const source = runtime.runEventsHost.resolve({});
     expect(() =>
-      runtime.runEventsHost.emit({}, {
-        run: {
-          id: 'run-1',
-          automationId: 'auto-1',
-          seq: 1,
-          status: 'scheduled',
-          triggerKind: 'manual',
-          configSnapshot,
-          generatedName: 'emdash-test',
-          scheduledAt: START,
-          deadlineAt: null,
-          startedAt: null,
-          finishedAt: null,
-          workspace: null,
-          branchName: null,
-          conversationId: null,
-          sessionId: null,
-          error: null,
-        },
-      })
+      runtime.runEventsHost.emit(
+        {},
+        {
+          run: {
+            id: 'run-1',
+            automationId: 'auto-1',
+            seq: 1,
+            status: 'scheduled',
+            triggerKind: 'manual',
+            configSnapshot,
+            generatedName: 'emdash-test',
+            scheduledAt: START,
+            deadlineAt: null,
+            startedAt: null,
+            finishedAt: null,
+            workspace: null,
+            branchName: null,
+            conversationId: null,
+            sessionId: null,
+            error: null,
+          },
+        }
+      )
     ).not.toThrow();
     expect(source.subscriberCount).toBe(0);
   });

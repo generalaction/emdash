@@ -8,9 +8,9 @@ import { automationsStore } from '../persistence/store';
 import type { AutomationPortError } from '../ports/port-error';
 import type { AutomationSessionPort } from '../ports/session-start';
 import type { AutomationWorkspacePort } from '../ports/workspace-provisioning';
+import { configSnapshot, worktree } from '../testing/deployment';
 import { createAutomationRunExecutor } from './executor';
 import { AutomationRunTransitions } from './transitions';
-import { configSnapshot, worktree } from '../testing/deployment';
 function claimedRun(
   handle: TempStoreHandle<AutomationsDb>,
   overrides: Partial<Omit<AutomationRun, 'seq'>> = {}

@@ -70,8 +70,6 @@ describe('workspace registry config live model', () => {
     await fs.rm(root, { recursive: true, force: true });
   });
 
-
-
   async function writeConfig(dir: string, config: unknown): Promise<void> {
     await fs.writeFile(
       path.join(dir, '.emdash.json'),

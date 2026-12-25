@@ -1,7 +1,7 @@
 import { LOCAL_HOST_REF } from '#primitives/host/api';
+import type { HostFileRef } from '#primitives/path/api';
 import type { AutomationDeployment } from '../../api/deployment';
 import type { AutomationRunConfigSnapshot } from '../../api/deployment';
-import type { HostFileRef } from '#primitives/path/api';
 
 export const worktree: { host: typeof LOCAL_HOST_REF; path: HostFileRef['path'] } = {
   host: LOCAL_HOST_REF,

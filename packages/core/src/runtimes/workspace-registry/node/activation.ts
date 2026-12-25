@@ -61,10 +61,7 @@ export type WorkspaceActivationManagerOptions = {
   /** The single execution plane: production wires the scripts-plane runner. */
   runner: WorkspaceScriptRunner;
   /** Script resolution seam owned by the registry config model. */
-  resolveLifecycleConfig: (
-    id: string,
-    workspacePath: string
-  ) => Promise<ActivationLifecycleConfig>;
+  resolveLifecycleConfig: (id: string, workspacePath: string) => Promise<ActivationLifecycleConfig>;
   clock?: Clock;
   logger?: Logger;
   teardownTimeoutMs?: number;

@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { snapshot, remote } from '@emdash/wire/state';
 import type { ContractClient } from '@emdash/wire/rpc';
+import { snapshot, remote } from '@emdash/wire/state';
 import { workspaceRegistryContract, type WorkspaceRecords } from '../api';
 
 export const TEST_USER_ENV = Object.fromEntries(

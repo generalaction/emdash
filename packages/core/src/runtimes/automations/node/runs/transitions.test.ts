@@ -4,8 +4,8 @@ import type { AutomationRun } from '../../api/run';
 import { AutomationRunStore } from '../persistence/run-store';
 import type { AutomationsDb } from '../persistence/store';
 import { automationsStore } from '../persistence/store';
-import { AutomationRunTransitions, INTERRUPTED_BY_RESTART } from './transitions';
 import { configSnapshot, worktree } from '../testing/deployment';
+import { AutomationRunTransitions, INTERRUPTED_BY_RESTART } from './transitions';
 function newRun(overrides: Partial<Omit<AutomationRun, 'seq'>> = {}): Omit<AutomationRun, 'seq'> {
   return {
     id: 'run-1',

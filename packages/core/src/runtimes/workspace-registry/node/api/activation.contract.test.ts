@@ -90,8 +90,6 @@ describe('workspace registry activation lifecycle', () => {
     await fs.rm(root, { recursive: true, force: true });
   });
 
-
-
   async function makeWorkspace(
     name: string,
     scripts: Partial<Record<'prepare' | 'setup' | 'run' | 'teardown', string>>,
@@ -343,9 +341,9 @@ describe('workspace registry activation lifecycle', () => {
     await wire.client.activateWorkspace({ workspaceId: 'ws-live-setup' });
     await eventually(async () => {
       // The activation's second start is rejected while the manual run is alive.
-      expect((await readRecords(wire.client))['ws-live-setup']?.runtime?.activation?.scripts.setup).toBe(
-        'failed'
-      );
+      expect(
+        (await readRecords(wire.client))['ws-live-setup']?.runtime?.activation?.scripts.setup
+      ).toBe('failed');
     });
     await fs.writeFile(path.join(workspacePath, 'finish'), '');
     expect((await scriptsWire.client.wait({ workspacePath, script: 'setup' })).success).toBe(true);

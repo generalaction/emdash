@@ -70,11 +70,15 @@ export class AutomationRunTransitions {
     error: AutomationRunError,
     finishedAt: number
   ): AutomationRun | null {
-    return this.transition(runId, ['scheduled', 'queued', 'provisioning_workspace', 'starting_session'], {
-      status: 'failed',
-      error,
-      finishedAt,
-    });
+    return this.transition(
+      runId,
+      ['scheduled', 'queued', 'provisioning_workspace', 'starting_session'],
+      {
+        status: 'failed',
+        error,
+        finishedAt,
+      }
+    );
   }
 
   markSkipped(
@@ -90,7 +94,10 @@ export class AutomationRunTransitions {
   }
 
   markCancelled(runId: AutomationRunId, finishedAt: number): AutomationRun | null {
-    return this.transition(runId, ['queued', 'provisioning_workspace', 'starting_session'], { status: 'cancelled', finishedAt });
+    return this.transition(runId, ['queued', 'provisioning_workspace', 'starting_session'], {
+      status: 'cancelled',
+      finishedAt,
+    });
   }
 
   markInterrupted(run: AutomationRun, finishedAt: number): AutomationRun | null {
