@@ -38,19 +38,17 @@ export function getPrMergeLineActionText(status: PullRequest['status']) {
 }
 
 function PrBranchBadge({ owner, branch }: { owner?: string; branch: string }) {
+  // The owner is unknown when both the head repository and the author's account are gone.
+  const label = owner ? `${owner}:${branch}` : branch;
   return (
     <Tooltip.Root>
       <Tooltip.Trigger className="min-w-0">
         <span className="flex min-w-0 items-center gap-1 rounded-md bg-background-2 px-1 py-0.5 font-mono text-[10px] font-medium">
           <GitBranch className="size-3 shrink-0" />
-          <span className="truncate">
-            {owner}:{branch}
-          </span>
+          <span className="truncate">{label}</span>
         </span>
       </Tooltip.Trigger>
-      <Tooltip.Content>
-        {owner}:{branch}
-      </Tooltip.Content>
+      <Tooltip.Content>{label}</Tooltip.Content>
     </Tooltip.Root>
   );
 }

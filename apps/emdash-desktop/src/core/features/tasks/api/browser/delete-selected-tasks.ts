@@ -25,10 +25,15 @@ export async function deleteSelectedTasks(projectId: string): Promise<void> {
   if (!outcome.success) return;
 
   const { deleteWorktree, deleteBranch, deleteConversations } = outcome.data;
-  await taskManager.deleteTasks([...taskView.selectedIds], {
-    deleteWorktree,
-    deleteBranch,
-    deleteConversations,
-  });
-  taskView.clear();
+  const taskIds = [...taskView.selectedIds];
+  try {
+    await taskManager.deleteTasks(taskIds, {
+      deleteWorktree,
+      deleteBranch,
+      deleteConversations,
+    });
+  } finally {
+    // Only tasks that could not be deleted are left to select.
+    taskView.selectAll(taskIds.filter((id) => taskManager.tasks.has(id)));
+  }
 }

@@ -226,11 +226,11 @@ export async function bootServices(
   });
   const getMementosRuntimeClient = async () => clients.mementos;
   const getPullRequestsRuntimeClient = async () => clients.pullRequests;
-  const getTerminalsRuntimeClient = async () => clients.terminals;
-  const getTuiAgentsRuntimeClient = async () => clients.tuiAgents;
   previewServerService.attachSshRuntime({
     getConnectionState: (connectionId) =>
       infrastructure.ssh.manager.getConnectionState(connectionId),
+    isUserDisconnected: (connectionId) =>
+      peek(infrastructure.hosts.availability(connectionId)).kind === 'suspended',
     getSshProxy: async (connectionId) => {
       await infrastructure.ssh.ssh.ensureConnected(connectionId);
       const proxy = infrastructure.ssh.manager.getProxy(connectionId);
@@ -290,6 +290,10 @@ export async function bootServices(
       return stored.worktreeRoot;
     },
   });
+  // An edited machine may have another login, and so another home directory.
+  appScope.add(
+    infrastructure.hosts.onInvalidate((event) => workspacePlacement.handleHostInvalidation(event))
+  );
   const lifecycleParticipants = createWorkspaceLifecycleParticipants({
     acquireFileSearchRoot: fileSearchRuntime.acquireRoot,
     releaseFileSearchRoot: fileSearchRuntime.releaseRoot,
@@ -401,14 +405,15 @@ export async function bootServices(
       tuiConversationDependencies
     );
   const workspaceCreations = new WorkspaceCreations();
+  const getHostRuntimeClient = async (host: HostRef) => {
+    const runtime = await runtimes.client(host);
+    if (!runtime.success) throw new Error(runtime.error.message);
+    return runtime.data;
+  };
   const sessionCleanupDependencies: SessionCleanupDependencies = {
-    getAcpRuntimeClient: async () => clients.acp,
-    getProjectTerminals: (projectId: string) => {
-      const attached = projectManager.requireAttached(projectId);
-      return attached.success ? attached.data.terminals : undefined;
-    },
-    getTerminalsRuntimeClient,
-    getTuiAgentsRuntimeClient,
+    getAcpRuntimeClient: async (host) => (await getHostRuntimeClient(host)).acp,
+    getTerminalsRuntimeClient: async (host) => (await getHostRuntimeClient(host)).terminals,
+    getTuiAgentsRuntimeClient: async (host) => (await getHostRuntimeClient(host)).tuiAgents,
   };
   const lifecycleSessions: TaskSessionCleanup = {
     resolve: (database, scope, context) =>
@@ -793,6 +798,7 @@ export async function bootServices(
     runtimes,
     automations: automationsService,
     getMementosRuntimeClient,
+    hosts: desktopRuntimes.hostAvailability,
     logger: log,
     projects: projectManager,
     pullRequests: pullRequestsRegistration,

@@ -3,7 +3,7 @@ import net from 'node:net';
 import { Transform } from 'node:stream';
 import { deferred } from '@emdash/shared/testing';
 import type { ClientChannel } from 'ssh2';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SshTcpTarget } from '@core/primitives/ssh/api/node/ssh-client-proxy';
 import { openPortForwardTunnel, type PortForwardProbeResult } from './port-forward-tunnel';
 
@@ -275,6 +275,59 @@ describe('openPortForwardTunnel', () => {
     } finally {
       await tunnel.close();
     }
+  });
+
+  describe('a local port this machine may not bind', () => {
+    const listenedPorts: Array<number | undefined> = [];
+
+    beforeEach(() => {
+      listenedPorts.length = 0;
+      const original = net.Server.prototype.listen;
+      vi.spyOn(net.Server.prototype, 'listen').mockImplementation(function (
+        this: net.Server,
+        ...args: unknown[]
+      ) {
+        const { port } = args[0] as net.ListenOptions;
+        listenedPorts.push(port);
+        if (port !== 80) return original.apply(this, args as never);
+        const denied = Object.assign(new Error('listen EACCES: permission denied'), {
+          code: 'EACCES',
+        });
+        queueMicrotask(() => this.emit('error', denied));
+        return this;
+      });
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('falls back to a free port on EACCES for a default port', async () => {
+      const tunnel = await openPortForwardTunnel({
+        proxy: makeProxy().proxy,
+        remotePort: 80,
+        preferredLocalPort: 80,
+        localPortIsDefault: true,
+      });
+
+      try {
+        expect(listenedPorts).toEqual([80, 0]);
+        await expect(roundTrip(tunnel.localPort, 'ok')).resolves.toBe('remote:ok');
+      } finally {
+        await tunnel.close();
+      }
+    });
+
+    it('reports EACCES for a port the user chose', async () => {
+      await expect(
+        openPortForwardTunnel({
+          proxy: makeProxy().proxy,
+          remotePort: 5173,
+          preferredLocalPort: 80,
+        })
+      ).rejects.toMatchObject({ code: 'EACCES' });
+      expect(listenedPorts).toEqual([80]);
+    });
   });
 
   it('falls back to the IPv6 loopback when the IPv4 target refuses', async () => {

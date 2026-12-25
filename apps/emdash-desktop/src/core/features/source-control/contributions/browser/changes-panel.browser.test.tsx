@@ -117,6 +117,13 @@ it('distinguishes failed checkout status from clean and recovers even if diff me
     expect(text()).not.toMatch(/unavailable|Too many files|Working tree clean/);
     status.set(clean);
     await expect.poll(text).toContain('Working tree clean');
+
+    // The live state itself fails after startup, keeping its last value.
+    status.set(clean, { status: 'error', error: new Error('too large to send') });
+    await expect.poll(text).toContain('Git status unavailable');
+    expect(text()).not.toContain('Working tree clean');
+    status.set(clean, { status: 'live' });
+    await expect.poll(text).toContain('Working tree clean');
   } finally {
     root.unmount();
     git.dispose();

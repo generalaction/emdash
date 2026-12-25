@@ -1,5 +1,9 @@
+import { columnMapForLine } from './terminal-cell-columns';
+
 export interface TerminalSearchBufferLineLike {
   isWrapped?: boolean;
+  /** The terminal width in cells. */
+  length?: number;
   translateToString(trimRight?: boolean, startColumn?: number, endColumn?: number): string;
 }
 
@@ -8,6 +12,7 @@ export interface TerminalSearchBufferLike {
   getLine(index: number): TerminalSearchBufferLineLike | undefined;
 }
 
+/** A match in cells: `length` runs on over the end of each row it wraps past. */
 export interface TerminalSearchMatch {
   row: number;
   col: number;
@@ -17,6 +22,7 @@ export interface TerminalSearchMatch {
 interface PhysicalLineSegment {
   row: number;
   startIndex: number;
+  line: TerminalSearchBufferLineLike;
 }
 
 interface LogicalLine {
@@ -41,6 +47,7 @@ function buildLogicalLines(buffer: TerminalSearchBufferLike): LogicalLine[] {
     current.segments.push({
       row: index,
       startIndex: current.text.length,
+      line,
     });
     current.text += text;
   }
@@ -50,27 +57,38 @@ function buildLogicalLines(buffer: TerminalSearchBufferLike): LogicalLine[] {
   return logicalLines;
 }
 
-function resolveMatchStart(
+function resolveMatch(
   segments: PhysicalLineSegment[],
-  startIndex: number
+  startIndex: number,
+  length: number
 ): TerminalSearchMatch {
-  for (let index = segments.length - 1; index >= 0; index -= 1) {
-    const segment = segments[index];
-    if (startIndex >= segment.startIndex) {
-      return {
-        row: segment.row,
-        col: startIndex - segment.startIndex,
-        length: 0,
-      };
-    }
-  }
+  const first = segmentIndexAt(segments, startIndex);
+  const last = segmentIndexAt(segments, startIndex + length - 1);
+  const segment = segments[first];
+  if (!segment) return { row: 0, col: 0, length };
 
-  const firstSegment = segments[0];
-  return {
-    row: firstSegment?.row ?? 0,
-    col: 0,
-    length: 0,
-  };
+  const columnFor = columnMapForLine(segment.line);
+  const col = columnFor(startIndex - segment.startIndex) - 1;
+  let end: number;
+  if (first === last) {
+    // One past the match: the column the next character starts at.
+    end = columnFor(startIndex + length - segment.startIndex) - 1;
+  } else {
+    end = 0;
+    for (const { line } of segments.slice(first, last)) {
+      end += line.length ?? line.translateToString(false).length;
+    }
+    const lastSegment = segments[last]!;
+    end += columnMapForLine(lastSegment.line)(startIndex + length - lastSegment.startIndex) - 1;
+  }
+  return { row: segment.row, col, length: end - col };
+}
+
+function segmentIndexAt(segments: PhysicalLineSegment[], index: number): number {
+  for (let at = segments.length - 1; at > 0; at -= 1) {
+    if (index >= segments[at]!.startIndex) return at;
+  }
+  return 0;
 }
 
 export function collectTerminalSearchMatches(
@@ -93,12 +111,7 @@ export function collectTerminalSearchMatches(
       const matchIndex = haystack.indexOf(normalizedQuery, fromIndex);
       if (matchIndex === -1) break;
 
-      const start = resolveMatchStart(logicalLine.segments, matchIndex);
-      matches.push({
-        row: start.row,
-        col: start.col,
-        length: query.length,
-      });
+      matches.push(resolveMatch(logicalLine.segments, matchIndex, query.length));
 
       fromIndex = matchIndex + Math.max(1, normalizedQuery.length);
     }

@@ -231,8 +231,8 @@ export type TaskDeletePreflightItem = {
   taskId: string;
   /** taskBranch exists and no sibling task shares it */
   hasWorktree: boolean;
-  /** dirty per the mirror's host-synced git observation */
-  hasUncommittedChanges: boolean;
+  /** dirty per the mirror's host-synced git observation; null = not observed, never "clean" */
+  hasUncommittedChanges: boolean | null;
   /** hasWorktree && taskBranch differs from sourceBranch */
   hasDeletableBranch: boolean;
   /** Mirror diff stats; untracked files' lines count as additions. */

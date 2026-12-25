@@ -35,7 +35,7 @@ export function createMachineFormSchema(previous?: SshConfig) {
       name: z.string(),
       host: z.string().min(1, 'Host is required'),
       port: z
-        .number()
+        .number('Port is required')
         .int()
         .min(1, 'Port must be at least 1')
         .max(65535, 'Port must be at most 65535'),
