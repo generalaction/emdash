@@ -4,8 +4,19 @@ import type { IssueData } from '../../types';
 type AdfNode = {
   type?: string;
   text?: string;
+  attrs?: { text?: string; url?: string; shortName?: string };
   content?: AdfNode[];
 };
+
+/** Blocks that hold inline nodes; every other container holds blocks, one per line. */
+const INLINE_CONTAINERS = [
+  'paragraph',
+  'heading',
+  'codeBlock',
+  'taskItem',
+  'decisionItem',
+  'caption',
+];
 
 export function toIssueData(issue: JiraIssue, siteUrl: string): IssueData {
   const base = siteUrl.replace(/\/$/, '');
@@ -28,13 +39,13 @@ function flattenAdf(node: AdfNode | string | null | undefined): string {
   if (!node) return '';
   if (typeof node === 'string') return node;
   if (node.type === 'text') return node.text || '';
+  if (node.type === 'hardBreak') return '\n';
 
   if (Array.isArray(node.content)) {
     const parts = node.content.map((item) => flattenAdf(item));
-    if (['doc', 'bulletList', 'orderedList'].includes(node.type ?? '')) return parts.join('\n');
-    if (['paragraph', 'heading', 'listItem'].includes(node.type ?? '')) return parts.join('');
-    return parts.join('');
+    return parts.join(INLINE_CONTAINERS.includes(node.type ?? '') ? '' : '\n');
   }
 
-  return '';
+  // Mentions, statuses, emoji and link cards keep what they show in their attributes.
+  return node.attrs?.text || node.attrs?.url || node.attrs?.shortName || '';
 }
