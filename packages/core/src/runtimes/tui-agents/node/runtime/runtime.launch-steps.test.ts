@@ -1,68 +1,13 @@
-import { readFile } from 'node:fs/promises';
 import { err, ok } from '@emdash/shared';
-import { noopLogger } from '@emdash/shared/logger';
 import { peek } from '@emdash/wire/state';
-import { describe, expect, it, vi } from 'vitest';
-import type { AgentPluginHost } from '#services/agent-plugins/api/plugins';
-import { FakePtySpawner } from '#services/pty/testing';
-import { createMemorySessionIntentStore } from '#services/session-intents/node';
+import { describe, expect, it } from 'vitest';
 import type { TuiAgentStartInput } from '../../api';
-import type { PromptSpillResult } from './prompt-spill';
-import { TuiAgentsRuntime } from './runtime';
+import { createRuntime, pointedContents } from '../testing/runtime';
+import type { TuiAgentsRuntime } from './runtime';
 
 // Every step of a launch that waits (building the command, writing the prompt file, planning the
 // launch) ends in a result: a failure is reported as `spawn-failed` while the launch is current,
 // and a launch deleted meanwhile reports nothing and leaves no session entry behind.
-
-const WINDOWS_ENV = { Path: 'C:\\Tools', ComSpec: 'C:\\Windows\\System32\\cmd.exe' };
-const POSIX_ENV = { PATH: '/usr/bin:/bin', SHELL: '/bin/bash', HOME: '/home/test' };
-
-type Build = (context: { initialPrompt?: string }) => Promise<unknown>;
-
-function createRuntime(
-  platform: NodeJS.Platform,
-  command: string,
-  options: { build?: Build; spillPrompt?: (prompt: string) => Promise<PromptSpillResult> } = {}
-) {
-  const spawner = new FakePtySpawner();
-  const defaultBuild: Build = (context) =>
-    Promise.resolve(
-      ok({
-        command,
-        args: ['--session', 'abc', ...(context.initialPrompt ? [context.initialPrompt] : [])],
-        env: {},
-      })
-    );
-  const buildPromptCommand = vi.fn((_id: string, context: { initialPrompt?: string }) =>
-    (options.build ?? defaultBuild)(context)
-  );
-  const runtime = new TuiAgentsRuntime({
-    agentHost: {
-      homeDir: '/home/test',
-      resolveTuiProvider: vi.fn(() => ({
-        name: 'Test Agent',
-        prompt: { kind: 'argv' },
-        hooks: { kind: 'none' },
-        buildCommand: () => ({ command: 'agent', args: [], env: {} }),
-      })),
-      get: vi.fn(() => ({ capabilities: { hooks: { kind: 'none' } }, behavior: {} })),
-      buildPromptCommand,
-    } as unknown as AgentPluginHost,
-    env: async () => (platform === 'win32' ? WINDOWS_ENV : POSIX_ENV),
-    exec: {
-      exec: vi.fn(() => Promise.resolve({ stdout: '', stderr: '' })),
-      execStreaming: vi.fn(() => Promise.resolve({ exitCode: 0 })),
-      dispose: vi.fn(),
-    },
-    intents: createMemorySessionIntentStore(),
-    spawner,
-    platform,
-    fileExists: () => false,
-    ...(options.spillPrompt ? { spillPrompt: options.spillPrompt } : {}),
-    logger: noopLogger,
-  });
-  return { runtime, spawner, buildPromptCommand };
-}
 
 function input(platform: NodeJS.Platform, initialPrompt: string, shellSetup?: string) {
   return {
@@ -82,14 +27,6 @@ function sessionEntry(runtime: TuiAgentsRuntime) {
   return peek(runtime.sessionsLiveModel.get(undefined)!.states.list)['conversation-1'];
 }
 
-/** The file named by the pointer the agent's command was last built with. */
-async function pointedContents(buildPromptCommand: ReturnType<typeof vi.fn>) {
-  const context = buildPromptCommand.mock.calls.at(-1)![1] as { initialPrompt: string };
-  const file = /Read the file at (.+?) and complete the task/.exec(context.initialPrompt)?.[1];
-  expect(file).toBeDefined();
-  return readFile(file!, 'utf8');
-}
-
 describe('TuiAgentsRuntime with a first prompt containing a NUL character', () => {
   const short = 'a\0b';
   const long = 'a\0b '.repeat(5_000);
@@ -103,7 +40,10 @@ describe('TuiAgentsRuntime with a first prompt containing a NUL character', () =
   ] as const)(
     'on Windows with %s, sends it through a file',
     async (_route, command, setup, prompt) => {
-      const { runtime, spawner, buildPromptCommand } = createRuntime('win32', command);
+      const { runtime, spawner, buildPromptCommand } = createRuntime({
+        platform: 'win32',
+        command,
+      });
       expect((await runtime.startSession(input('win32', prompt, setup))).success).toBe(true);
       expect(spawner.specs).toHaveLength(1);
       expect(await pointedContents(buildPromptCommand)).toBe(prompt);
@@ -114,13 +54,13 @@ describe('TuiAgentsRuntime with a first prompt containing a NUL character', () =
   it.each(['linux', 'darwin'] as const)(
     'on %s, sends a long one through a file and fails a short one on a shell setup line',
     async (platform) => {
-      const first = createRuntime(platform, '/usr/bin/agent');
+      const first = createRuntime({ platform, command: '/usr/bin/agent' });
       const started = await first.runtime.startSession(input(platform, long, 'export READY=1'));
       expect(started.success).toBe(true);
       expect(await pointedContents(first.buildPromptCommand)).toBe(long);
       await first.runtime.dispose();
 
-      const second = createRuntime(platform, '/usr/bin/agent');
+      const second = createRuntime({ platform, command: '/usr/bin/agent' });
       const failed = await second.runtime.startSession(input(platform, short, 'export READY=1'));
       expect(failed).toMatchObject({ success: false, error: { type: 'spawn-failed' } });
       expect(second.spawner.specs).toEqual([]);
@@ -137,7 +77,9 @@ describe('TuiAgentsRuntime launch steps that fail', () => {
     ['the second launch plan', 1, 'plan'],
   ] as const)('on Windows, returns spawn-failed when %s throws', async (_step, index, kind) => {
     let builds = 0;
-    const { runtime, spawner } = createRuntime('win32', 'C:\\npm\\agent.cmd', {
+    const { runtime, spawner } = createRuntime({
+      platform: 'win32',
+      command: 'C:\\npm\\agent.cmd',
       build: (context) => {
         if (kind === 'build' && builds++ === index) return Promise.reject(new Error('crashed'));
         return Promise.resolve(
@@ -165,7 +107,9 @@ describe('TuiAgentsRuntime command builds that return an error', () => {
     'on %s, reports the error of build %i as spawn-failed',
     async (platform, command, failing) => {
       let builds = 0;
-      const { runtime, spawner } = createRuntime(platform, command, {
+      const { runtime, spawner } = createRuntime({
+        platform,
+        command,
         build: async (context) =>
           ++builds === failing
             ? err({ type: 'plugin-failed', detail: 'no binary' })
@@ -224,7 +168,9 @@ describe('TuiAgentsRuntime launches deleted while a step waits', () => {
         if (deleted) after.push(name);
       };
       const command = platform === 'win32' ? 'C:\\npm\\agent.cmd' : '/usr/bin/agent';
-      const { runtime, spawner } = createRuntime(platform, command, {
+      const { runtime, spawner } = createRuntime({
+        platform,
+        command,
         // A held step that then fails would show a report as a session entry; one that succeeds
         // would show any further step.
         build: async (context) => {

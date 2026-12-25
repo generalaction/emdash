@@ -140,15 +140,6 @@ export class AgentConfigRuntime {
     return this.skills.createSkill(input);
   }
 
-  authStatusSource() {
-    return {
-      getStatus: (providerId: string, options?: { refresh?: boolean }) =>
-        this.auth.getStatus(providerId, options),
-      markUnauthenticated: (providerId: string, message?: string) =>
-        this.auth.markUnauthenticated(providerId, message),
-    };
-  }
-
   dispose(): Promise<void> {
     return this.deps.scope.dispose();
   }

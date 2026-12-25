@@ -55,7 +55,7 @@ root, domain symbols from their subpath. Nothing is exported from both.
 - `@emdash/shared/plugins`: the plugin framework — capabilities, assets,
   registries, and `PluginIconAsset` (the one icon-asset type; never re-alias it).
 - `@emdash/shared/testing`: `deferred`, `createManualClock`,
-  `createStubLogger`, and `waitFor`.
+  `createStubLogger`, `waitFor`, and `mulberry32`.
 - `@emdash/shared/util`: stable utility helpers such as `stableStringify`.
 - `@emdash/shared/markdown`: mention grammar helpers.
 - `@emdash/shared/config`: layered config parsing with zod schemas.
@@ -98,5 +98,3 @@ job state, progress, retention, and remote client handles.
   to `log.warn`).
 - **Clock seam**: no raw `Date.now`/`setTimeout` outside `scheduling/clock.ts`;
   time-dependent primitives accept a `Clock`.
-
-- `mulberry32` provides a deterministic seeded random generator for tests.

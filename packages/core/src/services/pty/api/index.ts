@@ -35,6 +35,7 @@ export {
   makeLegacyTmuxSessionName,
   makeTmuxSessionName,
   TMUX_IDENTITY_OPTION,
+  workspaceLabel,
 } from './tmux-identity';
 export {
   findTmuxSessionNamesByIdentity,
