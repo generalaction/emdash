@@ -1,7 +1,7 @@
 import type { CatalogSkill } from '@emdash/core/primitives/skills/api';
 import { CardGridSection } from '@emdash/ui/react/components';
 import { Loader2 } from 'lucide-react';
-import React, { useCallback } from 'react';
+import React from 'react';
 import { SkillCard } from '@core/features/skills/browser/components/SkillCard';
 import type { UseSkillsResult } from '@core/features/skills/browser/components/useSkills';
 import { useOpenModal } from '@core/manifests/browser/modal-api';
@@ -26,32 +26,26 @@ export const SkillsList: React.FC<SkillsListProps> = ({ skills, onOpenTerminal }
   const openConfirm = useOpenModal('confirmActionModal');
   const openSkillDetail = useOpenModal('skillDetailModal');
 
-  const handleUninstallRequest = useCallback(
-    async (skillId: string): Promise<boolean> => {
-      const skill = skills.catalog?.skills.find((candidate) => candidate.id === skillId);
-      const displayName = skill?.displayName ?? skillId;
-      const outcome = await openConfirm({
-        title: 'Uninstall skill?',
-        description: uninstallConfirmationDescription(displayName, skill),
-        confirmLabel: 'Uninstall',
-      });
-      if (!outcome.success) return false;
-      return skills.uninstall(skillId);
-    },
-    [openConfirm, skills]
-  );
+  const handleUninstallRequest = async (skillId: string): Promise<boolean> => {
+    const skill = skills.catalog?.skills.find((candidate) => candidate.id === skillId);
+    const displayName = skill?.displayName ?? skillId;
+    const outcome = await openConfirm({
+      title: 'Uninstall skill?',
+      description: uninstallConfirmationDescription(displayName, skill),
+      confirmLabel: 'Uninstall',
+    });
+    if (!outcome.success) return false;
+    return skills.uninstall(skillId);
+  };
 
-  const handleOpenDetail = useCallback(
-    (skill: CatalogSkill) => {
-      void openSkillDetail({
-        skill,
-        onInstall: skills.install,
-        onUninstall: handleUninstallRequest,
-        onOpenTerminal,
-      });
-    },
-    [handleUninstallRequest, onOpenTerminal, openSkillDetail, skills.install]
-  );
+  const handleOpenDetail = (skill: CatalogSkill) => {
+    void openSkillDetail({
+      skill,
+      onInstall: skills.install,
+      onUninstall: handleUninstallRequest,
+      onOpenTerminal,
+    });
+  };
 
   if (skills.isLoading) {
     return (
