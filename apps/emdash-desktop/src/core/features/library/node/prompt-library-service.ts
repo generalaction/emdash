@@ -140,10 +140,3 @@ export class PromptLibraryService {
     await this.keyValueStore.setOrThrow('prompts', nextPrompts);
   }
 }
-
-export function createPromptLibraryService(options: {
-  db: AppDb;
-  keyValueStore: PromptLibraryKeyValueStore;
-}): PromptLibraryService {
-  return new PromptLibraryService(options.db, options.keyValueStore);
-}

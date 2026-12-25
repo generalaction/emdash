@@ -105,15 +105,7 @@ describe('useIssues', () => {
   });
 
   it('surfaces search errors instead of converting them to an empty result', async () => {
-    await act(async () => {
-      root.render(
-        React.createElement(
-          QueryClientProvider,
-          { client: queryClient },
-          React.createElement(Probe)
-        )
-      );
-    });
+    await renderProbe();
 
     const search = container.querySelector('[data-testid="search"]');
     expect(search).not.toBeNull();

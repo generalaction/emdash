@@ -86,13 +86,8 @@ export const OpenInMenu: React.FC<OpenInMenuProps> = ({
     [availability, sortedApps]
   );
 
-  const buttonAppId = useMemo(() => {
-    if (defaultApp && menuApps.some((app) => app.id === defaultApp)) {
-      return defaultApp;
-    }
-    return menuApps[0]?.id;
-  }, [defaultApp, menuApps]);
-
+  // The default app sorts first, so it is the button's app whenever it is detected.
+  const buttonAppId = menuApps[0]?.id;
   const buttonAppLabel = buttonAppId ? (labels[buttonAppId] ?? buttonAppId) : null;
 
   useEffect(() => {

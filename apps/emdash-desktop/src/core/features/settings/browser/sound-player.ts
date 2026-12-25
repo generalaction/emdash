@@ -1,3 +1,4 @@
+import { appSettingsMetaQueryKey } from '@core/features/settings/api/browser/app-settings-client';
 import type { SoundEvent } from '@core/primitives/agents/api';
 import type { NotificationSettings } from '@core/primitives/app-settings/api';
 import { getHostClient } from '@core/primitives/desktop-host/browser/host-client';
@@ -16,10 +17,9 @@ const customAudioCache = new Map<string, string>();
 let activePreviewAudio: HTMLAudioElement | null = null;
 let activePreviewTones: Array<() => void> = [];
 let previewGeneration = 0;
-let unsubscribeSettingsCache: (() => void) | null = null;
 const recentSounds = new Map<string, number>();
 
-const NOTIFICATIONS_QUERY_KEY = ['appSettings', 'notifications', 'meta'] as const;
+const NOTIFICATIONS_QUERY_KEY = appSettingsMetaQueryKey('notifications');
 const SOUND_DEDUPE_WINDOW_MS = 1_000;
 
 function pruneRecentSounds(now: number): void {
@@ -32,8 +32,7 @@ function pruneRecentSounds(now: number): void {
 
 function applySettings(nextSettings: NotificationSettings): void {
   const nextCustomSoundPath = nextSettings.customSoundPath?.trim() ?? '';
-  const currentCustomSoundPath = settings.customSoundPath?.trim() ?? '';
-  if (nextCustomSoundPath !== currentCustomSoundPath) {
+  if (nextCustomSoundPath !== settings.customSoundPath) {
     customAudioCache.clear();
   }
   settings = { ...nextSettings, customSoundPath: nextCustomSoundPath };
@@ -44,7 +43,7 @@ function applyMeta(meta: unknown): void {
   applySettings((meta as { value: NotificationSettings }).value);
 }
 
-export function initSoundPlayer(): () => void {
+export function initSoundPlayer(): void {
   getAppSettingsClient()
     .then((client) => client.getWithMeta({ key: 'notifications' }))
     .then((meta) => {
@@ -53,8 +52,7 @@ export function initSoundPlayer(): () => void {
     })
     .catch(() => {});
 
-  unsubscribeSettingsCache?.();
-  const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
+  queryClient.getQueryCache().subscribe((event) => {
     const key = event.query.queryKey;
     if (
       Array.isArray(key) &&
@@ -65,14 +63,6 @@ export function initSoundPlayer(): () => void {
       applyMeta(event.query.state.data);
     }
   });
-  unsubscribeSettingsCache = unsubscribe;
-
-  return () => {
-    unsubscribe();
-    if (unsubscribeSettingsCache === unsubscribe) {
-      unsubscribeSettingsCache = null;
-    }
-  };
 }
 
 export function configureSoundPlayer(nextSettings: NotificationSettings): void {
@@ -189,7 +179,7 @@ export const soundPlayer = {
     }
 
     try {
-      const customSoundPath = settings.customSoundPath?.trim() ?? '';
+      const { customSoundPath } = settings;
       if (customSoundPath) {
         void playCustomSound(customSoundPath).then((played) => {
           if (!played) playBuiltinSound(event);

@@ -1,16 +1,17 @@
 import type { HostRef } from '@emdash/core/primitives/host/api';
 import { isSkillFolderName, isValidSkillName } from '@emdash/core/primitives/skills/api';
-import { err, type Result } from '@emdash/shared';
-import type { LiveModelProvider, LiveSource } from '@emdash/wire/rpc';
+import type { RuntimeBroker } from '@emdash/core/services/runtime-broker/api';
+import { err } from '@emdash/shared';
+import type { LiveModelProvider } from '@emdash/wire/rpc';
 import { createController, type CallMeta, type Controller } from '@emdash/wire/rpc';
+import {
+  resolveRuntimeSource,
+  withAgentConfigResult,
+} from '@core/services/runtime-broker/node/resolve-runtime';
 import { forwardLiveModel } from '@core/services/runtime-clients/node/forward-live-model';
 import { skillsContract } from '../api';
-import {
-  throwSkillsRuntimeResolveError,
-  type SkillsHostRuntimesClient as HostRuntimesClient,
-  type SkillsRuntimeBroker,
-  type SkillsRuntimeResolveError as RuntimeResolveError,
-} from '../api/runtime-adapter';
+
+type SkillsRuntimeBroker = Pick<RuntimeBroker, 'client'>;
 
 export type CreateSkillsWireControllerOptions = Readonly<{
   runtimes: SkillsRuntimeBroker;
@@ -49,26 +50,6 @@ function createInstalledModelProvider(
       runtime.agentConfig.skills.state(undefined, name).asLiveSource()
     )
   );
-}
-
-async function withAgentConfigResult<T, E>(
-  runtimes: SkillsRuntimeBroker,
-  host: HostRef,
-  work: (client: HostRuntimesClient['agentConfig']) => Promise<Result<T, E>>
-): Promise<Result<T, E | RuntimeResolveError>> {
-  const runtime = await runtimes.client(host);
-  if (!runtime.success) return err(runtime.error);
-  return await work(runtime.data.agentConfig);
-}
-
-async function resolveRuntimeSource(
-  runtimes: SkillsRuntimeBroker,
-  host: HostRef,
-  source: (client: HostRuntimesClient) => LiveSource
-): Promise<LiveSource> {
-  const runtime = await runtimes.client(host);
-  if (!runtime.success) throwSkillsRuntimeResolveError(runtime.error);
-  return source(runtime.data);
 }
 
 function withoutHost<T extends { host: HostRef }>(input: T): Omit<T, 'host'> {

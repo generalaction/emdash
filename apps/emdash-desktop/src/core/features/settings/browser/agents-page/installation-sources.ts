@@ -6,29 +6,15 @@ import type {
   Provenance,
   SelectedSource,
 } from '@core/primitives/agents/api';
-import { resolveActiveInstallation } from '@core/primitives/agents/api';
 import { humanizeMethod } from '@core/primitives/agents/browser/install-command-row';
 
-export function findInstallation(
-  installs: Installation[],
-  ref: SelectedSource
-): Installation | undefined {
-  return resolveActiveInstallation(installs, ref);
-}
-
 export function toSelection(
-  ref: SelectedSource,
-  overrideValues: { path?: string; cli?: string } = {}
+  ref: Exclude<SelectedSource, { kind: 'path' | 'cli' }>
 ): HostDependencySelection {
   if (ref.kind === 'pinned') return { kind: 'path', path: ref.realpath };
-  if (ref.kind === 'path') return { kind: 'path', path: overrideValues.path ?? '' };
-  if (ref.kind === 'cli') return { kind: 'cli', command: overrideValues.cli ?? '' };
-  if (ref.kind === 'method') return null;
-  // auto → null (clear override)
+  // auto and method → null (clear override)
   return null;
 }
-
-const NON_PM_KINDS = new Set(['manual', 'version-manager', 'unknown']);
 
 export function provenanceLabel(provenance: Provenance): string {
   const { kind } = provenance;
@@ -86,7 +72,7 @@ export function installOptionRows(
     installations.filter((i) => i.id !== 'path' && i.id !== 'cli').map((i) => i.provenance.kind)
   );
   return installOptions
-    .filter((o) => !NON_PM_KINDS.has(o.method) && !detectedKinds.has(o.method))
+    .filter((o) => !detectedKinds.has(o.method))
     .map((o) => ({
       ref: { kind: 'method', method: o.method },
       label: o.label ?? humanizeMethod(o.method),

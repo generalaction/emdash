@@ -7,19 +7,12 @@ import { SkillIconRenderer } from './SkillIconRenderer';
 
 interface SkillCardProps {
   skill: CatalogSkill;
-  isInstalled: boolean;
   onInstall: (skillId: string) => void;
   onUninstall: (skillId: string) => void;
   onClick: () => void;
 }
 
-export const SkillCard: React.FC<SkillCardProps> = ({
-  skill,
-  isInstalled,
-  onInstall,
-  onUninstall,
-  onClick,
-}) => {
+export const SkillCard: React.FC<SkillCardProps> = ({ skill, onInstall, onUninstall, onClick }) => {
   return (
     <CardGridItem
       role="button"
@@ -49,18 +42,18 @@ export const SkillCard: React.FC<SkillCardProps> = ({
                 variant="ghost"
                 onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
                   e.stopPropagation();
-                  if (isInstalled) {
+                  if (skill.installed) {
                     onUninstall(skill.id);
                   } else {
                     onInstall(skill.id);
                   }
                 }}
               >
-                {isInstalled ? <Trash2 className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+                {skill.installed ? <Trash2 className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
               </Button>
             }
           />
-          <Tooltip.Content>{isInstalled ? 'Uninstall' : 'Install'}</Tooltip.Content>
+          <Tooltip.Content>{skill.installed ? 'Uninstall' : 'Install'}</Tooltip.Content>
         </Tooltip.Root>
       </div>
     </CardGridItem>

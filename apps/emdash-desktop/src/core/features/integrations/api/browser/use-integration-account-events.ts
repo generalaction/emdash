@@ -12,8 +12,8 @@ export function useIntegrationAccountEvents(): void {
   useEffect(() => {
     let disposed = false;
     let unsubscribe: (() => void) | undefined;
-    const invalidateRepositoriesIfRelevant = (providerId?: string) => {
-      if (!providerId || repositoryPluginRegistry.get(providerId)) {
+    const invalidateRepositoriesIfRelevant = (providerId: string) => {
+      if (repositoryPluginRegistry.get(providerId)) {
         invalidateAllProviderRepositories();
       }
     };

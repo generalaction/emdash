@@ -60,7 +60,7 @@ import { migrateGitHubJsonCredentials } from '@core/features/integrations/node/m
 import { LegacyIntegrationAccountsMigration } from '@core/features/integrations/node/migrations/legacy-integration-accounts';
 import { createIssueProviderRegistry } from '@core/features/issues/node/registry';
 import {
-  createPromptLibraryService,
+  PromptLibraryService,
   type PromptLibraryKV,
 } from '@core/features/library/node/prompt-library-service';
 import { LocalSettingsSync } from '@core/features/machines/node/local-settings-sync';
@@ -194,7 +194,7 @@ export type ServicesBundle = {
   readonly hostAttachments: HostAttachmentRegistry;
   readonly notifications: ReturnType<typeof createNotificationService>;
   readonly previewServerAccess: PreviewServerAccessService;
-  readonly promptLibrary: ReturnType<typeof createPromptLibraryService>;
+  readonly promptLibrary: PromptLibraryService;
   readonly projectDeletion: ProjectDeletionDependencies;
   readonly projects: ProjectAttachmentManager;
   readonly projectSettings: ProjectSettingsService;
@@ -489,10 +489,10 @@ export async function bootServices(
   // Unmigrated string-typed consumers get the documented plaintext view over
   // the Secret-typed secrets store (see toPlaintextSecretStore).
   const plaintextSecrets = toPlaintextSecretStore(encryptedAppSecretsStore);
-  const promptLibraryService = createPromptLibraryService({
+  const promptLibraryService = new PromptLibraryService(
     db,
-    keyValueStore: new AppDbKeyValueStore<PromptLibraryKV>(db, 'prompt-library', log),
-  });
+    new AppDbKeyValueStore<PromptLibraryKV>(db, 'prompt-library', log)
+  );
   const notificationService = createNotificationService({
     db,
     settings: appSettingsService,

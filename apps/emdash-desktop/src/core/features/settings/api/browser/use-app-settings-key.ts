@@ -4,10 +4,8 @@ import {
   APP_SETTINGS_STALE_TIME_MS,
   type AppSettingsMeta,
   appSettingsMetaQueryKey,
-  getAppSettingValueSnapshot,
   invalidateAppSettingsKey,
   mergeAppSettingsValue,
-  prefetchAppSettingsKey,
   requestAppSettingsMeta,
   resetAppSettingsFieldRequest,
   resetAppSettingsRequest,
@@ -16,8 +14,6 @@ import {
   updateAppSettingsRequest,
 } from '@core/features/settings/api/browser/app-settings-client';
 import type { AppSettings, AppSettingsKey } from '@core/services/settings/api';
-
-export { getAppSettingValueSnapshot, prefetchAppSettingsKey };
 
 export function useAppSettingsKey<K extends AppSettingsKey>(key: K) {
   const queryClient = useQueryClient();
@@ -48,7 +44,6 @@ export function useAppSettingsKey<K extends AppSettingsKey>(key: K) {
     },
     onError: (_err, _partial, ctx) => {
       if (ctx) restoreAppSettingsCache(key, ctx.prev);
-      invalidateAppSettingsKey(key);
     },
     onSettled: () => {
       invalidateAppSettingsKey(key);

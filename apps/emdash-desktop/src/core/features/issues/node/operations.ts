@@ -1,18 +1,16 @@
 import { err, ok, type Result } from '@emdash/shared';
-import type {
-  IssueContextOpts,
-  IssueProvider,
-  IssueQueryOpts,
-  IssueSearchOpts,
-} from '@core/features/issues/api/node/issue-provider';
+import type { IssueProvider } from '@core/features/issues/api/node/issue-provider';
 import type { ProjectAttachmentManager } from '@core/features/projects/api/node/project-attachment-manager';
 import type {
   ConnectionStatus,
   ConnectionStatusMap,
+  IssueContextOpts,
   IssueContextResult,
   IssueListResult,
   IssueProjectUnavailableError,
   IssueProviderType,
+  IssueQueryOpts,
+  IssueSearchOpts,
 } from '@core/primitives/issue-providers/api';
 import type { IssueProviderRegistry } from './registry';
 

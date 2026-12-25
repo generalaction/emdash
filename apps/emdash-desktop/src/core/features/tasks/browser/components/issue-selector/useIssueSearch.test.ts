@@ -59,7 +59,7 @@ it.each([
   const root = createRoot(container);
 
   function Probe() {
-    const { issueProvider } = useIssueSearch('https://gitlab.com/group/repo', '', 'project');
+    const { issueProvider } = useIssueSearch('https://gitlab.com/group/repo', 'project');
     return React.createElement('span', {}, issueProvider);
   }
 

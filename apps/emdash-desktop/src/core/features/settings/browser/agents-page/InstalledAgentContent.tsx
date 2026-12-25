@@ -1,9 +1,9 @@
 import { isDeepEqual } from '@emdash/shared';
-import { Button, Collapsible, Field, Input, Label, Tooltip } from '@emdash/ui/react/primitives';
+import { Button, Collapsible, Field, Input, Label } from '@emdash/ui/react/primitives';
 import { useForm } from '@tanstack/react-form';
-import { ChevronRight, Info, RotateCcw } from 'lucide-react';
+import { ChevronRight, RotateCcw } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ProviderCustomConfig } from '@core/primitives/app-settings/api';
 import {
   EnvironmentVariableInputs,
@@ -11,27 +11,7 @@ import {
 } from '@core/primitives/environment-variables/browser/environment-variable-inputs';
 import { log } from '@core/primitives/logging/browser/logger';
 import { cn } from '@core/primitives/styling/browser/cn';
-
-const FieldTooltip: React.FC<{ content: string }> = ({ content }) => (
-  <Tooltip.Provider>
-    <Tooltip.Root>
-      <Tooltip.Trigger
-        render={
-          <button
-            type="button"
-            className="text-muted-foreground hover:text-foreground"
-            aria-label="More information"
-          >
-            <Info className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-        }
-      />
-      <Tooltip.Content side="top" className="max-w-[200px] text-xs">
-        {content}
-      </Tooltip.Content>
-    </Tooltip.Root>
-  </Tooltip.Provider>
-);
+import { InfoTooltip } from './InfoTooltip';
 
 export interface InstalledAgentContentProps {
   /** The settings as read; render the form only once they have been. */
@@ -182,7 +162,9 @@ export const InstalledAgentContent = observer(function InstalledAgentContent({
               <Field.Root>
                 <div className="flex items-center gap-2">
                   <Label htmlFor="sheet-extraArgs">Additional parameters</Label>
-                  <FieldTooltip content="Extra flags appended to the command (e.g. --enable-all-github-mcp-tools)" />
+                  <InfoTooltip>
+                    Extra flags appended to the command (e.g. --enable-all-github-mcp-tools)
+                  </InfoTooltip>
                 </div>
                 <Input
                   id="sheet-extraArgs"
@@ -202,7 +184,7 @@ export const InstalledAgentContent = observer(function InstalledAgentContent({
               <Field.Root>
                 <div className="flex items-center gap-2">
                   <Label>Environment variables</Label>
-                  <FieldTooltip content="Environment variables set when running the agent" />
+                  <InfoTooltip>Environment variables set when running the agent</InfoTooltip>
                 </div>
                 <EnvironmentVariableInputs
                   entries={field.state.value}

@@ -98,15 +98,7 @@ describe('useOpenInApps', () => {
     mocks.getPlatform.mockReturnValue(new Promise(() => {}));
     mocks.checkInstalledApps.mockReturnValue(new Promise(() => {}));
 
-    await act(async () => {
-      root.render(
-        React.createElement(
-          QueryClientProvider,
-          { client: queryClient },
-          React.createElement(Probe)
-        )
-      );
-    });
+    await renderProbe();
 
     expect(latest?.loading).toBe(true);
     expect(latest?.installedApps).toEqual([]);
@@ -122,19 +114,7 @@ describe('useOpenInApps', () => {
       xcode: 'not-detected',
     });
 
-    await act(async () => {
-      root.render(
-        React.createElement(
-          QueryClientProvider,
-          { client: queryClient },
-          React.createElement(Probe)
-        )
-      );
-    });
-
-    await act(async () => {
-      await flushQueries();
-    });
+    await renderProbe();
 
     expect(latest?.platform).toBe('win32');
     expect(latest?.labels.finder).toBe('Explorer');

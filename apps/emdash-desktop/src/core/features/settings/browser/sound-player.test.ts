@@ -9,7 +9,10 @@ vi.mock('@core/primitives/desktop-host/browser/host-client', () => ({
 }));
 vi.mock('@core/services/settings/api/client', () => ({ getAppSettingsClient: vi.fn() }));
 
-import { soundPlayer } from './sound-player';
+import { appSettingsMetaQueryKey } from '@core/features/settings/api/browser/app-settings-client';
+import { queryClient } from '@core/primitives/query/browser/query-client';
+import { getAppSettingsClient } from '@core/services/settings/api/client';
+import { initSoundPlayer, soundPlayer } from './sound-player';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -69,5 +72,25 @@ describe('soundPlayer.preview', () => {
     await vi.waitFor(() => expect(mocks.play).toHaveBeenCalledTimes(2));
 
     expect(mocks.startTone).not.toHaveBeenCalled();
+  });
+});
+
+describe('soundPlayer.play', () => {
+  it('follows the notification settings in the settings cache', async () => {
+    vi.mocked(getAppSettingsClient).mockReturnValue(new Promise(() => {}));
+    mocks.play.mockResolvedValue(undefined);
+    initSoundPlayer();
+
+    soundPlayer.play('needs_attention');
+    expect(mocks.startTone).toHaveBeenCalledTimes(2);
+    expect(mocks.play).not.toHaveBeenCalled();
+
+    queryClient.setQueryData(appSettingsMetaQueryKey('notifications'), {
+      value: { customSoundPath: ' /sounds/custom.wav ' },
+    });
+    soundPlayer.play('needs_attention');
+
+    await vi.waitFor(() => expect(mocks.play).toHaveBeenCalledTimes(1));
+    expect(mocks.startTone).toHaveBeenCalledTimes(2);
   });
 });

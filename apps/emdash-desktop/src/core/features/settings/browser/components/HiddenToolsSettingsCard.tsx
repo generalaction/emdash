@@ -66,16 +66,6 @@ export default function HiddenToolsSettingsCard() {
               key={app.id}
               logoSrc={icon}
               name={label}
-              status={
-                isDetected
-                  ? 'connected'
-                  : state === 'checking'
-                    ? 'loading'
-                    : state === 'unknown'
-                      ? 'error'
-                      : 'missing'
-              }
-              showStatusPill={false}
               middle={
                 statusLabel && (
                   <span className="flex items-center gap-2 text-sm text-muted-foreground">

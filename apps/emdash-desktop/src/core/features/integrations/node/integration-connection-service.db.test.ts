@@ -52,6 +52,10 @@ describe('IntegrationConnectionService account identity', () => {
 
   afterEach(() => fixture?.close());
 
+  async function credentialsOf(id: string, accountId: string) {
+    return (await credentials.getAccount(id, accountId))?.credentials ?? null;
+  }
+
   it('publishes one inventory change and connection event for each saved connection', async () => {
     const connected = await service.connect('linear', { apiKey: 'one' });
     if (!connected.success) throw new Error(connected.error);
@@ -159,11 +163,7 @@ describe('IntegrationConnectionService account identity', () => {
       accountId: 'default',
     });
     expect(await fixture.registry.listAccounts('linear')).toHaveLength(1);
-    expect(
-      await credentials
-        .getAccount('linear', 'default')
-        .then((account) => account?.credentials ?? null)
-    ).toEqual({ apiKey: 'new' });
+    expect(await credentialsOf('linear', 'default')).toEqual({ apiKey: 'new' });
     expect((await fixture.registry.getAccount('linear', 'default'))?.meta).toMatchObject({
       providerAccountId: 'org:user',
       host: 'linear.app',
@@ -179,11 +179,7 @@ describe('IntegrationConnectionService account identity', () => {
     await expect(
       service.connect('linear', { apiKey: 'new' }, { accountId: 'default' })
     ).resolves.toMatchObject({ success: true, accountId: 'default' });
-    expect(
-      await credentials
-        .getAccount('linear', 'default')
-        .then((account) => account?.credentials ?? null)
-    ).toEqual({ apiKey: 'new' });
+    expect(await credentialsOf('linear', 'default')).toEqual({ apiKey: 'new' });
   });
 
   it('does not resurrect a legacy ID removed during identity adoption', async () => {
@@ -222,11 +218,9 @@ describe('IntegrationConnectionService account identity', () => {
       await expect(
         service.connect('linear', { apiKey: 'other' }, { accountId: first.accountId })
       ).resolves.toMatchObject({ success: false });
-      expect(
-        await credentials
-          .getAccount('linear', first.accountId)
-          .then((account) => account?.credentials ?? null)
-      ).toEqual(secretPresent ? { apiKey: 'first' } : null);
+      expect(await credentialsOf('linear', first.accountId)).toEqual(
+        secretPresent ? { apiKey: 'first' } : null
+      );
       expect(await fixture.registry.listAccounts('linear')).toHaveLength(1);
     }
   );
@@ -244,11 +238,7 @@ describe('IntegrationConnectionService account identity', () => {
       await expect(
         service.connect('linear', { apiKey: 'replacement' }, { accountId: first.accountId })
       ).resolves.toMatchObject({ success: true, accountId: first.accountId });
-      expect(
-        await credentials
-          .getAccount('linear', first.accountId)
-          .then((account) => account?.credentials ?? null)
-      ).toEqual({ apiKey: 'replacement' });
+      expect(await credentialsOf('linear', first.accountId)).toEqual({ apiKey: 'replacement' });
       expect(await fixture.registry.listAccounts('linear')).toHaveLength(1);
     }
   );
@@ -295,11 +285,7 @@ describe('IntegrationConnectionService account identity', () => {
     finish.resolve();
     await checking;
 
-    expect(
-      await credentials
-        .getAccount('linear', first.accountId)
-        .then((account) => account?.credentials ?? null)
-    ).toEqual({ apiKey: 'replacement' });
+    expect(await credentialsOf('linear', first.accountId)).toEqual({ apiKey: 'replacement' });
   });
 
   it('requires a label for providers without a verified identity and reconnects that row', async () => {
@@ -317,11 +303,7 @@ describe('IntegrationConnectionService account identity', () => {
       service.connect('plain', { apiKey: 'rotated' }, { accountId: first.accountId })
     ).resolves.toMatchObject({ success: true, accountId: first.accountId, displayName: 'Acme' });
     expect(await fixture.registry.listAccounts('plain')).toHaveLength(1);
-    expect(
-      await credentials
-        .getAccount('plain', first.accountId)
-        .then((account) => account?.credentials ?? null)
-    ).toEqual({ apiKey: 'rotated' });
+    expect(await credentialsOf('plain', first.accountId)).toEqual({ apiKey: 'rotated' });
   });
 
   it('does not deduplicate distinct identities by their matching display names', async () => {
@@ -353,11 +335,7 @@ describe('IntegrationConnectionService account identity', () => {
         )
       ).connected
     ).toBe(false);
-    expect(
-      await credentials
-        .getAccount('linear', first.accountId)
-        .then((account) => account?.credentials ?? null)
-    ).toEqual({ apiKey: 'one' });
+    expect(await credentialsOf('linear', first.accountId)).toEqual({ apiKey: 'one' });
   });
 
   it('checks once more with renewed credentials after the provider rejects them', async () => {

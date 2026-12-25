@@ -30,7 +30,6 @@ export function usePromptLibrary() {
     onError: (_error, _prompts, context) => {
       queryClient.setQueryData(promptLibraryQueryKey, context?.previousPrompts);
       toast.error('Could not save prompts');
-      void queryClient.invalidateQueries({ queryKey: promptLibraryQueryKey });
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: promptLibraryQueryKey });

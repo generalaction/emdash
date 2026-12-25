@@ -1,39 +1,17 @@
 import type { HostRef } from '@emdash/core/primitives/host/api';
-import { Button, Field, Label, Tooltip } from '@emdash/ui/react/primitives';
-import { CheckCircle2, Clock3, ExternalLink, Info, Loader2 } from 'lucide-react';
+import { Button, Field, Label } from '@emdash/ui/react/primitives';
+import { CheckCircle2, Clock3, ExternalLink, Loader2 } from 'lucide-react';
 import { useAgentHooksStatus } from '@core/features/agents/api/browser/use-agent-hooks-status';
 import { useAppSettingsKey } from '@core/features/settings/api/browser/use-app-settings-key';
 import { settingsViewDef } from '@core/features/settings/contributions/views';
 import type { AgentPayload } from '@core/primitives/agents/api';
 import { useNavigate } from '@core/primitives/navigation/browser/navigation-hooks';
+import { InfoTooltip } from './InfoTooltip';
 
 const HOME_PREFIX_RE = /^\/(?:Users|home)\/[^/]+/;
 
 function tildify(absolutePath: string): string {
   return absolutePath.replace(HOME_PREFIX_RE, '~');
-}
-
-function InfoTooltip({ children }: { children: React.ReactNode }) {
-  return (
-    <Tooltip.Provider>
-      <Tooltip.Root>
-        <Tooltip.Trigger
-          render={
-            <button
-              type="button"
-              className="text-foreground-muted hover:text-foreground"
-              aria-label="More information"
-            >
-              <Info className="size-3.5" aria-hidden="true" />
-            </button>
-          }
-        />
-        <Tooltip.Content side="top" className="max-w-[260px] text-xs">
-          {children}
-        </Tooltip.Content>
-      </Tooltip.Root>
-    </Tooltip.Provider>
-  );
 }
 
 export function AgentHooksSection({ agent, host }: { agent: AgentPayload; host: HostRef }) {
