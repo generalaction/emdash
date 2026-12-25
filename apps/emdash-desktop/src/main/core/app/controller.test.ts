@@ -19,7 +19,7 @@ vi.mock('@main/core/app/persist-terminal-attachment', () => ({
 }));
 vi.mock('@main/core/app/submit-feedback', () => ({ submitFeedbackToRelay: vi.fn() }));
 vi.mock('@main/host/file-logger', () => ({ getDiagnosticLogAttachment: vi.fn() }));
-vi.mock('@main/host/menu', () => ({ setApplicationMenuKeybindings: vi.fn() }));
+vi.mock('@main/host/menu', () => ({ setupApplicationMenu: vi.fn() }));
 vi.mock('@main/lib/logger', () => ({ log: { warn: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 vi.mock('@main/lib/telemetry', () => ({ telemetryService: {} }));
 vi.mock('./service', () => ({ appService: {} }));
