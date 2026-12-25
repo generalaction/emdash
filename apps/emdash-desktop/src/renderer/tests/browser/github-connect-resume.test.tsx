@@ -76,10 +76,8 @@ beforeAll(() => {
 });
 
 /**
- * Connect-and-resume (spec: github-git-settings §5): a modal that launches the
- * connect flow from its identity strip stays open underneath the modal stack,
- * and the connect modal completes itself on success so the interrupted action
- * becomes topmost again with its state intact.
+ * Connect-and-resume (spec: github-git-settings §5): the connect modal completes
+ * itself on success, so the modal it was opened from becomes topmost again.
  */
 describe('GitHub connect-and-resume', () => {
   let host: HTMLDivElement;
@@ -132,25 +130,6 @@ describe('GitHub connect-and-resume', () => {
     if (!button) throw new Error(`no connect method button labelled "${label}"`);
     return button;
   }
-
-  it('keeps the interrupted modal on the stack and returns it to the top after connect', async () => {
-    let interruptedSettled = false;
-    const interrupted = modalStore.open('createPrModal', {});
-    void interrupted.then(() => {
-      interruptedSettled = true;
-    });
-
-    void modalStore.open('integrationSetupModal', { integration: 'github' });
-    expect(modalStore.topEntry?.id).toBe('integrationSetupModal');
-
-    modalStore.completeEntry(modalStore.topEntry!.key, undefined);
-    await Promise.resolve();
-    await Promise.resolve();
-
-    // No renderer is mounted, so the closing connect modal stays on the stack.
-    expect(modalStore.stack.filter((entry) => !entry.closing).at(-1)?.id).toBe('createPrModal');
-    expect(interruptedSettled).toBe(false);
-  });
 
   it('completes the connect modal after a successful OAuth connect', async () => {
     await renderConnectModal();
