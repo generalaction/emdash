@@ -37,7 +37,8 @@ if (!apiKeyContent || !apiKeyId || !apiIssuer) {
 let keyFile = apiKeyContent;
 if (apiKeyContent.includes('BEGIN PRIVATE KEY') || apiKeyContent.length > 500) {
   keyFile = join(tmpdir(), `apple_api_key_${Date.now()}.p8`);
-  writeFileSync(keyFile, apiKeyContent);
+  writeFileSync(keyFile, apiKeyContent, { mode: 0o600 });
+  process.on('exit', () => rmSync(keyFile, { force: true }));
 }
 
 // Absolute paths: @electron/notarize resolves .dmg/.pkg appPath against an internal

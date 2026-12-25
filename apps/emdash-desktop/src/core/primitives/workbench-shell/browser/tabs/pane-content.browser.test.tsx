@@ -114,4 +114,14 @@ describe('PaneContent focus restoration', () => {
       expect([otherViewport.scrollTop, otherViewport.scrollLeft]).toEqual([1200, 500]);
     }
   );
+
+  it('makes hidden tab content inert', () => {
+    const activeKind = pane.resolvedTabs.find((tab) => tab.isActive)!.kind;
+    const activeContent = host.querySelector(`[data-scroll="${activeKind}"]`)!;
+    const hiddenKind = activeKind === 'editor' ? 'textarea' : 'editor';
+    const hiddenContent = host.querySelector(`[data-scroll="${hiddenKind}"]`)!;
+
+    expect((activeContent.parentElement as HTMLElement).inert).toBe(false);
+    expect((hiddenContent.parentElement as HTMLElement).inert).toBe(true);
+  });
 });

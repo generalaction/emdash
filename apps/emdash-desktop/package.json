@@ -20,8 +20,8 @@
   "scripts": {
     "dev": "node ../../tooling/scripts/ensure-packages-built.mjs && LOG_LEVEL=debug EMDASH_LOG_FILE=.emdash-logs/emdash.log electron-vite dev",
     "dev:debug": "node ../../tooling/scripts/ensure-packages-built.mjs && VITE_LOG_LEVEL=debug LOG_LEVEL=debug EMDASH_LOG_FILE=.emdash-logs/emdash.log electron-vite dev",
-    "dev:main": "node ../../tooling/scripts/ensure-packages-built.mjs && electron-vite dev --watch main",
-    "dev:renderer": "node ../../tooling/scripts/ensure-packages-built.mjs && electron-vite dev --watch renderer",
+    "dev:main": "node ../../tooling/scripts/ensure-packages-built.mjs && electron-vite dev --watch",
+    "dev:renderer": "node ../../tooling/scripts/ensure-packages-built.mjs && electron-vite dev --rendererOnly",
     "doctor": "tsx scripts/doctor.ts",
     "boot:bench": "tsx scripts/boot-bench.ts",
     "db:generate": "tsx scripts/db-generate.ts",

@@ -24,6 +24,14 @@ describe('normalizeBrowserUrl', () => {
     });
   });
 
+  it('treats a single-label host with a port as a navigable host', () => {
+    expect(normalizeBrowserUrl('devbox:3000')).toEqual({
+      ok: true,
+      url: 'https://devbox:3000/',
+      protocol: 'https:',
+    });
+  });
+
   it('defaults public domains to https', () => {
     expect(normalizeBrowserUrl('example.com/path')).toEqual({
       ok: true,

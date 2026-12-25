@@ -5,6 +5,8 @@ import { confirmOpenExternalLink } from './open-external-link';
 const mocks = vi.hoisted(() => ({
   clipboardWriteText: vi.fn(),
   getTaskComposition: vi.fn(),
+  getHostClient: vi.fn(),
+  openPath: vi.fn(),
   navigationRef: {
     viewId: 'home',
     params: {} as { projectId?: string; taskId?: string },
@@ -26,6 +28,7 @@ vi.mock('@emdash/ui/react/primitives', async (importOriginal) => ({
 
 vi.mock('@core/primitives/desktop-host/browser/host-client', () => ({
   copyTextToClipboard: mocks.clipboardWriteText,
+  getHostClient: mocks.getHostClient,
   openExternal: mocks.openExternal,
 }));
 
@@ -59,6 +62,7 @@ describe('confirmOpenExternalLink', () => {
       success: false,
       error: { type: 'modal_dismissed', reason: 'explicit' },
     });
+    mocks.getHostClient.mockResolvedValue({ openPath: mocks.openPath });
   });
 
   it('copies the normalized link and reports success', async () => {
@@ -107,6 +111,27 @@ describe('confirmOpenExternalLink', () => {
     await vi.waitFor(() => {
       expect(mocks.openExternal).toHaveBeenCalledWith('https://example.com/docs');
     });
+  });
+
+  it('opens mailto links directly instead of dropping them', async () => {
+    mocks.openExternal.mockResolvedValue(undefined);
+
+    confirmOpenExternalLink('mailto:team@example.com?subject=Hello');
+
+    await vi.waitFor(() => {
+      expect(mocks.openExternal).toHaveBeenCalledWith('mailto:team@example.com?subject=Hello');
+    });
+    expect(mocks.openModal).not.toHaveBeenCalled();
+  });
+
+  it('does not open file links through the host or system browser', async () => {
+    confirmOpenExternalLink('file:///tmp/report.md');
+
+    await Promise.resolve();
+    expect(mocks.getHostClient).not.toHaveBeenCalled();
+    expect(mocks.openPath).not.toHaveBeenCalled();
+    expect(mocks.openExternal).not.toHaveBeenCalled();
+    expect(mocks.openModal).not.toHaveBeenCalled();
   });
 
   it('opens the link in the active Emdash task after that choice completes', async () => {

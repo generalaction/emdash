@@ -178,6 +178,14 @@ export class MementoClient {
       await this.flush();
     } catch (error) {
       flushError = error;
+      if (this.persistentHandles.size > 0) {
+        try {
+          await this.flush();
+          flushError = undefined;
+        } catch {
+          // Keep the original error after one retry for a newer dirty value.
+        }
+      }
     }
     await Promise.allSettled([...this.spaces].map(async (space) => await space.release()));
     this.spaces.clear();
@@ -450,7 +458,7 @@ class PersistentMementoHandle<TValue> implements MementoHandle<TValue> {
       this.dirty = undefined;
       this.revision += 1;
     });
-    await this.activeWrite;
+    await this.activeWrite?.catch(() => {});
     const invocation = await this.lease.model.member.mutations.reset(undefined);
     if (!invocation.result.success) throw new Error(invocation.result.error.message);
     await invocation.settled;
@@ -458,13 +466,18 @@ class PersistentMementoHandle<TValue> implements MementoHandle<TValue> {
 
   async flush(): Promise<void> {
     this.cancelTimer();
-    if (this.activeWrite) await this.activeWrite;
-    if (!this.dirty) return;
-    this.activeWrite = this.flushDirty(this.dirty).finally(() => {
-      this.activeWrite = undefined;
-    });
-    await this.activeWrite;
-    if (this.dirty) await this.flush();
+    while (this.activeWrite || this.dirty) {
+      if (this.activeWrite) {
+        await this.activeWrite;
+        continue;
+      }
+      const dirty = this.dirty;
+      if (!dirty) continue;
+      this.activeWrite = this.flushDirty(dirty).finally(() => {
+        this.activeWrite = undefined;
+      });
+      await this.activeWrite;
+    }
   }
 
   autoPersist(read: () => TValue, scope?: Scope): IReactionDisposer {
@@ -481,7 +494,7 @@ class PersistentMementoHandle<TValue> implements MementoHandle<TValue> {
       this.dirty = undefined;
       this.revision += 1;
     });
-    await this.activeWrite;
+    await this.activeWrite?.catch(() => {});
   }
 
   async dispose(): Promise<void> {

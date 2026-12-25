@@ -10,6 +10,7 @@ import { getNavigation } from '@core/primitives/navigation/browser/navigation-se
 import { normalizeExternalHttpUrl } from './external-url';
 
 const HTTP_URL_PATTERN = /^https?:\/\//i;
+const MAILTO_URL_PATTERN = /^mailto:/i;
 
 /** Returns a function that closes this confirmation if it is still open. */
 export function confirmOpenExternalLink(
@@ -17,6 +18,11 @@ export function confirmOpenExternalLink(
   onError?: (error: unknown) => void
 ): () => void {
   const normalizedUrl = normalizeExternalHttpUrl(url);
+
+  if (MAILTO_URL_PATTERN.test(normalizedUrl)) {
+    void Promise.resolve(openExternal(normalizedUrl)).catch((error) => onError?.(error));
+    return () => {};
+  }
 
   if (!HTTP_URL_PATTERN.test(normalizedUrl)) {
     return () => {};
