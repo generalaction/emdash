@@ -7,7 +7,7 @@ import { useAgentInstallationStatus } from '@core/features/agents/api/browser/us
 import { DependencyInstallationStatusCard } from '@core/features/settings/browser/agents-page/DependencyInstallationStatusCard';
 import type { InstallationState } from '@core/features/settings/browser/agents-page/DependencyInstallationStatusCard';
 import {
-  refFromUsed,
+  seedSource,
   toSelection,
 } from '@core/features/settings/browser/agents-page/installation-sources';
 import { InstallationOverrideCard } from '@core/features/settings/browser/agents-page/InstallationOverrideCard';
@@ -36,26 +36,6 @@ function isOverrideRef(
   ref: SelectedSource
 ): ref is { kind: 'path'; path: string } | { kind: 'cli'; command: string } {
   return ref.kind === 'path' || ref.kind === 'cli';
-}
-
-/**
- * Derives the initial selectedSource for an agent:
- *   1. A non-auto persisted override (user previously chose explicitly) — use it.
- *   2. Agent is uninstalled + a recommended install option exists — pre-select it.
- *   3. Otherwise fall back to auto.
- */
-function seedSource(
-  used: SelectedSource | undefined,
-  status: string,
-  installOptions: InstallOption[]
-): SelectedSource {
-  const liveRef = refFromUsed(used);
-  if (liveRef.kind !== 'auto') return liveRef;
-  if (status !== 'available') {
-    const recommended = installOptions.find((o) => o.recommended);
-    if (recommended) return { kind: 'method', method: recommended.method };
-  }
-  return { kind: 'auto' };
 }
 
 /**
