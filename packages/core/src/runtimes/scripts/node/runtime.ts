@@ -6,10 +6,7 @@ import { LiveLogSource } from '@emdash/wire/live';
 import type { LeasedLiveModelProvider, LiveSource } from '@emdash/wire/rpc';
 import { cell, expose, family, peek, type Cell } from '@emdash/wire/state';
 import { createPathProfile, nativePathIdentityKey, type PathProfile } from '#primitives/path/api';
-import {
-  createPreviewTracker,
-  type TerminalPortProbe,
-} from '#services/preview-detection/node';
+import { createPreviewTracker, type TerminalPortProbe } from '#services/preview-detection/node';
 import {
   buildTerminalEnv,
   logLocalPtySpawnWarnings,
@@ -101,7 +98,9 @@ export class ScriptsRuntime {
   private readonly pathProfile: PathProfile;
   private readonly logs = new Map<string, LiveLogSource>();
   private readonly active = new Map<string, ActiveRun>();
-  private readonly previewTracker: ReturnType<typeof createPreviewTracker<ScriptRunKey, ScriptDevServer>>;
+  private readonly previewTracker: ReturnType<
+    typeof createPreviewTracker<ScriptRunKey, ScriptDevServer>
+  >;
   private disposed = false;
 
   constructor(options: ScriptsRuntimeOptions) {
@@ -118,7 +117,14 @@ export class ScriptsRuntime {
       portProbe: options.portProbe,
       now: this.now,
       keyId: (key) => runKeyFor(key, this.pathProfile),
-      record: (key, server, detectedAt) => ({ key, protocol: server.protocol, host: server.host, port: server.port, urlPath: server.urlPath, detectedAt }),
+      record: (key, server, detectedAt) => ({
+        key,
+        protocol: server.protocol,
+        host: server.host,
+        port: server.port,
+        urlPath: server.urlPath,
+        detectedAt,
+      }),
     });
   }
 

@@ -514,8 +514,14 @@ function runIndependentRouterSeed(
 describe("Router and Stop invariants under the second review's randomized scenarios", () => {
   it.each([
     ['baseline', { includeResumeBeforeLink: false, includeReopenSameChildId: false }],
-    ['with SendMessage resume before its link', { includeResumeBeforeLink: true, includeReopenSameChildId: false }],
-    ['with a reopen announcing the same child id', { includeResumeBeforeLink: false, includeReopenSameChildId: true }],
+    [
+      'with SendMessage resume before its link',
+      { includeResumeBeforeLink: true, includeReopenSameChildId: false },
+    ],
+    [
+      'with a reopen announcing the same child id',
+      { includeResumeBeforeLink: false, includeReopenSameChildId: true },
+    ],
   ] as const)('Router invariants (5,000 seeds, %s)', (_title, options) => {
     const failures: string[] = [];
     for (let seed = 1; seed <= 5000; seed++) {

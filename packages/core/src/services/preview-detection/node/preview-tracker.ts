@@ -1,5 +1,9 @@
 import { cell, type Cell } from '@emdash/wire/state';
-import { wireTerminalUrlDetector, type DetectedPreviewUrl, type TerminalPortProbe } from './url-detector';
+import {
+  wireTerminalUrlDetector,
+  type DetectedPreviewUrl,
+  type TerminalPortProbe,
+} from './url-detector';
 
 export type PreviewTrackerSource = {
   emitData(chunk: string): void;

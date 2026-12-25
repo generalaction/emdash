@@ -5,13 +5,13 @@
  */
 
 import type { SessionUpdate, ToolCallContent, ToolCallLocation } from '@agentclientprotocol/sdk';
-import { isHiddenContextBlock } from '../models/prompt';
 import type {
   NormalizedDiff,
   NormalizedEvent,
   NormalizedToolLocation,
   NormalizedToolStatus,
 } from '#primitives/acp-transcript/api';
+import { isHiddenContextBlock } from '../models/prompt';
 
 function extractDiffs(
   content: ReadonlyArray<ToolCallContent> | null | undefined

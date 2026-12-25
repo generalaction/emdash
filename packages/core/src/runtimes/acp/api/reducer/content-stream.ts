@@ -1,7 +1,7 @@
+import type { NormalizedEvent } from '#primitives/acp-transcript/api';
 import type { TranscriptTurn } from '../models/turns';
 import { makeMessageId, makeThinkingId } from './ids';
 import type { FoldEvent } from './item-fold';
-import type { NormalizedEvent } from '#primitives/acp-transcript/api';
 
 type ContentEvent = Extract<NormalizedEvent, { kind: 'message' | 'thinking' }>;
 type ContentKind = 'user' | 'assistant' | 'thinking';

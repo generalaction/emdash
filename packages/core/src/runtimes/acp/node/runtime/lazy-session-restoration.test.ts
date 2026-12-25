@@ -147,9 +147,7 @@ describe('lazy ACP session restoration', () => {
     expect(retried.success).toBe(true);
     expect(persistedIntents.snapshot()).toEqual([]);
     expect(runtime.manager.inspect().indexedSuspended).toEqual([]);
-    expect(peek(runtime.manager.sessionsList.states.list)).not.toHaveProperty(
-      'conv-delete-retry'
-    );
+    expect(peek(runtime.manager.sessionsList.states.list)).not.toHaveProperty('conv-delete-retry');
     expect(harness.agent.loadSession).not.toHaveBeenCalled();
 
     await runtime.dispose();

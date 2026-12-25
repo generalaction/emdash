@@ -32,13 +32,13 @@
  */
 
 import type { SessionUpdate } from '@agentclientprotocol/sdk';
+import type { EnrichHook, NormalizedEvent } from '#primitives/acp-transcript/api';
 import type { AgentState } from '../models/agents';
 import type { SessionConfigState, SessionUsage } from '../models/config';
 import type { PlanState } from '../models/plan';
 import type { TranscriptSnapshot, TranscriptPosition } from '../models/transcript';
 import type { TranscriptSubagent, TranscriptTurn, TranscriptTurnOutcome } from '../models/turns';
 import { routeEvent } from './event-routing';
-import type { EnrichHook, NormalizedEvent } from '#primitives/acp-transcript/api';
 import { initialState, reduce, type ParserState, type ReducerDeps } from './reducer';
 
 export interface AcpTranscriptParserDeps {

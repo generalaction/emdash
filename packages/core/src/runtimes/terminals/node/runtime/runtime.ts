@@ -30,10 +30,7 @@ import {
   SessionGitCredentialChannels,
   type ReleaseGitCredentialChannel,
 } from '#services/git-credential-channels/node';
-import {
-  createPreviewTracker,
-  type TerminalPortProbe,
-} from '#services/preview-detection/node';
+import { createPreviewTracker, type TerminalPortProbe } from '#services/preview-detection/node';
 import {
   buildTerminalEnv,
   findTmuxSessionNamesByIdentity,
@@ -108,7 +105,9 @@ export class TerminalsRuntime {
   private readonly sessionKeys = new Map<string, TerminalKey>();
   private readonly interactiveConfigs = new Map<string, StartTerminalSpec>();
   private readonly startCounts = new Map<string, number>();
-  private readonly previewTracker: ReturnType<typeof createPreviewTracker<TerminalKey, TerminalDevServer>>;
+  private readonly previewTracker: ReturnType<
+    typeof createPreviewTracker<TerminalKey, TerminalDevServer>
+  >;
   private readonly gitCredentialChannels: SessionGitCredentialChannels;
   private readonly startMutex = new KeyedMutex();
 
@@ -131,7 +130,14 @@ export class TerminalsRuntime {
       portProbe: options.portProbe,
       now: () => this.clock.now(),
       keyId: (key) => sessionKeyFor(key),
-      record: (key, server, detectedAt) => ({ key, protocol: server.protocol, host: server.host, port: server.port, urlPath: server.urlPath, detectedAt }),
+      record: (key, server, detectedAt) => ({
+        key,
+        protocol: server.protocol,
+        host: server.host,
+        port: server.port,
+        urlPath: server.urlPath,
+        detectedAt,
+      }),
     });
     this.lifecycle = createSessionLifecycle({
       name: 'TerminalsRuntime',
