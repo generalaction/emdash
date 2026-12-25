@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { useTaskComposition } from '@core/features/workbench/api/browser/task-composition-context';
 import { openExternal } from '@core/primitives/desktop-host/browser/host-client';
 import { cn } from '@core/primitives/styling/browser/cn';
-import { getPrNumber } from '@root/src/core/services/pull-requests/api';
+import { getPrNumber, pullRequestWebUrl } from '@root/src/core/services/pull-requests/api';
 import { PrMergeLine } from '@root/src/core/services/pull-requests/browser/components/pr-merge-line';
 import { PrNumberBadge } from '@root/src/core/services/pull-requests/browser/components/pr-number-badge';
 import { StatusIcon } from '@root/src/core/services/pull-requests/browser/components/pr-status-icon';
@@ -138,7 +138,7 @@ export const PullRequestEntry = observer(function PullRequestEntry({
         <div className="group/header flex items-center justify-between gap-2">
           <button
             className="group relative flex min-w-0 flex-1 items-center gap-2"
-            onClick={() => openExternal(pr.url)}
+            onClick={() => openExternal(pullRequestWebUrl(pr))}
           >
             <StatusIcon className="size-4" pr={pr} />
             <span className="min-w-0 flex-1 truncate text-sm font-normal">{pr.title}</span>
@@ -150,7 +150,7 @@ export const PullRequestEntry = observer(function PullRequestEntry({
             </span>
           </button>
           <PrUrlCopyButton
-            url={pr.url}
+            url={pullRequestWebUrl(pr)}
             provider={pr.provider}
             className="opacity-0 group-hover/header:opacity-100 focus-visible:opacity-100"
           />

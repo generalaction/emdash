@@ -1,4 +1,4 @@
-import { parseRepositoryRef } from '@emdash/core/primitives/repository/api';
+import { parseRepositoryRef, repositoryUrlKey } from '@emdash/core/primitives/repository/api';
 import { err, ok, type Result } from '@emdash/shared';
 import {
   createRequestScheduler,
@@ -91,7 +91,10 @@ type Note = {
 type Discussion = { id: string; notes: Note[] };
 type Page<T> = { data: T; next: string | null };
 type Repository = {
+  /** Key of the opened repository. */
   url: string;
+  /** GitLab's own project page, for links a person opens. */
+  webUrl: string;
   host: string;
   slug: string;
   projectId: number;
@@ -143,8 +146,9 @@ export class GitLabPullRequestClient implements PullRequestClient {
     signal: AbortSignal
   ): Promise<Result<Repository, PullRequestError>> {
     const parsed = parseRepositoryRef(repositoryUrl);
-    if (!parsed) return err({ type: 'invalid_repository', input: repositoryUrl });
-    const auth = await this.host.resolveCredentials(parsed.repositoryUrl, signal);
+    const key = repositoryUrlKey(repositoryUrl);
+    if (!parsed || !key) return err({ type: 'invalid_repository', input: repositoryUrl });
+    const auth = await this.host.resolveCredentials(key, signal);
     if (!auth.success) return err(mapAuthError(auth.error));
     const credentials = readGitLabCredentials(auth.data.credentials);
     if (!credentials.success)
@@ -177,7 +181,8 @@ export class GitLabPullRequestClient implements PullRequestClient {
       this.lanes.set(laneKey, lane);
     }
     const repo: Repository = {
-      url: parsed.repositoryUrl,
+      url: key,
+      webUrl: parsed.repositoryUrl,
       host: parsed.host,
       slug: remote.data.slug,
       projectId: 0,
@@ -187,16 +192,35 @@ export class GitLabPullRequestClient implements PullRequestClient {
       ...lane,
     };
     try {
-      const project = await this.request<{ id: number }>(
-        repo,
-        `projects/${encodeURIComponent(repo.slug)}`,
-        signal,
-        requestPriorities.interactive
-      );
-      repo.projectId = project.data.id;
+      const project = await this.fetchProject(repo, repo.slug, signal);
+      repo.projectId = project.id;
+      repo.webUrl = project.web_url ?? repo.webUrl;
       return ok(repo);
     } catch (error) {
       return err(mapError(error, repo.host, 'Unable to access GitLab project', 'refresh_failed'));
+    }
+  }
+
+  private async fetchProject(
+    repo: Repository,
+    slug: string,
+    signal: AbortSignal
+  ): Promise<{ id: number; web_url?: string }> {
+    const read = async (path: string) =>
+      (
+        await this.request<{ id: number; web_url?: string }>(
+          repo,
+          path,
+          signal,
+          requestPriorities.interactive
+        )
+      ).data;
+    try {
+      return await read(`projects/${encodeURIComponent(slug)}`);
+    } catch (error) {
+      const movedTo = movedProjectPath(repo, error);
+      if (!movedTo) throw error;
+      return await read(movedTo);
     }
   }
 
@@ -373,7 +397,7 @@ export class GitLabPullRequestClient implements PullRequestClient {
         signal,
         priority
       );
-      return project.data.web_url;
+      return repositoryUrlKey(project.data.web_url, { aliasOf: repo.host }) ?? '';
     } catch (error) {
       // A readable MR may have a deleted or inaccessible source repository.
       if (
@@ -440,7 +464,7 @@ export class GitLabPullRequestClient implements PullRequestClient {
             signal,
             requestPriorities.interactive
           );
-          checks.push(...page.data.map((job) => mapJob(mr, job)));
+          checks.push(...page.data.map((job) => mapJob(repo, mr, job)));
           path = page.next;
         }
       }
@@ -475,10 +499,10 @@ export class GitLabPullRequestClient implements PullRequestClient {
             if (note.system) continue;
             comments.push({
               id: `${discussion.id}:${note.id}`,
-              pullRequestUrl: `${repo.url}/-/merge_requests/${number}`,
+              pullRequestUrl: mergeRequestKey(repo, number),
               kind: note.position ? 'review' : 'issue',
               body: note.body,
-              url: note.web_url ?? `${repo.url}/-/merge_requests/${number}#note_${note.id}`,
+              url: note.web_url ?? `${repo.webUrl}/-/merge_requests/${number}#note_${note.id}`,
               author: note.author ? mapUser(note.author, repo.host) : null,
               path: note.position?.new_path ?? note.position?.old_path ?? null,
               line: note.position?.new_line ?? note.position?.old_line ?? null,
@@ -502,8 +526,10 @@ export class GitLabPullRequestClient implements PullRequestClient {
     input: Parameters<PullRequestClient['createPullRequest']>[0],
     signal: AbortSignal
   ): ReturnType<PullRequestClient['createPullRequest']> {
-    const target = parseRepositoryRef(input.repositoryUrl);
-    const source = parseRepositoryRef(input.headRepositoryUrl ?? input.repositoryUrl);
+    const target = parseRepositoryRef(repositoryUrlKey(input.repositoryUrl));
+    const source = parseRepositoryRef(
+      repositoryUrlKey(input.headRepositoryUrl ?? input.repositoryUrl, { aliasOf: target?.host })
+    );
     if (!target || !source)
       return err({
         type: 'invalid_repository',
@@ -521,14 +547,7 @@ export class GitLabPullRequestClient implements PullRequestClient {
       const sourceId =
         source.repositoryUrl === target.repositoryUrl
           ? repo.projectId
-          : (
-              await this.request<{ id: number }>(
-                repo,
-                `projects/${encodeURIComponent(sourceRemote.data.slug)}`,
-                signal,
-                requestPriorities.interactive
-              )
-            ).data.id;
+          : (await this.fetchProject(repo, sourceRemote.data.slug, signal)).id;
       const title =
         input.draft && !isDraftTitle(input.title) ? `Draft: ${input.title}` : input.title;
       const response = await this.request<MergeRequest>(
@@ -547,7 +566,8 @@ export class GitLabPullRequestClient implements PullRequestClient {
           },
         }
       );
-      return ok({ url: response.data.web_url, number: response.data.iid });
+      const { iid } = response.data;
+      return ok({ url: mergeRequestKey(repo, iid), number: iid });
     } catch (error) {
       return err(
         mapWriteError(error, repo.host, 'Unable to create merge request', 'create_failed')
@@ -718,7 +738,8 @@ export class GitLabPullRequestClient implements PullRequestClient {
             },
             method: mutation?.method ?? 'GET',
             body: mutation ? JSON.stringify(mutation.body) : undefined,
-            redirect: 'error',
+            // Never followed here: a redirect must not carry credentials off this API.
+            redirect: 'manual',
             signal: requestSignal,
           });
           const remainingHeader = response.headers.get('ratelimit-remaining');
@@ -744,6 +765,7 @@ export class GitLabPullRequestClient implements PullRequestClient {
               status: response.status,
               message: `GitLab request failed (${response.status})`,
               retryAfter: response.headers.get('retry-after'),
+              location: response.headers.get('location'),
             };
           const link = response.headers.get('link')?.match(/<([^>]+)>;\s*rel="next"/)?.[1];
           const nextPage = response.headers.get('x-next-page');
@@ -771,6 +793,33 @@ export class GitLabPullRequestClient implements PullRequestClient {
       { signal }
     );
   }
+}
+
+const REDIRECT_STATUSES: readonly unknown[] = [301, 302, 307, 308];
+
+/**
+ * GitLab redirects the old path of a renamed or transferred project to its numeric ID. The next
+ * request carries credentials, so accept only that target, on the same API.
+ */
+function movedProjectPath(repo: Repository, error: unknown): string | null {
+  if (typeof error !== 'object' || error === null) return null;
+  if (!('status' in error) || !REDIRECT_STATUSES.includes(error.status)) return null;
+  if (!('location' in error) || typeof error.location !== 'string') return null;
+  const base = new URL(`${repo.instanceUrl.replace(/\/$/, '')}/api/v4/`);
+  let target: URL;
+  try {
+    target = new URL(error.location, base);
+  } catch {
+    return null;
+  }
+  if (target.origin !== base.origin || !target.pathname.startsWith(base.pathname)) return null;
+  const path = target.pathname.slice(base.pathname.length);
+  return target.href === new URL(path, base).href && /^projects\/\d+$/.test(path) ? path : null;
+}
+
+/** The key the host stores an MR, its jobs and its discussions under. */
+function mergeRequestKey(repo: Repository, iid: number): string {
+  return `${repo.url}/-/merge_requests/${iid}`;
 }
 
 function mapUser(user: User, host: string): PullRequestUser {
@@ -816,7 +865,8 @@ function mapMergeRequest(
   const status = mr.state === 'merged' ? 'merged' : mr.state === 'closed' ? 'closed' : 'open';
   const mergeStatus = mr.detailed_merge_status ?? mr.merge_status;
   return {
-    url: mr.web_url,
+    url: mergeRequestKey(repo, mr.iid),
+    webUrl: mr.web_url,
     provider: 'gitlab',
     repositoryUrl: repo.url,
     baseRefName: mr.target_branch,
@@ -880,13 +930,13 @@ function mapMergeRequest(
   };
 }
 
-function mapJob(mr: MergeRequest, job: Job): PullRequestCheck {
+function mapJob(repo: Repository, mr: MergeRequest, job: Job): PullRequestCheck {
   const complete =
     ['success', 'failed', 'canceled', 'skipped'].includes(job.status) ||
     (job.status === 'manual' && job.allow_failure === true);
   return {
     id: `gitlab:${job.id}`,
-    pullRequestUrl: mr.web_url,
+    pullRequestUrl: mergeRequestKey(repo, mr.iid),
     commitSha: mr.sha,
     name: job.name,
     status: complete

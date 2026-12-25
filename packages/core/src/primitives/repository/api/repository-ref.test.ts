@@ -4,6 +4,7 @@ import {
   isGitHubDotComHost,
   parseRepositoryRef,
   parseRepositoryRefResult,
+  repositoryUrlKey,
   splitNameWithOwner,
 } from './repository-ref';
 
@@ -196,4 +197,40 @@ describe('parseRepositoryRef remote URL forms', () => {
     },
     GROWTH_TEST_TIMEOUT_MS
   );
+});
+
+describe('repositoryUrlKey', () => {
+  it.each([
+    'https://github.com/GeneralAction/Emdash',
+    'https://github.com/generalaction/emdash.GIT',
+    'git@github.com:GeneralAction/Emdash.git',
+    'http://www.github.com/generalaction/Emdash/',
+  ])('keys %s like every other spelling', (url) => {
+    expect(repositoryUrlKey(url)).toBe('https://github.com/generalaction/emdash');
+  });
+
+  it('keeps the spelling in parseRepositoryRef for display', () => {
+    expect(parseRepositoryRef('https://github.com/GeneralAction/Emdash.GIT')).toMatchObject({
+      owner: 'GeneralAction',
+      repo: 'Emdash',
+      repositoryUrl: 'https://github.com/GeneralAction/Emdash',
+    });
+  });
+
+  it.each([
+    ['git@ghe.test:Fork/Repo.git', 'ghe.test:8443', 'https://ghe.test:8443/fork/repo'],
+    ['https://ghe.test:8443/fork/repo', 'ghe.test', 'https://ghe.test/fork/repo'],
+    ['https://ghe.test/fork/repo', 'www.ghe.test', 'https://www.ghe.test/fork/repo'],
+    ['https://ghe.test:8443/fork/repo', 'ghe.test:9443', 'https://ghe.test:8443/fork/repo'],
+    ['https://other.test/fork/repo', 'ghe.test', 'https://other.test/fork/repo'],
+    ['https://ghe.test.evil/fork/repo', 'ghe.test', 'https://ghe.test.evil/fork/repo'],
+  ])('keys %s next to a repository on %s as %s', (url, aliasOf, key) => {
+    expect(repositoryUrlKey(url, { aliasOf })).toBe(key);
+  });
+
+  it('returns null for input that names no repository', () => {
+    expect(repositoryUrlKey('')).toBeNull();
+    expect(repositoryUrlKey(undefined)).toBeNull();
+    expect(repositoryUrlKey('https://github.com/only-owner')).toBeNull();
+  });
 });

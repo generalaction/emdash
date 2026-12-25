@@ -1,4 +1,4 @@
-import { parseRepositoryRef } from '@emdash/core/primitives/repository/api';
+import { parseRepositoryRef, repositoryUrlKey } from '@emdash/core/primitives/repository/api';
 import { err, ok, type Result } from '@emdash/shared';
 import {
   createRequestScheduler,
@@ -259,7 +259,7 @@ export class GitHubPullRequestClient implements PullRequestClient {
         // never append into that shared response's connection arrays.
         const node = cloneNodeCollections(rawNode);
         await this.completeCollections(repository, github, node, signal, priority);
-        prs.push(this.mapNode(repository.repositoryUrl, node));
+        prs.push(this.mapNode(repository, node));
       }
       signal.throwIfAborted();
       return ok({ fetchedAt, data: { prs, pageInfo: page.pageInfo, totalCount: page.totalCount } });
@@ -307,7 +307,7 @@ export class GitHubPullRequestClient implements PullRequestClient {
       const node = cloneNodeCollections(rawNode);
       await this.completeCollections(repository, github, node, signal, priority);
       signal.throwIfAborted();
-      return ok({ fetchedAt, data: this.mapNode(repository.repositoryUrl, node) });
+      return ok({ fetchedAt, data: this.mapNode(repository, node) });
     } catch (error) {
       const mapped = mapApiError(
         error,
@@ -390,7 +390,7 @@ export class GitHubPullRequestClient implements PullRequestClient {
         cursor = next;
       }
       signal.throwIfAborted();
-      const pullRequestUrl = `${repository.repositoryUrl}/pull/${number}`;
+      const pullRequestUrl = pullRequestKey(repository, number);
       return ok({
         fetchedAt,
         data: {
@@ -420,7 +420,9 @@ export class GitHubPullRequestClient implements PullRequestClient {
     const repository = this.parseRepository(input.repositoryUrl);
     if (!repository.success) return repository;
     if (input.headRepositoryUrl) {
-      const head = parseRepositoryRef(input.headRepositoryUrl);
+      const head = parseRepositoryRef(
+        repositoryUrlKey(input.headRepositoryUrl, { aliasOf: repository.data.host })
+      );
       if (head && head.host !== repository.data.host) {
         return err({
           type: 'cross_host_pr',
@@ -449,7 +451,8 @@ export class GitHubPullRequestClient implements PullRequestClient {
             request: { signal: requestSignal },
           })
       );
-      return ok({ url: response.data.html_url, number: response.data.number });
+      const { number } = response.data;
+      return ok({ url: pullRequestKey(repository.data, number), number });
     } catch (error) {
       return this.handleError(
         error,
@@ -560,7 +563,7 @@ export class GitHubPullRequestClient implements PullRequestClient {
       const data = await this.fetchPullRequestComments(
         repository,
         github,
-        `${repository.repositoryUrl}/pull/${number}`,
+        pullRequestKey(repository, number),
         number,
         signal
       );
@@ -795,17 +798,19 @@ export class GitHubPullRequestClient implements PullRequestClient {
   // Single-provider invariant: this module is the only place that constructs a
   // PullRequestMetadata, so this literal is always correct. A second provider must
   // never call this mapper — it produces its own.
-  private mapNode(repositoryUrl: string, node: GqlPrNode): PullRequestMetadata {
-    const baseRepository =
-      parseRepositoryRef(node.baseRepository?.url ?? '') ?? parseRepositoryRef(repositoryUrl);
-    const baseRepositoryUrl = baseRepository?.repositoryUrl ?? repositoryUrl;
-    const repositoryHost = baseRepository?.host ?? 'unknown';
+  private mapNode(repository: RepositoryRef, node: GqlPrNode): PullRequestMetadata {
+    // GitHub answers with its canonical URLs, which differ from the opened one after a rename and
+    // on hosts reached through another port or scheme. The host looks PRs up by the opened URL.
+    const { repositoryUrl, host } = repository;
+    const canonicalBase = repositoryUrlKey(node.baseRepository?.url, { aliasOf: host });
+    const canonicalHead = repositoryUrlKey(node.headRepository?.url, { aliasOf: host });
     const headRepositoryUrl =
-      parseRepositoryRef(node.headRepository?.url ?? '')?.repositoryUrl ?? repositoryUrl;
+      canonicalHead === null || canonicalHead === canonicalBase ? repositoryUrl : canonicalHead;
     return {
-      url: node.url,
+      url: pullRequestKey(repository, node.number),
+      webUrl: node.url,
       provider: 'github',
-      repositoryUrl: baseRepositoryUrl,
+      repositoryUrl,
       baseRefName: node.baseRefName,
       baseRefOid: node.baseRefOid,
       headRepositoryUrl,
@@ -826,9 +831,9 @@ export class GitHubPullRequestClient implements PullRequestClient {
       checkSummary: node.statusCheckRollup?.state ?? null,
       createdAt: node.createdAt,
       updatedAt: node.updatedAt,
-      author: node.author ? gqlUserToPullRequestUser(node.author, repositoryHost) : null,
+      author: node.author ? gqlUserToPullRequestUser(node.author, host) : null,
       labels: node.labels.nodes.map((label) => ({ name: label.name, color: label.color ?? null })),
-      assignees: node.assignees.nodes.map((user) => gqlUserToPullRequestUser(user, repositoryHost)),
+      assignees: node.assignees.nodes.map((user) => gqlUserToPullRequestUser(user, host)),
     };
   }
 
@@ -875,7 +880,10 @@ export class GitHubPullRequestClient implements PullRequestClient {
 
   private parseRepository(repositoryUrl: string): Result<RepositoryRef, PullRequestError> {
     const repository = parseRepositoryRef(repositoryUrl);
-    return repository ? ok(repository) : err({ type: 'invalid_repository', input: repositoryUrl });
+    const key = repositoryUrlKey(repositoryUrl);
+    return repository && key
+      ? ok({ ...repository, repositoryUrl: key })
+      : err({ type: 'invalid_repository', input: repositoryUrl });
   }
 
   private async request<T>(
@@ -964,6 +972,11 @@ export class GitHubPullRequestClient implements PullRequestClient {
       mapApiError(error, fallback, repository.host, repository.nameWithOwner, operationType)
     );
   }
+}
+
+/** The key the host stores a PR, its checks and its comments under. */
+function pullRequestKey(repository: RepositoryRef, number: number): string {
+  return `${repository.repositoryUrl}/pull/${number}`;
 }
 
 function cloneNodeCollections(node: GqlPrNode): GqlPrNode {

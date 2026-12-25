@@ -1,8 +1,29 @@
-import { parseRepositoryRef } from '@emdash/core/primitives/repository/api';
+import { parseRepositoryRef, repositoryUrlKey } from '@emdash/core/primitives/repository/api';
 import type { PullRequest } from '@emdash/plugins/pull-requests/schemas';
 
+/** The key PRs are registered, stored and looked up under. Not a spelling to show or open. */
 export function normalizeRepositoryUrl(repositoryUrl: string): string | null {
-  return parseRepositoryRef(repositoryUrl)?.repositoryUrl ?? null;
+  return repositoryUrlKey(repositoryUrl);
+}
+
+const pullRequestUrlPattern = /^(.+)(\/(?:pull|-\/merge_requests)\/\d+)$/;
+
+/** Splits a PR or MR URL into its repository URL and request path. */
+function splitPullRequestUrl(url: string): { repositoryUrl: string; path: string } | null {
+  const match = pullRequestUrlPattern.exec(url);
+  return match ? { repositoryUrl: match[1], path: match[2] } : null;
+}
+
+/** The store key for a PR URL in any spelling, such as a breadcrumb an older version recorded. */
+export function normalizePullRequestUrl(url: string): string {
+  const parts = splitPullRequestUrl(url);
+  const repositoryUrl = parts && normalizeRepositoryUrl(parts.repositoryUrl);
+  return repositoryUrl ? `${repositoryUrl}${parts.path}` : url;
+}
+
+/** The provider page to open or copy. `url` is a lookup key and may not be reachable. */
+export function pullRequestWebUrl(pullRequest: Pick<PullRequest, 'url' | 'webUrl'>): string {
+  return pullRequest.webUrl ?? pullRequest.url;
 }
 
 const ghPrMergeRefPattern = /^refs\/pull\/(\d+)\/head$/;
@@ -40,6 +61,24 @@ export function isForkPr(
   pullRequest: Pick<PullRequest, 'headRepositoryUrl' | 'repositoryUrl'>
 ): boolean {
   return pullRequest.headRepositoryUrl !== pullRequest.repositoryUrl;
+}
+
+/**
+ * Owner names to show for a PR. Its repository URLs are case-folded keys, so take the provider's
+ * spelling from the web URL and, for a personal fork, from the author.
+ */
+export function pullRequestOwners(
+  pullRequest: Pick<
+    PullRequest,
+    'url' | 'webUrl' | 'repositoryUrl' | 'headRepositoryUrl' | 'author'
+  >
+): { base?: string; head?: string } {
+  const baseUrl = splitPullRequestUrl(pullRequestWebUrl(pullRequest))?.repositoryUrl;
+  const base = parseRepositoryRef(baseUrl ?? pullRequest.repositoryUrl)?.owner;
+  if (!isForkPr(pullRequest)) return { base, head: base };
+  const author = pullRequest.author?.userName;
+  const head = parseRepositoryRef(pullRequest.headRepositoryUrl)?.owner ?? author;
+  return { base, head: head?.toLowerCase() === author?.toLowerCase() ? author : head };
 }
 
 export function getPrNumber(pullRequest: { identifier: string | null }): number | null {

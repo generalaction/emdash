@@ -304,4 +304,35 @@ describe('derivePrAssociation', () => {
     expect(prs).toEqual([]);
     expect(lookups.byHead).not.toHaveBeenCalled();
   });
+
+  it('looks a breadcrumb up as recorded, since its owner and port can differ from the key', async () => {
+    const prBreadcrumb = 'https://ghe.test:8443/New-Org/New-Repo/pull/42';
+    const pr = pullRequestFixture({ headRefName: 'their-branch', webUrl: prBreadcrumb });
+    const byUrl = vi.fn(async (url: string) => (url === pr.webUrl ? pr : null));
+    const prs = await derivePrAssociation({
+      observed: observedFixture({ branch: 'my-task-branch', prBreadcrumb }),
+      checkoutBranch: 'my-task-branch',
+      fallbackHeadRepositoryUrl: repositoryUrl,
+      lookups: { byUrl, byHead: async () => [] },
+    });
+    expect(prs).toEqual([pr]);
+    expect(byUrl).toHaveBeenCalledWith(prBreadcrumb);
+  });
+
+  it.each([
+    ['base', 'https://github.com/Emdash/Emdash.GIT', repositoryUrl],
+    ['fork', 'git@github.com:ForkUser/Emdash.git', 'https://github.com/forkuser/emdash'],
+  ])('looks a mixed-case %s upstream up by its folded key', async (_kind, remoteUrl, head) => {
+    const pr = pullRequestFixture({ headRepositoryUrl: head });
+    const prs = await derivePrAssociation({
+      observed: observedFixture({
+        branch: 'feature',
+        upstream: { mergeRef: 'refs/heads/feature', remoteUrl },
+      }),
+      checkoutBranch: 'feature',
+      fallbackHeadRepositoryUrl: null,
+      lookups: cacheOf([pr]),
+    });
+    expect(prs).toEqual([pr]);
+  });
 });

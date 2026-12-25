@@ -25,8 +25,8 @@ vi.mock('@emdash/shared/logger', () => ({
 
 function createClient() {
   return {
-    registerRepository: vi.fn(async () => ok()),
-    unregisterRepository: vi.fn(async () => ok()),
+    registerRepository: vi.fn(async (_input: { repositoryUrl: string }) => ok()),
+    unregisterRepository: vi.fn(async (_input: { repositoryUrl: string }) => ok()),
     releaseRepository: vi.fn(async () => ok()),
     refreshRepository: vi.fn(async () => ok()),
   };
@@ -1016,6 +1016,30 @@ describe('PullRequestsRegistration', () => {
     });
 
     registration.dispose();
+  });
+
+  it('shares one registration between clones whose remotes differ only in letter case', async () => {
+    const key = 'https://github.com/acme/repo';
+    mocks.projects.set('project-1', { remoteUrls: ['https://github.com/Acme/Repo'] });
+    mocks.projects.set('project-2', { remoteUrls: [key] });
+    const client = createClient();
+    const registration = createRegistration(client);
+    await registration.onProjectOpened('project-1');
+    await registration.onProjectOpened('project-2');
+    expect(client.registerRepository.mock.calls).toEqual([
+      [{ repositoryUrl: key }],
+      [{ repositoryUrl: key }],
+    ]);
+
+    // Closing or deleting one clone must not stop the sync the other still uses.
+    await registration.onProjectClosed('project-2');
+    expect(client.releaseRepository).not.toHaveBeenCalled();
+    mocks.resolveAuth.mockResolvedValueOnce(ok({ accountId: 'account-1' }));
+    await expect(registration.resolveSyncIdentity(key, 'github')).resolves.toEqual(
+      ok({ integrationId: 'github', accountId: 'account-1' })
+    );
+    await registration.onProjectClosed('project-1');
+    expect(client.releaseRepository).toHaveBeenCalledWith({ repositoryUrl: key });
   });
 
   describe('resolveSyncIdentity', () => {

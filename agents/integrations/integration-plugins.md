@@ -290,6 +290,12 @@ and rate model, so the pull-requests worker creates one per integration and reus
 PR schemas and types live in `@emdash/plugins/pull-requests/schemas` and
 `@emdash/plugins/pull-requests/types`; the app imports them from there.
 
+A client keys everything it returns by the repository URL it was opened with, passed through
+`repositoryUrlKey`: `repositoryUrl`, a same-repository `headRepositoryUrl`, `url`, and the
+`pullRequestUrl` of checks and comments. The provider's own URLs can differ in letter case, owner
+(after a rename), scheme, or port, so they never serve as keys. Put the provider's page in `webUrl`;
+the app opens and copies `pullRequestWebUrl(pr)`, not `pr.url`.
+
 Clients run in the pull-requests worker, not main. `PullRequestHostContext.resolveCredentials`
 calls `gitPlatformAuthContract.resolveAuth` per repository with the client's `integrationId`; the
 desktop resolves the project's account for that integration and returns

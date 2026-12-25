@@ -1,3 +1,4 @@
+import { parseRepositoryRef, repositoryUrlKey } from '@emdash/core/primitives/repository/api';
 import type {
   PullRequest,
   PullRequestFile,
@@ -24,6 +25,7 @@ import {
   type Readable,
 } from '@emdash/wire/state';
 import {
+  normalizePullRequestUrl,
   normalizeRepositoryUrl,
   type CreatePullRequestInput,
   type GitPlatformAuthContract,
@@ -471,7 +473,10 @@ export class PullRequestService {
   ): Result<{ prs: PullRequest[] }, PullRequestError> {
     const normalizedRepository = normalizeRepositoryUrl(repositoryUrl);
     if (!normalizedRepository) return err({ type: 'invalid_repository', input: repositoryUrl });
-    const normalizedHeadRepository = normalizeRepositoryUrl(headRepositoryUrl);
+    // Stored heads use the base repository's host spelling; the push remote may use another.
+    const normalizedHeadRepository = repositoryUrlKey(headRepositoryUrl, {
+      aliasOf: parseRepositoryRef(normalizedRepository)?.host,
+    });
     if (!normalizedHeadRepository) {
       return err({ type: 'invalid_repository', input: headRepositoryUrl });
     }
@@ -492,9 +497,10 @@ export class PullRequestService {
   }
 
   /**
-   * Breadcrumb validation read: the synced PR with that canonical URL belonging to
-   * this repository, or null — an unknown URL is an ordinary miss, never an error,
-   * so stale breadcrumbs self-correct at the association layer.
+   * Breadcrumb validation read: the synced PR with that URL belonging to this
+   * repository, or null — an unknown URL is an ordinary miss, never an error,
+   * so stale breadcrumbs self-correct at the association layer. The URL is a PR's
+   * key or its provider page, whose repository name or port can differ from the key.
    */
   getPullRequestByUrl(
     repositoryUrl: string,
@@ -505,8 +511,9 @@ export class PullRequestService {
     try {
       const registered = this.options.store.getRegisteredRepository(normalized);
       if (!registered) return ok({ pr: null });
-      const pr = this.options.store.getPullRequestByUrl(url);
-      return ok({ pr: pr && pr.repositoryUrl === normalized ? pr : null });
+      const pr = this.options.store.getPullRequestByUrl(normalizePullRequestUrl(url));
+      if (pr?.repositoryUrl === normalized) return ok({ pr });
+      return ok({ pr: this.options.store.getPullRequestByWebUrl(normalized, url) });
     } catch (error) {
       return err({
         type: 'task_pull_requests_failed',
