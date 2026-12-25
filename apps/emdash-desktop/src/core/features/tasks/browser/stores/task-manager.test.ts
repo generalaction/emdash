@@ -39,7 +39,6 @@ const mocks = vi.hoisted(() => ({
   invalidateSubject: vi.fn(),
   navigate: vi.fn(),
   restoreMutation: vi.fn(),
-  teardownTask: vi.fn(),
 }));
 
 let taskListState: ReturnType<typeof cell<TaskListData>>;
@@ -189,7 +188,6 @@ function createTaskWire() {
     getDeletePreflight: vi.fn(),
     deleteTasks: (input: { projectId: string; taskIds: string[]; options?: unknown }) =>
       mocks.deleteTasks(input),
-    teardownTask: mocks.teardownTask,
     generateTaskName: vi.fn(async () => 'Task'),
     taskList: taskListProvider,
     taskStats: taskStatsProvider,

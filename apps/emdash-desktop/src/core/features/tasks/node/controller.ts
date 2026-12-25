@@ -21,9 +21,6 @@ export function createTaskOperations(dependencies: {
     async deleteTasks(projectId: string, taskIds: string[], options?: DeleteTaskOptions) {
       return taskService.deleteTasks(projectId, taskIds, options);
     },
-    async teardownTask(projectId: string, taskId: string) {
-      return taskService.teardown(projectId, taskId, 'terminate');
-    },
     generateTaskName,
   };
 }

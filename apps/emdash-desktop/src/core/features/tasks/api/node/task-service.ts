@@ -72,7 +72,6 @@ import { restoreTask } from '../../node/operations/restoreTask';
 import { setTaskPinned } from '../../node/operations/setTaskPinned';
 import { updateLinkedIssue } from '../../node/operations/updateLinkedIssue';
 import { updateTaskStatus } from '../../node/operations/updateTaskStatus';
-import type { TeardownTaskError } from './task-session-manager';
 
 type ProvisionResult = ProvisionTaskResult & { sshConnectionId?: string };
 type ActivatedTask = SessionProvisionResult & {
@@ -524,37 +523,6 @@ export class TaskService implements Hookable<TaskLifecycleHooks> {
       .set({ lastInteractedAt: sql`CURRENT_TIMESTAMP`, workspaceId: data.persistData.workspaceId })
       .where(eq(tasks.id, taskId));
     appDbPokes.tasks.poke({ projectId: task.projectId, taskId });
-  }
-
-  async teardown(
-    projectId: string,
-    taskId: string,
-    mode: Parameters<TaskSessionManager['teardownTask']>[1] = 'terminate'
-  ): Promise<
-    Result<
-      void,
-      TeardownTaskError | { type: 'project-missing' | 'project-unavailable'; message: string }
-    >
-  > {
-    const [task] = await this.dependencies.db
-      .select({ projectId: tasks.projectId })
-      .from(tasks)
-      .where(and(eq(tasks.id, taskId), isNull(tasks.deletedAt)))
-      .limit(1);
-    if (!task || task.projectId !== projectId) {
-      return err({ type: 'project-missing', message: 'Project was not found.' });
-    }
-    const attached = this.dependencies.projects.requireAttached(task.projectId);
-    if (!attached.success) {
-      return err({
-        type: attached.error.type === 'project-missing' ? 'project-missing' : 'project-unavailable',
-        message:
-          attached.error.type === 'project-missing'
-            ? 'Project was not found.'
-            : PROJECT_LIVE_ACCESS_REQUIRED_MESSAGE,
-      });
-    }
-    return this.dependencies.sessions.teardownTask(taskId, mode);
   }
 
   async getDeletePreflight(taskIds: string[]) {

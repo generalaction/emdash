@@ -153,7 +153,6 @@ export function createTasksWireController(options: {
         taskOperations.getDeletePreflight(projectId, taskIds),
       deleteTasks: ({ projectId, taskIds, options }) =>
         taskOperations.deleteTasks(projectId, taskIds, options),
-      teardownTask: ({ projectId, taskId }) => taskOperations.teardownTask(projectId, taskId),
       generateTaskName: (input) => taskOperations.generateTaskName(input),
       taskList: taskListProvider,
       taskStats: taskStatsProvider,

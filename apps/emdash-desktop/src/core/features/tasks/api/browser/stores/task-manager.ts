@@ -106,7 +106,6 @@ export class TaskManagerStore {
   private readonly projectId: string;
   private readonly _settingsStore: ProjectSettingsStore;
   private _loadPromise: Promise<void> | null = null;
-  private _teardownPromises = new Map<string, Promise<void>>();
   private _provisionPromises = new Map<string, Promise<TaskProvisionOutcome>>();
   private readonly _taskListScope: Scope = createScope({ label: 'task-list-replica' });
   private _taskListRemote: RemoteModel<typeof tasksWireContract.taskList> | null = null;
@@ -586,52 +585,6 @@ export class TaskManagerStore {
         current.activate();
       }
     });
-  }
-
-  async teardownTask(taskId: string): Promise<void> {
-    if (!this.host.requireLive().success) return;
-    const inFlight = this._teardownPromises.get(taskId);
-    if (inFlight) return inFlight;
-
-    const task = this.tasks.get(taskId);
-    if (!task) return;
-
-    runInAction(() => {
-      const current = this.tasks.get(taskId);
-      if (!current) return;
-      if (isProvisioned(current)) {
-        current.transitionToUnprovisioned({ ...current.data }, 'teardown');
-      } else if (isUnprovisioned(current)) {
-        current.phase = 'teardown';
-      }
-    });
-
-    const promise = getTasksWireClient()
-      .then((client) => client.teardownTask({ projectId: this.projectId, taskId }))
-      .then((result) => {
-        throwIfMutationFailed(result);
-        runInAction(() => {
-          const current = this.tasks.get(taskId);
-          if (current && isUnprovisioned(current)) {
-            current.phase = 'idle';
-          }
-        });
-      })
-      .catch((err: unknown) => {
-        runInAction(() => {
-          const current = this.tasks.get(taskId);
-          if (current && isUnprovisioned(current)) {
-            current.phase = 'teardown-error';
-          }
-        });
-        throw err;
-      })
-      .finally(() => {
-        this._teardownPromises.delete(taskId);
-      });
-
-    this._teardownPromises.set(taskId, promise);
-    return promise;
   }
 
   async setTaskPinned(taskId: string, isPinned: boolean): Promise<void> {

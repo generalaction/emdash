@@ -37,8 +37,8 @@ export const tasksWireContract = defineContract({
     input: z.object({ projectId: z.string(), taskIds: z.array(z.string()) }),
     output: z.custom<DeletePreflightResult>(),
   }),
-  // Deleting and tearing down a task wait for host work with no fixed bound — teardown
-  // scripts, worktree removal — so they carry no call deadline. Main bounds the teardown itself.
+  // Deleting tasks waits for host work with no fixed bound — teardown scripts, worktree
+  // removal — so it carries no call deadline.
   deleteTasks: procedure({
     input: z.object({
       projectId: z.string(),
@@ -52,11 +52,6 @@ export const tasksWireContract = defineContract({
       removedWorktreeTaskIds: z.array(z.string()),
       failures: z.array(z.object({ taskId: z.string(), message: z.string() })),
     }),
-    callTimeoutMs: 0,
-  }),
-  teardownTask: procedure({
-    input: z.object({ projectId: z.string(), taskId: z.string() }),
-    output: z.custom<Result<void, { type: string; message: string; timeout?: number }>>(),
     callTimeoutMs: 0,
   }),
   generateTaskName: procedure({

@@ -140,21 +140,8 @@ const TaskMainPanelContent = observer(function TaskMainPanelContent() {
     );
   }
 
-  if (kind === 'idle' || kind === 'teardown') {
+  if (kind === 'idle') {
     return <TaskViewLoadingState label="Setting up workspace…" />;
-  }
-
-  if (kind === 'teardown-error') {
-    return (
-      <div className="flex h-full w-full flex-col items-center justify-center p-8">
-        <div className="flex max-w-xs flex-col items-center gap-2 text-center">
-          <p className="font-sans text-sm font-medium text-foreground-destructive">
-            Failed to tear down workspace
-          </p>
-          <p className="font-sans text-xs text-foreground-muted">{taskErrorMessage(taskStore)}</p>
-        </div>
-      </div>
-    );
   }
 
   if (kind === 'missing') {
