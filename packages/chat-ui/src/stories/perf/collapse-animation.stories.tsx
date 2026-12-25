@@ -30,13 +30,6 @@ export default meta;
 
 type Story = StoryObj;
 
-// ── Types ─────────────────────────────────────────────────────────────────────
-
-type AnimBenchResult = {
-  collapseFrames: FrameStats;
-  expandFrames: FrameStats;
-};
-
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 /**
@@ -159,8 +152,6 @@ function CollapseAnimBench(props: { count: number; label: string }) {
         v.toggleCollapsed(TOGGLE_ID);
         const expandFrames = await expandP;
 
-        const bench: AnimBenchResult = { collapseFrames, expandFrames };
-
         const lines = [
           `=== ${props.label} — collapse/expand animation bench ===`,
           `Collapse: ${collapseFrames.count} frames  avg:${collapseFrames.avgMs}ms  p50:${collapseFrames.p50Ms}ms  p95:${collapseFrames.p95Ms}ms  max:${collapseFrames.maxMs}ms`,
@@ -168,14 +159,14 @@ function CollapseAnimBench(props: { count: number; label: string }) {
         ].join('\n');
         console.log(lines);
         console.table({
-          collapse_avg: bench.collapseFrames.avgMs,
-          collapse_p50: bench.collapseFrames.p50Ms,
-          collapse_p95: bench.collapseFrames.p95Ms,
-          collapse_max: bench.collapseFrames.maxMs,
-          expand_avg: bench.expandFrames.avgMs,
-          expand_p50: bench.expandFrames.p50Ms,
-          expand_p95: bench.expandFrames.p95Ms,
-          expand_max: bench.expandFrames.maxMs,
+          collapse_avg: collapseFrames.avgMs,
+          collapse_p50: collapseFrames.p50Ms,
+          collapse_p95: collapseFrames.p95Ms,
+          collapse_max: collapseFrames.maxMs,
+          expand_avg: expandFrames.avgMs,
+          expand_p50: expandFrames.p50Ms,
+          expand_p95: expandFrames.p95Ms,
+          expand_max: expandFrames.maxMs,
         });
         setResult(lines);
       });

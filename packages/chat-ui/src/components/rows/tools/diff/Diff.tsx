@@ -144,7 +144,7 @@ export function DiffLines(props: DiffLinesProps) {
     const newHl = caches.peekHighlight(newCode, lang);
     const oldHl = props.item.oldText
       ? caches.peekHighlight(oldCode, lang)
-      : { lines: [] as CodeToken[][], rootStyle: '' };
+      : { lines: [] as CodeToken[][] };
     if (newHl && oldHl) {
       paint(newHl.lines, oldHl.lines);
       return;
@@ -166,7 +166,7 @@ export function DiffLines(props: DiffLinesProps) {
   });
 
   // Geometry source of truth: each row is pinned to the exact line height that
-  // diffDef.measure() reserved (theme.fonts.code.lineHeight). Applied inline so
+  // diffUnitDef.measure() reserved (theme.fonts.code.lineHeight). Applied inline so
   // the rendered height never drifts from the measured height via a CSS variable.
   const lineH = () => props.codeLineHeight();
 
@@ -190,30 +190,6 @@ export function DiffLines(props: DiffLinesProps) {
           )}
         </For>
       </div>
-    </div>
-  );
-}
-
-// ── Diff (legacy combined component for contract tests) ───────────────────────
-
-/** @deprecated Use diffDef.Render via Project instead. Kept for open-file.contract.test.tsx. */
-export type DiffProps = {
-  item: ChatDiff;
-  layout: DiffLayout;
-  codeLineHeight: () => number;
-};
-
-export function Diff(props: DiffProps) {
-  return (
-    <div>
-      <DiffHeader
-        item={props.item}
-        adds={props.layout.adds}
-        dels={props.layout.dels}
-        headerH={32}
-        hasBody
-      />
-      <DiffLines item={props.item} layout={props.layout} codeLineHeight={props.codeLineHeight} />
     </div>
   );
 }

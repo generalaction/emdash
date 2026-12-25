@@ -157,7 +157,7 @@ export const MixedPriorities: Story = {
 /**
  * Streaming plan: tasks are appended one-by-one via `plan_update` dispatches.
  * Starts collapsed so the capped preview window auto-scrolls to each new task,
- * then settles on `turn_done`. Click the header to expand the full list.
+ * then settles when the turn commits. Click the header to expand the full list.
  */
 export const Streaming: Story = {
   render: () => {

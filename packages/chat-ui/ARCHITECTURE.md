@@ -98,8 +98,7 @@ when a tab is shown/hidden) without losing the transcript. Block object identiti
 are stable across view cycles, so WeakMap measurement caches continue to hit on
 re-mount.
 
-Collapse state is owned by `ChatView` (it is view state, not model state). The
-`view.saveState()` / `view.restoreState()` API snapshots and restores it across
+Collapse state is owned by `ChatState` (`viewState`), so it survives view
 re-mounts.
 
 ### Hardened scheduler
@@ -426,9 +425,8 @@ object references, which lets the identity-based memo (`nodeMemo`, a `WeakMap`
 keyed by the item object) skip re-measuring them entirely. Only `activeTurn` rows
 — the ones actually changing — bypass that cache and re-measure each tick.
 
-Collapse flags are owned by `ChatView` as view state (a `createStore` keyed by
-item id). They survive within a view's lifetime and can be snapshotted via
-`view.saveState()` / `view.restoreState()` when the view is torn down and re-created.
+Collapse flags are owned by `ChatState` (`viewState`, a `createStore` keyed by
+item id), so they survive when a view is torn down and re-created.
 
 ---
 
@@ -746,35 +744,9 @@ and visual snapshot tests cover the new kind:
 
 ### 5. Add a height contract test
 
-Create `src/tests/status.contract.test.tsx`. The contract test verifies that
-`measure()` returns an exact height, protecting against slot-height drift:
-
-```tsx
-import { describe, expect, it } from 'vitest';
-import { DEFAULT_THEME } from '../core/theme';
-import { createChatCaches } from '../core/caches';
-import { makeContractCtx, renderAndMeasure } from './contract';
-import { statusDef } from '../components/status/status.def';
-
-const ctx = makeContractCtx({ width: 640 });
-const item: ChatStatus = { kind: 'status', id: 's1', text: 'Indexing…' };
-
-describe('statusDef height contract', () => {
-  it('measure height matches rendered height', async () => {
-    const layout = statusDef.measure(item, ctx);
-    const renderedH = await renderAndMeasure(
-      <statusDef.Render item={item} layout={layout} ctx={/* RenderCtx */} />,
-      layout.height
-    );
-    expect(renderedH).toBe(layout.height);
-  });
-});
-```
-
-The `renderAndMeasure` helper (see `src/tests/contract.tsx`) mounts the
-component in a headless browser, reads the actual DOM height, and compares
-it to the engine's prediction. A failing test here means a slot height
-constant or padding value is wrong.
+Create `src/status.contract.test.tsx`. Follow an existing one such as
+`src/table.contract.test.tsx`: mount the row through `createChatView` with a
+seeded `ChatState`, then compare the rendered DOM with what the engine reserved.
 
 ---
 

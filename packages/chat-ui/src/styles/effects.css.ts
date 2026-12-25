@@ -1,9 +1,5 @@
 /**
- * effects.css.ts — ports the @utility effects from the old tokens.css §3.
- *
- * text-shimmer, fade-overlay-top/bottom, and plan-spinner are now typed VE
- * style objects. Components import the class names directly instead of using
- * Tailwind utility strings.
+ * effects.css.ts — text-shimmer, fade-overlay-top/bottom and plan-spinner as typed VE styles.
  *
  * The keyframe names are scoped by VE so they never collide in the host app.
  */

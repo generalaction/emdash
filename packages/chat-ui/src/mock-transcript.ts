@@ -3,10 +3,8 @@ import type {
   ChatItem,
   ChatPlanEntry,
   ChatResourceLink,
-  ChatRole,
   FileOpKind,
   ResourceTarget,
-  ToolStatus,
   TranscriptTurn,
 } from './model';
 
@@ -414,7 +412,7 @@ const PLAN_ENTRIES: ChatPlanEntry[] = [
   },
   {
     content:
-      'Update `generateMockTranscript` to include diff, thought-role, and plan rows with varied content magnitude',
+      'Update `generateMockTranscript` to include diff and plan rows with varied content magnitude',
     status: 'completed',
     priority: 'high',
   },
@@ -463,14 +461,14 @@ const RESOURCE_LINK_NAMES = [
 /**
  * Generate a deterministic mix of ChatItems covering every current renderer:
  * user messages, thinking (done), file-op (single + multi), execute
- * (done/error), generic tool rows, diff (modify + new-file), thought-role
- * messages, plans, and resource-link rows.
+ * (done/error), generic tool rows, diff (modify + new-file), plans, and
+ * resource-link rows.
  *
  * All rows have terminal status so the perf stories don't spin live timers.
- * IDs are stable (`msg-0`, `exec-4`, …) — the height cache and ViewStateStore
+ * IDs are stable (`msg-0`, `exec-4`, …) — the height cache and ViewState
  * are keyed by item id.
  *
- * The 16-item cycle is:
+ * The 15-item cycle is:
  *   0  user message
  *   1  thinking done
  *   2  file-op single read
@@ -482,11 +480,10 @@ const RESOURCE_LINK_NAMES = [
  *   8  diff new file (oldText null)
  *   9  assistant message (code/table heavy)
  *   10 file-op delete or move
- *   11 thought-role message (short reasoning aside)
- *   12 file-op multi edit with error status (terminal)
- *   13 assistant message (heavy: large table or large code)
- *   14 plan (task list with mixed statuses and priorities)
- *   15 resource-link (workspace-file / external / opaque)
+ *   11 file-op multi edit with error status (terminal)
+ *   12 assistant message (heavy: large table or large code)
+ *   13 plan (task list with mixed statuses and priorities)
+ *   14 resource-link (workspace-file / external / opaque)
  */
 export function generateMockTranscript(
   count = 6000,
@@ -496,7 +493,7 @@ export function generateMockTranscript(
   const rng = makeRng(seed);
   const items: ChatItem[] = [];
 
-  const CYCLE = 16;
+  const CYCLE = 15;
 
   // For very large counts, intern a fixed pool of long heading/mention/inline-code
   // rich bodies and share string references across assistant rows. This keeps a
@@ -517,7 +514,7 @@ export function generateMockTranscript(
       items.push({
         kind: 'message',
         id: `msg-${i}`,
-        role: 'user' as ChatRole,
+        role: 'user',
         text: words(rng, 4, 16) + '?',
       });
     } else if (slot === 1) {
@@ -536,8 +533,8 @@ export function generateMockTranscript(
       items.push({
         kind: 'file-op',
         id: `fo-${i}`,
-        op: 'read' as FileOpKind,
-        status: 'done' as ToolStatus,
+        op: 'read',
+        status: 'done',
         ops: [{ path: pick(rng, FILE_PATHS) }],
       });
     } else if (slot === 3) {
@@ -545,20 +542,17 @@ export function generateMockTranscript(
       items.push({
         kind: 'message',
         id: `msg-${i}`,
-        role: 'assistant' as ChatRole,
+        role: 'assistant',
         text: assistantBody(i, 0, () => bodyFor(rng, i)),
       });
     } else if (slot === 4) {
-      // ── execute done (occasional error, ~20% no duration) ─────────────────
+      // ── execute done (occasional error) ───────────────────────────────────
       const isError = rng() < 0.1;
-      const hasDuration = rng() > 0.2;
       items.push({
         kind: 'execute',
         id: `exec-${i}`,
         command: pick(rng, COMMANDS),
-        status: isError ? 'error' : ('done' as ToolStatus),
-        startedAt: 0,
-        ...(hasDuration ? { durationMs: 500 + Math.floor(rng() * 4500) } : {}),
+        status: isError ? 'error' : 'done',
       });
     } else if (slot === 5) {
       // ── file-op multi edit (2-8 paths) ───────────────────────────────────
@@ -567,8 +561,8 @@ export function generateMockTranscript(
       items.push({
         kind: 'file-op',
         id: `fo-${i}`,
-        op: 'edit' as FileOpKind,
-        status: 'done' as ToolStatus,
+        op: 'edit',
+        status: 'done',
         ops,
       });
     } else if (slot === 6) {
@@ -577,7 +571,7 @@ export function generateMockTranscript(
         kind: 'tool',
         id: `tool-${i}`,
         name: pick(rng, GENERIC_TOOL_NAMES),
-        status: 'done' as ToolStatus,
+        status: 'done',
         inputSummary: pick(rng, GENERIC_TOOL_SUMMARIES),
       });
     } else if (slot === 7) {
@@ -596,7 +590,7 @@ export function generateMockTranscript(
         path,
         oldText: sample.oldText,
         newText: sample.newText,
-        status: 'done' as ToolStatus,
+        status: 'done',
       });
     } else if (slot === 8) {
       // ── diff new file (oldText null) ──────────────────────────────────────
@@ -608,14 +602,14 @@ export function generateMockTranscript(
         path,
         oldText: null,
         newText: sample.newText,
-        status: 'done' as ToolStatus,
+        status: 'done',
       });
     } else if (slot === 9) {
       // ── assistant message (varied markdown, offset phase from slot 3) ─────
       items.push({
         kind: 'message',
         id: `msg-${i}`,
-        role: 'assistant' as ChatRole,
+        role: 'assistant',
         text: assistantBody(i, 7, () => bodyFor(rng, i + 3)),
       });
     } else if (slot === 10) {
@@ -625,37 +619,29 @@ export function generateMockTranscript(
         kind: 'file-op',
         id: `fo-${i}`,
         op,
-        status: 'done' as ToolStatus,
+        status: 'done',
         ops: [{ path: pick(rng, FILE_PATHS) }],
       });
     } else if (slot === 11) {
-      // ── thought-role message (short reasoning aside) ───────────────────────
-      items.push({
-        kind: 'message',
-        id: `msg-${i}`,
-        role: 'thought' as ChatRole,
-        text: words(rng, 10, 35) + '.',
-      });
-    } else if (slot === 12) {
       // ── file-op multi edit with error status (terminal) ───────────────────
       const opCount = 1 + Math.floor(rng() * 3); // 1-3 paths
       const ops = Array.from({ length: opCount }, () => ({ path: pick(rng, FILE_PATHS) }));
       items.push({
         kind: 'file-op',
         id: `fo-${i}`,
-        op: 'edit' as FileOpKind,
-        status: 'error' as ToolStatus,
+        op: 'edit',
+        status: 'error',
         ops,
       });
-    } else if (slot === 13) {
+    } else if (slot === 12) {
       // ── assistant message (heavy — large table or large code) ──────────────
       items.push({
         kind: 'message',
         id: `msg-${i}`,
-        role: 'assistant' as ChatRole,
+        role: 'assistant',
         text: assistantBody(i, 13, () => heavyBodyFor(rng, i)),
       });
-    } else if (slot === 14) {
+    } else if (slot === 13) {
       // ── plan (task list with mixed statuses and priorities) ───────────────
       items.push({
         kind: 'plan',
@@ -663,7 +649,7 @@ export function generateMockTranscript(
         entries: PLAN_ENTRIES,
       });
     } else {
-      // slot === 15: resource-link row (workspace-file / external / opaque)
+      // slot === 14: resource-link row (workspace-file / external / opaque)
       const targetIdx = Math.floor(rng() * RESOURCE_LINK_TARGETS.length);
       const target = RESOURCE_LINK_TARGETS[targetIdx];
       const name = RESOURCE_LINK_NAMES[targetIdx];

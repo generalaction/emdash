@@ -658,8 +658,8 @@ export function Prose(props: ProseProps) {
           lineWords += wc;
         }
 
-        // Also reuse if the previous frame had a cached wordCount of 0 (e.g. from
-        // non-streaming) or had identical content with no streaming spans needed.
+        // Also reuse the previous line when neither frame needs streaming spans
+        // and the content is identical.
         if (
           prev !== undefined &&
           prev.fragWordOffsets === undefined &&

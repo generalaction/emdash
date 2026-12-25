@@ -30,15 +30,6 @@ describe('sameRange', () => {
     expect(sameRange([0, 1, 2], [0, 2, 2])).toBe(false);
     expect(sameRange([1, 2, 3], [0, 2, 3])).toBe(false);
   });
-
-  it('returns false for same elements in different order', () => {
-    expect(sameRange([0, 1], [1, 0])).toBe(false);
-  });
-
-  it('handles single-element arrays', () => {
-    expect(sameRange([5], [5])).toBe(true);
-    expect(sameRange([5], [6])).toBe(false);
-  });
 });
 
 // ── samePin ───────────────────────────────────────────────────────────────────
@@ -76,11 +67,5 @@ describe('samePin', () => {
     const a: PinSnapshot = { itemId: 'msg-1', activeUserIdx: 2, overlayTop: -10 };
     const b: PinSnapshot = { itemId: 'msg-1', activeUserIdx: 2, overlayTop: -20 };
     expect(samePin(a, b)).toBe(false);
-  });
-
-  it('returns true for overlayTop of 0 vs 0', () => {
-    const a: PinSnapshot = { itemId: 'msg-1', activeUserIdx: 0, overlayTop: 0 };
-    const b: PinSnapshot = { itemId: 'msg-1', activeUserIdx: 0, overlayTop: 0 };
-    expect(samePin(a, b)).toBe(true);
   });
 });

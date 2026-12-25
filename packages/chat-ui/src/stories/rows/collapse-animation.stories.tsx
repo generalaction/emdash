@@ -1,7 +1,7 @@
 /**
  * Collapse/expand animation story.
  *
- * All collapsible row types start pre-expanded. Click any header to toggle.
+ * The thinking row starts expanded; click any header to toggle.
  * The animation duration is adjustable via the `durationMs` control — it writes
  * to `collapseAnimationDefaults` so the change takes effect on the next toggle.
  *
@@ -50,7 +50,6 @@ const ITEMS: ChatItem[] = [
     command:
       'pnpm run typecheck --filter=@emdash/desktop && pnpm run test --filter=@emdash/desktop -- --run',
     status: 'done',
-    startedAt: Date.now() - 2000,
   },
   {
     kind: 'plan',
@@ -99,8 +98,8 @@ type PlaygroundArgs = {
 /**
  * Interactive playground with all collapsible row types.
  *
- * All rows start expanded — click any header/bubble to collapse, click again
- * to expand. The `durationMs` slider controls animation speed; the change is
+ * The thinking row starts expanded — click any header/bubble to toggle.
+ * The `durationMs` slider controls animation speed; the change is
  * applied on the next toggle (the module-level default is updated reactively).
  */
 function CollapsePlayground(args: PlaygroundArgs) {
@@ -173,7 +172,6 @@ export const Execute: Story = {
           id: 'exec-solo',
           command: 'pnpm run build --filter=@emdash/chat-ui',
           status: 'done',
-          startedAt: Date.now() - 800,
         },
         { kind: 'message', id: 'a1', role: 'assistant', text: 'Build complete.' },
       ]}

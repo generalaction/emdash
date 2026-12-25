@@ -2,15 +2,14 @@
  * Highlighter — ChatHighlighter interface + default factory.
  *
  * chat-ui defines the `ChatHighlighter` contract; consumers (emdash-desktop)
- * can inject their own implementation through ChatRootProps / MountChatOptions.
+ * can inject their own implementation through createChatContext({ highlighter }).
  * When no highlighter is provided, `createDefaultHighlighter()` is used, which
  * wraps a bundled Shiki singleton with the chat-ui owned em-light/em-dark themes.
  *
  * IMPORTANT — dual-theme contract: any ChatHighlighter implementation MUST call
  * Shiki (or equivalent) with `themes: { light, dark }, defaultColor: false` so
- * the token htmlStyle properties carry `--shiki-light` / `--shiki-dark` vars and
- * rootStyle carries `--shiki-light-bg` / `--shiki-dark-bg`. Code.tsx and
- * diff.module.css consume these exact var names via `.emdark:` variant classes.
+ * the token htmlStyle properties carry `--shiki-light` / `--shiki-dark` vars.
+ * code.css.ts and diff.css.ts consume these exact var names.
  */
 
 import bash from '@shikijs/langs/bash';
@@ -34,11 +33,6 @@ export type CodeToken = {
 
 /** Result of highlighting a code block. */
 export type HighlightResult = {
-  /**
-   * Inline style string to set on the block wrapper to supply the background
-   * CSS vars: `--shiki-light-bg` and `--shiki-dark-bg`.
-   */
-  rootStyle: string;
   /** Per-line token arrays. Length matches the number of `\n`-split lines. */
   lines: CodeToken[][];
 };
@@ -47,9 +41,8 @@ export type HighlightResult = {
  * Syntax highlighter adapter contract owned by chat-ui.
  *
  * Implementations MUST emit the dual-theme CSS-var contract consumed by
- * Code.tsx and diff.module.css:
+ * code.css.ts and diff.css.ts:
  *   token htmlStyle → --shiki-light / --shiki-dark
- *   rootStyle       → --shiki-light-bg / --shiki-dark-bg
  *
  * Return null for unsupported / unrecognised languages (the cache handles it
  * gracefully — the code renders un-highlighted).
@@ -124,17 +117,13 @@ export function computeHighlightRaw(code: string, resolvedLang: string): Highlig
     })
   );
 
-  const rootStyle = typeof result.bg === 'string' ? result.bg : '';
-  return { rootStyle, lines };
+  return { lines };
 }
 
 /**
  * Create the default ChatHighlighter backed by the bundled em-light/em-dark
  * Shiki themes and a fixed set of common languages. Used automatically when no
- * highlighter is injected through ChatRootProps.
- *
- * For the emdash desktop app, inject a custom highlighter via the prop instead
- * so the app-singleton Shiki instance with the full language set is used.
+ * highlighter is passed to createChatContext.
  */
 export function createDefaultHighlighter(): ChatHighlighter {
   return {

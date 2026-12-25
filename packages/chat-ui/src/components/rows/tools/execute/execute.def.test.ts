@@ -59,7 +59,6 @@ describe('executeFromItem', () => {
     );
     expect(result.outputLines).toBe(lines);
     expect(result.outputVersion).toBe(7);
-    expect(result.terminalId).toBe('term-1');
   });
 
   it('collapses upstream truncation into a single outputTruncated flag', () => {
@@ -79,7 +78,6 @@ describe('executeFromItem', () => {
       )
     ).toMatchObject({
       outputLines: ['static fallback'],
-      terminalId: 'term-1',
     });
   });
 

@@ -762,23 +762,13 @@
   --chat-user-card-border-hover: var(--border-1);
   --chat-mention-chip-bg: var(--background-2);
   --chat-mention-chip-fg: var(--foreground);
-  --chat-mention-file-bg: var(--background-2);
-  --chat-mention-file-fg: var(--foreground);
-  --chat-mention-issue-bg: var(--background-info);
-  --chat-mention-issue-fg: var(--foreground-info);
-  --chat-mention-symbol-bg: var(--background-info);
-  --chat-mention-symbol-fg: var(--foreground-info);
   --chat-mention-custom-bg: var(--background-2);
   --chat-mention-custom-fg: var(--foreground);
   --chat-diff-added: var(--foreground-diff-added);
   --chat-diff-deleted: var(--foreground-diff-deleted);
-  --chat-diff-modified: var(--foreground-diff-modified);
   --chat-link: var(--foreground-info);
-  --chat-bubble-user: var(--background-3);
-  --chat-bubble-user-fg: var(--foreground);
   --chat-mention-bg: var(--background-info);
   --chat-mention-fg: var(--foreground-info);
-  --chat-code-bg: var(--background-1);
   --chat-code-inline-bg: rgba(0, 0, 0, 0.06);
   --chat-table-header-bg: var(--background-1);
   /* Keep in sync with CHAT_FONT_SANS / CHAT_FONT_MONO in
@@ -792,7 +782,6 @@
   --chat-radius-sm: 0.375rem;
   --chat-radius-md: 0.5rem;
   --chat-radius-lg: 0.625rem;
-  --chat-radius-xl: 0.875rem;
   --chat-radius-full: 9999px;
 }
 
@@ -810,23 +799,13 @@
   --chat-user-card-border-hover: var(--border-1);
   --chat-mention-chip-bg: var(--neutral-5);
   --chat-mention-chip-fg: var(--foreground);
-  --chat-mention-file-bg: var(--neutral-5);
-  --chat-mention-file-fg: var(--foreground);
-  --chat-mention-issue-bg: var(--background-info);
-  --chat-mention-issue-fg: var(--foreground-info);
-  --chat-mention-symbol-bg: var(--background-info);
-  --chat-mention-symbol-fg: var(--foreground-info);
   --chat-mention-custom-bg: var(--neutral-5);
   --chat-mention-custom-fg: var(--foreground);
   --chat-diff-added: var(--foreground-diff-added);
   --chat-diff-deleted: var(--foreground-diff-deleted);
-  --chat-diff-modified: var(--foreground-diff-modified);
   --chat-link: var(--foreground-info);
-  --chat-bubble-user: var(--background-3);
-  --chat-bubble-user-fg: var(--foreground);
   --chat-mention-bg: var(--background-info);
   --chat-mention-fg: var(--foreground-info);
-  --chat-code-bg: var(--background-2);
   --chat-code-inline-bg: rgba(255, 255, 255, 0.08);
   --chat-table-header-bg: var(--background-2);
   /* Keep in sync with CHAT_FONT_SANS / CHAT_FONT_MONO in
@@ -840,7 +819,6 @@
   --chat-radius-sm: 0.375rem;
   --chat-radius-md: 0.5rem;
   --chat-radius-lg: 0.625rem;
-  --chat-radius-xl: 0.875rem;
   --chat-radius-full: 9999px;
 }
 

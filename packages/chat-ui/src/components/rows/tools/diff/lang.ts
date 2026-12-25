@@ -1,10 +1,8 @@
 /**
- * lang — language detection and icon utilities for the diff component.
+ * lang — language detection for the diff component.
  *
  * `langFromPath`  extracts the file extension and returns a canonical language
  *                 string compatible with highlightCode() in highlighter.ts.
- * `LangIcon`      maps extensions to a simple text glyph with a generic fallback.
- *                 Richer icon integration is a future enhancement.
  */
 
 // ── Language detection ────────────────────────────────────────────────────────

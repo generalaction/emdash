@@ -40,7 +40,6 @@ export type ChatHistory = {
   prepend(turns: readonly TranscriptTurn[]): void;
   /**
    * Append turns after the current committed history (commit path / bulk add).
-   * Patches the id map incrementally (O(new)).
    */
   append(turns: readonly TranscriptTurn[]): void;
 };
@@ -49,9 +48,8 @@ export type ChatHistory = {
 
 export type ActiveTurn = {
   /**
-   * The current desired snapshot — the full intended turn state, including any
-   * text that may still be buffered in an overlying smoother. Callers that want
-   * to extend the turn should read from here.
+   * The current desired snapshot — the full intended turn state. Callers that
+   * want to extend the turn should read from here.
    */
   get(): TranscriptTurn | null;
   /**

@@ -6,7 +6,7 @@
  * TranscriptApi calls and re-runs on every story re-mount. ChatHostExpanded
  * pre-toggles a specific item so expanded-state stories start already opened.
  *
- * All hosts default onStop to dispatch `turn_cancelled` so stop-button
+ * All hosts default onStop to commit the active turn as cancelled so stop-button
  * stories work interactively out of the box. Pass a custom `commands` to
  * override or extend any callback.
  */
@@ -73,7 +73,7 @@ export type ChatHostProps = {
 
 /**
  * Build a merged ChatCommands object that defaults to:
- *  - optimistic stop (dispatch `turn_cancelled` on stop)
+ *  - optimistic stop (commit the active turn as cancelled on stop)
  * so stop-button stories work interactively out of the box.
  * Caller-supplied overrides replace any of these defaults.
  */
@@ -163,10 +163,6 @@ export function ChatHost(props: ChatHostProps) {
   );
 }
 
-/**
- * Run a sequence of transcript mutations with optional delays.
- * Returns a function that starts the sequence; call once on mount.
- */
 export type ScriptStep =
   | { kind: 'seed'; items: Array<ChatItem | TranscriptTurn> }
   | { kind: 'call'; fn: (api: TranscriptApi) => void }
@@ -179,7 +175,7 @@ export function ScriptedChat(props: {
   commands?: ChatCommands;
   /**
    * Optional transcript wrapper. Receives the internally-created TranscriptApi
-   * and must return a compatible API (e.g. createStreamSmoother). Any `dispose`
+   * and must return a compatible API. Any `dispose`
    * method returned by the wrapper is called on cleanup.
    */
   wrapTranscript?: (api: TranscriptApi) => TranscriptApi & { dispose?: () => void };
@@ -191,7 +187,7 @@ export function ScriptedChat(props: {
     ctx.dispose();
   });
 
-  // Apply the optional wrapper (e.g. createStreamSmoother) so the script
+  // Apply the optional wrapper so the script
   // drives the wrapper which in turn feeds the real transcript.
   const api = props.wrapTranscript ? props.wrapTranscript(state.transcript) : state.transcript;
 

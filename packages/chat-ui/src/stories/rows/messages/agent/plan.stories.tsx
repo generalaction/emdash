@@ -33,7 +33,7 @@ const ENTRIES_IN_PROGRESS: ChatPlanEntry[] = [
   { content: 'Run typecheck, lint, and tests', status: 'pending', priority: 'high' },
 ];
 
-/** Collapsed plan — header only with progress badge. */
+/** Collapsed plan — header with progress count above a capped preview of the task list. */
 export const Collapsed: Story = {
   render: () => (
     <ChatHost items={[{ kind: 'plan', id: 'plan-1', entries: ENTRIES_IN_PROGRESS }]} height={80} />

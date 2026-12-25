@@ -1,7 +1,7 @@
 import { style } from '@vanilla-extract/css';
 import { vars } from '@styles/theme.css';
 
-// ── Geometry (feeds pretext measurement — do not change without updating metrics.ts) ──
+// ── Geometry (feeds pretext measurement — do not change without updating core/config.ts) ──
 
 /** A pre-laid-out line row. Height is set via inline style from the line-height constant. */
 export const pline = style({

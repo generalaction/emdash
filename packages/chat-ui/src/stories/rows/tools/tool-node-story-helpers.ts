@@ -7,7 +7,7 @@ export function toolNodeTurn(item: ToolNode): TranscriptTurn {
     id: 'tool-node-story-turn',
     seq: 0,
     initiator: 'agent',
-    items: [{ ...item, seq: item.seq } as TranscriptTurn['items'][number]],
+    items: [item],
   };
 }
 
@@ -21,7 +21,7 @@ export function setToolNode(item: ToolNode): ScriptStep {
           id: current?.id ?? 'tool-node-story-active-turn',
           seq: current?.seq ?? 0,
           initiator: 'agent',
-          items: [{ ...item, seq: item.seq } as TranscriptTurn['items'][number]],
+          items: [item],
         },
         'generating'
       );

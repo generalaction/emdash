@@ -1,7 +1,7 @@
 /**
  * global.css.ts — aggregated side-effect entry point for VE styles.
  *
- * Imported by index.tsx (replacing tailwind.css) once Phase 4 is complete.
+ * Imported by index.tsx.
  * Also used by contract-setup.ts and .storybook/preview.tsx.
  *
  * Import order matters for cascade precedence:

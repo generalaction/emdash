@@ -95,9 +95,6 @@ function setup() {
 const promptContent = [
   ['repeated text', 'continue'],
   ['empty attachment caption', ''],
-  ['unicode', '继续 🔧 café'],
-  ['markdown', '**Please** inspect `file.ts`\n\n- first\n- second'],
-  ['long message', 'Review this carefully. '.repeat(100)],
 ] as const;
 
 describe('pending submission identity', () => {

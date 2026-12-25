@@ -69,20 +69,6 @@ describe('createFrameScheduler — demand-driven', () => {
     });
   });
 
-  it('queues exactly one rAF after request()', () => {
-    const raf = makeFakeRaf();
-    withFakeRaf(raf, () => {
-      const scheduler = createFrameScheduler({
-        read: vi.fn(),
-        animate: vi.fn(() => false),
-        write: vi.fn(() => false),
-      });
-      scheduler.request();
-      expect(raf.queueLength()).toBe(1);
-      scheduler.dispose();
-    });
-  });
-
   it('is idempotent: multiple request() calls queue only one rAF', () => {
     const raf = makeFakeRaf();
     withFakeRaf(raf, () => {

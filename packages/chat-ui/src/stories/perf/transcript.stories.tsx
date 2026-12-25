@@ -7,8 +7,6 @@
  * Metrics:
  *   • Frame-time (avg / p50 / p95 / max ms) — lower is better
  *   • DOM node churn (total nodes added/removed by MutationObserver) — 0 after warmup is ideal
- *   • Row-component creations during the sweep — grows with rows scrolled past (one
- *     create/dispose per row entering/leaving the <For> window)
  */
 
 import { DEFAULT_THEME } from '@core/theme';
@@ -18,7 +16,7 @@ import { createChatContext } from '@/chat-context';
 import { ChatRoot } from '@/ChatRoot';
 import { generateMockTranscript, mockMentionProvider } from '@/mock-transcript';
 import { createChatState } from '@/state/chat-state';
-import { resetRowCreations, runPerfSweep } from '@/stories/_harness/perf-instrument';
+import { runPerfSweep } from '@/stories/_harness/perf-instrument';
 
 const meta: Meta = {
   title: 'Perf/Transcript',
@@ -58,13 +56,11 @@ function PerfHost(props: { count: number; label: string; height?: number; rich?:
           setResult('Could not find scroll container');
           return;
         }
-        resetRowCreations();
         const r = await runPerfSweep(props.label, sc, 3000);
         const summary = [
           `=== ${props.label} ===`,
           `Frames: ${r.frames.count}  avg:${r.frames.avgMs}ms  p50:${r.frames.p50Ms}ms  p95:${r.frames.p95Ms}ms  max:${r.frames.maxMs}ms`,
           `Churn: ${r.churn.totalNodes} nodes in ${r.churn.totalMutations} mutations (avg ${r.churn.avgNodesPerMutation}/mut)`,
-          `Row creations during sweep: ${r.rowCreationsDuringRun}`,
         ].join('\n');
         console.log(summary);
         console.table({
@@ -74,7 +70,6 @@ function PerfHost(props: { count: number; label: string; height?: number; rich?:
           'max frame ms': r.frames.maxMs,
           'churn nodes': r.churn.totalNodes,
           'churn mutations': r.churn.totalMutations,
-          'row creations': r.rowCreationsDuringRun,
         });
         setResult(summary);
       });

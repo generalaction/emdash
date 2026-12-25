@@ -16,7 +16,7 @@
  *   const view  = createChatView({ context: ctx, state, parent });
  */
 
-import { createRoot, createSignal } from 'solid-js';
+import { createSignal } from 'solid-js';
 import type { SharedCaches } from './core/caches';
 import { createSharedCaches } from './core/caches';
 import type { ChatConfig } from './core/config';
@@ -59,8 +59,6 @@ export type ChatContextOptions = {
 export type ChatContext = {
   /** Resolved theme (typography constants drive measurement geometry). */
   readonly theme: ChatTheme;
-  /** Chat configuration that produced the theme. */
-  readonly config: ChatConfig;
   /** Optional mention provider threaded into parse caches. */
   readonly mentionProvider: MentionProvider | undefined;
   /** Optional command provider threaded into parse caches. */
@@ -78,7 +76,7 @@ export type ChatContext = {
    * Call after fonts load (handled automatically) or after a typography change.
    */
   bumpEpoch(): void;
-  /** Dispose the context's reactive root. Safe to call after all views are disposed. */
+  /** Stop reacting to late font loads. Safe to call after all views are disposed. */
   dispose(): void;
 };
 
@@ -94,16 +92,10 @@ export function createChatContext(opts: ChatContextOptions = {}): ChatContext {
   const theme = opts.theme ?? buildChatTheme(config);
   const sharedCaches = createSharedCaches(opts.highlighter);
 
-  let measureEpoch!: () => number;
-  let bumpEpoch!: () => void;
-  let disposeRoot!: () => void;
-
-  createRoot((dispose) => {
-    disposeRoot = dispose;
-    const [epoch, setEpoch] = createSignal(0);
-    measureEpoch = epoch;
-    bumpEpoch = () => setEpoch((e) => e + 1);
-  });
+  const [measureEpoch, setEpoch] = createSignal(0);
+  const bumpEpoch = () => {
+    setEpoch((e) => e + 1);
+  };
 
   let disposed = false;
 
@@ -115,7 +107,6 @@ export function createChatContext(opts: ChatContextOptions = {}): ChatContext {
 
   return {
     theme,
-    config,
     mentionProvider: opts.mentionProvider,
     commandProvider: opts.commandProvider,
     sharedCaches,
@@ -123,7 +114,6 @@ export function createChatContext(opts: ChatContextOptions = {}): ChatContext {
     bumpEpoch,
     dispose() {
       disposed = true;
-      disposeRoot();
     },
   };
 }

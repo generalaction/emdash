@@ -1,8 +1,7 @@
 /**
  * layoutProse / measureProseNaturalWidth — pure geometry for a ProseBlock.
  *
- * Moved here from core/layout/layout-prose.ts so that layout logic lives
- * alongside the Prose renderer.  No DOM access; uses pretext for text shaping.
+ * No DOM access; uses pretext for text shaping.
  *
  * Break semantics:
  *   InlineRun[] may contain `{ kind: 'break' }` entries. These are treated as

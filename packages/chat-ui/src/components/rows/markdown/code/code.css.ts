@@ -1,10 +1,5 @@
 /**
  * code.css.ts — styles for Code.tsx.
- *
- * The complex patterns replaced here:
- *   [&_span]:text-(--shiki-light)         → globalStyle for spans inside wrapper
- *   emdark:[&_span]:text-(--shiki-dark)   → globalStyle with .emdark ancestor
- *   scrollbar-thin                         → custom scrollbar styles
  */
 
 import { globalStyle, style } from '@vanilla-extract/css';

@@ -1,10 +1,10 @@
 import type { ChatItem, TranscriptTurn } from '@/model';
 
 export type ActiveTurnEvent =
-  | { type: 'message_chunk'; id: string; role?: 'user' | 'assistant' | 'thought'; text: string }
+  | { type: 'message_chunk'; id: string; role?: 'user' | 'assistant'; text: string }
   | { type: 'thinking_chunk'; id: string; text: string; startedAt?: number }
   | { type: 'thinking_done'; id: string; durationMs?: number }
-  | { type: 'tool_start'; id: string; name: string; inputSummary?: string; parentId?: string }
+  | { type: 'tool_start'; id: string; name: string; inputSummary?: string }
   | {
       type: 'tool_update';
       id: string;
@@ -17,7 +17,6 @@ export type ActiveTurnEvent =
       id: string;
       op: 'read' | 'edit' | 'delete' | 'move';
       ops: Array<{ path: string }>;
-      parentId?: string;
     }
   | {
       type: 'file_op_update';
@@ -25,12 +24,11 @@ export type ActiveTurnEvent =
       ops?: Array<{ path: string }>;
       status?: 'running' | 'done' | 'error';
     }
-  | { type: 'execute_start'; id: string; command: string; startedAt?: number; parentId?: string }
+  | { type: 'execute_start'; id: string; command: string }
   | {
       type: 'execute_update';
       id: string;
       status?: 'running' | 'done' | 'error';
-      durationMs?: number;
     }
   | {
       type: 'diff_start';
@@ -38,7 +36,6 @@ export type ActiveTurnEvent =
       path: string;
       oldText: string | null;
       newText: string;
-      parentId?: string;
     }
   | { type: 'diff_update'; id: string; newText?: string; status?: 'running' | 'done' | 'error' }
   | {
@@ -50,10 +47,7 @@ export type ActiveTurnEvent =
         priority: 'high' | 'medium' | 'low';
       }>;
       streaming?: boolean;
-    }
-  | { type: 'plan_removed'; id: string }
-  | { type: 'resource_link_start'; id: string; [key: string]: unknown }
-  | { type: 'resource_link_update'; id: string; [key: string]: unknown };
+    };
 
 export function applyTurnEvent(
   turn: TranscriptTurn | null,
@@ -119,7 +113,6 @@ export function applyTurnEvent(
         name: event.name,
         status: 'running',
         inputSummary: event.inputSummary,
-        parentId: event.parentId,
       } as ChatItem);
     case 'tool_update':
       return upsert({ ...event, kind: 'tool', id: event.id } as ChatItem);
@@ -130,7 +123,6 @@ export function applyTurnEvent(
         op: event.op,
         status: 'running',
         ops: event.ops,
-        parentId: event.parentId,
       } as ChatItem);
     case 'file_op_update':
       return upsert({
@@ -145,15 +137,12 @@ export function applyTurnEvent(
         id: event.id,
         command: event.command,
         status: 'running',
-        startedAt: event.startedAt ?? Date.now(),
-        parentId: event.parentId,
       } as ChatItem);
     case 'execute_update':
       return upsert({
         kind: 'execute',
         id: event.id,
         status: event.status ?? existingStatus,
-        durationMs: event.durationMs,
       } as ChatItem);
     case 'diff_start':
       return upsert({
@@ -163,7 +152,6 @@ export function applyTurnEvent(
         oldText: event.oldText,
         newText: event.newText,
         status: 'running',
-        parentId: event.parentId,
       } as ChatItem);
     case 'diff_update':
       return upsert({
@@ -181,14 +169,6 @@ export function applyTurnEvent(
         entries: event.entries,
         streaming: event.streaming,
       } as ChatItem);
-    case 'plan_removed':
-      return {
-        ...baseTurn,
-        items: items.filter((item) => item.id !== event.id) as TranscriptTurn['items'],
-      };
-    case 'resource_link_start':
-    case 'resource_link_update':
-      return upsert({ kind: 'resource-link', ...event } as unknown as ChatItem);
   }
 }
 

@@ -225,24 +225,6 @@ export const ErrorMulti: Story = {
   ),
 };
 
-/** Permission request beneath a running file-read row. */
-export const RequestingPermission: Story = {
-  render: () => (
-    <ChatHost
-      items={[
-        {
-          kind: 'file-op',
-          id: 'fo-perm',
-          op: 'read',
-          status: 'running',
-          ops: [{ path: 'packages/chat-ui/src/model.ts' }],
-        },
-      ]}
-      height={120}
-    />
-  ),
-};
-
 /** Streaming new paths onto a read operation. */
 export const Generating: Story = {
   render: () => (

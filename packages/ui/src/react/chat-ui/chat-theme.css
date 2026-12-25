@@ -58,29 +58,18 @@
    * the paper transcript background in both themes. */
   --chat-mention-chip-bg: var(--em-surface-base-emphasis-hover);
   --chat-mention-chip-fg: var(--em-foreground);
-  /* Per-kind mention pill colors */
-  --chat-mention-file-bg: var(--em-surface-base-emphasis-hover);
-  --chat-mention-file-fg: var(--em-foreground);
-  --chat-mention-issue-bg: var(--em-background-info);
-  --chat-mention-issue-fg: var(--em-foreground-info);
-  --chat-mention-symbol-bg: var(--em-background-info);
-  --chat-mention-symbol-fg: var(--em-foreground-info);
+  /* Custom mention pill colors */
   --chat-mention-custom-bg: var(--em-surface-base-emphasis-hover);
   --chat-mention-custom-fg: var(--em-foreground);
 
   /* ── Diff / VCS ─────────────────────────────────────────────────────────── */
   --chat-diff-added: var(--em-foreground-diff-added);
   --chat-diff-deleted: var(--em-foreground-diff-deleted);
-  --chat-diff-modified: var(--em-foreground-diff-modified);
 
   /* ── Chat-specific semantic vars ────────────────────────────────────────── */
   --chat-link: var(--em-foreground-info);
-  --chat-bubble-user: var(--em-background-3);
-  --chat-bubble-user-fg: var(--em-foreground);
   --chat-mention-bg: var(--em-background-info);
   --chat-mention-fg: var(--em-foreground-info);
-  /* --em-neutral-1 is lightest gray in light mode and near-black in dark mode */
-  --chat-code-bg: var(--em-neutral-1);
   --chat-table-header-bg: var(--em-background-1);
 
   /* ── Non-color design tokens ─────────────────────────────────────────────── */
@@ -90,7 +79,6 @@
   --chat-radius-sm: 0.375rem;
   --chat-radius-md: 0.5rem;
   --chat-radius-lg: 0.625rem;
-  --chat-radius-xl: 0.875rem;
   --chat-radius-full: 9999px;
 }
 
@@ -101,5 +89,4 @@
 
 .emdark {
   --chat-code-inline-bg: rgba(255, 255, 255, 0.08);
-  --chat-code-bg: var(--em-neutral-1);
 }

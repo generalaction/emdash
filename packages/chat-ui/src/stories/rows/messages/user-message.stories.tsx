@@ -67,8 +67,8 @@ export const Overflowing: Story = {
 
 /**
  * User message while the agent is generating — shows the hover border and
- * stop button overlay on hover. Clicking the stop button dispatches
- * `turn_cancelled` (via the harness default onStop), removing the button.
+ * stop button overlay on hover. Clicking the stop button commits the turn as
+ * cancelled (via the harness default onStop), removing the button.
  *
  * To see the stop button: hover the user message card.
  */
@@ -115,7 +115,7 @@ export const Generating: Story = {
               api.activeTurn.set(applyTurnEvent(api.activeTurn.get(), ev), 'generating');
             },
           },
-          // No turn_done — leaves the turn open so turnStatus stays 'generating'
+          // No commit — leaves the turn open so turnStatus stays 'generating'
         ]
       )}
     />

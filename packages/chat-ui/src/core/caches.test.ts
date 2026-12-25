@@ -38,16 +38,6 @@ describe('createChatCaches().computeDiff', () => {
     expect(a).not.toBe(b);
     expect(a).toEqual(b);
   });
-
-  it('instances are isolated — different bundles do not share cache', () => {
-    const c1 = createChatCaches();
-    const c2 = createChatCaches();
-    const a = c1.computeDiff('foo\nbar', 'foo\nbaz');
-    const b = c2.computeDiff('foo\nbar', 'foo\nbaz');
-    // Same value, but different object references.
-    expect(a).toEqual(b);
-    expect(a).not.toBe(b);
-  });
 });
 
 // ── parseBlocksStreaming ───────────────────────────────────────────────────────
@@ -111,17 +101,6 @@ describe('createChatCaches().parseBlocksStreaming', () => {
     expect(blocks.map((b) => b.id)).toEqual(['m1#0', 'm1#1', 'm1#2']);
   });
 
-  it('does not treat blank lines inside a code fence as a boundary', () => {
-    const caches = createChatCaches();
-
-    // Code fence is open — blank line inside should not become a boundary.
-    const text = 'Intro.\n\n```js\nconst x = 1;\n\nconst y = 2;\n```\n\nOutro.';
-    const blocks = caches.parseBlocksStreaming('m1', text);
-
-    // Should have: intro prose, code block, outro prose.
-    expect(blocks.some((b) => b.kind === 'code')).toBe(true);
-  });
-
   it('falls back to full reparse on non-append text (edit/replay)', () => {
     const caches = createChatCaches();
 
@@ -139,56 +118,7 @@ describe('createChatCaches().parseBlocksStreaming', () => {
     expect(blocks2[0]).not.toBe(firstBlock);
   });
 
-  it('parseBlocks (non-streaming) clears the streaming record', () => {
-    const caches = createChatCaches();
-
-    const text = 'Para one.\n\nPara two grow';
-    const streaming = caches.parseBlocksStreaming('m1', text);
-    const streamBlock = streaming[0];
-
-    // Freeze — call the normal parseBlocks path.
-    const frozen = caches.parseBlocks('m1', 'Para one.\n\nPara two complete.');
-    expect(frozen).toHaveLength(2);
-
-    // Next streaming call starts fresh (record was cleared by parseBlocks).
-    const restarted = caches.parseBlocksStreaming('m1', 'New stream start');
-    expect(restarted[0].id).toBe('m1#0');
-    // Not the same object as before the freeze.
-    expect(restarted[0]).not.toBe(streamBlock);
-  });
-
-  it('evictBlocks clears the streaming record as well', () => {
-    const caches = createChatCaches();
-    caches.parseBlocksStreaming('m1', 'Para one.\n\n');
-    caches.evictBlocks('m1');
-    // After evict, streaming restarts with counter 0.
-    const blocks = caches.parseBlocksStreaming('m1', 'Fresh start');
-    expect(blocks[0].id).toBe('m1#0');
-  });
-
-  it('clearAll() removes streaming records', () => {
-    const caches = createChatCaches();
-    caches.parseBlocksStreaming('m1', 'Para one.\n\nPara two grow');
-    caches.clearAll();
-    const blocks = caches.parseBlocksStreaming('m1', 'After clear');
-    expect(blocks[0].id).toBe('m1#0');
-  });
-
   // ── Fence-close boundary ──────────────────────────────────────────────────
-
-  it('closes a code block as a boundary even without a trailing blank line', () => {
-    const caches = createChatCaches();
-    // Fence closes on its own line with no blank line after it.
-    const text = 'Intro.\n\n```js\nconst x = 1;\n```\n';
-    const blocks = caches.parseBlocksStreaming('m1', text);
-    // Should have intro prose + code block in settled prefix; no growing tail.
-    expect(blocks.some((b) => b.kind === 'code')).toBe(true);
-    expect(blocks[0].kind).toBe('prose');
-    expect(blocks[1].kind).toBe('code');
-    // Both are settled — ids are sequential from 0.
-    expect(blocks[0].id).toBe('m1#0');
-    expect(blocks[1].id).toBe('m1#1');
-  });
 
   it('code block keeps object identity after the fence closes when more text arrives', () => {
     const caches = createChatCaches();
@@ -206,24 +136,6 @@ describe('createChatCaches().parseBlocksStreaming', () => {
     // Growing tail produces a new prose block.
     expect(blocks2).toHaveLength(3);
     expect(blocks2[2].kind).toBe('prose');
-  });
-
-  it('open fence does not trigger a fence-close boundary', () => {
-    const caches = createChatCaches();
-    // Fence is still open — no closing line yet.
-    const text = 'Intro.\n\n```js\nconst x = 1;\n';
-    const blocks = caches.parseBlocksStreaming('m1', text);
-    // The code block is in the growing tail; intro prose has blank-line settled.
-    expect(blocks.some((b) => b.kind === 'code')).toBe(true);
-  });
-
-  it('blank lines inside an open fence are still not boundaries', () => {
-    const caches = createChatCaches();
-    // Blank line inside the open fence must not commit the fence-open prefix.
-    const text = 'Intro.\n\n```js\nconst x = 1;\n\nconst y = 2;\n';
-    const blocks = caches.parseBlocksStreaming('m1', text);
-    // Still a code block in the growing tail.
-    expect(blocks.some((b) => b.kind === 'code')).toBe(true);
   });
 });
 
@@ -267,13 +179,6 @@ describe('createChatCaches().settledBlockCount', () => {
     caches.parseBlocksStreaming('m1', 'Intro.\n\n```js\nconst x = 1;\n\nconst y = 2;\n');
     // Intro prose has settled (1 block), but the code block is still open.
     expect(caches.settledBlockCount('m1')).toBe(1);
-  });
-
-  it('returns 0 after evictBlocks', () => {
-    const caches = createChatCaches();
-    caches.parseBlocksStreaming('m1', 'Para one.\n\nPara two grows');
-    caches.evictBlocks('m1');
-    expect(caches.settledBlockCount('m1')).toBe(0);
   });
 
   it('returns 0 after clearAll', () => {

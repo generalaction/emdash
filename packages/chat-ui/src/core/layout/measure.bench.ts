@@ -1,7 +1,7 @@
 /**
- * Node micro-benchmarks for layout hot paths.
+ * Micro-benchmarks for layout hot paths.
  *
- * All benchmarks run in the `node` Vitest project (pure JS, no DOM).
+ * Benchmarks run in the `browser` Vitest project: REGISTRY transitively uses solid-js/web.
  * Use `pnpm --filter @emdash/chat-ui run test:bench` to execute.
  *
  * Scenarios:

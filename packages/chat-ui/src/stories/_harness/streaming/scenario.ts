@@ -23,7 +23,7 @@ import { applyTurnEvent } from '@/stories/_harness/turn-reducer';
  * Reads the current desired snapshot from `api.activeTurn.get()`, folds in the
  * event immutably, and pushes the result via `api.activeTurn.set`.  Used by all
  * scenario step functions so they work with both the raw transcript and any
- * wrapTranscript adapter (e.g. createStreamSmoother).
+ * wrapTranscript adapter.
  */
 function driveEvent(api: TranscriptApi, event: ActiveTurnEvent): void {
   const current = api.activeTurn.get();
@@ -202,10 +202,8 @@ export function streamFileOp(opts: {
   pathMs?: number;
   /** Final status dispatched after the last path (default: 'done'). */
   finalStatus?: ToolStatus;
-  /** Optional id of the parent tool call for hierarchical rendering. */
-  parentId?: string;
 }): ScriptStep[] {
-  const { id, op, paths, pathMs = 300, finalStatus = 'done', parentId } = opts;
+  const { id, op, paths, pathMs = 300, finalStatus = 'done' } = opts;
 
   if (paths.length === 0) return [];
 
@@ -221,7 +219,6 @@ export function streamFileOp(opts: {
         id,
         op,
         ops: firstOps,
-        ...(parentId !== undefined ? { parentId } : {}),
       }),
   });
 
@@ -270,19 +267,8 @@ export function streamDiff(opts: {
   chunkMs?: number;
   /** Final status dispatched after the full content (default: 'done'). */
   finalStatus?: ToolStatus;
-  /** Optional id of the parent tool call for hierarchical rendering. */
-  parentId?: string;
 }): ScriptStep[] {
-  const {
-    id,
-    path,
-    oldText,
-    newText,
-    headerMs = 700,
-    chunkMs = 140,
-    finalStatus = 'done',
-    parentId,
-  } = opts;
+  const { id, path, oldText, newText, headerMs = 700, chunkMs = 140, finalStatus = 'done' } = opts;
 
   const result: ScriptStep[] = [];
 
@@ -296,7 +282,6 @@ export function streamDiff(opts: {
         path,
         oldText,
         newText: '',
-        ...(parentId !== undefined ? { parentId } : {}),
       }),
   });
 
@@ -340,11 +325,9 @@ export function streamTool(opts: {
   id: string;
   name: string;
   inputSummary?: string;
-  /** Optional id of the parent tool call for hierarchical rendering. */
-  parentId?: string;
   steps: ToolUpdateStep[];
 }): ScriptStep[] {
-  const { id, name, inputSummary, parentId, steps: updates } = opts;
+  const { id, name, inputSummary, steps: updates } = opts;
 
   const result: ScriptStep[] = [];
 
@@ -356,7 +339,6 @@ export function streamTool(opts: {
         id,
         name,
         ...(inputSummary ? { inputSummary } : {}),
-        ...(parentId !== undefined ? { parentId } : {}),
       }),
   });
 
@@ -389,22 +371,13 @@ export function streamExecute(opts: {
   durationMs?: number;
   /** Final status (default: 'done'). */
   finalStatus?: ToolStatus;
-  /** Optional id of the parent tool call for hierarchical rendering. */
-  parentId?: string;
 }): ScriptStep[] {
-  const { id, command, durationMs = 800, finalStatus = 'done', parentId } = opts;
+  const { id, command, durationMs = 800, finalStatus = 'done' } = opts;
 
   return [
     {
       kind: 'call',
-      fn: (api: TranscriptApi) =>
-        driveEvent(api, {
-          type: 'execute_start',
-          id,
-          command,
-          startedAt: Date.now(),
-          ...(parentId !== undefined ? { parentId } : {}),
-        }),
+      fn: (api: TranscriptApi) => driveEvent(api, { type: 'execute_start', id, command }),
     },
     { kind: 'wait', ms: durationMs },
     {

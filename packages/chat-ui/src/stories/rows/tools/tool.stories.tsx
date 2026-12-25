@@ -99,21 +99,3 @@ export const Error: Story = {
     />
   ),
 };
-
-/** Permission request beneath a running generic tool call. */
-export const RequestingPermission: Story = {
-  render: () => (
-    <ChatHost
-      items={[
-        {
-          kind: 'tool',
-          id: 't-perm',
-          name: 'search',
-          status: 'running',
-          inputSummary: 'SolidJS virtualized list patterns',
-        },
-      ]}
-      height={120}
-    />
-  ),
-};
