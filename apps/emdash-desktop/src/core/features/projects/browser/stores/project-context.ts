@@ -137,7 +137,6 @@ class HydratingProjectHostAccess implements ProjectHostAccess {
 
 export class ProjectContext implements ProjectContextApi {
   readonly host: ProjectHostAccess;
-  private readonly space: SubjectSpace<'project'>;
   private readonly stores: ScopedStoreHost<ProjectScopedStoreContext>;
   private readonly mutableHost: HydratingProjectHostAccess;
   private readonly scope: Scope;
@@ -149,14 +148,13 @@ export class ProjectContext implements ProjectContextApi {
     stores: ScopedStoreHost<ProjectScopedStoreContext>,
     host: HydratingProjectHostAccess
   ) {
-    this.space = space;
     this.stores = stores;
     this.host = host;
     this.mutableHost = host;
     this.scope = createScope({ label: `project-context:${project.id}` });
-    this.scope.add(async () => await releaseSpace(this.space));
+    this.scope.add(() => releaseSpace(space));
     this.scope.add(() => this.stores.dispose());
-    this.scope.add(async () => await this.releaseHostAccess());
+    this.scope.add(() => this.releaseHostAccess());
   }
 
   get<Token extends ScopedStoreToken<unknown>>(token: Token): ScopedStoreValue<Token> {
