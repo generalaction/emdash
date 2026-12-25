@@ -2,6 +2,7 @@ import type { SessionNotification } from '@agentclientprotocol/sdk';
 import { noopLogger } from '@emdash/shared/logger';
 import { describe, expect, it, vi } from 'vitest';
 import type { NormalizedEvent } from '#runtimes/acp/api';
+import { rng } from '#runtimes/acp/node/acp-test-support';
 import type { AcpConnectionContext } from '#runtimes/acp/node/connection/source';
 import {
   SessionRouter,

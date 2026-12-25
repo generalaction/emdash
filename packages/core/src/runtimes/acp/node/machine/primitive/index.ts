@@ -2,7 +2,6 @@ export {
   createMachineEffectDriver,
   type MachineEffectDrain,
   type MachineEffectDriver,
-  type MachineEffectDriverContext,
   type MachineEffectDriverError,
   type MachineEffectDriverOptions,
 } from './machine-effects';

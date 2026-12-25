@@ -5,7 +5,7 @@ import {
   type TuiAgentStatesListModel,
   type TuiSessionsListModel,
 } from '#runtimes/tui-agents/node/state/live-models';
-import type { CanonicalHookEvent } from '#services/agent-plugins/api/plugins';
+import type { ResolvedTuiProvider, CanonicalHookEvent } from '#services/agent-plugins/api/plugins';
 
 const ATTENTION_NOTIFICATION_TYPES = new Set([
   'permission_prompt',

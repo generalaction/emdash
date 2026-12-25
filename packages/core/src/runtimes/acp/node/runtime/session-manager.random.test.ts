@@ -115,17 +115,6 @@ async function runSeed(seed: number): Promise<void> {
         state: { state },
       } as SessionUpdate,
     });
-  const link = (childId: string, messageId: string | null, text: string) =>
-    send({
-      sessionId: childId,
-      update: {
-        sessionUpdate: 'session_message',
-        messageId,
-        senderSessionId: 'session-1',
-        recipientSessionId: childId,
-        content: [{ type: 'text', text }],
-      } as unknown as SessionUpdate,
-    });
   const parentCall = async (meta: Meta) => {
     const toolCallId = `call-${ids++}`;
     await send({

@@ -620,7 +620,7 @@ export class SessionMachine {
   }
 
   subscribe(
-    listener: (batch: MachineBatch<SessionMachineState, Command, DomainEvent, Effect>) => void
+    listener: (batch: MachineBatch<SessionMachineState, DomainEvent, Effect>) => void
   ): Unsubscribe {
     return this.machine.subscribe(listener);
   }

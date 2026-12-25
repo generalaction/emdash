@@ -180,6 +180,3 @@ function failClosedBeforeReady(closed: ProcessClosed): never {
   );
 }
 
-function exitCodeFromClosed(closed: ProcessClosed): number | null {
-  return closed.exitCode;
-}
