@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   session: null as unknown,
   onInterruptPress: undefined as (() => void) | undefined,
   hostReady: true,
+  attachFails: false,
   now: 10_000,
   sent: [] as string[],
 }));
@@ -111,6 +112,7 @@ describe('ConversationsPanel focus across a session re-attach (#3452)', () => {
     document.body.append(outside, host);
     clearWorking.mockClear();
     state.hostReady = true;
+    state.attachFails = false;
     state.now = 10_000;
     state.sent = [];
     session = new PtySession(
@@ -119,7 +121,10 @@ describe('ConversationsPanel focus across a session re-attach (#3452)', () => {
       undefined,
       undefined,
       {
-        connect: () => () => {},
+        connect: () => {
+          if (state.attachFails) throw new Error('attach failed');
+          return () => {};
+        },
         sendInput: (data) => state.sent.push(data),
       },
       () => state.hostReady,
@@ -159,12 +164,32 @@ describe('ConversationsPanel focus across a session re-attach (#3452)', () => {
     expect(agentInput()).toBe(before);
   }
 
+  /** An attach that fails, then a retry that succeeds: the terminal is unmounted in between. */
+  async function reattachAfterFailure(): Promise<void> {
+    const before = agentInput();
+    state.attachFails = true;
+    await act(async () => {
+      await expect(session.refreshAttachment()).rejects.toThrow('attach failed');
+    });
+    await settle();
+    expect(session.status).toBe('disconnected');
+    expect(agentInput()).toBeNull();
+
+    state.attachFails = false;
+    await act(async () => {
+      await session.connect();
+    });
+    await settle();
+    expect(session.status).toBe('ready');
+    expect(agentInput()).not.toBe(before);
+  }
+
   it('returns focus to the agent terminal after it is remounted', async () => {
     expect(session.status).toBe('ready');
     agentInput()?.focus();
     expect(document.activeElement).toBe(agentInput());
 
-    await reattach();
+    await reattachAfterFailure();
 
     expect(agentInput()).not.toBeNull();
     expect(document.activeElement).toBe(agentInput());
