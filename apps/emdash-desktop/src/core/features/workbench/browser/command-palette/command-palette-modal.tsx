@@ -200,13 +200,9 @@ export function CommandPaletteView({
 
 export function CommandPaletteModal({ projectId, taskId, workspaceId }: CommandPaletteProps) {
   const { dismiss } = useModalController('commandPaletteModal');
-  const context = useMemo(
-    () => ({ projectId, taskId, workspaceId }),
-    [projectId, taskId, workspaceId]
-  );
   return (
     <CommandPaletteView
-      context={context}
+      context={{ projectId, taskId, workspaceId }}
       providerCatalog={PALETTE_PROVIDER_CATALOG}
       onClose={dismiss}
     />

@@ -3,7 +3,7 @@ import type {
   LegacyImportSource,
   LegacyPortPreviewSource,
 } from '@core/primitives/legacy-port/api/legacy-port';
-import { formatCount, sourceLabel } from './import-format';
+import { formatCount } from './import-format';
 
 export type SingleSourceImport = {
   source: LegacyImportSource;
@@ -16,7 +16,7 @@ export type ImportHeaderProps = {
 };
 
 function singleSourceTitle(source: LegacyImportSource): string {
-  return `Import your Emdash ${sourceLabel(source)} data`;
+  return `Import your Emdash ${source} data`;
 }
 
 function singleSourceDescription(preview: LegacyPortPreviewSource): string {
