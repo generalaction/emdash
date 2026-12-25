@@ -179,7 +179,11 @@ export class PtySession {
   }
 
   resumeIfRequested(): void {
-    if (this.status === 'ready') this.flushInputLogs();
+    if (this.status === 'ready') {
+      this.flushInputLogs();
+      // Back on the same generation, nothing re-attaches to apply a resize from the outage.
+      if (this.canConnect()) this.applyPendingSize();
+    }
     if (this.connectionRequested && this.status === 'disconnected') {
       // Failure remains observable and can be retried by the next Host wake or user action.
       void this.connect().catch(() => {});
@@ -233,9 +237,7 @@ export class PtySession {
             if (version !== this.version) continue;
             if (this.canConnect()) {
               // Size and held input go first, so nothing reacting to 'ready' can overtake them.
-              const size = this.pendingSize;
-              this.pendingSize = null;
-              if (size) this.connector.resize?.(size.cols, size.rows);
+              this.applyPendingSize();
               // Report the previous episode before held sends start a new one.
               this.flushInputLogs();
               this.releaseHeld();
@@ -269,6 +271,12 @@ export class PtySession {
       });
     this.connectPromise = promise;
     return promise;
+  }
+
+  private applyPendingSize(): void {
+    const size = this.pendingSize;
+    this.pendingSize = null;
+    if (size) this.connector.resize?.(size.cols, size.rows);
   }
 
   private ensurePty(): FrontendPty {
