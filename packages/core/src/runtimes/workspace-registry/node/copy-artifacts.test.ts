@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -103,6 +104,111 @@ describe('executeCopyArtifacts', () => {
     await expect(fs.access(path.join(worktreePath, 'debug.log'))).rejects.toThrow();
     // Tracked files stay untouched and git status stays clean.
     expect(git(worktreePath, 'status', '--porcelain')).toBe('');
+  });
+
+  it('skips a preserve match inside a submodule, not fatal', async () => {
+    const submodule = path.join(root, 'submodule-source');
+    await fs.mkdir(submodule);
+    git(submodule, 'init', '--initial-branch=main');
+    await fs.writeFile(path.join(submodule, '.env'), 'SUBMODULE=1\n');
+    git(submodule, 'add', '.env');
+    git(submodule, 'commit', '-m', 'submodule');
+    git(repoPath, '-c', 'protocol.file.allow=always', 'submodule', 'add', submodule, 'vendor/sub');
+    git(repoPath, 'commit', '-m', 'add submodule');
+
+    const outcome = await executeCopyArtifacts({
+      git: gitContext,
+      repositoryPath: repoPath,
+      worktreePath,
+      preservePatterns: ['**/.env'],
+    });
+
+    expect(outcome.status).toBe('succeeded');
+    if (outcome.status !== 'succeeded') return;
+    expect(await fs.readFile(path.join(worktreePath, '.env'), 'utf8')).toBe('SECRET=1\n');
+    expect(outcome.warnings).toEqual([expect.stringContaining('vendor/sub')]);
+  });
+
+  it('copies a preserve match naming an ignored nested clone', async () => {
+    const nested = path.join(repoPath, 'tools');
+    await fs.mkdir(nested);
+    git(nested, 'init', '--initial-branch=main');
+    await fs.writeFile(path.join(nested, 'tool.txt'), 'tool\n');
+    git(nested, 'add', 'tool.txt');
+    git(nested, 'commit', '-m', 'nested clone');
+    await fs.appendFile(path.join(repoPath, '.gitignore'), 'tools/\n');
+    git(repoPath, 'add', '.gitignore');
+    git(repoPath, 'commit', '-m', 'ignore tools clone');
+
+    const outcome = await executeCopyArtifacts({
+      git: gitContext,
+      repositoryPath: repoPath,
+      worktreePath,
+      preservePatterns: ['tools'],
+    });
+
+    expect(outcome).toMatchObject({ status: 'succeeded', entries: 1, warnings: [] });
+    expect(await fs.readFile(path.join(worktreePath, 'tools', 'tool.txt'), 'utf8')).toBe('tool\n');
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'copies other entries and reports an unreadable preserved folder failure',
+    async () => {
+      const unreadable = path.join(repoPath, 'pgdata');
+      await fs.mkdir(unreadable);
+      await fs.writeFile(path.join(unreadable, 'data'), 'private\n');
+      await fs.appendFile(path.join(repoPath, '.gitignore'), 'pgdata/\n');
+      git(repoPath, 'add', '.gitignore');
+      git(repoPath, 'commit', '-m', 'ignore pgdata');
+      await fs.chmod(unreadable, 0o000);
+
+      try {
+        const outcome = await executeCopyArtifacts({
+          git: gitContext,
+          repositoryPath: repoPath,
+          worktreePath,
+          preservePatterns: ['.env', 'pgdata'],
+        });
+
+        expect(outcome.status).toBe('failed');
+        expect(await fs.readFile(path.join(worktreePath, '.env'), 'utf8')).toBe('SECRET=1\n');
+        expect(outcome.status === 'failed' && outcome.message).toContain('pgdata');
+      } finally {
+        await fs.chmod(unreadable, 0o700);
+      }
+    }
+  );
+
+  it('early git exit during check-ignore is a failed copy, not a crash', async () => {
+    class FakeChild extends EventEmitter {
+      readonly stdout = new EventEmitter();
+      readonly stderr = new EventEmitter();
+      readonly stdin = new EventEmitter() as EventEmitter & { end: (input: string) => void };
+
+      constructor() {
+        super();
+        this.stdin.end = () => {
+          this.stdin.emit('error', Object.assign(new Error('broken pipe'), { code: 'EPIPE' }));
+          queueMicrotask(() => this.emit('close', 128));
+        };
+      }
+    }
+    const context = createRegistryGitContext();
+    const originalExec = context.exec;
+    context.exec = (cwd, options) => {
+      const inner = originalExec(cwd, options);
+      return { ...inner, spawn: async () => new FakeChild() as never };
+    };
+
+    const outcome = await executeCopyArtifacts({
+      git: context,
+      repositoryPath: repoPath,
+      worktreePath,
+      preservePatterns: ['.env'],
+    });
+
+    expect(outcome).toMatchObject({ status: 'failed' });
+    expect(outcome.status === 'failed' && outcome.message).toContain('128');
   });
 
   it('skips with no patterns configured and copies nothing', async () => {

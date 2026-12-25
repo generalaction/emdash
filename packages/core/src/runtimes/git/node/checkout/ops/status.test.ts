@@ -3,9 +3,10 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { afterEach, describe, expect, it } from 'vitest';
+import type { Logger } from '@emdash/shared/logger';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createBoundExec } from '#services/exec/api';
-import { computeStatusState } from './status';
+import { buildStatusState, computeStatusState } from './status';
 import { UntrackedStatsCache } from './untracked-stats';
 
 const execFileAsync = promisify(execFile);
@@ -84,6 +85,45 @@ describe('computeStatusState with file names that are Object.prototype members',
         '__proto__'
       );
     }
+  });
+});
+
+describe('computeStatusState with unrepresentable paths', () => {
+  it('keeps a representable rename destination and logs the skipped source once', () => {
+    const warn = vi.fn();
+    const state = buildStatusState(
+      [
+        { x: 'R', y: ' ', rename: 'ok.txt', path: 'C:\\Users\\me\\old.txt' },
+        { x: '?', y: '?', path: 'C:\\Users\\me\\other.txt' },
+      ],
+      'none',
+      { warn } as unknown as Logger
+    );
+
+    expect(state.kind).toBe('ok');
+    if (state.kind !== 'ok') return;
+    expect(Object.keys(state.entries)).toEqual(['ok.txt']);
+    expect((state.entries as Record<string, unknown>)['ok.txt']).toMatchObject({
+      path: 'ok.txt',
+      index: 'renamed',
+    });
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalledWith(
+      'Git status skipped an unrepresentable path',
+      expect.objectContaining({ path: 'C:\\Users\\me\\old.txt' })
+    );
+  });
+
+  it('does not log the same skipped path on every refresh', () => {
+    const warn = vi.fn();
+    const logger = { warn } as unknown as Logger;
+    const loggedPaths = new Set<string>();
+    const entries = [{ x: '?', y: '?', path: 'C:\\Users\\me\\file.txt' }];
+
+    buildStatusState(entries, 'none', logger, loggedPaths);
+    buildStatusState(entries, 'none', logger, loggedPaths);
+
+    expect(warn).toHaveBeenCalledOnce();
   });
 });
 

@@ -62,7 +62,15 @@ export class WorkspaceRegistrySyncService {
       list,
       (snapshot) => {
         if (snapshot.status === 'loading' || identityFailed) return;
-        const parsed = workspaceRecordsSchema.parse(snapshot.value ?? {});
+        // A failed read says nothing about the host's records: an empty map would drop them all.
+        if (snapshot.status === 'error' || snapshot.value === undefined) {
+          this.options.onError?.(
+            'workspace registry snapshot sync',
+            snapshot.error ?? new Error('Workspace records have no value')
+          );
+          return;
+        }
+        const parsed = workspaceRecordsSchema.parse(snapshot.value);
         chain = chain
           .then(async () => {
             await applyWorkspaceRegistrySnapshot({
