@@ -80,6 +80,21 @@ describe('mapApiError', () => {
     });
   });
 
+  it('checks SSO before a typed GraphQL rate-limit error', () => {
+    const error = Object.assign(
+      httpError(403, { 'x-github-sso': 'required; url=https://github.com/orgs/acme/sso' }),
+      { errors: [{ type: 'RATE_LIMITED', message: 'secondary rate limit' }] }
+    );
+
+    expect(mapApiError(error, 'fallback', 'github.com')).toEqual({
+      type: 'sso_required',
+      integrationId: 'github',
+      host: 'github.com',
+      message: 'HTTP 403',
+      ssoUrl: 'https://github.com/orgs/acme/sso',
+    });
+  });
+
   it('maps a 403 with a reset header but quota left to forbidden', () => {
     expect(
       mapApiError(
