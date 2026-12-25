@@ -24,7 +24,8 @@ type Octokit = ReturnType<NonNullable<GitHubPullRequestClientOptions['createOcto
 type FakePullRequest = {
   number: number;
   state: 'OPEN' | 'MERGED' | 'CLOSED';
-  head: string;
+  /** `null` once the head repository is deleted. */
+  head: string | null;
   branch: string;
 };
 
@@ -33,14 +34,14 @@ afterEach(async () => {
   while (cleanups.length > 0) await cleanups.pop()?.();
 });
 
-const pullRequests: FakePullRequest[] = [
+const defaultPullRequests: FakePullRequest[] = [
   { number: 1, state: 'OPEN', head: 'NewOrg/New-Repo', branch: 'feature' },
   { number: 2, state: 'OPEN', head: 'ForkUser/New-Repo', branch: 'fork-feature' },
   { number: 3, state: 'MERGED', head: 'NewOrg/New-Repo', branch: 'merged-feature' },
 ];
 
 /** `origin` is the web origin GitHub reports, whatever URL the repository was opened with. */
-function fakeGitHub(origin: string): Octokit {
+function fakeGitHub(origin: string, pullRequests: FakePullRequest[]): Octokit {
   const names = new Set(['neworg/new-repo', 'old-org/old-repo']);
   const resolve = ({ owner, repo }: { owner: string; repo: string }) => {
     if (!names.has(`${owner}/${repo}`.toLowerCase())) throw new Error(`Unknown ${owner}/${repo}`);
@@ -64,7 +65,7 @@ function fakeGitHub(origin: string): Octokit {
     mergeable: 'MERGEABLE',
     mergeStateStatus: 'CLEAN',
     author: { databaseId: 1, login: 'octocat', avatarUrl: '' },
-    headRepository: { url: `${origin}/${pr.head}` },
+    headRepository: pr.head === null ? null : { url: `${origin}/${pr.head}` },
     baseRepository: { url: `${origin}/NewOrg/New-Repo` },
     labels: { nodes: [{ name: 'bug', color: 'ff0000' }] },
     assignees: { nodes: [] },
@@ -132,7 +133,11 @@ function fakeGitHub(origin: string): Octokit {
 }
 
 async function start(
-  options: { origin?: string; handle?: StoreHandle<SqliteConnection> } = {}
+  options: {
+    origin?: string;
+    handle?: StoreHandle<SqliteConnection>;
+    pullRequests?: FakePullRequest[];
+  } = {}
 ): Promise<{
   service: PullRequestService;
   store: PullRequestStore;
@@ -165,7 +170,11 @@ async function start(
       logger,
       createClient: (_id, host) =>
         new GitHubPullRequestClient(host, {
-          createOctokit: () => fakeGitHub(options.origin ?? 'https://github.com'),
+          createOctokit: () =>
+            fakeGitHub(
+              options.origin ?? 'https://github.com',
+              options.pullRequests ?? defaultPullRequests
+            ),
         }),
     }),
   });
@@ -254,6 +263,21 @@ describe('repositories opened under a URL GitHub spells differently', () => {
     expect(app.service.getPullRequestsForHead(url, url, 'fork-feature')).toMatchObject({
       data: { prs: [] },
     });
+  });
+
+  it('does not match a PR from a deleted fork to a base branch of the same name', async () => {
+    const app = await start({
+      pullRequests: [
+        ...defaultPullRequests,
+        { number: 4, state: 'OPEN', head: null, branch: 'feature' },
+      ],
+    });
+    const url = 'https://github.com/NewOrg/New-Repo';
+    await app.open(url);
+    expect(numbers(app.service, url)).toEqual([1, 2, 3, 4]);
+    const result = app.service.getPullRequestsForHead(url, url, 'feature');
+    if (!result.success) throw new Error(result.error.type);
+    expect(result.data.prs.map((pr) => pr.identifier)).toEqual(['#1']);
   });
 
   it('returns the stored key when it creates a PR', async () => {
@@ -407,7 +431,7 @@ describe('upgrading a pull-requests.db from v1.2.25', () => {
       INSERT INTO registered_repositories VALUES ('repo-1', '${opened}', 1, 1);
       INSERT INTO sync_cursors VALUES ('repo-1', 'full', '2099-01-01T00:00:00Z', NULL, 1);
     `);
-    for (const { number, state } of pullRequests)
+    for (const { number, state } of defaultPullRequests)
       old.run(
         `INSERT INTO pull_requests (url, repository_url, base_ref_name, base_ref_oid,
           head_repository_url, head_ref_name, head_ref_oid, identifier, title, status,

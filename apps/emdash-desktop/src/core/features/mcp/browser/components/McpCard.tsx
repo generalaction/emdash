@@ -62,6 +62,8 @@ export const McpCard: React.FC<McpCardProps> = ({
       tabIndex={0}
       onClick={handleClick}
       onKeyDown={(e) => {
+        // Enter and Space on the buttons inside the card belong to those buttons.
+        if (e.target !== e.currentTarget) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           handleClick();
@@ -96,41 +98,41 @@ export const McpCard: React.FC<McpCardProps> = ({
       <div className="absolute inset-y-0 right-0 flex items-center gap-1 rounded-r-lg bg-linear-to-r from-transparent to-background-2 pr-3 pl-10 opacity-0 transition-opacity group-hover:opacity-100">
         {docsUrl && (
           <Tooltip.Root>
-            <Tooltip.Trigger>
+            <Tooltip.Trigger
+              render={
+                <Button
+                  size="sm"
+                  icon
+                  variant="ghost"
+                  onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
+                    e.stopPropagation();
+                    window.open(docsUrl, '_blank', 'noopener,noreferrer');
+                  }}
+                  aria-label={`View ${name} docs`}
+                />
+              }
+            >
+              <ExternalLink className="h-4 w-4" />
+            </Tooltip.Trigger>
+            <Tooltip.Content>View docs</Tooltip.Content>
+          </Tooltip.Root>
+        )}
+        <Tooltip.Root>
+          <Tooltip.Trigger
+            render={
               <Button
                 size="sm"
                 icon
                 variant="ghost"
                 onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
                   e.stopPropagation();
-                  window.open(docsUrl, '_blank', 'noopener,noreferrer');
+                  handleClick();
                 }}
-                aria-label={`View ${name} docs`}
-              >
-                <ExternalLink className="h-4 w-4" />
-              </Button>
-            </Tooltip.Trigger>
-            <Tooltip.Content>View docs</Tooltip.Content>
-          </Tooltip.Root>
-        )}
-        <Tooltip.Root>
-          <Tooltip.Trigger>
-            <Button
-              size="sm"
-              icon
-              variant="ghost"
-              onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
-                e.stopPropagation();
-                if (isInstalled && server && onEdit) {
-                  onEdit(server);
-                } else if (catalogEntry && onAdd) {
-                  onAdd(catalogEntry);
-                }
-              }}
-              aria-label={isInstalled ? `Edit ${name}` : `Add ${name}`}
-            >
-              {isInstalled ? <Pencil className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-            </Button>
+                aria-label={isInstalled ? `Edit ${name}` : `Add ${name}`}
+              />
+            }
+          >
+            {isInstalled ? <Pencil className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
           </Tooltip.Trigger>
           <Tooltip.Content>{isInstalled ? 'Edit' : 'Add'}</Tooltip.Content>
         </Tooltip.Root>

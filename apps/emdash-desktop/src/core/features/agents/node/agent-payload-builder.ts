@@ -84,7 +84,6 @@ async function buildOne(
     installOptions: view?.installOptions ?? [],
     installations: view ? installationsFromView(view) : [],
     used,
-    usedId: sourceKey(used),
   };
 }
 
@@ -128,7 +127,6 @@ export function toAgentInstallationStatus(
     command: view?.resolved?.path ?? null,
     installations: view ? installationsFromView(view) : [],
     used,
-    usedId: sourceKey(used),
     installOptions: view?.installOptions ?? [],
   };
 }
@@ -156,11 +154,4 @@ function installationsFromView(view: HostDependencyView): Installation[] {
     });
   }
   return installations;
-}
-
-function sourceKey(source: SelectedSource): string {
-  if (source.kind === 'auto') return 'auto';
-  if (source.kind === 'pinned') return source.realpath;
-  if (source.kind === 'method') return `method:${source.method}`;
-  return source.kind;
 }

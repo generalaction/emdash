@@ -22,7 +22,7 @@ export function NumberField({
   className,
   ...inputProps
 }: NumberFieldProps) {
-  const field = useFieldContext<number>();
+  const field = useFieldContext<number | undefined>();
   return (
     <FormFieldShell
       label={label}
@@ -37,7 +37,9 @@ export function NumberField({
           type="number"
           value={field.state.value ?? ''}
           onBlur={field.handleBlur}
-          onChange={(e) => field.handleChange(Number(e.target.value))}
+          onChange={(e) =>
+            field.handleChange(e.target.value === '' ? undefined : e.target.valueAsNumber)
+          }
           aria-invalid={invalid || undefined}
           {...inputProps}
         />

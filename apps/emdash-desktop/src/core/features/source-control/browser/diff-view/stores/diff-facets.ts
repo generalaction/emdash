@@ -17,7 +17,7 @@ import { HEAD_REF, STAGED_REF, type GitRef } from '@core/primitives/git/api';
 export type DiffFacetSpec = { kind: 'git'; ref: GitRef } | { kind: 'buffer' };
 
 export interface DiffSideSpecs {
-  original: DiffFacetSpec;
+  original: Extract<DiffFacetSpec, { kind: 'git' }>;
   modified: DiffFacetSpec;
 }
 

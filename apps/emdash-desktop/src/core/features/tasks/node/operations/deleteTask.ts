@@ -1,6 +1,7 @@
 import { sshConnectionIdOf, type HostRef } from '@emdash/core/primitives/host/api';
 import type { HostAbsolutePath } from '@emdash/core/primitives/path/api';
 import { err, ok, type Result } from '@emdash/shared';
+import { log } from '@emdash/shared/logger';
 import { and, eq, isNull, ne } from 'drizzle-orm';
 import { tombstoneConversationForRemoval } from '@core/features/conversations/api/node/operations/conversation-removal';
 import {
@@ -150,6 +151,8 @@ export async function deleteTask(
   // The host-artifact half, after the desktop rows committed: the verb call is
   // fail-fast and best-effort here — a failure leaves the workspace row live for a
   // later explicit removal from the workspaces surface, and is reported once the task is gone.
+  // Nothing below may throw: the task is already deleted, so an error would report a
+  // deletion that happened as one that failed.
   let removalError: string | null = null;
   let worktreeRemoved = false;
   if (
@@ -163,25 +166,43 @@ export async function deleteTask(
       dependencies.runtimes,
       task.workspaceId,
       { deleteBranch: input.deleteBranch ?? false }
+    ).catch((error: unknown) =>
+      err<MutationError>({ type: 'delete-failed', message: errorMessage(error) })
     );
     if (!removal.success) removalError = removal.error.message;
     worktreeRemoved = removal.success;
     // Unsaved-editor backups go only with files that are gone; a kept worktree keeps them.
     if (removal.success && workspace?.path) {
-      const root = hostFileRefFromNativePath(workspace.path, sshConnectionIdOf(host));
       try {
+        const root = hostFileRefFromNativePath(workspace.path, sshConnectionIdOf(host));
         await dependencies.forgetEditorBuffers(root.path, root.host);
       } catch {
         // Best effort: a backup left behind is pruned after seven days.
       }
     }
-    if (workspace?.path && workspaceIsUntracked(db, workspace.id)) {
-      const removed = hostFileRefFromNativePath(workspace.path, sshConnectionIdOf(host));
-      await dependencies.evictFileSearchRoot(removed.path, removed.host);
+    if (workspace?.path) {
+      try {
+        if (workspaceIsUntracked(db, workspace.id)) {
+          const removed = hostFileRefFromNativePath(workspace.path, sshConnectionIdOf(host));
+          await dependencies.evictFileSearchRoot(removed.path, removed.host);
+        }
+      } catch (error) {
+        log.warn('deleteTask: could not evict the file-search root', {
+          taskId: task.id,
+          error: errorMessage(error),
+        });
+      }
     }
   }
 
-  await purgeTaskLocalState(dependencies, task);
+  try {
+    await purgeTaskLocalState(dependencies, task);
+  } catch (error) {
+    log.warn('deleteTask: could not delete saved task state', {
+      taskId: task.id,
+      error: errorMessage(error),
+    });
+  }
   if (removalError !== null) {
     return err({
       type: WORKTREE_NOT_REMOVED,
@@ -245,6 +266,10 @@ export async function purgeTaskLocalState(
     project_id: task.projectId ?? undefined,
     task_id: task.id,
   });
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function workspaceIsUntracked(db: AppDb, workspaceId: string): boolean {

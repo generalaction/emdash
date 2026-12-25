@@ -233,8 +233,6 @@ export type AgentInstallationStatus = {
   installations: Installation[];
   /** The authoritative source (persisted override or auto). */
   used: SelectedSource;
-  /** @deprecated Use `used` instead. Kept for backward compat during migration. */
-  usedId: string;
   /** Platform-resolved install options for this agent on the host. */
   installOptions: InstallOption[];
 };

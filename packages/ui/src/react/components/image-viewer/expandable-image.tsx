@@ -56,25 +56,28 @@ export function ExpandableImage({
       </Button>
       <ContainedImage src={src} alt={imageAlt} className={className} {...props} />
       {shouldRenderDialog && (
-        <ZoomViewerDialog
-          open={isExpanded}
-          onOpenChange={setIsExpanded}
-          ariaLabel={imageAlt ? `Image: ${imageAlt}` : 'Image'}
-          contentKey={`${src}:${imageAlt}`}
-        >
-          {({ fitToView }) => (
-            <ContainedImage
-              src={src}
-              alt={imageAlt}
-              className={cx(className, styles.zoomTargetImage)}
-              {...props}
-              onLoad={(event) => {
-                props.onLoad?.(event);
-                fitToView();
-              }}
-            />
-          )}
-        </ZoomViewerDialog>
+        // The dialog is portaled, but React events still bubble to an enclosing link.
+        <span onClick={(event) => event.stopPropagation()}>
+          <ZoomViewerDialog
+            open={isExpanded}
+            onOpenChange={setIsExpanded}
+            ariaLabel={imageAlt ? `Image: ${imageAlt}` : 'Image'}
+            contentKey={`${src}:${imageAlt}`}
+          >
+            {({ fitToView }) => (
+              <ContainedImage
+                src={src}
+                alt={imageAlt}
+                className={cx(className, styles.zoomTargetImage)}
+                {...props}
+                onLoad={(event) => {
+                  props.onLoad?.(event);
+                  fitToView();
+                }}
+              />
+            )}
+          </ZoomViewerDialog>
+        </span>
       )}
     </span>
   );

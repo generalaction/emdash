@@ -1,6 +1,8 @@
+import type { HostRef } from '@emdash/core/primitives/host/api';
 import type { TaskService } from '@core/features/tasks/api/node/task-service';
 import {
   deleteWorkspacePathThroughRegistry,
+  tombstoneWorkspaceConversationDeletions,
   type WorkspaceRemovalBroker,
 } from '@core/features/workspaces/api/node/operations/workspace-removal';
 import { createWorkspaceRegistry } from '@core/features/workspaces/api/node/registry';
@@ -11,9 +13,11 @@ import type {
   ProjectWorkspaceRow,
 } from '@core/primitives/workspaces/api';
 import type { AppDb } from '@core/services/app-db/node/db';
+import { reconcileSweepTriggers } from '@core/services/reconcile-sweep/node/reconcile-sweep-triggers';
 import {
   getProjectWorkspaceProject,
   listProjectWorkspaces,
+  projectWorkspaceHost,
   type ListProjectWorkspacesDependencies,
 } from './list-project-workspaces';
 
@@ -51,7 +55,7 @@ export async function deleteProjectWorkspaces(
     const result = await deleteProjectWorkspaceRow(
       dependencies,
       input.projectId,
-      project.path,
+      projectWorkspaceHost(project),
       row,
       { deleteConversations: input.deleteConversations ?? false }
     );
@@ -73,7 +77,7 @@ async function deleteProjectWorkspaceRow(
     taskService: Pick<TaskService, 'deleteTask'>;
   },
   projectId: string,
-  projectPath: string,
+  host: HostRef,
   row: ProjectWorkspaceRow,
   options: { deleteConversations: boolean }
 ): Promise<ProjectWorkspaceActionResult> {
@@ -111,6 +115,16 @@ async function deleteProjectWorkspaceRow(
       // Task deletion removes only worktrees Emdash created. A scanner-adopted worktree
       // stays registered once its tasks are gone: remove it below like an unlinked row.
       if (!row.workspaceId || !createWorkspaceRegistry(dependencies.db).getLive(row.workspaceId)) {
+        // Each task took its own conversations; the workspace can hold others without a task.
+        if (options.deleteConversations) {
+          tombstoneWorkspaceConversationDeletions(dependencies.db, {
+            workspacePath: row.path,
+            host,
+            createdAt: Date.now(),
+            unlinkedOnly: true,
+          });
+          reconcileSweepTriggers.poke(host);
+        }
         return success(row);
       }
     }

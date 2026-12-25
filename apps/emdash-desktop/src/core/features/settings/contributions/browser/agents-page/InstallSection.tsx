@@ -30,8 +30,6 @@ export type InstallSectionProps = {
   installOptions: InstallOption[];
   /** Link to installation documentation, null if not set. */
   installDocs?: string | null;
-  /** @deprecated No-op; override options are always visible in the source menu. */
-  hideOverrideOptions?: boolean;
   compact?: boolean;
 };
 
@@ -72,7 +70,6 @@ export const InstallSection = observer(function InstallSection({
   agentPayload,
   installOptions,
   installDocs,
-  hideOverrideOptions,
   compact,
 }: InstallSectionProps) {
   const installationGuide = installDocs ? (
@@ -93,7 +90,6 @@ export const InstallSection = observer(function InstallSection({
       connectionId={connectionId}
       agentPayload={agentPayload}
       installOptions={installOptions}
-      hideOverrideOptions={hideOverrideOptions}
       compact={compact}
     />
   );
@@ -123,7 +119,6 @@ const LocalInstallSection = observer(function LocalInstallSection({
   connectionId,
   agentPayload,
   installOptions,
-  hideOverrideOptions: _hideOverrideOptions,
   compact = false,
 }: InstallSectionProps) {
   const vm = useAgentInstallationStatus(

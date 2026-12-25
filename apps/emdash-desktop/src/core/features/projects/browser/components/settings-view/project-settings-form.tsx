@@ -110,6 +110,7 @@ export const ProjectSettingsForm = observer(function ProjectSettingsForm({
               lifecycleForm={formModel.form.lifecycle}
               fileHandlingForm={formModel.form.fileHandling}
               environmentForm={formModel.form.environment}
+              environmentError={formModel.environmentError}
               updateLifecycle={formModel.updateLifecycle}
               updateFileHandling={formModel.updateFileHandling}
               updateEnvironment={formModel.updateEnvironment}
@@ -128,6 +129,7 @@ export const ProjectSettingsForm = observer(function ProjectSettingsForm({
       </div>
       <ProjectSettingsFooter
         dirty={formModel.dirty}
+        invalid={formModel.environmentError !== null}
         saveStatus={formModel.saveStatus}
         canShareConfig={formModel.canShareConfig}
         shareDisabled={formModel.shareDisabled}
