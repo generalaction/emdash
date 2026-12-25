@@ -35,11 +35,15 @@ export class TuiHookServer {
       }
 
       let body = '';
-      req.on('data', (chunk: Buffer) => {
-        body += chunk.toString();
-        if (body.length > 1_000_000) {
+      let bodyBytes = 0;
+      req.setEncoding('utf8');
+      req.on('data', (chunk: string) => {
+        bodyBytes += Buffer.byteLength(chunk, 'utf8');
+        if (bodyBytes > 1_000_000) {
           req.destroy();
+          return;
         }
+        body += chunk;
       });
 
       req.on('end', () => {
@@ -80,6 +84,10 @@ export class TuiHookServer {
       // `error` event with no listener throws.
       server.on('error', (error) => {
         if (this.server !== server) return;
+        if (this.port > 0) {
+          this.logger.warn('TuiHookServer: listening server error', { error: String(error) });
+          return;
+        }
         this.logger.error('TuiHookServer: failed to start', { error: String(error) });
         this.server = null;
         this.port = 0;

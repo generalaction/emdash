@@ -88,7 +88,10 @@ export function bindSessionTerminalOutputs(
           unsubscribeLog = binding.onFlush(syncOutput);
         })
         .catch(() => {
-          if (active) setTerminalOutput(terminalId, null);
+          if (!active) return;
+          setTerminalOutput(terminalId, null);
+          // Without an entry, the next terminals change loads the output again.
+          entries.delete(terminalId);
         });
     }
   };

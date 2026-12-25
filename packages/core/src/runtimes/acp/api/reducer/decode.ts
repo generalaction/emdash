@@ -153,6 +153,7 @@ export function decodeSessionUpdate(update: SessionUpdate): NormalizedEvent {
     case 'tool_call': {
       const terminalId = extractTerminalId(update);
       const inputSummary = extractInputSummary(update);
+      const outputText = extractTextOutput(update.content ?? undefined);
       return {
         kind: 'tool_call',
         toolCallId: update.toolCallId,
@@ -163,6 +164,7 @@ export function decodeSessionUpdate(update: SessionUpdate): NormalizedEvent {
         diffs: extractDiffs(update.content),
         locations: extractLocations(update.locations),
         ...(inputSummary !== undefined ? { inputSummary } : {}),
+        ...(outputText !== undefined ? { outputText } : {}),
         ...(terminalId !== undefined ? { terminalId } : {}),
       };
     }

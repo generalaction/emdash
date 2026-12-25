@@ -236,6 +236,36 @@ Host included-alias
     ]);
   });
 
+  it('resolves relative Include paths inside included files from ~/.ssh', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'emdash-ssh-config-nested-'));
+    await mkdir(join(dir, 'conf.d'));
+    await writeFile(join(dir, 'config'), 'Include conf.d/outer.conf\n', 'utf-8');
+    await writeFile(join(dir, 'conf.d', 'outer.conf'), 'Include nested.conf\n', 'utf-8');
+    await writeFile(
+      join(dir, 'nested.conf'),
+      'Host nested-alias\n  HostName nested.internal\n',
+      'utf-8'
+    );
+
+    await expect(parseSshConfigFileAt(join(dir, 'config'))).resolves.toEqual([
+      { host: 'nested-alias', hostname: 'nested.internal' },
+    ]);
+  });
+
+  it('keeps the first HostName, User, and Port in a host block', () => {
+    expect(
+      parseSshConfigContent(`
+Host work
+  HostName first.internal
+  HostName second.internal
+  User first-user
+  User second-user
+  Port 2201
+  Port 2202
+`)
+    ).toEqual([{ host: 'work', hostname: 'first.internal', user: 'first-user', port: 2201 }]);
+  });
+
   it('applies the same included snippet at each Include occurrence', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'emdash-ssh-config-repeat-'));
     await writeFile(

@@ -4,6 +4,7 @@
 //
 // Guards 2f0f837a1f: a failed initial load was routed to the template gallery (the empty
 // state), so a broken runtime looked like "you have no automations yet".
+import { toast } from '@emdash/ui/react/primitives';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -20,9 +21,11 @@ const query = vi.hoisted(() => ({
   },
 }));
 
+const updateAutomation = vi.hoisted(() => vi.fn());
+
 vi.mock('../use-automations', () => ({
   useAutomations: () => query.current,
-  useUpdateAutomation: () => ({ mutateAsync: vi.fn() }),
+  useUpdateAutomation: () => ({ mutateAsync: updateAutomation }),
   useDeleteAutomation: () => ({ mutateAsync: vi.fn() }),
 }));
 vi.mock('@core/manifests/browser/modal-api', () => ({ useOpenModal: () => vi.fn() }));
@@ -40,7 +43,22 @@ vi.mock('./AutomationTemplatesEmptyState', () => ({
   AutomationTemplatesEmptyState: () => <div data-testid="template-gallery" />,
 }));
 vi.mock('./AutomationRow', () => ({
-  AutomationRow: ({ automation }: { automation: Automation }) => <div>{automation.name}</div>,
+  AutomationRow: ({
+    automation,
+    onToggleEnabled,
+  }: {
+    automation: Automation;
+    onToggleEnabled?: (enabled: boolean) => void;
+  }) => (
+    <div>
+      {automation.name}
+      <button
+        role="switch"
+        aria-checked={automation.enabled}
+        onClick={() => onToggleEnabled?.(!automation.enabled)}
+      />
+    </div>
+  ),
 }));
 vi.mock('./AutomationDetailView', () => ({ AutomationDetailView: () => null }));
 vi.mock('./CreateAutomationView', () => ({ CreateAutomationView: () => null }));
@@ -56,7 +74,7 @@ const STATES = {
   },
   empty: { data: [], isLoading: false, isPending: false, isError: false, error: null },
   populated: {
-    data: [{ id: 'a1', name: 'Nightly triage' } as Automation],
+    data: [{ id: 'a1', name: 'Nightly triage', enabled: true } as Automation],
     isLoading: false,
     isPending: false,
     isError: false,
@@ -95,4 +113,22 @@ describe('AutomationsView query states (exhaustive)', () => {
     expect(host.textContent?.includes('Could not load automations.')).toBe(state === 'failed');
     if (state === 'failed') expect(host.textContent).toContain('runtime unreachable');
   });
+});
+
+it('failed pause shows an error toast', async () => {
+  const notify = vi.spyOn(toast, 'error').mockReturnValue('error');
+  updateAutomation.mockRejectedValue(new Error('Host disconnected'));
+  try {
+    const host = await renderIn('populated');
+    const toggle = host.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    await act(async () => toggle.click());
+
+    expect(updateAutomation).toHaveBeenCalledWith({ id: 'a1', patch: { enabled: false } });
+    expect(notify).toHaveBeenCalledExactlyOnceWith('Could not pause automation', {
+      description: 'Host disconnected',
+    });
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+  } finally {
+    notify.mockRestore();
+  }
 });

@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, onTestFinished } from 'vitest';
@@ -14,6 +14,12 @@ async function inspect(source: string, chunks: Record<string, string> = {}) {
 }
 
 describe('workspace-server bundle validation', () => {
+  it('configures release bundles for ACP transcript invariant mode', async () => {
+    const config = await readFile(new URL('../tsdown.config.ts', import.meta.url), 'utf8');
+    expect(config).toMatch(/process\.env\.EMDASH_WS_RELEASE\s*===\s*'1'/u);
+    expect(config).toContain("'process.env.NODE_ENV': '\"production\"'");
+  });
+
   it('ignores the AJV code-generation strings embedded in the Claude SDK', async () => {
     await expect(
       inspect(

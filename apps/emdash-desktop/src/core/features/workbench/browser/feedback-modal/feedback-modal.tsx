@@ -206,7 +206,7 @@ export function FeedbackModal({ blurb }: FeedbackModalArgs) {
                   <Tooltip.Trigger>
                     <button
                       type="button"
-                      className="text-muted-foreground mt-1 inline-flex size-4 items-center justify-center hover:text-foreground"
+                      className="mt-1 inline-flex size-4 items-center justify-center text-muted-foreground hover:text-foreground"
                       aria-label="More information about diagnostic logs"
                     >
                       <Info className="size-3.5" aria-hidden="true" />
@@ -223,7 +223,7 @@ export function FeedbackModal({ blurb }: FeedbackModalArgs) {
               href={EMDASH_ISSUES_NEW_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-muted-foreground inline-flex items-center gap-1 text-xs hover:text-foreground"
+              className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
             >
               <span>Open Github Issue instead</span>
               <ExternalLink className="size-3" aria-hidden="true" />
@@ -259,7 +259,7 @@ export function FeedbackModal({ blurb }: FeedbackModalArgs) {
           </div>
 
           {errorMessage ? (
-            <p className="text-destructive text-sm" role="alert">
+            <p className="text-sm text-destructive" role="alert">
               {errorMessage}
             </p>
           ) : null}

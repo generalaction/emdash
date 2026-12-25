@@ -2,6 +2,7 @@ import { noopLogger } from '@emdash/shared/logger';
 import type { PageObjectResponse } from '@notionhq/client';
 import type * as NotionSdk from '@notionhq/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { formatNotionContext } from './context';
 import { provider } from './index';
 
 const notionSdk = vi.hoisted(() => ({
@@ -262,5 +263,438 @@ describe('notion issues plugin', () => {
       success: true,
       data: expect.objectContaining({ context: 'Accessible requirement' }),
     });
+  });
+
+  it('context includes callout, toggle children and table cells', async () => {
+    notionSdk.pagesRetrieve.mockResolvedValueOnce(notionPage('task-page', 'Nested content'));
+    notionSdk.blocksChildrenList
+      .mockResolvedValueOnce({
+        object: 'list',
+        results: [
+          {
+            object: 'block',
+            id: 'callout-1',
+            type: 'callout',
+            has_children: false,
+            callout: { rich_text: richText('Important note') },
+          },
+          {
+            object: 'block',
+            id: 'toggle-1',
+            type: 'toggle',
+            has_children: true,
+            toggle: { rich_text: richText('More details') },
+          },
+          {
+            object: 'block',
+            id: 'table-1',
+            type: 'table',
+            has_children: true,
+            table: { table_width: 2, has_column_header: true, has_row_header: false },
+          },
+        ],
+        next_cursor: null,
+        has_more: false,
+        type: 'block',
+        block: {},
+      })
+      .mockResolvedValueOnce({
+        object: 'list',
+        results: [paragraphBlock('toggle-child', 'Nested toggle text')],
+        next_cursor: null,
+        has_more: false,
+        type: 'block',
+        block: {},
+      })
+      .mockResolvedValueOnce({
+        object: 'list',
+        results: [
+          {
+            object: 'block',
+            id: 'row-1',
+            type: 'table_row',
+            has_children: false,
+            table_row: { cells: [richText('Cell A'), richText('Cell B')] },
+          },
+        ],
+        next_cursor: null,
+        has_more: false,
+        type: 'block',
+        block: {},
+      });
+
+    const result = await getIssue(host, { identifier: 'task-page' });
+
+    expect(result).toEqual({
+      success: true,
+      data: expect.objectContaining({
+        context: expect.stringContaining('Important note'),
+      }),
+    });
+    expect(result.success && result.data.context).toContain('More details');
+    expect(result.success && result.data.context).toContain('Nested toggle text');
+    expect(result.success && result.data.context).toContain('Cell A');
+  });
+
+  it('notes omitted nested content after the context cap', async () => {
+    const blocks = [
+      {
+        object: 'block',
+        id: 'toggle-cap',
+        type: 'toggle',
+        has_children: true,
+        toggle: { rich_text: richText('Toggle') },
+      },
+    ] as unknown as Parameters<typeof formatNotionContext>[0];
+    const nestedBlocks = [
+      paragraphBlock('nested-cap-1', 'Nested 1'),
+      paragraphBlock('nested-cap-2', 'Nested 2'),
+    ] as unknown as typeof blocks;
+    await expect(
+      formatNotionContext(blocks, {
+        maxBlocks: 1,
+        fetchChildren: async () => nestedBlocks,
+      })
+    ).resolves.toContain('Some Notion content was omitted');
+  });
+
+  it('keeps a flat page larger than the nested-content cap intact', async () => {
+    notionSdk.pagesRetrieve.mockResolvedValueOnce(notionPage('large-page', 'Large page'));
+    notionSdk.blocksChildrenList.mockResolvedValueOnce({
+      object: 'list',
+      results: Array.from({ length: 260 }, (_, index) =>
+        paragraphBlock(`paragraph-${index}`, `Paragraph ${index}`)
+      ),
+      next_cursor: null,
+      has_more: false,
+      type: 'block',
+      block: {},
+    });
+
+    const result = await getIssue(host, { identifier: 'large-page' });
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.context).toContain('Paragraph 259');
+      expect(result.data.context).not.toContain('Some Notion content was omitted');
+    }
+  });
+
+  it('skips an unreadable nested block and keeps the remaining context', async () => {
+    notionSdk.pagesRetrieve.mockResolvedValueOnce(notionPage('nested-page', 'Nested page'));
+    notionSdk.blocksChildrenList
+      .mockResolvedValueOnce({
+        object: 'list',
+        results: [
+          {
+            object: 'block',
+            id: 'synced-1',
+            type: 'toggle',
+            has_children: true,
+            toggle: { rich_text: richText('Synced content') },
+          },
+          paragraphBlock('after-1', 'Content after synced block'),
+        ],
+        next_cursor: null,
+        has_more: false,
+        type: 'block',
+        block: {},
+      })
+      .mockRejectedValueOnce(new Error('Not found'));
+
+    const result = await getIssue(host, { identifier: 'nested-page' });
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.context).toContain('Synced content');
+      expect(result.data.context).toContain('Content after synced block');
+      expect(result.data.context).toContain('could not be read');
+    }
+  });
+
+  it('does not descend into child pages or child databases', async () => {
+    notionSdk.pagesRetrieve.mockResolvedValueOnce(notionPage('parent-page', 'Parent page'));
+    notionSdk.blocksChildrenList.mockResolvedValueOnce({
+      object: 'list',
+      results: [
+        {
+          object: 'block',
+          id: 'child-page-1',
+          type: 'child_page',
+          has_children: true,
+          child_page: { title: 'Sub page' },
+        },
+        {
+          object: 'block',
+          id: 'child-db-1',
+          type: 'child_database',
+          has_children: true,
+          child_database: { title: 'Sub database' },
+        },
+      ],
+      next_cursor: null,
+      has_more: false,
+      type: 'block',
+      block: {},
+    });
+
+    const result = await getIssue(host, { identifier: 'parent-page' });
+
+    expect(result.success).toBe(true);
+    expect(notionSdk.blocksChildrenList).toHaveBeenCalledTimes(1);
+    if (result.success) {
+      expect(result.data.context).toContain('Child page: Sub page');
+      expect(result.data.context).toContain('Child database: Sub database');
+      expect(result.data.context).not.toContain('secret child content');
+    }
+  });
+
+  it('stops nested reads once the nested cap is reached', async () => {
+    notionSdk.pagesRetrieve.mockResolvedValueOnce(notionPage('many-toggles', 'Many toggles'));
+    notionSdk.blocksChildrenList.mockImplementation(async ({ block_id }: { block_id: string }) => {
+      if (block_id === 'many-toggles') {
+        return {
+          object: 'list',
+          results: Array.from({ length: 100 }, (_, index) => ({
+            object: 'block',
+            id: `toggle-${index}`,
+            type: 'toggle',
+            has_children: true,
+            toggle: { rich_text: richText(`Toggle ${index}`) },
+          })),
+          next_cursor: null,
+          has_more: false,
+          type: 'block',
+          block: {},
+        };
+      }
+      return {
+        object: 'list',
+        results: [paragraphBlock(`${block_id}-child`, `Child ${block_id}`)],
+        next_cursor: null,
+        has_more: false,
+        type: 'block',
+        block: {},
+      };
+    });
+
+    const result = await getIssue(host, { identifier: 'many-toggles' });
+
+    expect(result.success).toBe(true);
+    expect(notionSdk.blocksChildrenList.mock.calls.length).toBeLessThan(100);
+    if (result.success) expect(result.data.context).toContain('Some Notion content was omitted');
+  });
+
+  it('keeps top-level text after the nested cap is reached', async () => {
+    const blocks = [
+      {
+        object: 'block',
+        id: 'table-before-limit',
+        type: 'table',
+        has_children: true,
+        table: { table_width: 1, has_column_header: false, has_row_header: false },
+      },
+      {
+        object: 'block',
+        id: 'toggle-after-limit',
+        type: 'toggle',
+        has_children: true,
+        toggle: { rich_text: richText('Toggle after limit') },
+      },
+      paragraphBlock('paragraph-after-limit', 'Plain text after limit'),
+    ] as unknown as Parameters<typeof formatNotionContext>[0];
+
+    const context = await formatNotionContext(blocks, {
+      maxBlocks: 1,
+      fetchChildren: async () =>
+        [paragraphBlock('nested-row', 'Nested row')] as unknown as Parameters<
+          typeof formatNotionContext
+        >[0],
+    });
+
+    expect(context).toContain('Toggle after limit');
+    expect(context).toContain('Plain text after limit');
+  });
+
+  it('keeps all plain paragraphs after a large nested table', async () => {
+    const blocks = [
+      {
+        object: 'block',
+        id: 'table-before-paragraphs',
+        type: 'table',
+        has_children: true,
+        table: { table_width: 1, has_column_header: false, has_row_header: false },
+      },
+      {
+        object: 'block',
+        id: 'toggle-before-paragraphs',
+        type: 'toggle',
+        has_children: true,
+        toggle: { rich_text: richText('Toggle before paragraphs') },
+      },
+      ...Array.from({ length: 100 }, (_, index) =>
+        paragraphBlock(`paragraph-after-table-${index}`, `Paragraph after table ${index}`)
+      ),
+    ] as unknown as Parameters<typeof formatNotionContext>[0];
+
+    const context = await formatNotionContext(blocks, {
+      fetchChildren: async (blockId) =>
+        (blockId === 'table-before-paragraphs'
+          ? Array.from({ length: 60 }, (_, index) =>
+              paragraphBlock(`table-row-${index}`, `Table row ${index}`)
+            )
+          : [paragraphBlock('toggle-child', 'Toggle child')]) as unknown as Parameters<
+          typeof formatNotionContext
+        >[0],
+    });
+
+    expect(context).toContain('Table row 49');
+    expect(context).toContain('Toggle before paragraphs');
+    expect(context).toContain('Paragraph after table 99');
+  });
+
+  it('keeps trailing text after nested bullets reach the cap', async () => {
+    const blocks = [
+      ...Array.from({ length: 60 }, (_, index) => ({
+        object: 'block',
+        id: `bullet-${index}`,
+        type: 'bulleted_list_item',
+        has_children: true,
+        bulleted_list_item: { rich_text: richText(`Bullet ${index}`) },
+      })),
+      paragraphBlock('paragraph-after-bullets', 'Paragraph after bullets'),
+    ] as unknown as Parameters<typeof formatNotionContext>[0];
+
+    const context = await formatNotionContext(blocks, {
+      fetchChildren: async () =>
+        [paragraphBlock('bullet-child', 'Bullet child')] as unknown as Parameters<
+          typeof formatNotionContext
+        >[0],
+    });
+
+    expect(context).toContain('- Bullet 59');
+    expect(context).toContain('Paragraph after bullets');
+  });
+
+  it('stops paging nested blocks at the nested cap', async () => {
+    notionSdk.pagesRetrieve.mockResolvedValueOnce(notionPage('large-table', 'Large table'));
+    notionSdk.blocksChildrenList.mockImplementation(
+      async ({ block_id, start_cursor }: { block_id: string; start_cursor?: string }) => {
+        if (block_id === 'large-table') {
+          return {
+            object: 'list',
+            results: [
+              {
+                object: 'block',
+                id: 'table-1',
+                type: 'table',
+                has_children: true,
+                table: { table_width: 1, has_column_header: false, has_row_header: false },
+              },
+            ],
+            next_cursor: null,
+            has_more: false,
+            type: 'block',
+            block: {},
+          };
+        }
+
+        const page = Number(start_cursor ?? '0');
+        return {
+          object: 'list',
+          results: Array.from({ length: 100 }, (_, index) => ({
+            object: 'block',
+            id: `row-${page}-${index}`,
+            type: 'table_row',
+            has_children: false,
+            table_row: { cells: [richText(`Row ${page}-${index}`)] },
+          })),
+          next_cursor: page < 49 ? String(page + 1) : null,
+          has_more: page < 49,
+          type: 'block',
+          block: {},
+        };
+      }
+    );
+
+    const result = await getIssue(host, { identifier: 'large-table' });
+
+    expect(result.success).toBe(true);
+    expect(notionSdk.blocksChildrenList).toHaveBeenCalledTimes(2);
+    if (result.success) {
+      expect(result.data.context).toContain('Some Notion content was omitted');
+    }
+  });
+
+  it('does not note omission when nested content exactly reaches the cap', async () => {
+    notionSdk.pagesRetrieve.mockResolvedValueOnce(notionPage('exact-table', 'Exact table'));
+    notionSdk.blocksChildrenList
+      .mockResolvedValueOnce({
+        object: 'list',
+        results: [
+          {
+            object: 'block',
+            id: 'exact-table-block',
+            type: 'table',
+            has_children: true,
+            table: { table_width: 1, has_column_header: false, has_row_header: false },
+          },
+        ],
+        next_cursor: null,
+        has_more: false,
+        type: 'block',
+        block: {},
+      })
+      .mockResolvedValueOnce({
+        object: 'list',
+        results: Array.from({ length: 50 }, (_, index) => ({
+          object: 'block',
+          id: `exact-row-${index}`,
+          type: 'table_row',
+          has_children: false,
+          table_row: { cells: [richText(`Exact row ${index}`)] },
+        })),
+        next_cursor: null,
+        has_more: false,
+        type: 'block',
+        block: {},
+      });
+
+    const result = await getIssue(host, { identifier: 'exact-table' });
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.context).toContain('Exact row 49');
+      expect(result.data.context).not.toContain('Some Notion content was omitted');
+    }
+  });
+
+  it('counts failed nested reads against the nested cap', async () => {
+    notionSdk.pagesRetrieve.mockResolvedValueOnce(notionPage('failed-toggles', 'Failed toggles'));
+    notionSdk.blocksChildrenList.mockImplementation(async ({ block_id }: { block_id: string }) => {
+      if (block_id === 'failed-toggles') {
+        return {
+          object: 'list',
+          results: Array.from({ length: 300 }, (_, index) => ({
+            object: 'block',
+            id: `failed-toggle-${index}`,
+            type: 'toggle',
+            has_children: true,
+            toggle: { rich_text: richText(`Toggle ${index}`) },
+          })),
+          next_cursor: null,
+          has_more: false,
+          type: 'block',
+          block: {},
+        };
+      }
+      throw new Error('rate limited');
+    });
+
+    const result = await getIssue(host, { identifier: 'failed-toggles' });
+
+    expect(result.success).toBe(true);
+    expect(notionSdk.blocksChildrenList).toHaveBeenCalledTimes(51);
+    if (result.success) expect(result.data.context).toContain('could not be read');
   });
 });

@@ -170,6 +170,7 @@ export function useAutomationRunHistory(
     hasMore: enabled && state.hasMore,
     error: state.error,
     loadMore: () => store.loadMoreHistory(filter, limit),
+    refresh: () => store.loadInitialHistory(filter, limit),
   };
 }
 
