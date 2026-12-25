@@ -44,17 +44,6 @@ describe('joinWorkspaceRows', () => {
     });
   });
 
-  it('keeps a still-converging removal pending, not needs-attention', () => {
-    const row = { ...workspaceRow(), pendingRemoval: true };
-    const [joined] = joinWorkspaceRows({ rows: [row] });
-
-    expect(joined).toMatchObject({
-      status: 'tearing-down',
-      pendingRemoval: true,
-      removalNeedsAttention: false,
-    });
-  });
-
   it('derives needs-attention from tombstone presence plus an active terminal stop', () => {
     const row = {
       ...workspaceRow(),

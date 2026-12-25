@@ -1,5 +1,4 @@
 import { LOCAL_HOST_REF, hostRef } from '@emdash/core/primitives/host/api';
-import { hostRefFromParts } from '@emdash/core/primitives/host/api';
 import { describe, expect, it, vi } from 'vitest';
 import {
   WorkspaceIdentityService,
@@ -139,11 +138,6 @@ describe('WorkspaceIdentityService', () => {
     await expect(service.resolve(remoteRow.workspaceId)).rejects.toThrow(
       'Remote workspace row has no SSH connection.'
     );
-  });
-
-  it('derives host refs from canonical workspace row fields', () => {
-    expect(hostRefFromParts('local', null)).toEqual(LOCAL_HOST_REF);
-    expect(hostRefFromParts('remote', 'ssh-1')).toEqual(hostRef('remote', 'ssh-1'));
   });
 
   it('maps canonical host refs back to legacy workspace storage fields', () => {

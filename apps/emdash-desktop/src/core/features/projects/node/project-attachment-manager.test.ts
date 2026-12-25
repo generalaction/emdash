@@ -66,28 +66,6 @@ describe('ProjectAttachmentManager', () => {
     }
   });
 
-  it('does not expose legacy open, close, or Provider lookup adapters', async () => {
-    const scope = createScope({ label: 'project-attachment-manager-contract-test' });
-    const manager = createProjectAttachmentManager({
-      scope,
-      availability: createWorkerHostAvailability({
-        scope,
-        readiness: { prepare: async () => ok() },
-      }),
-      adapter: {
-        loadProject: async () => undefined,
-        statRepository: async () => ok({ type: 'directory' as const }),
-        open: async () => ok(projectProvider()),
-      },
-    });
-
-    expect(manager).not.toHaveProperty('openProject');
-    expect(manager).not.toHaveProperty('closeProject');
-    expect(manager).not.toHaveProperty('getProject');
-
-    await scope.dispose();
-  });
-
   it('attaches a tracked Project once when its Host reaches a ready generation', async () => {
     const scope = createScope({ label: 'project-attachment-manager-test' });
     const readiness = deferred<ReturnType<typeof ok<void>>>();

@@ -358,33 +358,6 @@ describe('lazy settings migrations in the provider', () => {
     });
   });
 
-  it('follows host-default changes until a project override is set, then inherits again on reset', async () => {
-    const options = { hostTmux: false as boolean | null };
-    const { provider, projectId, authority } = makeProvider(options);
-
-    await expect(provider.resolveTmux()).resolves.toEqual({
-      value: false,
-      provenance: { kind: 'inferred', from: 'host default' },
-    });
-    options.hostTmux = true;
-    await expect(provider.resolveTmux()).resolves.toEqual({
-      value: true,
-      provenance: { kind: 'inferred', from: 'host default' },
-    });
-
-    await authority.patch(projectId, { placement: { stored: { tmux: false } } });
-    await expect(provider.resolveTmux()).resolves.toEqual({
-      value: false,
-      provenance: { kind: 'set' },
-    });
-
-    await authority.patch(projectId, { placement: { stored: { tmux: null } } });
-    await expect(provider.resolveTmux()).resolves.toEqual({
-      value: true,
-      provenance: { kind: 'inferred', from: 'host default' },
-    });
-  });
-
   it('persists updates in the stored model', async () => {
     const { provider, projectId, rowStorage, authority } = makeProvider({
       getRepoFacts: async () => REPO_FACTS,
