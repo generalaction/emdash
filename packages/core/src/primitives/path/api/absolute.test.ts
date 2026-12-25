@@ -4,11 +4,38 @@ import {
   absoluteDirname,
   containsAbsolute,
   formatAbsolute,
+  isWindowsAbsolute,
   joinAbsolute,
   parseAbsolute,
   parseNativeAbsolute,
   relativeSegmentsFromAbsolute,
 } from './index';
+
+describe('isWindowsAbsolute', () => {
+  it.each([
+    ['C:\\repo', true],
+    ['c:/repo', true],
+    ['C:\\', true],
+    ['C:', false],
+    ['C:repo', false],
+    ['CC:\\repo', false],
+    ['repo\\C:\\file', false],
+  ])('drive letter: %j is %s', (input, expected) => {
+    expect(isWindowsAbsolute(input)).toBe(expected);
+  });
+
+  it.each([
+    ['\\\\server\\share', true],
+    ['//server/share', true],
+    ['\\\\server/share\\dir', true],
+    ['\\\\server', false],
+    ['\\\\server\\', false],
+    ['\\server\\share', false],
+    ['/server/share', false],
+  ])('UNC: %j is %s', (input, expected) => {
+    expect(isWindowsAbsolute(input)).toBe(expected);
+  });
+});
 
 describe('absolute paths', () => {
   it('parses and formats POSIX paths without treating backslash as a separator', () => {

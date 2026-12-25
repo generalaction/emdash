@@ -6,6 +6,7 @@ export {
   absoluteRootEquals,
   containsAbsolute,
   formatAbsolute,
+  isWindowsAbsolute,
   joinAbsolute,
   parseAbsolute,
   parseNativeAbsolute,
