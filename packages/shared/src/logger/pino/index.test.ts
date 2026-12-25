@@ -89,7 +89,7 @@ describe('createPinoLogger structured redaction', () => {
     expect(destination.lines[0]).not.toMatch(/fake\w+/);
   });
 
-  it('keeps credential headers nested deeper out of the file through the string scan', async () => {
+  it('keeps credential headers nested deeper out of the file', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'emdash-pino-test-'));
     tempDirs.push(dir);
     const path = join(dir, 'test.log');
