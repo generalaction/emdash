@@ -5,6 +5,7 @@ import editorWorker from 'monaco-editor/editor/editor.worker?worker';
 import tsWorker from 'monaco-editor/language/typescript/ts.worker?worker';
 import { expect, it } from 'vitest';
 import { commands } from 'vitest/browser';
+import { waitUntil } from '../../../../../../tooling/utils/wait-until';
 import { encodeFacetUri } from '../../api/browser/facet-binder/facet-uri';
 import { editorContract } from '../../api/contract';
 import { configureMonacoLanguages } from '../monaco/monaco-config';
@@ -34,35 +35,6 @@ self.MonacoEnvironment = {
 // fails here with a message naming the condition and the last value seen. They do not assert
 // that the server is fast.
 const SERVER_DEADLINE_MS = 15_000;
-const WAIT_DEADLINE_MS = 10_000;
-
-// Checks once per frame until `check()` holds or the deadline passes; the frame loop stops on
-// both outcomes, so nothing keeps running on the shared page.
-function waitUntil(
-  what: string,
-  check: () => boolean,
-  lastSeen: () => unknown,
-  deadlineMs = WAIT_DEADLINE_MS
-): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const deadline = performance.now() + deadlineMs;
-    const poll = () => {
-      if (check()) {
-        resolve();
-      } else if (performance.now() >= deadline) {
-        reject(
-          new Error(
-            `Timed out after ${deadlineMs} ms waiting for ${what}; last saw ${JSON.stringify(lastSeen())}`
-          )
-        );
-      } else {
-        requestAnimationFrame(poll);
-      }
-    };
-    poll();
-  });
-}
-
 const token: monaco.CancellationToken = {
   isCancellationRequested: false,
   onCancellationRequested: () => ({ dispose() {} }),

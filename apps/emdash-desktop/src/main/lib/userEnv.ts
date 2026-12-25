@@ -3,9 +3,7 @@ import path from 'node:path';
 import {
   createShellEnvManager,
   ensureUserBinDirsInPath as ensureCoreUserBinDirsInPath,
-  ensureWindowsNpmGlobalBinInPath as ensureCoreWindowsNpmGlobalBinInPath,
-  parseEnvOutput,
-  SHELL_ENV_CAPTURE_GUARD,
+  ensureWindowsNpmGlobalBinInPath,
 } from '@emdash/core/services/shell-env/node';
 import { log } from '@main/lib/logger';
 import { buildExternalToolEnv } from './childProcessEnv';
@@ -35,8 +33,6 @@ const PRESERVE_KEYS = new Set([
   'NODE_ENV',
 ]);
 
-export { SHELL_ENV_CAPTURE_GUARD };
-
 const USER_BIN_DIRS = [path.join(os.homedir(), '.local', 'bin')];
 
 export const userShellEnvManager = createShellEnvManager({
@@ -51,17 +47,6 @@ export const userShellEnvManager = createShellEnvManager({
 
 export function ensureUserBinDirsInPath(candidates: string[] = USER_BIN_DIRS): string[] {
   return ensureCoreUserBinDirsInPath(process.env, candidates);
-}
-
-export function ensureWindowsNpmGlobalBinInPath(
-  env: NodeJS.ProcessEnv = process.env
-): string | null {
-  return ensureCoreWindowsNpmGlobalBinInPath(env);
-}
-
-/** Returns a synchronous copy for compatibility consumers that cannot spawn. */
-export function getUserShellEnv(): Record<string, string> {
-  return userShellEnvManager.getUserShellEnv();
 }
 
 /**
@@ -82,7 +67,7 @@ export async function refreshUserEnv(): Promise<void> {
   if (process.platform === 'win32') {
     // Windows PATH is managed differently; refresh still snapshots the cleaned
     // environment after adding npm's global bin directory.
-    ensureWindowsNpmGlobalBinInPath();
+    ensureWindowsNpmGlobalBinInPath(process.env);
   }
 
   // Route through buildExternalToolEnv so AppImage runtime vars (APPIMAGE,
@@ -91,12 +76,4 @@ export async function refreshUserEnv(): Promise<void> {
   // name through PATH (mise/starship/oh-my-zsh) can re-enter the AppImage
   // and fork-bomb the app on Linux. See #1679.
   await userShellEnvManager.refresh();
-}
-
-/**
- * Parses a remote `env` command output into a key→value map.
- * Exported for use by the SSH connection manager.
- */
-export function parseRemoteEnvOutput(raw: string): Record<string, string> {
-  return parseEnvOutput(raw);
 }

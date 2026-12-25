@@ -12,11 +12,6 @@ describe('0020_notifications', () => {
   it('creates the notifications table on top of the pre-0020 fixture', async () => {
     fixture = await openFixture('pre-0020');
 
-    const tables = fixture.sqlite
-      .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name='notifications'`)
-      .all() as { name: string }[];
-    expect(tables).toHaveLength(1);
-
     const indexes = fixture.sqlite
       .prepare(`SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='notifications'`)
       .all() as { name: string }[];

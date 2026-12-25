@@ -30,11 +30,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
-import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { initializeDatabase } from '@main/db/initialize';
 
-const TIMEOUT_MS = Math.max(15_000, 30 * (fc.readConfigureGlobal().numRuns ?? 100));
+const TIMEOUT_MS = 15_000;
 
 const fixturesDir = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),

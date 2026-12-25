@@ -106,25 +106,8 @@ export function buildRemoteTerminalShellCommand(targetPath: string): string {
  * Command text is shell-escaped because these launchers execute through a shell.
  */
 export function buildRemoteSshCommand(input: RemoteTerminalExecInput): string {
-  const sshAuthority = buildRemoteSshAuthority(input.host, input.username);
-  const remoteCommand = buildRemoteTerminalShellCommand(input.targetPath);
-  return formatCommandLine(
-    {
-      command: 'ssh',
-      args: [
-        sshAuthority,
-        '-o',
-        'ControlMaster=no',
-        '-o',
-        'ControlPath=none',
-        '-p',
-        String(input.port),
-        '-t',
-        remoteCommand,
-      ],
-    },
-    'posix'
-  );
+  const [command, ...args] = buildRemoteTerminalExecArgs(input);
+  return formatCommandLine({ command, args }, 'posix');
 }
 
 /**

@@ -10,12 +10,9 @@ vi.mock('node:child_process', () => ({
   spawn: spawnMock,
 }));
 
-const {
-  ensureUserBinDirsInPath,
-  ensureWindowsNpmGlobalBinInPath,
-  getUserShellEnv,
-  refreshUserEnv,
-} = await import('./userEnv');
+const { ensureUserBinDirsInPath, refreshUserEnv, userShellEnvManager } = await import('./userEnv');
+
+const { ensureWindowsNpmGlobalBinInPath } = await import('@emdash/core/services/shell-env/node');
 
 const originalPath = process.env.PATH;
 
@@ -107,9 +104,9 @@ describe('refreshUserEnv (runtime env boundary)', () => {
       expect(probeOptions?.env?.NODE_ENV).toBeUndefined();
       expect(process.env.ELECTRON_RUN_AS_NODE).toBe('1');
       expect(process.env.NODE_ENV).toBe('production');
-      expect(getUserShellEnv()).toMatchObject({ USER_VALUE: 'kept' });
-      expect(getUserShellEnv().ELECTRON_RUN_AS_NODE).toBeUndefined();
-      expect(getUserShellEnv().NODE_ENV).toBeUndefined();
+      expect(userShellEnvManager.getUserShellEnv()).toMatchObject({ USER_VALUE: 'kept' });
+      expect(userShellEnvManager.getUserShellEnv().ELECTRON_RUN_AS_NODE).toBeUndefined();
+      expect(userShellEnvManager.getUserShellEnv().NODE_ENV).toBeUndefined();
     } finally {
       if (previousElectronRunAsNode === undefined) delete process.env.ELECTRON_RUN_AS_NODE;
       else process.env.ELECTRON_RUN_AS_NODE = previousElectronRunAsNode;

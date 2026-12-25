@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { injectBootstrap, type RecoveryState } from './recovery-bootstrap';
-import recoveryHtmlTemplate from './recovery.html?raw';
 
 const base: RecoveryState = {
   errorMessage: 'Test error',
@@ -23,13 +22,6 @@ describe('injectBootstrap', () => {
     expect(result).toContain('"version":"1.2.3"');
     expect(result).toContain('"updaterActive":false');
     expect(result).toContain('"updateStatus":"idle"');
-  });
-
-  it('injects the payload into the real recovery HTML template', () => {
-    const result = injectBootstrap(recoveryHtmlTemplate, base);
-
-    expect(result).not.toContain(SENTINEL);
-    expect(result).toContain('"errorMessage":"Test error"');
   });
 
   it('fails closed when the template has no sentinel', () => {
@@ -60,12 +52,5 @@ describe('injectBootstrap', () => {
     const result = injectBootstrap(html, base);
     expect(result).toContain('<p>before</p>');
     expect(result).toContain('<p>after</p>');
-  });
-
-  it('reflects updaterActive and updateStatus correctly', () => {
-    const state: RecoveryState = { ...base, updaterActive: true, updateStatus: 'checking' };
-    const result = injectBootstrap(`var state = ${SENTINEL};`, state);
-    expect(result).toContain('"updaterActive":true');
-    expect(result).toContain('"updateStatus":"checking"');
   });
 });

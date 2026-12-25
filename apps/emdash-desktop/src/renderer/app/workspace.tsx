@@ -5,13 +5,12 @@ import {
   useWorkspaceSlots,
   useWorkspaceViewParams,
 } from '@core/primitives/navigation/browser/navigation-hooks';
-import { useTheme } from '@core/primitives/theme/browser';
-import { BrowserShortcutForwarding, KeybindingDispatcherMount } from '@renderer/lib/keybindings';
+import { BrowserShortcutForwarding } from '@renderer/lib/keybindings/browser-shortcut-forwarding';
+import { KeybindingDispatcherMount } from '@renderer/lib/keybindings/keybinding-dispatcher-mount';
 import { WorkspaceContentLayout, WorkspaceLayout } from '@renderer/lib/layout/workspace-layout';
 import { LegacyMsiNotice } from './legacy-msi-notice';
 
 export function Workspace() {
-  useTheme();
   const { WrapView, TitlebarSlot, MainPanel } = useWorkspaceSlots();
   const { params } = useWorkspaceViewParams();
 

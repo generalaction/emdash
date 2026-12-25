@@ -44,16 +44,6 @@ describe('app database instance', () => {
     expect(() => getAppDb()).toThrow('App database has not been initialized');
     expect(() => closeAppDb()).not.toThrow();
   });
-
-  it('resets test state without closing the client', () => {
-    const client = createClient();
-    setAppDb(client);
-
-    resetAppDbForTests();
-
-    expect(client.close).not.toHaveBeenCalled();
-    expect(() => getAppDb()).toThrow('App database has not been initialized');
-  });
 });
 
 function createClient(): DrizzleClient {

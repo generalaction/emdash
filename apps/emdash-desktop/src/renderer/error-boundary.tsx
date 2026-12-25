@@ -153,7 +153,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   }
 
   render() {
-    if (!this.state.hasError) return this.props.children as React.ReactElement;
+    if (!this.state.hasError) return this.props.children;
     const message = this.state.error?.message || 'An unexpected error occurred.';
     return (
       <ErrorFallback

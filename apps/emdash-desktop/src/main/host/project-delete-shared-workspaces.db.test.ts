@@ -22,19 +22,9 @@ import { createWorkspaceRegistry } from '@core/features/workspaces/api/node/regi
 import { consolidateWorkspaceBackfill } from '@core/features/workspaces/node/sync/consolidate-workspace-backfill';
 import type { WorkspaceRow } from '@core/services/app-db/node/schema';
 import type { MementosRuntimeClient } from '@core/services/runtime-broker/api/clients';
+import { provenanceConfig } from './project-delete.test-helper';
 
 type Fixture = Awaited<ReturnType<typeof openFixture>>;
-
-const provenanceConfig = JSON.stringify({
-  version: '2',
-  git: {
-    kind: 'create-branch',
-    branchName: 'feature/example',
-    fromBranch: { type: 'local', branch: 'main' },
-    pushBranch: false,
-  },
-  workspace: { kind: 'new-worktree' },
-});
 
 /** Worktree directories on the (fake) host disk, by path identity. */
 function makeDisk(fixture: Fixture) {

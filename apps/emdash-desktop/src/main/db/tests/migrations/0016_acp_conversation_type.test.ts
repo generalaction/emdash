@@ -30,8 +30,6 @@ describe('0016 acp conversation type migration', () => {
       type: string | null;
     }[];
 
-    if (rows.length > 0) {
-      expect(rows[0].type).toBeNull();
-    }
+    expect(rows[0].type).toBeNull();
   });
 });

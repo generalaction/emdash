@@ -43,8 +43,6 @@ async function shouldInstallSilently(): Promise<boolean> {
 
 export interface UpdateState {
   status: 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'installing' | 'error';
-  lastCheck?: Date;
-  nextCheck?: Date;
   currentVersion: string;
   availableVersion?: string;
   updateInfo?: UpdateInfo;
@@ -56,7 +54,6 @@ export interface UpdateState {
   };
   error?: string;
   errorDetails?: string;
-  rollbackVersion?: string;
 }
 
 export interface UpdateNotificationPublisher {
@@ -130,7 +127,6 @@ export class UpdateService implements Disposable {
     autoUpdater.on('checking-for-update', () => {
       if (this.hasPendingUpdate) return;
       this.updateState.status = 'checking';
-      this.updateState.lastCheck = new Date();
       updateEvents.emit(undefined, { type: 'checking' });
     });
 
@@ -173,7 +169,6 @@ export class UpdateService implements Disposable {
     autoUpdater.on('update-downloaded', (info: UpdateInfo) => {
       this.clearError();
       this.updateState.status = 'downloaded';
-      this.updateState.rollbackVersion = this.updateState.currentVersion;
       updateEvents.emit(undefined, { type: 'downloaded', version: info.version });
       this.publishNotification((publisher) => publisher.downloaded(info.version));
     });
@@ -183,7 +178,6 @@ export class UpdateService implements Disposable {
     if (this.checkTimer) {
       clearTimeout(this.checkTimer);
     }
-    this.updateState.nextCheck = new Date(Date.now() + delay);
     this.checkTimer = setTimeout(() => {
       this.checkForUpdates().catch((e) => {
         log.error('Scheduled update check failed:', e);

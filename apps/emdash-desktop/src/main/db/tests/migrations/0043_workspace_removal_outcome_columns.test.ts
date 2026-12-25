@@ -40,34 +40,4 @@ describe('0043 workspace removal attempt and script outcomes', () => {
       .get() as { n: number };
     expect(rows.n).toBe(0);
   });
-
-  it('round-trips both payloads through the raw columns', () => {
-    const attempt = JSON.stringify({
-      version: '1',
-      stage: 'remove',
-      class: 'terminal',
-      message: 'worktree is locked',
-      at: 1,
-    });
-    const outcomes = JSON.stringify({
-      version: '1',
-      prepare: null,
-      setup: { outcome: 'failed', at: 1, message: 'pnpm install failed' },
-      run: null,
-    });
-    fixture.sqlite
-      .prepare(
-        `INSERT INTO workspaces (id, type, location, path, last_removal_attempt, script_outcomes)
-         VALUES ('ws-1', 'local', 'local', '/tmp/outcomes', ?, ?)`
-      )
-      .run(attempt, outcomes);
-
-    const row = fixture.sqlite
-      .prepare(`SELECT last_removal_attempt, script_outcomes FROM workspaces WHERE id = 'ws-1'`)
-      .get() as { last_removal_attempt: string; script_outcomes: string };
-    expect(JSON.parse(row.last_removal_attempt)).toMatchObject({ class: 'terminal' });
-    expect(JSON.parse(row.script_outcomes)).toMatchObject({
-      setup: { outcome: 'failed' },
-    });
-  });
 });

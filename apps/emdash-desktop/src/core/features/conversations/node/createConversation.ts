@@ -37,7 +37,7 @@ type ConversationCreateDb = Pick<AppDb, 'delete' | 'insert' | 'select' | 'update
 export type CompensationRunner = <T>(options: {
   action: () => Promise<T>;
   compensate: () => Promise<void>;
-  onCompensationError?: (error: unknown) => void;
+  onCompensationError: (error: unknown) => void;
 }) => Promise<T>;
 
 export type ConversationWorkspaceIdentityResolver = Readonly<{

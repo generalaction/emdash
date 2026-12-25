@@ -12,8 +12,8 @@
  *   next process) calls `deleteProject` for the same id;
  * - failure: the call throws; the same process calls `deleteProject` again, as the user
  *   would.
- * Afterwards nothing may reference the project (the per-reference list D1 of
- * invariants/5: declared FKs, `tasks.workspace_id`, `projects.repository_workspace_id`,
+ * Afterwards nothing may reference the project (declared FKs, `tasks.workspace_id`,
+ * `projects.repository_workspace_id`,
  * `search_index`), host-side worktrees and the automation deployment must be gone, and
  * the crash case must equal the uninterrupted end state exactly.
  */
@@ -23,19 +23,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectDeletionDependencies } from '@core/features/projects/node/operations/deleteProject';
 import { HookCore } from '@core/primitives/hooks/api/hookable';
 import type { MementosRuntimeClient } from '@core/services/runtime-broker/api/clients';
+import { provenanceConfig } from './project-delete.test-helper';
 
 type Fixture = Awaited<ReturnType<typeof openFixture>>;
-
-const provenanceConfig = JSON.stringify({
-  version: '2',
-  git: {
-    kind: 'create-branch',
-    branchName: 'feature/example',
-    fromBranch: { type: 'local', branch: 'main' },
-    pushBranch: false,
-  },
-  workspace: { kind: 'new-worktree' },
-});
 
 function seed(fixture: Fixture): void {
   const insertWorkspace = fixture.sqlite.prepare(
@@ -205,7 +195,7 @@ function snapshot(fixture: Fixture, host: Host) {
   };
 }
 
-/** References to project-1 or its tasks/workspaces that are still live (list D1). */
+/** References to project-1 or its tasks/workspaces that are still live. */
 function referencesToDeletedProject(fixture: Fixture) {
   const count = (sql: string) => (fixture.sqlite.prepare(sql).get() as { n: number }).n;
   return {

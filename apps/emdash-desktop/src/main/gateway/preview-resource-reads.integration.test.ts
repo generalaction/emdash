@@ -3,8 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
-import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
-import { encodeResourceUri, hostFileRef, parseAbsolute } from '@emdash/core/primitives/path/api';
+import { encodeResourceUri } from '@emdash/core/primitives/path/api';
 import { filesContract } from '@emdash/core/runtimes/files/api';
 import { createFilesController, FilesRuntime } from '@emdash/core/runtimes/files/node';
 import type { IWatchService } from '@emdash/core/services/fs-watch/api';
@@ -378,7 +377,10 @@ describe('HTML preview resource inlining', () => {
 
 describe('user-opened files', () => {
   it('still follow a symlink out of the workspace in the editor content model', async () => {
-    const key = { uri: localUri(path.join(project, 'leak.css')), source: 'disk' as const };
+    const key = {
+      uri: encodeResourceUri(hostFileRefFromNativePath(path.join(project, 'leak.css'))),
+      source: 'disk' as const,
+    };
     const lease = wireController.acquireLive(
       encodeTopic(filesWireContract.content.states.content.id, key)
     );
@@ -397,14 +399,6 @@ describe('user-opened files', () => {
 function decodeDataUrl(url: string): string {
   const match = /^data:[^,]*;base64,(.*)$/u.exec(url);
   return match ? Buffer.from(match[1] ?? '', 'base64').toString('utf8') : url;
-}
-
-function localUri(nativePath: string) {
-  const parsed = parseAbsolute(nativePath, {
-    profile: { style: path.sep === '\\' ? 'win32' : 'posix', unicodeNormalization: 'preserve' },
-  });
-  if (!parsed.success) throw new Error(parsed.error.message);
-  return encodeResourceUri(hostFileRef(LOCAL_HOST_REF, parsed.data));
 }
 
 class NoopWatcher implements IWatchService {

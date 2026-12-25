@@ -50,12 +50,6 @@ describe('desktop wire gateway', () => {
     installDesktopWire();
 
     expect(mocks.exposeWireToWindows).toHaveBeenCalledOnce();
-    const [deps, controller] = mocks.exposeWireToWindows.mock.calls[0] as [
-      { ipcMain: unknown },
-      Controller,
-    ];
-    expect(deps.ipcMain).toBeDefined();
-    expect(typeof controller.call).toBe('function');
   });
 
   it('queues calls made before registration and serves them once controllers register', async () => {

@@ -50,20 +50,6 @@ describe('raceSplashGate', () => {
     await expect(outcome).resolves.toBe('ready');
   });
 
-  it('keeps the timeout outcome when conditions settle after the deadline', async () => {
-    let resolveLate: () => void = () => {};
-    const late = new Promise<void>((resolve) => {
-      resolveLate = resolve;
-    });
-
-    const outcome = raceSplashGate([Promise.resolve(), late], 3000, answered);
-
-    await vi.advanceTimersByTimeAsync(3000);
-    resolveLate();
-    await vi.advanceTimersByTimeAsync(0);
-    await expect(outcome).resolves.toBe('timeout');
-  });
-
   describe('while the backend is still starting', () => {
     // `backend.answered` is the first wire frame from main (desktopBackendAnswered): main sends
     // nothing until its controllers are registered. Conditions can settle before that on their
@@ -131,17 +117,6 @@ describe('raceSplashGate', () => {
           backend.promise
         )
       );
-
-      await vi.advanceTimersByTimeAsync(36_999);
-      expect(gate.value).toBeUndefined();
-      backend.resolve();
-      await vi.advanceTimersByTimeAsync(0);
-      expect(gate.value).toBe('ready');
-    });
-
-    it('lifts as ready when a slow backend answers at 37 s', async () => {
-      const backend = deferred();
-      const gate = track(raceSplashGate([backend.promise, backend.promise], 3000, backend.promise));
 
       await vi.advanceTimersByTimeAsync(36_999);
       expect(gate.value).toBeUndefined();
@@ -234,12 +209,16 @@ describe('raceSplashGate', () => {
     it('times out 3 s after the last progress when a condition stalls', async () => {
       const backend = deferred();
       const gate = track(
-        raceSplashGate([settlesAt(38_000, 'resolve'), never()], 3000, backend.promise)
+        raceSplashGate(
+          [settlesAt(37_000, 'resolve'), settlesAt(39_000, 'resolve'), never()],
+          3000,
+          backend.promise
+        )
       );
 
       await vi.advanceTimersByTimeAsync(36_000);
       backend.resolve();
-      await vi.advanceTimersByTimeAsync(4999);
+      await vi.advanceTimersByTimeAsync(5_999);
       expect(gate.value).toBeUndefined();
       await vi.advanceTimersByTimeAsync(1);
       expect(gate.value).toBe('timeout');

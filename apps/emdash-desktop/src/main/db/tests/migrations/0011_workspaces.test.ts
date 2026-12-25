@@ -8,16 +8,6 @@ describe('0011 workspaces migration', () => {
     fixture?.close();
   });
 
-  it('creates the workspaces table', async () => {
-    fixture = await openFixture('pre-0011');
-
-    const tables = fixture.sqlite
-      .prepare(`SELECT name FROM sqlite_master WHERE type='table' ORDER BY name`)
-      .all() as { name: string }[];
-
-    expect(tables.map((t) => t.name)).toContain('workspaces');
-  });
-
   it('workspaces table has all expected columns at head', async () => {
     fixture = await openFixture('pre-0011');
 

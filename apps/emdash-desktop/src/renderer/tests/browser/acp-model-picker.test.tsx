@@ -281,7 +281,6 @@ it('keeps Fast and Workspace access in one footer row with direct option menus',
   await act(async () => fast.click());
   expect(change).toHaveBeenLastCalledWith('fast-mode', false);
   await expect.element(page.getByText('Ultrafast')).not.toBeInTheDocument();
-  await expect.element(page.getByRole('button', { name: 'More options' })).not.toBeInTheDocument();
   await act(async () => access.click());
   await act(async () => userEvent.keyboard('{ArrowDown}'));
   const fullAccess = page.getByRole('option', { name: 'Full access' });

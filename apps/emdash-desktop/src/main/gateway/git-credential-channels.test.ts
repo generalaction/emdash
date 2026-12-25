@@ -1,5 +1,5 @@
 import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
-import { hostFileRef, parseAbsolute } from '@emdash/core/primitives/path/api';
+import { hostFileRef } from '@emdash/core/primitives/path/api';
 import { TerminalsRuntime } from '@emdash/core/runtimes/terminals/node';
 import { gitCredentialChannelsContract } from '@emdash/core/services/git-credential-channels/api';
 import type { PtyExitInfo, PtyProcess, PtySpawner } from '@emdash/core/services/pty/api';
@@ -14,6 +14,7 @@ import {
   createGitCredentialChannelsController,
 } from '@core/features/github/node/services/git-credential-channels-controller';
 import { GitCredentialServer } from '@core/features/github/node/services/git-credential-server';
+import { hostPathFromNative } from '@core/primitives/desktop-runtime/api/paths';
 import type { GitHubAccountSummary } from '@core/primitives/github/api';
 import { makePtySessionId } from '@core/primitives/pty/api';
 
@@ -104,7 +105,7 @@ function harness() {
     userEnv: async () => ({ PATH: '/usr/bin' }),
     releaseGitCredentialChannel: (nonce) => release.client.release({ nonce }),
   });
-  const workspace = hostFileRef(LOCAL_HOST_REF, absolute('/repo'));
+  const workspace = hostFileRef(LOCAL_HOST_REF, hostPathFromNative('/repo'));
 
   /** What the terminals wire controller does on create and on every hydrate. */
   async function hydrate(terminalId: string) {
@@ -148,12 +149,6 @@ async function credentialStatus(channel: { port: number; nonce: string }): Promi
   });
   await response.text();
   return response.status;
-}
-
-function absolute(path: string) {
-  const parsed = parseAbsolute(path);
-  if (!parsed.success) throw new Error(parsed.error.message);
-  return parsed.data;
 }
 
 describe('Git credential channel lifecycle', () => {
