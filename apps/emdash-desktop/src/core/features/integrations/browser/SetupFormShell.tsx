@@ -6,11 +6,6 @@ import { useIntegrationsContext } from '@core/features/integrations/contribution
 import { ConfirmButton } from '@core/primitives/keybindings/browser/confirm-button';
 import type { IntegrationFormInput } from './types';
 
-export type SetupFormProps = {
-  onSuccess: () => void;
-  onClose: () => void;
-};
-
 type SetupFormShellProps = {
   providerId: string;
   getInput: () => IntegrationFormInput;

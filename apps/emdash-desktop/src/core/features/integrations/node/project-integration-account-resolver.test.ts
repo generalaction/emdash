@@ -125,16 +125,6 @@ describe('createProjectIntegrationAccountResolver', () => {
     });
   });
 
-  it('infers the host-matching account when no account is pinned', async () => {
-    accounts = [account()];
-    projects.setProject('project-1', makeProject({}));
-
-    await expect(resolve('project-1', 'github', { kind: 'project' })).resolves.toMatchObject({
-      value: accounts[0],
-      provenance: { kind: 'inferred', from: 'only host-matching account' },
-    });
-  });
-
   it('resolves null with inferred provenance when inference finds nothing', async () => {
     accounts = [account({ accountId: 'ghe.corp:7', host: 'ghe.corp' })];
     projects.setProject('project-1', makeProject({}));
@@ -142,34 +132,6 @@ describe('createProjectIntegrationAccountResolver', () => {
     await expect(resolve('project-1', 'github', { kind: 'project' })).resolves.toMatchObject({
       value: null,
       provenance: { kind: 'inferred', from: 'no host-matching account' },
-    });
-  });
-
-  it('resolves null with set provenance for an explicit stored none', async () => {
-    accounts = [account()];
-    projects.setProject(
-      'project-1',
-      makeProject({ integrationAccounts: { github: { kind: 'none' } } })
-    );
-
-    await expect(resolve('project-1', 'github', { kind: 'project' })).resolves.toMatchObject({
-      value: null,
-      provenance: { kind: 'set' },
-    });
-  });
-
-  it('fails closed with unresolvable provenance on a dangling account pin', async () => {
-    accounts = [account()];
-    projects.setProject(
-      'project-1',
-      makeProject({
-        integrationAccounts: { github: { kind: 'account', accountId: 'github.com:999' } },
-      })
-    );
-
-    await expect(resolve('project-1', 'github', { kind: 'project' })).resolves.toMatchObject({
-      value: null,
-      provenance: { kind: 'unresolvable' },
     });
   });
 

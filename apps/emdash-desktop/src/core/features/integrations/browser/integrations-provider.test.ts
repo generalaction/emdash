@@ -44,7 +44,6 @@ vi.mock('@core/features/projects/api/browser/stores/project-selectors', () => ({
 }));
 
 type ProbeState = {
-  isCheckingConnections: boolean;
   linearIsMutating: boolean;
   isLoadingAccounts: boolean;
   accountsError: Error | null;
@@ -60,19 +59,13 @@ function Probe({
   onActions?: (actions: ProbeActions) => void;
   onRender: (state: ProbeState) => void;
 }) {
-  const {
-    connectIntegration,
-    isCheckingConnections,
-    isIntegrationMutating,
-    isLoadingAccounts,
-    accountsError,
-  } = useIntegrationsContext();
+  const { connectIntegration, isIntegrationMutating, isLoadingAccounts, accountsError } =
+    useIntegrationsContext();
   const { connectedProviders } = useConnectedIssueProviders();
 
   onActions?.({ connectIntegration });
 
   onRender({
-    isCheckingConnections,
     linearIsMutating: isIntegrationMutating('linear'),
     isLoadingAccounts,
     accountsError,
@@ -149,7 +142,6 @@ describe('IntegrationsProvider', () => {
     });
 
     expect(mocks.checkAllConnections).toHaveBeenCalled();
-    expect(latest?.isCheckingConnections).toBe(true);
     expect(latest?.linearIsMutating).toBe(false);
   });
 
@@ -199,7 +191,6 @@ describe('IntegrationsProvider', () => {
     });
     expect(latest?.accountsError).toBeNull();
     expect(latest?.connectedProviders).toEqual(['linear']);
-    expect(latest?.isCheckingConnections).toBe(true);
 
     mocks.listAccounts.mockResolvedValue({ accounts: {}, errors: {} });
     await act(async () => {
