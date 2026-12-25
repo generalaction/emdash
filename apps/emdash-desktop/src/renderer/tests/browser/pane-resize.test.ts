@@ -40,6 +40,7 @@ describe('PaneDimensionProvider', () => {
         )
       );
     });
+    console.log('layout', host.getBoundingClientRect().toJSON(), host.firstElementChild?.getBoundingClientRect().toJSON(), getComputedStyle(host.firstElementChild!).height);
     await vi.waitFor(() => expect(sink.dimensions).toEqual({ width: 120, height: 80 }));
 
     const zeroHost = document.createElement('div');
