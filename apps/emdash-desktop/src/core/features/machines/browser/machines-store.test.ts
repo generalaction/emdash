@@ -1,5 +1,6 @@
 import type { HostDependencySnapshot } from '@emdash/core/services/host-dependencies/api';
 import { ok } from '@emdash/shared';
+import { createInProcessWire, defineContract } from '@emdash/wire/rpc';
 import { cell, expose, peek, produce } from '@emdash/wire/state';
 import { createTestWire } from '@emdash/wire/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,7 +10,8 @@ import {
   type SaveMachineInput,
 } from '@core/features/machines/api';
 import type { SshConfig } from '@core/primitives/ssh/api';
-import { sshContract, type SshConnectionsRuntime } from '@core/services/ssh/api';
+import { resetWireConnection, seedWireConnection } from '@core/primitives/wire/browser/connection';
+import { sshContract, sshDomain, type SshConnectionsRuntime } from '@core/services/ssh/api';
 import { MachinesStore } from './machines-store';
 
 const hostCommands = vi.hoisted(() => ({
@@ -137,6 +139,32 @@ describe('MachinesStore', () => {
     await vi.waitFor(() => expect(fixture.store.stateFor('ssh-1')).toBe('disconnected'));
 
     await fixture.dispose();
+  });
+
+  it('uses the new wire connection after a reset', async () => {
+    const wireFor = (host: string) =>
+      createInProcessWire(
+        defineContract({
+          [sshDomain]: defineContract({ getSshConfigHosts: sshContract.getSshConfigHosts }),
+        }),
+        { [sshDomain]: { getSshConfigHosts: async () => [{ host }] } }
+      );
+    const first = wireFor('first');
+    const second = wireFor('second');
+    const store = new MachinesStore();
+    try {
+      resetWireConnection();
+      seedWireConnection(async () => first.connection);
+      await expect(store.getSshConfigHosts()).resolves.toEqual([{ host: 'first' }]);
+
+      resetWireConnection();
+      seedWireConnection(async () => second.connection);
+      await expect(store.getSshConfigHosts()).resolves.toEqual([{ host: 'second' }]);
+    } finally {
+      resetWireConnection();
+      store.dispose();
+      await Promise.all([first.dispose(), second.dispose()]);
+    }
   });
 
   it('runs system dependency installs through the live job client', async () => {

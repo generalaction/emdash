@@ -51,15 +51,9 @@ export function useHostServerState({
   useEffect(() => {
     if (!enabled || !connected || !machineId || !runtimeState.ready) return;
     if (hasRecentLatestVersion(state)) return;
-    let cancelled = false;
     void getHostsClient()
       .then((client) => client.refreshServerState({ connectionId: machineId }))
-      .catch(() => {
-        if (cancelled) return;
-      });
-    return () => {
-      cancelled = true;
-    };
+      .catch(() => {}); // The server state model publishes the failure.
   }, [connected, enabled, machineId, runtimeState.ready, state]);
 
   const runAction = async (action: ServerAction, label: string) => {

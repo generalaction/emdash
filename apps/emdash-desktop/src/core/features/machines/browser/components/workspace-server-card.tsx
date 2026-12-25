@@ -147,13 +147,7 @@ function WorkspaceServerAction({
 
   if (state.status === 'not-installed') {
     return (
-      <Button
-        type="button"
-        variant="primary"
-        size="xs"
-        disabled={transitioning}
-        onClick={() => void actions.install()}
-      >
+      <Button type="button" variant="primary" size="xs" onClick={() => void actions.install()}>
         <DownloadIcon />
         Install
       </Button>
@@ -162,13 +156,7 @@ function WorkspaceServerAction({
 
   if (state.status === 'stopped') {
     return (
-      <Button
-        type="button"
-        variant="primary"
-        size="xs"
-        disabled={transitioning}
-        onClick={() => void actions.start()}
-      >
+      <Button type="button" variant="primary" size="xs" onClick={() => void actions.start()}>
         <PlayIcon />
         Start
       </Button>

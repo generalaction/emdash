@@ -29,7 +29,7 @@ export const MachinesSettingsPage = observer(function MachinesSettingsPage({
   );
 
   const openCreateModal = () => {
-    void openMachineModal({ dismissControl: 'close' });
+    void openMachineModal({});
   };
 
   return (

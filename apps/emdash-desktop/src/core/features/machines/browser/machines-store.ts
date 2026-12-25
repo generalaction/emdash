@@ -43,9 +43,6 @@ export class MachinesStore {
   private runtimeData: SshConnectionsRuntime = {};
   private modelScope: Scope | undefined;
   private startPromise: Promise<void> | undefined;
-  private sshClientPromise: Promise<SshClient> | undefined;
-  private hostsClientPromise: Promise<Pick<HostsClient, 'disconnect' | 'requestReady'>> | undefined;
-  private machinesClientPromise: Promise<MachinesClient> | undefined;
   private readonly sshClientOverride?: SshClient;
   private readonly machinesClientOverride?: MachinesClient;
   private readonly hostsClientOverride?: Pick<HostsClient, 'disconnect' | 'requestReady'>;
@@ -104,7 +101,7 @@ export class MachinesStore {
   }
 
   stateFor(connectionId: string): ConnectionState {
-    return this.runtime[connectionId]?.state ?? 'disconnected';
+    return this.runtimeData[connectionId]?.state ?? 'disconnected';
   }
 
   async connect(connectionId: string): Promise<void> {
@@ -191,29 +188,16 @@ export class MachinesStore {
     return await runSystemDependencyInstall(await this.getMachinesClient(), input);
   }
 
-  private get runtime(): SshConnectionsRuntime {
-    return this.runtimeData;
+  private async getSshClient(): Promise<SshClient> {
+    return this.sshClientOverride ?? getSshDomainClient();
   }
 
-  private getSshClient(): Promise<SshClient> {
-    this.sshClientPromise ??= this.sshClientOverride
-      ? Promise.resolve(this.sshClientOverride)
-      : getSshDomainClient();
-    return this.sshClientPromise;
+  private async getMachinesClient(): Promise<MachinesClient> {
+    return this.machinesClientOverride ?? getMachinesDomainClient();
   }
 
-  private getMachinesClient(): Promise<MachinesClient> {
-    this.machinesClientPromise ??= this.machinesClientOverride
-      ? Promise.resolve(this.machinesClientOverride)
-      : getMachinesDomainClient();
-    return this.machinesClientPromise;
-  }
-
-  private getHostsClient(): Promise<Pick<HostsClient, 'disconnect' | 'requestReady'>> {
-    this.hostsClientPromise ??= this.hostsClientOverride
-      ? Promise.resolve(this.hostsClientOverride)
-      : getHostsClient();
-    return this.hostsClientPromise;
+  private async getHostsClient(): Promise<Pick<HostsClient, 'disconnect' | 'requestReady'>> {
+    return this.hostsClientOverride ?? getHostsClient();
   }
 
   private async initializeConnectionsModel(): Promise<void> {
