@@ -16,22 +16,22 @@ export function MachineConnectionDetails({
       <dl className="grid gap-2 text-sm">
         <div className="grid grid-cols-[9rem_minmax(0,1fr)] gap-3">
           <dt className="text-foreground-muted">Host</dt>
-          <dd className="break-all">{host?.hostname || target}</dd>
+          <dd className="break-all">{host.hostname || target}</dd>
         </div>
         <div className="grid grid-cols-[9rem_minmax(0,1fr)] gap-3">
           <dt className="text-foreground-muted">Port</dt>
-          <dd>{host?.port ?? 22}</dd>
+          <dd>{host.port ?? 22}</dd>
         </div>
         <div className="grid grid-cols-[9rem_minmax(0,1fr)] gap-3">
           <dt className="text-foreground-muted">Username</dt>
-          <dd className="break-all">{host?.user || 'Not specified'}</dd>
+          <dd className="break-all">{host.user || 'Not specified'}</dd>
         </div>
         <CopyableConnectionDetail
-          key={`jump-${host?.proxyJump}`}
+          key={`jump-${host.proxyJump}`}
           label="Jump host"
-          value={host?.proxyJump}
+          value={host.proxyJump}
         />
-        {host?.proxyCommand && (
+        {host.proxyCommand && (
           <CopyableConnectionDetail
             key={host.proxyCommand}
             label="Proxy command"
@@ -41,7 +41,7 @@ export function MachineConnectionDetails({
         )}
         <div className="grid grid-cols-[9rem_minmax(0,1fr)] gap-3">
           <dt className="text-foreground-muted">Forward SSH agent</dt>
-          <dd>{host?.forwardAgent ? 'On' : 'Off'}</dd>
+          <dd>{host.forwardAgent ? 'On' : 'Off'}</dd>
         </div>
       </dl>
     </div>

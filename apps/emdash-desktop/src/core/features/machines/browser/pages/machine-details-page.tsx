@@ -186,7 +186,7 @@ export const MachineDetailsPage = observer(function MachineDetailsPage({
   };
 
   const editConnectionSettings = () => {
-    void openMachineModal({ dismissControl: 'close', initialConfig: machine });
+    void openMachineModal({ initialConfig: machine });
   };
 
   const requestDelete = async () => {

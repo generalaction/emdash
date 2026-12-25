@@ -61,7 +61,7 @@ async function render(initialConfig?: SshConfig) {
       <QueryClientProvider client={queryClient}>
         <Dialog.Root open>
           <Dialog.Content>
-            <AddMachineModal initialConfig={initialConfig} dismissControl="close" />
+            <AddMachineModal initialConfig={initialConfig} />
           </Dialog.Content>
         </Dialog.Root>
       </QueryClientProvider>

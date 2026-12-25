@@ -1,4 +1,3 @@
-import { hostRef, LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
 import { runtimeResolveErrorAsError } from '@emdash/core/services/runtime-broker/api';
 import { err, ok } from '@emdash/shared';
 import { createScope } from '@emdash/shared/concurrency';
@@ -11,6 +10,7 @@ import {
 } from '@core/features/projects/api';
 import { projectEvents } from '@core/features/projects/node';
 import { nativePathFromHost, resolveRelativePath } from '@core/primitives/desktop-runtime/api';
+import { projectHostRef } from '@core/primitives/projects/api';
 import { appDbPokes } from '@core/services/app-db/node/pokes';
 import { forwardLiveModel } from '@core/services/runtime-clients/node/forward-live-model';
 import { createProjectOperations, type ProjectOperationDependencies } from './controller';
@@ -40,26 +40,26 @@ export function createProjectsWireController(
       createProject: (input) => projectOperations.createProject(input),
       inspectProjectPath: (input) => projectOperations.inspectProjectPath(input),
       trustRepository: ({ host, path, safeDirectory }) =>
-        projectOperations.trustRepository(hostRefForProjectHost(host), path, safeDirectory),
+        projectOperations.trustRepository(projectHostRef(host), path, safeDirectory),
       initializeRepository: ({ projectId }) => projectOperations.initializeRepository(projectId),
       resolveRepositoryDestination: (input) =>
         projectOperations.resolveRepositoryDestination(input),
       getDefaultRepositoriesRoot: (host) =>
-        projectOperations.getDefaultRepositoriesRoot(hostRefForProjectHost(host)),
+        projectOperations.getDefaultRepositoriesRoot(projectHostRef(host)),
       ensureDefaultRepositoriesRoot: (host) =>
-        projectOperations.ensureDefaultRepositoriesRoot(hostRefForProjectHost(host)),
+        projectOperations.ensureDefaultRepositoriesRoot(projectHostRef(host)),
       getProjectSettingsPage: ({ projectId }) =>
-        projectOperations.getProjectSettingsPage(projectId),
+        dependencies.projectSettings.getProjectSettingsPage(projectId),
       updateProjectSettings: ({ projectId, patch }) =>
-        projectOperations.updateProjectSettings(projectId, patch),
+        dependencies.projectSettings.updateProjectSettings(projectId, patch),
       shareProjectSettingsToConfig: ({ projectId, request }) =>
-        projectOperations.shareProjectSettingsToConfig(projectId, request),
+        dependencies.projectSettings.shareProjectSettingsToConfig(projectId, request),
       migrateProjectConfig: ({ projectId, request }) =>
-        projectOperations.migrateProjectConfig(projectId, request),
+        dependencies.projectSettings.migrateProjectConfig(projectId, request),
       approveTeamConfig: ({ projectId, digest }) =>
-        projectOperations.approveTeamConfig(projectId, digest),
+        dependencies.projectSettings.approveTeamConfig(projectId, digest),
       revokeTeamConfigApproval: ({ projectId }) =>
-        projectOperations.revokeTeamConfigApproval(projectId),
+        dependencies.projectSettings.revokeTeamConfigApproval(projectId),
       countProjectsUsingProviderAccount: ({ providerId, accountId }) =>
         projectOperations.countProjectsUsingProviderAccount(providerId, accountId),
       updateProjectConnection: ({ projectId, connectionId }) =>
@@ -122,11 +122,7 @@ async function acquireHostRuntime(
   dependencies: ProjectOperationDependencies,
   host: ProjectHostParams
 ) {
-  const runtime = await dependencies.runtimes.client(hostRefForProjectHost(host));
+  const runtime = await dependencies.runtimes.client(projectHostRef(host));
   if (!runtime.success) throw runtimeResolveErrorAsError(runtime.error);
   return runtime.data;
-}
-
-function hostRefForProjectHost(host: ProjectHostParams) {
-  return host.type === 'ssh' ? hostRef('remote', host.connectionId) : LOCAL_HOST_REF;
 }

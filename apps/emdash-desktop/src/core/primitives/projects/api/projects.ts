@@ -5,8 +5,10 @@ import type { Result } from '@emdash/shared';
 import z from 'zod';
 import type { StoredIntegrationAccounts } from '@core/primitives/project-settings/api/project-settings';
 
-export function projectHostRef(project: Project): HostRef {
-  return project.type === 'ssh' ? hostRef('remote', project.connectionId) : LOCAL_HOST_REF;
+export function projectHostRef(
+  host: { type: 'local' } | { type: 'ssh'; connectionId: string }
+): HostRef {
+  return host.type === 'ssh' ? hostRef('remote', host.connectionId) : LOCAL_HOST_REF;
 }
 
 export type ProjectPathInspectFailure = {

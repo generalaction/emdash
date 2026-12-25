@@ -27,7 +27,6 @@ import { defineModal } from '@core/primitives/modals/react';
 import { useNavigate } from '@core/primitives/navigation/browser/navigation-hooks';
 import { basenameFromAnyPath } from '@core/primitives/path-name/api';
 import { createRequiredProviderAccountSelectState } from '@core/primitives/provider-accounts/api/account-select-state';
-import type { SshConfig } from '@core/primitives/ssh/api';
 import { useRemoteModelState } from '@core/primitives/wire/browser/use-remote-model-state';
 import { hostsContract, type HostAvailabilityState } from '@core/services/hosts/api';
 import { getHostAvailabilityRemote } from '@core/services/hosts/api/client';
@@ -40,7 +39,6 @@ import { useProjectName } from './use-project-name';
 export type Strategy = 'local' | 'ssh';
 
 export type Mode = 'pick' | 'create' | 'clone';
-type MachineOption = SshConfig & { id: string };
 
 export interface AddProjectModalProps {
   strategy?: Strategy;
@@ -61,13 +59,8 @@ export const AddProjectModal = observer(function AddProjectModal({
   const [connectionId, setConnectionId] = useState<string | undefined>(connectionIdProp);
   const [submitState, setSubmitState] = useState<'idle' | 'creating'>('idle');
   const { connections } = getMachinesStore();
-  const availableConnections = useMemo(
-    () =>
-      connections.filter((connection): connection is MachineOption => connection.id !== undefined),
-    [connections]
-  );
   const selectedConnectionId =
-    strategy === 'ssh' ? (connectionId ?? availableConnections[0]?.id) : connectionId;
+    strategy === 'ssh' ? (connectionId ?? connections[0]?.id) : connectionId;
   const [observedAvailability, setObservedAvailability] = useState<{
     connectionId: string;
     state: HostAvailabilityState | undefined;
@@ -229,7 +222,7 @@ export const AddProjectModal = observer(function AddProjectModal({
       strategy === 'ssh' && selectedConnectionId
         ? { type: 'ssh', connectionId: selectedConnectionId }
         : { type: 'local' };
-    const machineName = availableConnections.find(
+    const machineName = connections.find(
       (connection) => connection.id === selectedConnectionId
     )?.name;
     return (
@@ -413,7 +406,7 @@ export const AddProjectModal = observer(function AddProjectModal({
             <LocationSelector
               strategy={strategy}
               connectionId={selectedConnectionId}
-              machines={availableConnections}
+              machines={connections}
               getMachineStatusKind={(machineId) =>
                 machineId
                   ? deriveConnectionMachineStatusKind(getMachinesStore().stateFor(machineId))

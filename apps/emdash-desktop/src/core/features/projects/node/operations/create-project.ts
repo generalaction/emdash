@@ -1,18 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import type { HostRef } from '@emdash/core/primitives/host/api';
-import { hostRef, LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
 import type { RuntimeBroker } from '@emdash/core/services/runtime-broker/api';
 import { err, ok } from '@emdash/shared';
 import { log } from '@emdash/shared/logger';
 import { projectEvents } from '@core/features/projects/api/node/project-events';
 import { fileKeyForAbsolutePath, hostPathFromNative } from '@core/primitives/desktop-runtime/api';
-import type { StoredIntegrationAccounts } from '@core/primitives/project-settings/api/project-settings';
 import type { CreateProjectResult } from '@core/primitives/projects/api';
 import type {
   CreateProjectParams,
   InspectProjectPathParams,
   ProjectPathInspection,
 } from '@core/primitives/projects/api';
+import { projectHostRef } from '@core/primitives/projects/api';
 import type { AppDb } from '@core/services/app-db/node/db';
 import { appDbPokes } from '@core/services/app-db/node/pokes';
 import { fsErrorMessage } from '@core/services/runtime-broker/node/files';
@@ -23,13 +22,10 @@ import type { PickedFolderGit } from './picked-folder-git';
 import { getProjectPathStatus, isPickedRoot } from './project-path-status';
 import { registerRepositoryWorkspace } from './register-repository-workspace';
 
-export type CreateProjectOnHostParams = {
-  id?: string;
-  path: string;
-  name: string;
-  initGitRepository?: boolean;
-  initialIntegrationAccounts?: StoredIntegrationAccounts;
-};
+type CreateProjectOnHostParams = Pick<
+  CreateProjectParams,
+  'id' | 'path' | 'name' | 'initGitRepository' | 'initialIntegrationAccounts'
+>;
 
 export type CreateProjectDependencies = {
   db: AppDb;
@@ -41,21 +37,14 @@ export async function createProject(
   dependencies: CreateProjectDependencies,
   params: CreateProjectParams
 ): Promise<CreateProjectResult> {
-  const host = params.type === 'ssh' ? hostRef('remote', params.connectionId) : LOCAL_HOST_REF;
-  return createProjectOnHost(dependencies, host, {
-    id: params.id,
-    name: params.name,
-    path: params.path,
-    initGitRepository: params.initGitRepository,
-    initialIntegrationAccounts: params.initialIntegrationAccounts,
-  });
+  return createProjectOnHost(dependencies, projectHostRef(params), params);
 }
 
 export async function inspectProjectPath(
   dependencies: CreateProjectDependencies,
   params: InspectProjectPathParams
 ): Promise<ProjectPathInspection> {
-  const host = params.type === 'ssh' ? hostRef('remote', params.connectionId) : LOCAL_HOST_REF;
+  const host = projectHostRef(params);
   const [status, existingProject] = await Promise.all([
     getProjectPathStatus(dependencies, host, params.path, params.includeTrackedFiles),
     getProjectByPath(dependencies.db, host, params.path),
@@ -162,7 +151,6 @@ async function createProjectOnHost(
     });
   }
   const row = stored.data;
-  const repositoryWorkspaceId = registered.data.id;
 
   const project = projectFromRow(row, {
     path: registered.data.path,
@@ -176,7 +164,6 @@ async function createProjectOnHost(
       message: 'Project repository path could not be resolved',
     });
   }
-  project.repositoryWorkspaceId = repositoryWorkspaceId;
 
   projectEvents._emit('project:created', project);
   appDbPokes.projects.poke({ projectId: project.id });

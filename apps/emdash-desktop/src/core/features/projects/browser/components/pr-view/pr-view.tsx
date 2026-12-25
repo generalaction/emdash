@@ -344,6 +344,7 @@ const PullRequestViewContent = observer(function PullRequestViewContent({
   const view = store.listView;
   const {
     statusFilter,
+    setStatusFilter,
     syncing,
     selectedAuthorLogin,
     setSelectedAuthorLogin,
@@ -351,7 +352,6 @@ const PullRequestViewContent = observer(function PullRequestViewContent({
     setSelectedLabelNames,
     selectedAssigneeLogin,
     setSelectedAssigneeLogin,
-    handleStatusChange,
     handleRefresh,
     handleRefreshHistory,
     removeLabel,
@@ -372,7 +372,7 @@ const PullRequestViewContent = observer(function PullRequestViewContent({
       view={view}
       statusFilter={statusFilter}
       syncing={syncing}
-      onStatusChange={handleStatusChange}
+      onStatusChange={setStatusFilter}
       onRefresh={handleRefresh}
       onRefreshHistory={handleRefreshHistory}
       authorItems={authorItems}

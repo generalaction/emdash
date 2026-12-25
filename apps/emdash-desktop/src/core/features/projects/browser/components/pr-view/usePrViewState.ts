@@ -58,10 +58,6 @@ export function usePrViewState(projectId: string, repositoryUrl: string, provide
     selectedAuthorUserId || selectedAssigneeUserId || selectedLabelNames.length > 0
   );
 
-  const handleStatusChange = (value: StatusFilter) => {
-    setStatusFilter(value);
-  };
-
   function captureRefreshError(error: unknown): void {
     setRefreshError(error instanceof Error ? error.message : String(error));
   }
@@ -116,6 +112,7 @@ export function usePrViewState(projectId: string, repositoryUrl: string, provide
   return {
     // filter state
     statusFilter,
+    setStatusFilter,
     syncing: isSyncing,
     selectedAuthorLogin: selectedAuthorUserId,
     setSelectedAuthorLogin: setSelectedAuthorUserId,
@@ -124,7 +121,6 @@ export function usePrViewState(projectId: string, repositoryUrl: string, provide
     selectedAssigneeLogin: selectedAssigneeUserId,
     setSelectedAssigneeLogin: setSelectedAssigneeUserId,
     // handlers
-    handleStatusChange,
     handleRefresh,
     handleRefreshHistory,
     removeLabel,

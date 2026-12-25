@@ -67,7 +67,6 @@ export const TaskRow = observer(function TaskRow({
   };
   const isArchived = Boolean(task.data.archivedAt);
   const isSelected = selection.isSelected(id);
-  const canPin = task.state !== 'unregistered';
   const agentAttention = taskAgentStatus(task);
   const currentPr = selectCurrentPr(getTaskPrAssociationStore(task).pullRequests);
   const branchName =
@@ -76,7 +75,7 @@ export const TaskRow = observer(function TaskRow({
   return (
     <TaskContextMenu
       isPinned={task.data.isPinned}
-      canPin={canPin}
+      canPin
       isArchived={isArchived}
       branchName={branchName}
       onPin={() => void task.setPinned(true)}

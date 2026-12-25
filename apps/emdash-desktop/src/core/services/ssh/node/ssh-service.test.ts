@@ -5,7 +5,7 @@ import { PassThrough } from 'node:stream';
 import { secret } from '@emdash/shared';
 import { Server, type Client, type ConnectConfig } from 'ssh2';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ConnectionState, SshConfig } from '@core/primitives/ssh/api';
+import type { SshConfig } from '@core/primitives/ssh/api';
 import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
 import type { AppDb } from '@core/services/app-db/node/db';
 import type { SshConnectionRow } from '@core/services/app-db/node/schema';
@@ -87,58 +87,55 @@ async function startServer() {
 }
 
 describe('SshService connection intent', () => {
-  it('records explicit connect intent', async () => {
+  it.each([
+    [true, 1],
+    [false, 0],
+  ])('persists explicit intent %s', async (enabled, shouldConnect) => {
     const fixture = createIntentFixture({ shouldConnect: null, now: 1_700_000_000_000 });
 
-    await fixture.service.control.writeIntent('ssh-1', true);
+    await fixture.service.control.writeIntent('ssh-1', enabled);
 
-    expect(fixture.updateSets).toEqual([
-      {
-        shouldConnect: 1,
-        updatedAt: '2023-11-14T22:13:20.000Z',
-      },
-    ]);
+    expect(fixture.updateSets).toEqual([{ shouldConnect, updatedAt: '2023-11-14T22:13:20.000Z' }]);
   });
 
-  it('records explicit disconnect intent before dropping active connections', async () => {
-    const fixture = createIntentFixture({
-      shouldConnect: 1,
-      state: 'connected',
-      now: 1_700_000_000_000,
-    });
+  it.each([
+    [null, true],
+    [0, false],
+    [1, true],
+  ])('reads stored intent %s as %s', async (shouldConnect, intended) => {
+    const fixture = createIntentFixture({ shouldConnect });
 
-    await fixture.service.disconnect('ssh-1');
-
-    expect(fixture.updateSets).toEqual([
-      {
-        shouldConnect: 0,
-        updatedAt: '2023-11-14T22:13:20.000Z',
-      },
-    ]);
-    expect(fixture.manager.dropConnection).toHaveBeenCalledWith('ssh-1');
+    await expect(fixture.service.control.readIntent('ssh-1')).resolves.toBe(intended);
   });
 
-  it('refuses implicit connects for deliberately disconnected machines', async () => {
-    const fixture = createIntentFixture({ shouldConnect: 0 });
+  it('delegates to the bound lifecycle', async () => {
+    const { service, manager } = createIntentFixture({ shouldConnect: 1 });
+    const lifecycle = {
+      connect: vi.fn(),
+      ensureConnected: vi.fn(async () => 'connected' as const),
+      disconnect: vi.fn(async () => {}),
+      invalidate: vi.fn(async () => {}),
+    };
+    service.bindLifecycle(lifecycle);
 
-    await expect(fixture.service.ensureConnected('ssh-1')).resolves.toBe('disconnected');
+    await expect(service.ensureConnected('ssh-1')).resolves.toBe('connected');
+    await service.disconnect('ssh-1');
+    await service.dropConnection('ssh-1');
 
-    expect(fixture.updateSets).toEqual([]);
-    expect(fixture.manager.createConnection).not.toHaveBeenCalled();
-    expect(fixture.resolveConnectConfig).not.toHaveBeenCalled();
+    expect(lifecycle.ensureConnected).toHaveBeenCalledExactlyOnceWith('ssh-1');
+    expect(lifecycle.disconnect).toHaveBeenCalledExactlyOnceWith('ssh-1');
+    expect(lifecycle.invalidate).toHaveBeenCalledExactlyOnceWith('ssh-1');
+    expect(manager.dropConnection).not.toHaveBeenCalled();
   });
 
-  it('allows implicit connects when intent is unset without changing intent', async () => {
-    const fixture = createIntentFixture({ shouldConnect: null });
+  it('fails loudly when no lifecycle is bound', async () => {
+    const { service, manager, updateSets } = createIntentFixture({ shouldConnect: 1 });
 
-    await expect(fixture.service.ensureConnected('ssh-1')).resolves.toBe('connected');
-
-    expect(fixture.updateSets).toEqual([]);
-    expect(fixture.manager.createConnection).toHaveBeenCalledWith('ssh-1', expect.any(Function));
-    expect(fixture.resolveConnectConfig).toHaveBeenCalledWith({
-      kind: 'persisted',
-      row: fixture.row,
-    });
+    await expect(service.ensureConnected('ssh-1')).rejects.toThrow('lifecycle is not bound');
+    await expect(service.disconnect('ssh-1')).rejects.toThrow('lifecycle is not bound');
+    await expect(service.dropConnection('ssh-1')).rejects.toThrow('lifecycle is not bound');
+    expect(manager.createConnection).not.toHaveBeenCalled();
+    expect(updateSets).toEqual([]);
   });
 
   it('keeps a specific failure from config resolution, such as an unreadable known_hosts', async () => {
@@ -169,11 +166,7 @@ describe('SshService connection intent', () => {
   });
 });
 
-function createIntentFixture(options: {
-  shouldConnect: number | null;
-  state?: ConnectionState;
-  now?: number;
-}) {
+function createIntentFixture(options: { shouldConnect: number | null; now?: number }) {
   const row = {
     id: 'ssh-1',
     name: 'Corp',
@@ -211,7 +204,6 @@ function createIntentFixture(options: {
       }
     ),
     dropConnection: vi.fn(async () => {}),
-    getConnectionState: vi.fn(() => options.state ?? 'connected'),
   } as unknown as SshConnectionManager;
   const resolveConnectConfig = vi.fn(async (): Promise<SshConnectResult> => ({
     config: {

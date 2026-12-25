@@ -1,4 +1,3 @@
-import { hostRef, LOCAL_HOST_REF, type HostRef } from '@emdash/core/primitives/host/api';
 import { filesContract } from '@emdash/core/runtimes/files/api';
 import { gitContract, type GitTransferProgress } from '@emdash/core/runtimes/git/api';
 import type { HostRuntimesClient } from '@emdash/core/services/runtime-broker/api';
@@ -10,7 +9,6 @@ import type {
   CreateProjectFromRemoteInput,
   ProjectCreationJobError,
   ProjectCreationProgress,
-  ProjectHostParams,
 } from '@core/features/projects/api';
 import {
   type CreateProjectDependencies,
@@ -18,7 +16,7 @@ import {
 } from '@core/features/projects/node/operations/create-project';
 import { formatCloneErrorDetail } from '@core/features/source-control/api/git-error-messages';
 import { fileKeyForAbsolutePath, hostPathFromNative } from '@core/primitives/desktop-runtime/api';
-import type { Project } from '@core/primitives/projects/api';
+import { projectHostRef, type Project } from '@core/primitives/projects/api';
 import { fsErrorMessage } from '@core/services/runtime-broker/node/files';
 import { runRuntimeLiveJob } from '@core/services/runtime-clients/node/live-job';
 import { getProjectByPath } from './getProjects';
@@ -35,7 +33,7 @@ export async function createProjectFromRemote(
   input: CreateProjectFromRemoteInput,
   ctx: LiveJobContext<ProjectCreationProgress>
 ) {
-  const host = hostRefForProjectHost(input.host);
+  const host = projectHostRef(input.host);
   const runtime = await dependencies.runtimes.client(host);
   if (!runtime.success) {
     const error = creationError(runtime.error.type, runtime.error.message);
@@ -192,10 +190,6 @@ async function cleanupFailedCloneTarget(files: HostFiles, path: string): Promise
     });
   }
   return false;
-}
-
-function hostRefForProjectHost(host: ProjectHostParams): HostRef {
-  return host.type === 'ssh' ? hostRef('remote', host.connectionId) : LOCAL_HOST_REF;
 }
 
 function cloneProgressToCreationProgress(progress: GitTransferProgress): ProjectCreationProgress {

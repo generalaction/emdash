@@ -174,16 +174,11 @@ export class SshService implements SshServiceContract {
 
   /** Intentionally close a connection and stop auto-reconnect. */
   async disconnect(connectionId: string): Promise<void> {
-    if (this.lifecycle) return this.lifecycle.disconnect(connectionId);
-    await this.dropConnection(connectionId);
-    await this.updateShouldConnect(connectionId, false);
+    return this.requireLifecycle().disconnect(connectionId);
   }
 
   async dropConnection(connectionId: string): Promise<void> {
-    if (this.lifecycle) return this.lifecycle.invalidate(connectionId);
-    if (this.deps.manager.getConnectionState(connectionId) !== 'disconnected') {
-      await this.deps.manager.dropConnection(connectionId);
-    }
+    return this.requireLifecycle().invalidate(connectionId);
   }
 
   removeRuntimeState(connectionId: string): void {
@@ -195,18 +190,12 @@ export class SshService implements SshServiceContract {
    * Explicitly disconnected machines remain disconnected until a user connects again.
    */
   async ensureConnected(connectionId: string): Promise<ConnectionState> {
-    if (this.lifecycle) return this.lifecycle.ensureConnected(connectionId);
-    const row = await this.loadConnectionRow(connectionId);
-    if (row.shouldConnect === 0) return 'disconnected';
-    return await this.connectFromPersistedConfig(connectionId);
+    return this.requireLifecycle().ensureConnected(connectionId);
   }
 
-  private async connectFromPersistedConfig(connectionId: string): Promise<ConnectionState> {
-    await this.deps.manager.createConnection(connectionId, async () => {
-      const row = await this.loadConnectionRow(connectionId);
-      return await this.deps.resolveConnectConfig({ kind: 'persisted', row });
-    });
-    return this.deps.manager.getConnectionState(connectionId);
+  private requireLifecycle(): SshConnectionLifecycle {
+    if (!this.lifecycle) throw new Error('SSH connection lifecycle is not bound');
+    return this.lifecycle;
   }
 
   private async loadConnectionRow(connectionId: string): Promise<SshConnectionRow> {
