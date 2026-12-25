@@ -7,6 +7,7 @@ import {
   type LiveModelReplicaCacheOptions,
   type ReplicaInstance,
   type ReplicaMutations,
+  type ReplicaState,
 } from '../../live/replica';
 import { cell, family, peek, type Cell, type Family, type Readable } from '../core';
 
@@ -65,18 +66,7 @@ export function remote<Group extends LiveModelDef>(
             for (const [name, state] of Object.entries(instance.states)) {
               const target = stateCells[name];
               if (!target) continue;
-              const replicaState = state as {
-                current(): unknown;
-                cursor?: { generation: number };
-                onChange(
-                  listener: (
-                    value: unknown,
-                    meta: { kind: 'seed' | 'update'; mutationIds?: readonly string[] }
-                  ) => void
-                ): () => void;
-                onError?(listener: (error: unknown) => void): () => void;
-                error?: unknown;
-              };
+              const replicaState = state as ReplicaState<unknown>;
               // Opened on a value already too large to transfer: an error until a value fits,
               // with the subscriptions below in place so that value arrives.
               if (replicaState.error) {
@@ -97,10 +87,11 @@ export function remote<Group extends LiveModelDef>(
                 })
               );
               // The value is too large to transfer: shown as an error until a value that fits.
-              const onError = replicaState.onError?.((error) =>
-                target.set(peek(target), { status: 'error', error })
+              attachmentScope.add(
+                replicaState.onError((error) =>
+                  target.set(peek(target), { status: 'error', error })
+                )
               );
-              if (onError) attachmentScope.add(onError);
             }
           })
           .catch((error: unknown) => {

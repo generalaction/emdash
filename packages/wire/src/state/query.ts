@@ -109,7 +109,7 @@ class QueryNode<T> extends StateNode<T | undefined> implements Query<T> {
   ): Revision {
     this.assertActive();
     const previous = this.peek();
-    if (typeof update === 'function' && previous === undefined) return this.currentRevision();
+    if (typeof update === 'function' && previous === undefined) return this.revision();
     const next =
       typeof update === 'function' ? (update as (previous: T | undefined) => T)(previous) : update;
     this.settleVersion += 1;
@@ -210,7 +210,7 @@ class QueryNode<T> extends StateNode<T | undefined> implements Query<T> {
 
   private publishPendingAcks(captured: readonly string[]): Revision {
     const deliver = this.takePendingAcks(captured);
-    if (!deliver) return this.currentRevision();
+    if (!deliver) return this.revision();
     const current = this.currentSnapshot();
     return this.commit(current.value, {
       mutationIds: mergeMutationIds(current.mutationIds, deliver),
@@ -267,15 +267,6 @@ class QueryNode<T> extends StateNode<T | undefined> implements Query<T> {
 
   private withLane<R>(work: () => Promise<R>): Promise<R> {
     return this.queryOptions.lane ? this.queryOptions.lane.run(work) : work();
-  }
-
-  private currentRevision(): Revision {
-    return {
-      nodeId: this.id,
-      revision: this.currentSnapshot().revision,
-      generation: this.currentSnapshot().generation,
-      mutationIds: this.currentSnapshot().mutationIds,
-    };
   }
 
   private assertActive(): void {

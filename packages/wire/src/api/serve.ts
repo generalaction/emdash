@@ -1,6 +1,6 @@
 import { toSerializedError, type Unsubscribe } from '@emdash/shared';
 import { getCurrentLogger, runWithLogger, type Logger } from '@emdash/shared/logger';
-import { systemClock, type Clock, type TimerHandle } from '@emdash/shared/scheduling';
+import { monotonicClock, type Clock, type TimerHandle } from '@emdash/shared/scheduling';
 import {
   createBlobConsumer,
   createBlobProducer,
@@ -47,9 +47,6 @@ export type ServeOptions = {
  */
 const TOO_LARGE_RECHECK_MIN_INTERVAL_MS = 1_000;
 const TOO_LARGE_RECHECK_MAX_INTERVAL_MS = 15_000;
-
-/** The system scheduler with a monotonic `now()`, for measuring and spacing rechecks. */
-const monotonicClock: Clock = { ...systemClock, now: () => performanceNow() };
 
 /**
  * The resync after a dropped log backlog gets this much of the log's retained tail. Enough to
@@ -163,8 +160,7 @@ export function serve(
     });
     try {
       if (!scheduler || lane === undefined) {
-        const attempt = tryPost(message);
-        if (!attempt.ok) throw attempt.error;
+        postOrThrow(message);
       } else scheduler.sendDroppable(lane, message, gap);
     } catch (error) {
       // As post(): a frame that cannot be written is dropped; the follower resyncs on the gap.
@@ -305,7 +301,7 @@ export function serve(
   ): void {
     const abort = new AbortController();
     calls.set(id, abort);
-    const start = performanceNow();
+    const start = monotonicClock.now();
     let result: Promise<unknown>;
     try {
       result = Promise.resolve(work(abort.signal));
@@ -339,14 +335,14 @@ export function serve(
               blobProducers.delete(downloadChannel);
             }
             onEnd?.({
-              durationMs: performanceNow() - start,
+              durationMs: monotonicClock.now() - start,
               ok: false,
               errorCode: serializationError.code,
               errorMessage: serializationError.message,
             });
           } else {
             onEnd?.({
-              durationMs: performanceNow() - start,
+              durationMs: monotonicClock.now() - start,
               ok: true,
               value,
             });
@@ -362,7 +358,7 @@ export function serve(
               }
             : serializeWireError(error);
           onEnd?.({
-            durationMs: performanceNow() - start,
+            durationMs: monotonicClock.now() - start,
             ok: false,
             errorCode: serialized.code,
             errorMessage: serialized.message,
@@ -422,7 +418,7 @@ export function serve(
   }
 
   function replySnapshot(id: string, topic: string): void {
-    const start = performanceNow();
+    const start = monotonicClock.now();
     const lane = logLane(topic);
     let heldAtSnapshot = 0;
     if (lane) resultLanes.set(id, lane);
@@ -449,7 +445,7 @@ export function serve(
             instrumentation?.snapshot?.({
               requestId: id,
               topic,
-              durationMs: performanceNow() - start,
+              durationMs: monotonicClock.now() - start,
               ok: true,
             });
             return snapshot;
@@ -460,7 +456,7 @@ export function serve(
           instrumentation?.snapshot?.({
             requestId: id,
             topic,
-            durationMs: performanceNow() - start,
+            durationMs: monotonicClock.now() - start,
             ok: false,
             errorCode: error instanceof WireError ? error.code : 'HANDLER_ERROR',
           });
@@ -581,13 +577,7 @@ export function serve(
           attachment.ready = (async () => {
             try {
               const source = await lease.ready();
-              if (
-                attachment.disposed ||
-                signal.aborted ||
-                attached.get(message.topic) !== attachment
-              ) {
-                return;
-              }
+              if (!isLiveAttachment(attachment)) return;
 
               const lane = logLane(message.topic);
               const unsubscribe = await source.subscribe(
@@ -649,11 +639,7 @@ export function serve(
                   },
                 }
               );
-              if (
-                attachment.disposed ||
-                signal.aborted ||
-                attached.get(message.topic) !== attachment
-              ) {
+              if (!isLiveAttachment(attachment)) {
                 unsubscribe();
                 return;
               }
@@ -757,10 +743,6 @@ export function serve(
     abortAll();
     closeAllBlobChannels();
   };
-}
-
-function performanceNow(): number {
-  return typeof performance !== 'undefined' ? performance.now() : Date.now();
 }
 
 function createChannelId(): string {

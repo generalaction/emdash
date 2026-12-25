@@ -41,53 +41,37 @@ export function setupComponentWorkerGeneration<
     dependencies as Record<string, unknown>
   );
 
+  // Served once, on the first request: the worker repeats it until it is answered.
   let response: WireComponentBootstrapResponse | undefined;
 
   scope.add(
     process.onMessage((message) => {
       if (!isWireComponentBootstrapRequest(message) || message.componentId !== component.id) return;
-      response ??= createBootstrapResponse({ component, dependencies, config, process, scope });
+      response ??= createBootstrapResponse();
       process.send(response);
     })
   );
-}
 
-function createBootstrapResponse<
-  Id extends string,
-  Defs extends ContractDefinitions,
-  Requirements extends WireComponentRequirements,
-  Config,
->({
-  component,
-  dependencies,
-  config,
-  process,
-  scope,
-}: {
-  component: WireComponentDefinition<Id, Defs, Requirements, Config>;
-  dependencies: ProvidedWireComponentRequirements<Requirements>;
-  config: unknown;
-  process: WorkerProcess;
-  scope: Scope;
-}): WireComponentBootstrapResponse {
-  const response: WireComponentBootstrapResponse = {
-    kind: 'wire-component-bootstrap',
-    event: 'ready',
-    componentId: component.id,
-    config,
-    dependencies: {},
-  };
+  function createBootstrapResponse(): WireComponentBootstrapResponse {
+    const response: WireComponentBootstrapResponse = {
+      kind: 'wire-component-bootstrap',
+      event: 'ready',
+      componentId: component.id,
+      config,
+      dependencies: {},
+    };
 
-  for (const [key, requirement] of Object.entries(component.requirements)) {
-    const supplied = (dependencies as Record<string, unknown>)[key];
-    const channel = `dep:${key}`;
-    const controller = asController(requirement.contract, supplied);
-    const stop = serve(workerProcessChannelTransport(process, channel), controller);
-    scope.add(stop);
-    response.dependencies[key] = { kind: 'contract', channel };
+    for (const [key, requirement] of Object.entries(component.requirements)) {
+      const supplied = (dependencies as Record<string, unknown>)[key];
+      const channel = `dep:${key}`;
+      const controller = asController(requirement.contract, supplied);
+      const stop = serve(workerProcessChannelTransport(process, channel), controller);
+      scope.add(stop);
+      response.dependencies[key] = { kind: 'contract', channel };
+    }
+
+    return response;
   }
-
-  return response;
 }
 
 function asController<Defs extends ContractDefinitions>(

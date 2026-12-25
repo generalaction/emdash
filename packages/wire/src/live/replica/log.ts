@@ -6,6 +6,7 @@ import type { LiveLogEndpointDef, LiveLogKey } from '../../api/define';
 import type { WireInstrumentation } from '../../api/instrumentation';
 import { resyncRetry, type LiveResyncFailurePolicy } from '../follower';
 import { LiveLogSource, LiveLogClient, type LiveLogSourceOptions } from '../log';
+import { byteLength } from '../log/source';
 import { createReplicaResourceCache } from './retention';
 import { resourceCachedLiveSource } from './source';
 
@@ -174,12 +175,6 @@ function asReadableLogStore(store: LogSink | undefined): LogStore | undefined {
   if (!store) return undefined;
   const candidate = store as Partial<LogStore>;
   return typeof candidate.text === 'function' ? (store as LogStore) : undefined;
-}
-
-const encoder = new TextEncoder();
-
-function byteLength(text: string): number {
-  return encoder.encode(text).byteLength;
 }
 
 export function isLiveLogReplicaCache(value: unknown): value is LiveLogReplicaCache {

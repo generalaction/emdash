@@ -44,9 +44,7 @@ export class ReplicaJob<Def extends LiveJobEndpointDef = LiveJobEndpointDef> imp
   readonly result: Promise<JobResult<Def>>;
 
   private readonly client: LiveJobClient<JobProgress<Def>, JobResult<Def>, JobError<Def>>;
-  private local:
-    | LiveStateSource<LiveJobState<JobProgress<Def>, JobResult<Def>, JobError<Def>>>
-    | undefined;
+  private local: LiveStateSource<ReplicaJobState<Def>> | undefined;
   private readonly store: JobStore<ReplicaJobState<Def>>;
   private readonly detachPromise: Promise<Unsubscribe>;
   private seeding = false;
@@ -65,13 +63,10 @@ export class ReplicaJob<Def extends LiveJobEndpointDef = LiveJobEndpointDef> imp
       this.job.def.progress,
       this.job.def.result,
       this.job.def.error
-    ) as z.ZodType<LiveJobState<JobProgress<Def>, JobResult<Def>, JobError<Def>>>;
+    ) as z.ZodType<ReplicaJobState<Def>>;
     const retryPolicy = resyncRetry();
     this.client = new LiveJobClient<JobProgress<Def>, JobResult<Def>, JobError<Def>>(stateSchema, {
-      refetchSnapshot: () =>
-        handle.snapshot() as Promise<
-          LiveSnapshot<LiveJobState<JobProgress<Def>, JobResult<Def>, JobError<Def>>>
-        >,
+      refetchSnapshot: () => handle.snapshot() as Promise<LiveSnapshot<ReplicaJobState<Def>>>,
       // Retry like every production replica, but stop once the job reached a
       // terminal state — the replica detaches from upstream then anyway.
       onResyncFailed: (context) => (this.detached ? { kind: 'give-up' } : retryPolicy(context)),
@@ -93,9 +88,7 @@ export class ReplicaJob<Def extends LiveJobEndpointDef = LiveJobEndpointDef> imp
       this.store.reset(data);
       this.seeding = true;
       try {
-        this.client.seed(
-          snapshot as LiveSnapshot<LiveJobState<JobProgress<Def>, JobResult<Def>, JobError<Def>>>
-        );
+        this.client.seed(snapshot as LiveSnapshot<ReplicaJobState<Def>>);
       } finally {
         this.seeding = false;
       }
@@ -120,7 +113,7 @@ export class ReplicaJob<Def extends LiveJobEndpointDef = LiveJobEndpointDef> imp
     });
   }
 
-  getState(): LiveJobState<JobProgress<Def>, JobResult<Def>, JobError<Def>> | undefined {
+  getState(): ReplicaJobState<Def> | undefined {
     try {
       return this.store.current();
     } catch {
@@ -136,9 +129,7 @@ export class ReplicaJob<Def extends LiveJobEndpointDef = LiveJobEndpointDef> imp
     return this.job.cancel(this.jobId);
   }
 
-  async snapshot(): Promise<
-    LiveSnapshot<LiveJobState<JobProgress<Def>, JobResult<Def>, JobError<Def>>>
-  > {
+  async snapshot(): Promise<LiveSnapshot<ReplicaJobState<Def>>> {
     await this.ready;
     return this.localSource().snapshot();
   }
@@ -154,7 +145,7 @@ export class ReplicaJob<Def extends LiveJobEndpointDef = LiveJobEndpointDef> imp
     this.client.dispose();
   }
 
-  private handleState(state: LiveJobState<JobProgress<Def>, JobResult<Def>, JobError<Def>>): void {
+  private handleState(state: ReplicaJobState<Def>): void {
     if (this.seeding) {
       // Only the seed itself; updates the seed replays (held before it) apply below.
       this.seeding = false;
@@ -166,7 +157,7 @@ export class ReplicaJob<Def extends LiveJobEndpointDef = LiveJobEndpointDef> imp
     // keys onto an existing object, and give the local source and the store their own copies:
     // each may be read by consumers that are not the job client.
     this.local?.replace(clonePlainData(state));
-    this.store.reset(clonePlainData(state) as ReplicaJobState<Def>);
+    this.store.reset(clonePlainData(state));
     if (state.status !== 'running') void this.detachUpstream();
   }
 
@@ -176,9 +167,7 @@ export class ReplicaJob<Def extends LiveJobEndpointDef = LiveJobEndpointDef> imp
     (await this.detachPromise)();
   }
 
-  private localSource(): LiveStateSource<
-    LiveJobState<JobProgress<Def>, JobResult<Def>, JobError<Def>>
-  > {
+  private localSource(): LiveStateSource<ReplicaJobState<Def>> {
     if (!this.local) {
       this.local = new LiveStateSource(structuredClone(this.store.current()));
     }

@@ -9,6 +9,7 @@ import {
   type LiveResyncFailurePolicy,
 } from '../follower';
 import type { LiveLogDelta } from '../protocol';
+import { byteLength } from './source';
 
 export type LiveLogClientDeps = {
   refetchSnapshot: () => Promise<LiveSnapshot<LiveLogSnapshotData>>;
@@ -112,10 +113,6 @@ function isLiveLogDelta(value: unknown): value is LiveLogDelta {
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-
-function byteLength(text: string): number {
-  return encoder.encode(text).byteLength;
-}
 
 function suffixFromByteOffset(text: string, offset: number): string {
   if (offset <= 0) return text;
