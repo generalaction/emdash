@@ -8,12 +8,31 @@ import { acpApiContract, type SessionSummary } from '@emdash/core/runtimes/acp/a
 import { createAcpSessionsLiveHost } from '@emdash/core/runtimes/acp/node';
 import { ok } from '@emdash/shared';
 import { defineContract } from '@emdash/wire/rpc';
+import { cell, type Cell } from '@emdash/wire/state';
+import type * as WireState from '@emdash/wire/state';
 import { createTestWire } from '@emdash/wire/testing';
 import type { WireWorkerState } from '@emdash/wire/worker';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AcpAgentStatusBridge } from './agent-status-bridge';
 
 const sessionsContract = defineContract({ sessions: acpApiContract.sessions });
+
+const wireStateMocks = vi.hoisted(() => ({
+  firstLoadList: undefined as Cell<Record<string, SessionSummary>> | undefined,
+}));
+
+vi.mock('@emdash/wire/state', async (importOriginal) => {
+  const actual = await importOriginal<typeof WireState>();
+  return {
+    ...actual,
+    remote: (contract: never, client: unknown, options: never) => {
+      if ((client as { __firstLoadTest?: boolean }).__firstLoadTest) {
+        return (() => ({ states: { list: wireStateMocks.firstLoadList } })) as never;
+      }
+      return actual.remote(contract, client as never, options);
+    },
+  };
+});
 
 const mocks = vi.hoisted(() => ({
   applySignal: vi.fn(async () => {}),
@@ -172,31 +191,45 @@ describe('AcpAgentStatusBridge', () => {
 
   it('keeps bootstrap semantics when the first snapshot fails', async () => {
     const host = hostRef('remote', 'ssh-1');
-    const runtime = createRuntime({ remote: summary('remote', 'working') });
-    runtime.host.model.states.list.set({}, { status: 'loading' });
-    const fixture = createBridge(new Map([[formatHostRef(host), runtime]]));
+    const list = cell<Record<string, SessionSummary>>({});
+    list.set({}, { status: 'loading' });
+    wireStateMocks.firstLoadList = list;
+    const runtime = {
+      wire: {
+        client: { sessions: { __firstLoadTest: true } },
+        dispose: async () => {},
+      },
+    };
+    const fixture = createBridge(
+      new Map([[formatHostRef(host), runtime as unknown as ReturnType<typeof createRuntime>]])
+    );
     try {
       mocks.loadActiveIds.mockResolvedValue(['remote']);
       const attach = fixture.bridge.attachHost(host);
       await Promise.resolve();
       await Promise.resolve();
-      runtime.host.model.states.list.set(
-        {},
-        { status: 'error', error: new Error('worker unavailable before first load') }
-      );
+      list.set({}, { status: 'error', error: new Error('worker unavailable before first load') });
       await vi.waitFor(() =>
         expect(mocks.warn).toHaveBeenCalledWith(
           'ACP agent status bridge received an error snapshot',
-          {
-            host: formatHostRef(host),
-          }
+          { host: formatHostRef(host) }
         )
       );
       expect(mocks.cacheSignal).not.toHaveBeenCalled();
       expect(mocks.applySignal).not.toHaveBeenCalled();
       expect(mocks.resetToIdle).not.toHaveBeenCalled();
+      list.set({ remote: summary('remote', 'working') });
       await attach;
+      await vi.waitFor(() =>
+        expect(mocks.cacheSignal).toHaveBeenCalledWith(
+          expect.objectContaining({ conversationId: 'remote', type: 'start' })
+        )
+      );
+      await vi.waitFor(() => expect(mocks.loadActiveIds).toHaveBeenCalledWith(host));
+      expect(mocks.resetToIdle).not.toHaveBeenCalledWith({ conversationId: 'remote' });
+      expect(mocks.applySignal).not.toHaveBeenCalled();
     } finally {
+      wireStateMocks.firstLoadList = undefined;
       await fixture.dispose();
     }
   });

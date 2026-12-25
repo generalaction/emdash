@@ -337,7 +337,7 @@ describe('AgentConfigRuntime', () => {
     });
     const authCheckStatus = vi.fn(async (ctx: AgentAuthContext) => {
       const result = await ctx.exec(ctx.cli, ['status', 'hello world']);
-      expect(result.stdout).toContain('/d /s /c');
+      expect(result.stdout).toContain('/e:ON /v:OFF /d /c');
       expect(result.stdout).toContain('fake-agent.cmd');
       expect(result.stdout).toContain('hello world');
       expect(ctx.env).not.toHaveProperty('UNSAFE_ENV');

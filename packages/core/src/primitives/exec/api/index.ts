@@ -2,6 +2,8 @@ export {
   assertFitsOneArgument,
   CommandTooLongError,
   formatCommandLine,
+  formatWindowsBatchCommandLine,
+  formatWindowsCmdSetupCommandLine,
   formatPosixTrampoline,
   MAX_ARGUMENT_BYTES,
   quoteArg,

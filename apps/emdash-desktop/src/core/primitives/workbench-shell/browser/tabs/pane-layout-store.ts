@@ -13,6 +13,14 @@ import type { PaneLayoutSnapshotMemento, TabGroupsSnapshot } from './persistence
 
 const MAX_PANE_COUNT = 8;
 
+type PreHydrationOpen = {
+  kind: string;
+  args: Record<string, unknown>;
+  config?: TabOpenOptions;
+  tabId?: string;
+  released: boolean;
+};
+
 export interface Pane<R extends TabRegistry = TabRegistry> {
   paneId: string;
   pane: PaneStore<R>;
@@ -60,12 +68,10 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
   private readonly _activeTabDisposer: () => void;
   private _hydrating = false;
   private _hydrationPromise: Promise<boolean> | null = null;
+  private _hydrationComplete = false;
   private _disposed = false;
-  private readonly _pendingOpens: Array<{
-    kind: string;
-    args: Record<string, unknown>;
-    config?: TabOpenOptions;
-  }> = [];
+  private readonly _preHydrationOpens: PreHydrationOpen[] = [];
+  private readonly _pendingOpens: PreHydrationOpen[] = [];
 
   constructor(
     registry: R,
@@ -293,10 +299,25 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
   open(kind: string, args: Record<string, unknown>, config?: TabOpenOptions): void;
   open(kind: string, args: Record<string, unknown>, config?: TabOpenOptions): void {
     if (this._disposed) return;
+    const tracked = !this._hydrationComplete;
+    const request = tracked ? { kind, args, config, released: false } : undefined;
+    if (request) this._preHydrationOpens.push(request);
     if (this._hydrating) {
-      this._pendingOpens.push({ kind, args, config });
+      if (request) this._pendingOpens.push(request);
       return;
     }
+    this._openRecorded(request ?? { kind, args, config, released: true });
+  }
+
+  private _openRecorded(request: PreHydrationOpen): void {
+    const before = this._tabIds();
+    this._openNow(request.kind, request.args, request.config);
+    request.released = true;
+    request.tabId =
+      [...this._tabIds()].find((id) => !before.has(id)) ?? this.focusedPane.resolvedActiveTabId;
+  }
+
+  private _openNow(kind: string, args: Record<string, unknown>, config?: TabOpenOptions): void {
     const previewFlag = !!config?.preview;
     const overrideStateFlag = !!config?.overrideState;
     const resolvedTarget: OpenTarget = config?.target ?? 'active';
@@ -391,12 +412,6 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
       : (snapshot.groups[0]?.groupId ?? this.activePaneId);
   }
 
-  /**
-   * Restores the persisted snapshot from the memento, resolving true when a
-   * stored layout was applied. Awaiting the memento's `ready` makes restore
-   * ordering a store guarantee: a hydrate() racing a slow memento hydration
-   * waits for the stored value instead of silently skipping the restore.
-   */
   prepareHydration(): void {
     if (!this._disposed) this._hydrating = true;
   }
@@ -411,22 +426,42 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
     this._replayPendingOpens();
   }
 
+  /**
+   * Restores the persisted snapshot from the memento, resolving true when a
+   * stored layout was applied. Awaiting the memento's `ready` makes restore
+   * ordering a store guarantee: a hydrate() racing a slow memento hydration
+   * waits for the stored value instead of silently skipping the restore.
+   */
   async hydrate(): Promise<boolean> {
     if (this._hydrationPromise) return this._hydrationPromise;
     this.prepareHydration();
     this._hydrationPromise = (async () => {
+      let restored = false;
       try {
         const memento = this._snapshotMemento;
-        if (!memento) return false;
-        await memento.ready;
-        if (this._disposed) return false;
-        if (!memento.hasStoredValue) return false;
-        const snapshot = memento.read();
-        if (snapshot.groups.length === 0) return false;
-        this.restoreSnapshot(snapshot);
-        return true;
+        if (memento) {
+          await memento.ready;
+          if (!this._disposed && memento.hasStoredValue) {
+            const snapshot = memento.read();
+            if (snapshot.groups.length !== 0) {
+              this._dropClosedPreHydrationOpens();
+              this.restoreSnapshot(snapshot);
+              restored = true;
+            }
+          }
+        }
+        return restored;
       } finally {
-        this.releasePendingOpens();
+        this._hydrating = false;
+        if (!this._disposed) {
+          this._replayPreHydrationOpens(restored);
+          this._pendingOpens.length = 0;
+          this._preHydrationOpens.length = 0;
+          this._hydrationComplete = true;
+        } else {
+          this._pendingOpens.length = 0;
+          this._preHydrationOpens.length = 0;
+        }
       }
     })();
     return this._hydrationPromise;
@@ -455,6 +490,7 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
     this._disposed = true;
     this._hydrating = false;
     this._pendingOpens.length = 0;
+    this._preHydrationOpens.length = 0;
     this._activeTabDisposer();
     this.stopPersistence();
     for (const disposer of this._autoCloseDisposers.values()) {
@@ -470,11 +506,36 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
     const pending = this._pendingOpens.splice(0);
     for (const request of pending) {
       try {
-        this.open(request.kind, request.args, request.config);
+        this._openRecorded(request);
       } catch (error) {
         console.warn('[PaneLayoutStore] Failed to replay a tab open after hydration', error);
       }
     }
+  }
+
+  private _replayPreHydrationOpens(restored: boolean): void {
+    for (const request of this._preHydrationOpens) {
+      if (!restored && request.released) continue;
+      try {
+        this._openRecorded(request);
+      } catch (error) {
+        console.warn('[PaneLayoutStore] Failed to replay a tab open after hydration', error);
+      }
+    }
+  }
+
+  private _dropClosedPreHydrationOpens(): void {
+    const openTabIds = this._tabIds();
+    for (let index = this._preHydrationOpens.length - 1; index >= 0; index--) {
+      const request = this._preHydrationOpens[index]!;
+      if (request.released && request.tabId && !openTabIds.has(request.tabId)) {
+        this._preHydrationOpens.splice(index, 1);
+      }
+    }
+  }
+
+  private _tabIds(): Set<string> {
+    return new Set(this.groups.flatMap(({ pane }) => pane.tabOrder));
   }
 
   /**

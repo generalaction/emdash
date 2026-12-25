@@ -122,7 +122,7 @@ describe('NodeExecutionContext', () => {
       return true;
     });
 
-    expect(buffered.stdout).toContain('/d /s /c');
+    expect(buffered.stdout).toContain('/e:ON /v:OFF /d /c');
     expect(buffered.stdout).toContain('provider.cmd');
     expect(buffered.stdout).toContain('hello world');
     expect(streaming).toEqual({ exitCode: 0 });

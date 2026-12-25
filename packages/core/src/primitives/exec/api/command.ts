@@ -16,8 +16,11 @@ export type Command = {
 export class UnquotableShellArgumentError extends Error {
   override readonly name = 'UnquotableShellArgumentError';
 
-  constructor(readonly family: ShellFamily) {
-    super(`An argument contains a character that cannot be passed to a ${family} shell`);
+  constructor(
+    readonly family: ShellFamily,
+    message?: string
+  ) {
+    super(message ?? `An argument contains a character that cannot be passed to a ${family} shell`);
   }
 }
 
@@ -55,6 +58,28 @@ export function quoteArg(value: string, family: ShellFamily, shell?: string): st
     case 'powershell':
       return quotePowerShellArg(value);
   }
+}
+
+export function formatWindowsBatchCommandLine(command: Pick<Command, 'command' | 'args'>): string {
+  if (command.command.includes('"') || command.command.endsWith('\\')) {
+    throw new UnquotableShellArgumentError('windows-cmd');
+  }
+  return [
+    quoteWindowsBatchArg(command.command, true),
+    ...command.args.map((value) => quoteWindowsBatchArg(value)),
+  ].join(' ');
+}
+
+/** Formats a native executable and arguments for a cmd shell setup. */
+export function formatWindowsCmdSetupCommandLine(
+  command: Pick<Command, 'command' | 'args'>
+): string {
+  assertWindowsCmdLine(command.command);
+  if (command.command.includes('"')) {
+    throw new UnquotableShellArgumentError('windows-cmd');
+  }
+  const executable = `"${command.command.replaceAll('%', '%%cd:~,%')}"`;
+  return [executable, ...command.args.map(quoteCmdArg)].join(' ');
 }
 
 export function formatCommandLine(
@@ -175,12 +200,74 @@ function quoteCshArg(value: string): string {
 }
 
 function quoteCmdArg(value: string): string {
-  if (value.length === 0) return '""';
-  if (!/[\s"^&|<>()%!]/.test(value)) return value;
-  return `"${value
-    .replaceAll('%', '%%')
-    .replaceAll('!', '^!')
-    .replace(/(["^&|<>()])/g, '^$1')}"`;
+  // A shim that invokes its target with `call` can expand or garble percent text on its second
+  // parse. Prompts containing percent signs are spilled to a file before this path, so they stay
+  // safe. A PowerShell setup before a .cmd agent has the same limitation as the main branch.
+  assertWindowsCmdLine(value);
+  return quoteWindowsArg(value)
+    .replaceAll('%', '%%cd:~,%')
+    .replace(/[\^&|<>()!"]/g, (character) => `^${character}`);
+}
+
+function quoteWindowsArg(value: string): string {
+  if (value.length > 0 && !/[\s"]/u.test(value)) return value;
+  let line = '"';
+  let backslashes = 0;
+  for (const character of value) {
+    if (character === '\\') {
+      backslashes += 1;
+      continue;
+    }
+    if (character === '"') line += '\\'.repeat(backslashes * 2 + 1) + '"';
+    else line += '\\'.repeat(backslashes) + character;
+    backslashes = 0;
+  }
+  return line + '\\'.repeat(backslashes * 2) + '"';
+}
+
+function quoteWindowsBatchArg(value: string, forceQuote = false): string {
+  // This follows Rust 1.86's append_bat_arg. A batch shim that invokes its target with `call`
+  // performs a second expansion, so `%` and `^` cannot be preserved through that shim. Ordinary
+  // text stays supported and the caller documents that shim-specific limitation.
+  assertWindowsCmdLine(value);
+  let quote = forceQuote || value.length === 0 || value.endsWith('\\');
+  for (const character of value) {
+    const code = character.charCodeAt(0);
+    const safe =
+      (code >= 0x30 && code <= 0x39) ||
+      (code >= 0x41 && code <= 0x5a) ||
+      (code >= 0x61 && code <= 0x7a) ||
+      '#$*+-./:?@\\_'.includes(character);
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f) || (code < 0x80 && !safe)) quote = true;
+  }
+
+  let result = quote ? '"' : '';
+  let backslashes = 0;
+  for (const character of value) {
+    if (character === '\\') {
+      backslashes += 1;
+      result += '\\';
+      continue;
+    }
+    if (character === '"') result += '\\'.repeat(backslashes) + '"';
+    else if (character === '%') result += '%%cd:~,';
+    result += character;
+    backslashes = 0;
+  }
+  if (quote) result += '\\'.repeat(backslashes) + '"';
+  return result;
+}
+
+function assertWindowsCmdLine(value: string): void {
+  if (value.includes('\0') || UNPAIRED_SURROGATE.test(value)) {
+    throw new UnquotableShellArgumentError('windows-cmd');
+  }
+  if (value.includes('\r') || value.includes('\n')) {
+    throw new UnquotableShellArgumentError(
+      'windows-cmd',
+      'Windows cmd arguments cannot contain carriage returns or line feeds'
+    );
+  }
 }
 
 function quotePowerShellArg(value: string): string {

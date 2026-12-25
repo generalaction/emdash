@@ -13,41 +13,46 @@ function flattenWithCursor(
   const removed = entries.map(predicate);
   const oldEntry = entries[oldIndex];
   const flattened: HistoryEntry[] = [];
-  const sourceIndices: number[] = [];
+  const sourceRanges: Array<{ first: number; last: number }> = [];
   for (let index = 0; index < entries.length; index++) {
     const entry = entries[index]!;
     if (removed[index]) continue;
     if (flattened.at(-1)?.key === entry.key) {
       flattened[flattened.length - 1] = entry;
-      sourceIndices[sourceIndices.length - 1] = index;
+      sourceRanges[sourceRanges.length - 1]!.last = index;
     } else {
       flattened.push(entry);
-      sourceIndices.push(index);
+      sourceRanges.push({ first: index, last: index });
     }
   }
 
   if (flattened.length === 0) return { entries: flattened, index: -1 };
 
   if (oldEntry && !removed[oldIndex]) {
-    const current = sourceIndices.findIndex(
-      (sourceIndex, index) => sourceIndex >= oldIndex && flattened[index]!.key === oldEntry.key
+    const current = sourceRanges.findIndex(
+      (sourceRange, index) =>
+        sourceRange.first <= oldIndex &&
+        sourceRange.last >= oldIndex &&
+        flattened[index]!.key === oldEntry.key
     );
     if (current !== -1) return { entries: flattened, index: current };
   }
 
-  const survivingCursor = sourceIndices.findIndex((sourceIndex) => sourceIndex === oldIndex);
+  const survivingCursor = sourceRanges.findIndex(
+    (sourceRange) => sourceRange.first <= oldIndex && sourceRange.last >= oldIndex
+  );
   if (survivingCursor !== -1) return { entries: flattened, index: survivingCursor };
 
   let previous = -1;
-  for (let index = sourceIndices.length - 1; index >= 0; index--) {
-    if (sourceIndices[index]! < oldIndex) {
+  for (let index = sourceRanges.length - 1; index >= 0; index--) {
+    if (sourceRanges[index]!.first < oldIndex) {
       previous = index;
       break;
     }
   }
   if (previous !== -1) return { entries: flattened, index: previous };
 
-  const next = sourceIndices.findIndex((sourceIndex) => sourceIndex > oldIndex);
+  const next = sourceRanges.findIndex((sourceRange) => sourceRange.first > oldIndex);
   return {
     entries: flattened,
     index: next === -1 ? flattened.length - 1 : next,

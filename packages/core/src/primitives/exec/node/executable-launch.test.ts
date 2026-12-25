@@ -77,7 +77,7 @@ describe('planExecutableLaunch', () => {
         kind: 'windows-command-line',
         executable: 'C:\\Windows\\System32\\cmd.exe',
         rawArguments:
-          '/d /s /c ""C:\\Program Files\\npm shims\\provider.CMD" "" "hello world" "embedded^"quote" "%%TOKEN%%" "bang^^!" "caret^^" "ampersand^&" "pipe^|" "less^<" "greater^>" "^(parentheses^)" "space trailing\\" ユニコード /c "x ^& echo injected""',
+          '/e:ON /v:OFF /d /c ""C:\\Program Files\\npm shims\\provider.CMD" "" "hello world" "embedded""quote" "%%cd:~,%TOKEN%%cd:~,%" "bang!" "caret^" "ampersand&" "pipe|" "less<" "greater>" "(parentheses)" "space trailing\\\\" ユニコード /c "x & echo injected""',
       },
       cwd: 'C:\\Work Space',
       diagnostics: [],
@@ -121,6 +121,22 @@ describe('planExecutableLaunch', () => {
     expect(plan).toMatchObject({
       invocation: { kind: 'argv', executable: bare, argv: ['run'] },
       diagnostics: [],
+    });
+  });
+
+  it('preserves an unresolved command as a direct spawn failure', () => {
+    const plan = planExecutableLaunch({
+      platform: 'win32',
+      command: 'missing-provider',
+      args: ['a&b', '%PATH%', 'a\\"b', 'trailing\\'],
+      env: { ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
+      fileExists: () => false,
+    });
+
+    expect(plan.invocation).toEqual({
+      kind: 'argv',
+      executable: 'missing-provider',
+      argv: ['a&b', '%PATH%', 'a\\"b', 'trailing\\'],
     });
   });
 
@@ -320,7 +336,7 @@ describe('planExecutableLaunch', () => {
       },
     });
 
-    expect(plan.invocation).toMatchObject({ executable: 'git' });
+    expect(plan.invocation).toMatchObject({ executable: 'git', kind: 'argv' });
     expect(plan.diagnostics).toEqual([{ type: 'command-not-found', command: 'git' }]);
     expect(candidates).toEqual([
       'C:\\Tools\\git.COM',
