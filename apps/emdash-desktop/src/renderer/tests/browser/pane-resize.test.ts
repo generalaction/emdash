@@ -43,6 +43,7 @@ describe('PaneDimensionProvider', () => {
     await vi.waitFor(() => expect(sink.dimensions).toEqual({ width: 120, height: 80 }));
 
     const zeroHost = document.createElement('div');
+    zeroHost.style.cssText = 'width: 0; height: 0';
     document.body.append(zeroHost);
     const zeroRoot = createRoot(zeroHost);
     const zeroSink = createPaneDimensionSink();
