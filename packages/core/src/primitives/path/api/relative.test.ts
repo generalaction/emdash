@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  formatPortableRelativePath,
   joinPortableRelativePath,
   parsePortableRelativePath,
   portableRelativePathBasename,
@@ -56,7 +55,6 @@ describe('portable relative paths', () => {
     expect(parsed.success).toBe(true);
     if (!parsed.success) return;
 
-    expect(formatPortableRelativePath(parsed.data)).toBe('src/components/Button.tsx');
     expect(portableRelativePathParts(parsed.data)).toEqual(['src', 'components', 'Button.tsx']);
     expect(portableRelativePathBasename(parsed.data)).toBe('Button.tsx');
     expect(portableRelativePathDirname(parsed.data)).toBe('src/components');

@@ -22,14 +22,7 @@ export type EnvSource = () => Promise<Record<string, string | undefined>>;
  * so consumers have no knowledge of whether they are running locally or remotely.
  */
 export interface IExecutionContext {
-  /** The working directory all commands run in. Undefined/empty = no cwd constraint. */
-  readonly root?: string;
 
-  /**
-   * True only for LocalExecutionContext. Used by GitService to decide
-   * whether to use CatFileBatch (local spawn) or git-show fallback (SSH).
-   */
-  readonly supportsLocalSpawn: boolean;
 
   /** Run a command and buffer all output. Rejects on non-zero exit code. */
   exec(

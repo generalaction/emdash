@@ -42,9 +42,6 @@ export function createJsonFileKeyValueStore(options: JsonFileKeyValueStoreOption
     const tmpPath = `${options.path}.${process.pid}.tmp`;
     try {
       const serialized = JSON.stringify(data, null, 2);
-      if (serialized === undefined) {
-        throw new TypeError('KV state could not be serialized');
-      }
       const normalized = JSON.parse(serialized) as Record<string, Serializable>;
       await mkdir(dirname(options.path), { recursive: true });
       await writeFile(tmpPath, serialized, 'utf8');

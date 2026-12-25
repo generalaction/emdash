@@ -407,7 +407,6 @@ export function makeAcpHarness(options: AcpHarnessOptions = {}) {
 
 function fakeExec(): IExecutionContext {
   return {
-    supportsLocalSpawn: false,
     async exec() {
       throw new Error('missing');
     },

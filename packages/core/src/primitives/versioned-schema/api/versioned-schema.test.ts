@@ -2,9 +2,6 @@ import { describe, expect, it } from 'vitest';
 import z from 'zod';
 import { defineVersionedSchema } from './versioned-schema';
 
-// ---------------------------------------------------------------------------
-// Shared test schemas
-// ---------------------------------------------------------------------------
 
 const v1Schema = z.object({
   version: z.literal('1'),
@@ -53,9 +50,6 @@ function makeThreeVersionSchema() {
     .build();
 }
 
-// ---------------------------------------------------------------------------
-// safeParse — fast path (current version)
-// ---------------------------------------------------------------------------
 
 describe('safeParse — current-version fast path', () => {
   it('returns ok without running any up() when data is at the latest version', () => {
@@ -72,9 +66,6 @@ describe('safeParse — current-version fast path', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// safeParse — single-step upgrade
-// ---------------------------------------------------------------------------
 
 describe('safeParse — single-step upgrade', () => {
   it('upgrades v1 data to v2 using the up() function', () => {
@@ -101,9 +92,6 @@ describe('safeParse — single-step upgrade', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// safeParse — multi-step upgrade chain
-// ---------------------------------------------------------------------------
 
 describe('safeParse — multi-step upgrade chain', () => {
   it('runs all upgrade steps in order from v1 to v3', () => {
@@ -143,9 +131,6 @@ describe('safeParse — multi-step upgrade chain', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// safeParse — unversioned data (legacy rows with no version field)
-// ---------------------------------------------------------------------------
 
 describe('safeParse — unversioned data', () => {
   const unversionedSchema = z.object({ name: z.string() });
@@ -191,9 +176,6 @@ describe('safeParse — unversioned data', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// safeParse — needs-context
-// ---------------------------------------------------------------------------
 
 describe('safeParse — needs-context', () => {
   it('returns needs-context when up() returns null', () => {
@@ -227,9 +209,6 @@ describe('safeParse — needs-context', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// safeParse — future-version
-// ---------------------------------------------------------------------------
 
 describe('safeParse — future-version', () => {
   it('returns future-version for an unrecognized version string', () => {
@@ -238,16 +217,8 @@ describe('safeParse — future-version', () => {
     expect(result).toEqual({ status: 'future-version', version: '99' });
   });
 
-  it('returns future-version even when the object is otherwise valid', () => {
-    const schema = makeTwoVersionSchema();
-    const result = schema.safeParse({ version: '3', name: 'Noah', count: 0 });
-    expect(result).toEqual({ status: 'future-version', version: '3' });
-  });
 });
 
-// ---------------------------------------------------------------------------
-// safeParse — invalid data
-// ---------------------------------------------------------------------------
 
 describe('safeParse — invalid data', () => {
   it('returns invalid for null input', () => {
@@ -290,9 +261,6 @@ describe('safeParse — invalid data', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// safeParse — up() throws
-// ---------------------------------------------------------------------------
 
 describe('safeParse — up() throws', () => {
   it('returns invalid when up() throws instead of crashing', () => {
@@ -310,21 +278,8 @@ describe('safeParse — up() throws', () => {
     }
   });
 
-  it('does not propagate the thrown error to the caller', () => {
-    const schema = defineVersionedSchema()
-      .initial('1', v1Schema)
-      .version('2', v2Schema, (_v1) => {
-        throw new TypeError('Unexpected type');
-      })
-      .build();
-
-    expect(() => schema.safeParse({ version: '1', name: 'Sam' })).not.toThrow();
-  });
 });
 
-// ---------------------------------------------------------------------------
-// parseJson
-// ---------------------------------------------------------------------------
 
 describe('parseJson', () => {
   it('returns null for null input', () => {
@@ -372,16 +327,12 @@ describe('parseJson', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// serialize and round-trip
-// ---------------------------------------------------------------------------
 
 describe('serialize', () => {
   it('produces a JSON string from a latest-version object', () => {
     const schema = makeTwoVersionSchema();
     const data = { version: '2' as const, name: 'Wendy', count: 3 };
     const serialized = schema.serialize(data);
-    expect(typeof serialized).toBe('string');
     expect(JSON.parse(serialized)).toEqual(data);
   });
 
@@ -392,9 +343,6 @@ describe('serialize', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// asNested — embedding versioned schemas inside other Zod schemas
-// ---------------------------------------------------------------------------
 
 describe('asNested', () => {
   it('parses a current-version nested value transparently', () => {

@@ -31,22 +31,22 @@ export function registrationToMcpServer(
     name: reg.name,
     transport: isHttp ? 'http' : 'stdio',
     command: typeof reg.command === 'string' ? reg.command : undefined,
-    args: Array.isArray(reg.args) ? (reg.args as string[]) : undefined,
+    args: Array.isArray(reg.args) ? reg.args : undefined,
     url: typeof reg.url === 'string' ? reg.url : undefined,
     headers:
       typeof reg.headers === 'object' && reg.headers !== null
-        ? (reg.headers as Record<string, string>)
+        ? reg.headers
         : undefined,
     env:
       typeof reg.env === 'object' && reg.env !== null
-        ? (reg.env as Record<string, string>)
+        ? reg.env
         : undefined,
     enabled: typeof reg.enabled === 'boolean' ? reg.enabled : undefined,
     cwd: typeof reg.cwd === 'string' ? reg.cwd : undefined,
     timeout: typeof reg.timeout === 'number' ? reg.timeout : undefined,
     oauth:
       (typeof reg.oauth === 'object' && reg.oauth !== null) || reg.oauth === false
-        ? (reg.oauth as Record<string, unknown> | false)
+        ? reg.oauth
         : undefined,
     providers,
   };

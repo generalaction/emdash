@@ -90,7 +90,6 @@ describe('TuiAgentsRuntime on Windows (property)', () => {
             env: async () => env,
             exec: {
               root: '',
-              supportsLocalSpawn: true,
               exec: vi.fn(() => Promise.resolve({ stdout: '', stderr: '' })),
               execStreaming: vi.fn(() => Promise.resolve({ exitCode: 0 })),
               dispose: vi.fn(),

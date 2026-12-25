@@ -94,9 +94,7 @@ function normalizeRelativePath(
   filePath: string,
   options: { allowEmpty?: boolean }
 ): Result<PortableRelativePath, FsError> {
-  const parsed = parsePortableRelativePath(filePath.replaceAll('\\', '/'), {
-    unicodeNormalization: 'preserve',
-  });
+  const parsed = parsePortableRelativePath(filePath.replaceAll('\\', '/'));
   if (!parsed.success) return invalidPathError(filePath, parsed.error.message);
   if (parsed.data === '' && !options.allowEmpty) {
     return invalidPathError(filePath, 'Path must not be empty');

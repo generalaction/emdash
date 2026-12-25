@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { hostRef, LOCAL_HOST_REF } from '#primitives/host/api';
 import {
-  containsHostFileRef,
   decodeResourceUri,
   encodeResourceUri,
   hostFileRef,
@@ -34,7 +33,6 @@ describe('host file resources', () => {
     });
     if (!resolved.success) return;
 
-    expect(containsHostFileRef(root, resolved.data)).toBe(true);
     expect(relativizeHostFileRef(root, resolved.data)).toEqual({
       success: true,
       data: 'src/index.ts',
@@ -97,12 +95,8 @@ describe('host file resources', () => {
     expect(upper.success && lower.success).toBe(true);
     if (!upper.success || !lower.success) return;
 
-    const keyA = resourceKeyFromFileRef(hostFileRef(LOCAL_HOST_REF, upper.data), {
-      profile: { style: 'win32' },
-    });
-    const keyB = resourceKeyFromFileRef(hostFileRef(LOCAL_HOST_REF, lower.data), {
-      profile: { style: 'win32' },
-    });
+    const keyA = resourceKeyFromFileRef(hostFileRef(LOCAL_HOST_REF, upper.data));
+    const keyB = resourceKeyFromFileRef(hostFileRef(LOCAL_HOST_REF, lower.data));
     expect(keyA).toBe(keyB);
   });
 
@@ -125,7 +119,6 @@ describe('host file resources', () => {
 
     const rootRef = hostFileRef(LOCAL_HOST_REF, root.data);
     const childRef = hostFileRef(LOCAL_HOST_REF, child.data);
-    expect(containsHostFileRef(rootRef, childRef)).toBe(true);
     expect(relativizeHostFileRef(rootRef, childRef)).toEqual({
       success: true,
       data: 'Src/File.ts',

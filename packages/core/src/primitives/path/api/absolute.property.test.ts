@@ -59,7 +59,6 @@ const windowsPath: fc.Arbitrary<HostAbsolutePath> = fc.record({
 
 const formatOptions = fc.record({
   separator: fc.constantFrom('/' as const, '\\' as const),
-  trailingSlash: fc.constantFrom('strip' as const, 'keep' as const),
 });
 
 describe('absolute path properties', () => {

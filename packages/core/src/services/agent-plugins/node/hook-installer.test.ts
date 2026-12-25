@@ -131,10 +131,7 @@ describe('AgentHookInstaller', () => {
         await fs.write(pluginPath, 'installed');
         return [pluginPath];
       },
-      uninstallPlugin: async (fs) => fs.delete(pluginPath),
       isPluginInstalled: async (fs) => fs.exists(pluginPath),
-      getPluginVersion: async () => '1',
-      getPluginPath: async () => pluginPath,
     };
     const installer = createInstaller(homeDir, { OPENCODE_CONFIG_DIR: configRoot }, [
       pluginProvider('plugin-agent', behavior),
@@ -152,7 +149,6 @@ describe('AgentHookInstaller', () => {
 function hookBehavior(overrides: Partial<IHooksBehavior>): IHooksBehavior {
   return {
     resolveConfigRoots: () => ['/tmp/test-hooks'],
-    readHooks: async () => [],
     writeHooks: async () => [],
     deleteHooks: async () => {},
     getHooksInstalled: async (fs) => fs.exists('hooks.json'),
@@ -229,7 +225,6 @@ function fakeDependencies(): HostDependencyResolver {
 
 function fakeExec(): IExecutionContext {
   return {
-    supportsLocalSpawn: false,
     exec: async () => ({ stdout: '', stderr: '' }),
     execStreaming: async () => ({ exitCode: 0 }),
     dispose() {},

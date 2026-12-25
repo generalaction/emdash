@@ -1,17 +1,14 @@
 import { err, ok, type Result } from '@emdash/shared';
 import { invalidPath, type PathError } from './errors';
+import { normalizeUnicode } from './semantics';
 import type { UnicodeNormalization } from './types';
-
-export function normalizeSegment(value: string, normalization: UnicodeNormalization): string {
-  return normalization === 'nfc' ? value.normalize('NFC') : value;
-}
 
 export function validateSegment(
   segment: string,
   input: string,
   options: { normalization: UnicodeNormalization; allowBackslash: boolean }
 ): Result<string, PathError> {
-  const normalized = normalizeSegment(segment, options.normalization);
+  const normalized = normalizeUnicode(segment, options.normalization);
   if (!normalized) return err(invalidPath(input, 'Path contains an empty segment'));
   if (normalized === '.' || normalized === '..') {
     return err(invalidPath(input, 'Path contains unresolved relative segments'));
@@ -30,7 +27,6 @@ export function normalizeSegmentStack(
   options: {
     normalization: UnicodeNormalization;
     allowBackslash: boolean;
-    allowRootEscape: boolean;
   }
 ): Result<string[], PathError> {
   const output: string[] = [];
@@ -38,10 +34,6 @@ export function normalizeSegmentStack(
     if (!rawSegment || rawSegment === '.') continue;
     if (rawSegment === '..') {
       if (output.length === 0) {
-        if (options.allowRootEscape) {
-          output.push('..');
-          continue;
-        }
         return err(invalidPath(input, 'Path escapes its root'));
       }
       output.pop();
@@ -52,14 +44,6 @@ export function normalizeSegmentStack(
     output.push(segment.data);
   }
   return ok(output);
-}
-
-export function splitPortableInput(input: string): string[] {
-  return input.replace(/\\/g, '/').split('/');
-}
-
-export function splitWindowsInput(input: string): string[] {
-  return input.replace(/\\/g, '/').split('/');
 }
 
 export function splitPosixInput(input: string): string[] {

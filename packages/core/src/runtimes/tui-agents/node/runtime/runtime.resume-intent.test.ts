@@ -46,7 +46,6 @@ describe('TuiAgentsRuntime resume intent', () => {
       env: async () => ({ PATH: '/bin', SHELL: '/bin/sh' }),
       exec: {
         root: '',
-        supportsLocalSpawn: true,
         exec: async () => ({ stdout: '', stderr: '' }),
         execStreaming: async () => ({ exitCode: 0 }),
         dispose: () => undefined,

@@ -206,7 +206,6 @@ describe('MCP config adapters', () => {
     const home = await mkdtemp(path.join(tmpdir(), 'emdash-mcp-runtime-'));
     const scope = createScope({ label: 'mcp-config-key-regression', logger: noopLogger });
     const exec = {
-      supportsLocalSpawn: true,
       exec: async () => ({ stdout: '', stderr: '' }),
       execStreaming: async () => ({ exitCode: 0 }),
       dispose: () => {},

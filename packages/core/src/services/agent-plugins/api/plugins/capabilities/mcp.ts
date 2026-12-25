@@ -12,8 +12,6 @@ export type IMcpBehavior = {
   resolveConfigRoot?(context: ConfigRootContext): string;
 };
 
-export type { McpServerRegistration } from '#primitives/mcp/api';
-
 export const mcpCapability = definePluginCapability<IMcpBehavior>()(
   'mcp',
   z.discriminatedUnion('kind', [

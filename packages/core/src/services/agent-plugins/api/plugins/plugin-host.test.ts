@@ -8,7 +8,7 @@ import type {
   IAgentAuthBehavior,
 } from '#services/agent-plugins/api/plugins/capabilities/auth';
 import type { CanonicalHookEvent } from '#services/agent-plugins/api/plugins/capabilities/hooks';
-import type { McpServerRegistration } from '#services/agent-plugins/api/plugins/capabilities/mcp';
+import type { McpServerRegistration } from '#primitives/mcp/api';
 import type {
   AgentCommand,
   CommandContext,
@@ -87,7 +87,6 @@ describe('AgentPluginHost', () => {
           prompt: { buildCommand },
           hooks: {
             resolveConfigRoots: ({ homeDir }) => [`${homeDir}/.test`],
-            readHooks: async () => [],
             writeHooks: async () => [],
             deleteHooks: async () => {},
             getHooksInstalled: async () => false,
@@ -493,7 +492,6 @@ function plugin(
 
 function fakeExec(): IExecutionContext {
   return {
-    supportsLocalSpawn: false,
     async exec() {
       throw new Error('missing');
     },

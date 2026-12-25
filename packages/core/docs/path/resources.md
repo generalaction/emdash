@@ -91,8 +91,8 @@ instead of merely branding the original string.
 
 ## Resource Keys
 
-`ResourceKey` is an opaque comparison key for maps and deduplication. It may be
-case-insensitive or Unicode-normalized depending on the selected profile.
+`ResourceKey` is an opaque comparison key for maps and deduplication. It follows
+the path semantics inferred from each host path.
 
 Do not persist `ResourceKey` as the only representation of a file. It is lossy by
 design and may not preserve display spelling.

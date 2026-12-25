@@ -44,7 +44,6 @@ function createRuntime(
     env: async () => env,
     exec: {
       root: '',
-      supportsLocalSpawn: true,
       exec,
       execStreaming: vi.fn(() => Promise.resolve({ exitCode: 0 })),
       dispose: vi.fn(),

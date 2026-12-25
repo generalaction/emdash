@@ -47,11 +47,3 @@ export type ScopedPath = Readonly<{
   root: HostFileRef;
   relative: PortableRelativePath;
 }>;
-
-export type ResourceKeyOptions = Readonly<{
-  profile?: Partial<PathProfile>;
-}>;
-
-export type HostFileRefComparisonOptions = Readonly<{
-  profile?: Partial<PathProfile>;
-}>;

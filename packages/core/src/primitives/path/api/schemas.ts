@@ -2,10 +2,10 @@ import { z } from 'zod';
 import { hostRefSchema } from '#primitives/host/api';
 import { parseAbsolute, type ParseAbsoluteOptions } from './absolute';
 import type { PathError } from './errors';
-import { parsePortableRelativePath, type ParseRelativeOptions } from './relative';
+import { parsePortableRelativePath } from './relative';
 import { decodeResourceUri } from './resource-uri';
 import { validateSegment } from './segments';
-import type { HostAbsolutePath, HostFileRef, ResourceKey, ResourceUri } from './types';
+import type { HostAbsolutePath, HostFileRef, ResourceUri } from './types';
 
 export function resultTransform<Input, Output>(
   parse: (input: Input) => { success: true; data: Output } | { success: false; error: PathError }
@@ -28,10 +28,10 @@ export function resultRefine<Input>(
   };
 }
 
-export function portableRelativePathInputSchema(options: ParseRelativeOptions = {}) {
+export function portableRelativePathInputSchema() {
   return z
     .string()
-    .transform(resultTransform((value) => parsePortableRelativePath(value, options)));
+    .transform(resultTransform((value) => parsePortableRelativePath(value)));
 }
 
 export const portableRelativePathSchema = portableRelativePathInputSchema();
@@ -104,17 +104,6 @@ export const resourceUriSchema = z
 
 export const resourceRefFromUriSchema = z.string().transform(resultTransform(decodeResourceUri));
 
-export const resourceKeySchema = z
-  .string()
-  .min(1)
-  .transform((value) => value as ResourceKey);
-
-export type HostFileRefInput = z.input<typeof hostFileRefSchema>;
-export type HostFileRefOutput = z.output<typeof hostFileRefSchema>;
-export type ScopedPathInput = z.input<typeof scopedPathSchema>;
-export type ScopedPathOutput = z.output<typeof scopedPathSchema>;
-export type ResourceUriInput = z.input<typeof resourceUriSchema>;
-export type ResourceUriOutput = z.output<typeof resourceUriSchema>;
 
 function addSegmentIssue(
   segment: string,

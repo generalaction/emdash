@@ -122,7 +122,7 @@ export function normalizeRelativePath(input: string): Result<PortableRelativePat
   if (/^[A-Za-z]:/u.test(input)) {
     return err(invalidPath(input, 'Path must be relative to the workspace root'));
   }
-  const parsed = parsePortableRelativePath(input, { unicodeNormalization: 'preserve' });
+  const parsed = parsePortableRelativePath(input);
   if (!parsed.success) return err(invalidPath(input, parsed.error.message));
   if (path.sep === '\\' && parsed.data.includes('\\')) {
     return err(invalidPath(input, 'A Windows path segment cannot contain a backslash'));

@@ -13,7 +13,5 @@ export {
   hostRefSchema,
   hostTypeSchema,
   serializedHostRefSchema,
-  type HostRefInput,
-  type HostRefOutput,
 } from './schemas';
 export type { HostRef, HostType, SerializedHostRef } from './types';

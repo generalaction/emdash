@@ -1,13 +1,10 @@
-import { randomUUID } from 'node:crypto';
-import { rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { noopLogger } from '@emdash/shared/logger';
 import { describe, expect, it, vi } from 'vitest';
 import type { BundledMigration, MigrationInterop } from '../api';
 import { betterSqlite3Driver } from './better-sqlite3-driver';
 import { migrateDurable } from './durable';
 import { defineDurableSqliteStore } from './store';
+import { cleanup, tempPath } from './test-support';
 
 const migrations: BundledMigration[] = [
   {
@@ -45,17 +42,10 @@ const migrations: BundledMigration[] = [
   },
 ];
 
-function tempPath(): string {
-  return join(tmpdir(), `sqlite-store-durable-${randomUUID()}.db`);
-}
-
-function cleanup(path: string): void {
-  for (const suffix of ['', '-wal', '-shm']) rmSync(`${path}${suffix}`, { force: true });
-}
 
 describe('durable SQLite migrations', () => {
   it('applies migrations idempotently with FK-safe table rebuilds', () => {
-    const path = tempPath();
+    const path = tempPath('sqlite-store-durable');
     const store = defineDurableSqliteStore({
       name: 'durable-test',
       driver: betterSqlite3Driver,
@@ -85,7 +75,7 @@ describe('durable SQLite migrations', () => {
   });
 
   it('commits prior migrations but rolls back a failing migration', () => {
-    const path = tempPath();
+    const path = tempPath('sqlite-store-durable');
     const connection = betterSqlite3Driver.open(path);
     const failing: BundledMigration[] = [
       {
@@ -174,7 +164,7 @@ describe('durable SQLite migrations', () => {
   });
 
   it('rejects runner metadata written by a newer implementation', () => {
-    const path = tempPath();
+    const path = tempPath('sqlite-store-durable');
     const setup = betterSqlite3Driver.open(path);
     setup.exec('PRAGMA user_version = 2');
     setup.close();
@@ -192,7 +182,7 @@ describe('durable SQLite migrations', () => {
   });
 
   it('tolerates applied migrations unknown to an older manifest', () => {
-    const path = tempPath();
+    const path = tempPath('sqlite-store-durable');
     const latestStore = defineDurableSqliteStore({
       name: 'downgrade-latest-test',
       driver: betterSqlite3Driver,

@@ -26,7 +26,6 @@ describe.skipIf(process.platform === 'win32')('host executable overrides', () =>
   function setup(store = createMemoryKeyValueStore()) {
     const exec = {
       root: '',
-      supportsLocalSpawn: true,
       exec: vi.fn(async (command: string, args: string[] = []) => {
         if (command === 'which' && args.includes('custom-agent')) {
           return { stdout: `${wrapper}\n`, stderr: '' };

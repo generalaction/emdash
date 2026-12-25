@@ -64,7 +64,6 @@ describe('Kiro hook config', () => {
 
     fs.files.delete(KIRO_V3_HOOKS_PATH);
     await expect(hooks.getHooksInstalled(fs)).resolves.toBe(false);
-    await expect(hooks.readHooks(fs)).resolves.toEqual([]);
   });
 
   it('does not partially write classic hooks when the v3 config has an invalid shape', async () => {

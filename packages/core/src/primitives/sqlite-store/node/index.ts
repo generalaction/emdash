@@ -1,6 +1,5 @@
 export { betterSqlite3Driver } from './better-sqlite3-driver';
 export {
-  listMigrationSqlFiles,
   readDrizzleMigrations,
   renderBundledMigrationsModule,
 } from './bundle-drizzle-migrations';

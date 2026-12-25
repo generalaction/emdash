@@ -55,13 +55,7 @@ in-memory maps only.
 ## Deduplicate with a Resource Key
 
 ```ts
-const key = resourceKeyFromFileRef(ref, {
-  profile: {
-    style: 'win32',
-    caseSensitivity: 'insensitive',
-    unicodeNormalization: 'nfc',
-  },
-});
+const key = resourceKeyFromFileRef(ref);
 
 modelsByResource.set(key, model);
 ```

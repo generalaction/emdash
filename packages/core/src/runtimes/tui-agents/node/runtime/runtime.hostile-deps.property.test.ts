@@ -281,7 +281,6 @@ async function runTrace(ops: readonly Op[], spillHangs: boolean, tmuxHangs: bool
   } as unknown as AgentPluginHost;
   const exec = {
     root: '',
-    supportsLocalSpawn: true,
     exec: () => (tmuxHangs ? new Promise(() => {}) : Promise.resolve({ stdout: '', stderr: '' })),
     execStreaming: async () => ({ exitCode: 0 }),
     dispose: () => undefined,

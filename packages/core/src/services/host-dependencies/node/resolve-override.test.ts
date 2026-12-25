@@ -20,7 +20,6 @@ vi.mock('node:path', async (importOriginal) => {
 describe('Windows executable overrides', () => {
   const exec = {
     root: '',
-    supportsLocalSpawn: true,
     exec: vi.fn(),
     execStreaming: vi.fn(),
     dispose: vi.fn(),

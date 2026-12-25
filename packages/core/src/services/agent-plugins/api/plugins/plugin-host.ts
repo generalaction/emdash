@@ -24,7 +24,7 @@ import type {
 import type {
   IMcpBehavior,
   McpServerRegistration,
-} from '#services/agent-plugins/api/plugins/capabilities/mcp';
+} from '#primitives/mcp/api';
 import type {
   AgentCommand,
   CommandContext,

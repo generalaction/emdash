@@ -2,10 +2,6 @@ import z from 'zod';
 
 export const EMDASH_CONFIG_FILE = '.emdash.json';
 
-export function isEmdashConfigPath(filePath: string): boolean {
-  const normalized = filePath.replace(/\\/g, '/');
-  return normalized === EMDASH_CONFIG_FILE || normalized.endsWith(`/${EMDASH_CONFIG_FILE}`);
-}
 
 const preservePatternsSchema = z
   .array(z.string())

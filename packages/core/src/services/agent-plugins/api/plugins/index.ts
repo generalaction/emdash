@@ -110,10 +110,8 @@ export type {
 } from '#services/agent-plugins/api/plugins/capabilities/auth';
 export type { IHostDependencyBehavior } from '#primitives/host-dependencies/api';
 export type { IHooksBehavior } from '#services/agent-plugins/api/plugins/capabilities/hooks';
-export type {
-  IMcpBehavior,
-  McpServerRegistration,
-} from '#services/agent-plugins/api/plugins/capabilities/mcp';
+export type { IMcpBehavior } from '#services/agent-plugins/api/plugins/capabilities/mcp';
+export type { McpServerRegistration } from '#primitives/mcp/api';
 export type { IPlugins } from '#services/agent-plugins/api/plugins/capabilities/plugins';
 export type { ISessionsBehavior } from '#services/agent-plugins/api/plugins/capabilities/sessions';
 export type {

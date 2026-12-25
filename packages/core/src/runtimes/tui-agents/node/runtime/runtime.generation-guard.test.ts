@@ -34,7 +34,6 @@ describe('TuiAgentsRuntime exit during an eviction', () => {
     let hold: ReturnType<typeof deferred<void>> | null = null;
     const exec = {
       root: '',
-      supportsLocalSpawn: true,
       exec: async () => {
         if (hold) await hold.promise;
         return { stdout: '', stderr: '' };

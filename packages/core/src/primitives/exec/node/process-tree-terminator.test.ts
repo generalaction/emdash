@@ -76,7 +76,6 @@ describe('ProcessTreeTerminator', () => {
     const target = fakeTarget(4321);
     vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
       if (signal === 0) throw new Error('not running');
-      expect(pid).toBe(-4321);
       return true;
     });
     const terminator = new ProcessTreeTerminator(target, {
@@ -87,8 +86,11 @@ describe('ProcessTreeTerminator', () => {
 
     await terminator.terminate();
 
-    expect(process.kill).toHaveBeenCalledWith(-4321, 'SIGTERM');
+    expect(process.kill).toHaveBeenNthCalledWith(2, -4321, 'SIGTERM');
     expect(target.kill).toHaveBeenCalledWith('SIGTERM');
+    expect(process.kill.mock.invocationCallOrder[1]).toBeLessThan(
+      target.kill.mock.invocationCallOrder[0]
+    );
   });
 });
 
