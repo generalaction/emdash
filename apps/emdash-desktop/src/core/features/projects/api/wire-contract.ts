@@ -112,7 +112,6 @@ export const trustProjectRepositoryInputSchema = z.object({
 export const trustProjectRepositoryErrorSchema = z.union([
   trustRepositoryErrorSchema,
   z.object({ type: z.literal('invalid-path'), message: z.string() }),
-  z.object({ type: z.literal('unsupported'), message: z.string() }),
   runtimeResolveErrorSchema,
 ]);
 

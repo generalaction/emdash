@@ -21,7 +21,28 @@ export const collapseRowHover = style({
 export const collapseHeader = style([
   collapseRow,
   collapseRowHover,
-  { fontSize: vars.typeBodyFontSize },
+  {
+    // Button reset: the row must measure and look like plain text.
+    appearance: 'none',
+    width: '100%',
+    margin: 0,
+    padding: 0,
+    background: 'none',
+    border: 0,
+    font: 'inherit',
+    fontSize: vars.typeBodyFontSize,
+    letterSpacing: 'inherit',
+    textAlign: 'left',
+    textTransform: 'inherit',
+    selectors: {
+      // Inset, because the row clips its overflow.
+      '&:focus-visible': {
+        boxShadow: 'inset 0 0 0 2px currentColor',
+        outline: '2px solid transparent',
+        outlineOffset: '-2px',
+      },
+    },
+  },
 ]);
 
 export const chevron = style({

@@ -4,6 +4,8 @@ import { cell, peek } from '../core';
 import { assignDraft } from './assign-draft';
 import { publishStructural } from './publish-structural';
 
+const UNCHANGED = Symbol('unchanged');
+
 /** The pre-optimization algorithm: always descends through the draft. */
 function referenceAssign<T>(draft: T, next: T): T | void {
   if (!isObjectLike(draft) || !isObjectLike(next)) return structuredClone(next);
@@ -11,8 +13,8 @@ function referenceAssign<T>(draft: T, next: T): T | void {
     if (!Array.isArray(draft) || !Array.isArray(next)) return structuredClone(next);
     draft.length = next.length;
     for (let index = 0; index < next.length; index += 1) {
-      const replacement = referenceValue(draft[index], next[index]);
-      if (replacement !== undefined) draft[index] = replacement;
+      const replacement = index in draft ? referenceValue(draft[index], next[index]) : next[index];
+      if (replacement !== UNCHANGED) draft[index] = replacement;
     }
     return;
   }
@@ -22,16 +24,18 @@ function referenceAssign<T>(draft: T, next: T): T | void {
     if (!(key in nextRecord)) delete draftRecord[key];
   }
   for (const [key, incoming] of Object.entries(nextRecord)) {
-    const replacement = referenceValue(draftRecord[key], incoming);
-    if (replacement !== undefined) draftRecord[key] = replacement;
+    const replacement = Object.hasOwn(draftRecord, key)
+      ? referenceValue(draftRecord[key], incoming)
+      : incoming;
+    if (replacement !== UNCHANGED) draftRecord[key] = replacement;
   }
 }
 
-function referenceValue(current: unknown, incoming: unknown): unknown | undefined {
-  if (Object.is(current, incoming)) return undefined;
+function referenceValue(current: unknown, incoming: unknown): unknown {
+  if (Object.is(current, incoming)) return UNCHANGED;
   if (isObjectLike(current) && isObjectLike(incoming)) {
     const replacement = referenceAssign(current, incoming);
-    return replacement === undefined ? undefined : replacement;
+    return replacement === undefined ? UNCHANGED : replacement;
   }
   return incoming;
 }
@@ -133,6 +137,21 @@ describe('assignDraft', () => {
     expect(optimized.patches).toEqual(reference.patches);
     expect(optimized.value).toEqual(next);
     expect(Object.hasOwn(optimized.value.entries, 'constructor')).toBe(true);
+  });
+
+  it.each<[string, object, object]>([
+    ['clears a primitive', { a: 1, b: 2 }, { a: undefined, b: 2 }],
+    ['clears an object', { env: { TOKEN: 'x' } }, { env: undefined }],
+    ['adds an own key', { a: 1 }, { a: 1, b: undefined }],
+    ['clears an array element', { list: [1, 2] }, { list: [undefined, 2] }],
+    ['grows an array', { list: [1] }, { list: [1, undefined] }],
+    ['clears a field of an array element', { list: [{ a: 1 }] }, { list: [{ a: undefined }] }],
+  ])('writes an incoming undefined that %s', (_name, base, next) => {
+    const optimized = patchesFor(base, next, assignDraft);
+    expect(optimized.value).toStrictEqual(next);
+    expect(optimized.patches).toHaveLength(1);
+    expect(optimized.patches).toEqual(patchesFor(base, next, referenceAssign).patches);
+    expect(patchesFor(optimized.value, structuredClone(next), assignDraft).patches).toEqual([]);
   });
 
   it('assigns into plain objects outside an Immer draft', () => {

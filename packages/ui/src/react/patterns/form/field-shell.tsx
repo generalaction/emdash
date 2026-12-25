@@ -43,7 +43,9 @@ export function FormFieldShell({
         .join(', ')
     : null;
 
-  const hasTextContent = label != null || description != null;
+  // `match` forces the error to show: Base UI does not know the form library's validity.
+  const error = errors && <Field.Error match>{errors}</Field.Error>;
+  const hasTextContent = label != null || description != null || error;
 
   if (orientation === 'horizontal') {
     return (
@@ -56,6 +58,7 @@ export function FormFieldShell({
               </Field.Label>
             )}
             {description != null && <Field.Description>{description}</Field.Description>}
+            {error}
           </Field.Content>
         )}
         <Field.ControlSlot>{children({ id, invalid })}</Field.ControlSlot>
@@ -72,7 +75,7 @@ export function FormFieldShell({
       )}
       {children({ id, invalid })}
       {description != null && <Field.Description>{description}</Field.Description>}
-      {errors && <Field.Error>{errors}</Field.Error>}
+      {error}
     </Field.Root>
   );
 }

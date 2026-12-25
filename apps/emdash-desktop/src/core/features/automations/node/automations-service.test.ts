@@ -220,6 +220,60 @@ describe('AutomationsService definition synchronization', () => {
     expect(mocks.deploy.mock.calls.map(([deployment]) => deployment.revision)).toEqual([2, 3]);
     expect(mocks.setAutomationRevision).toHaveBeenCalledWith(expect.anything(), existing.id, 3);
   });
+  describe('when an earlier save reached the runtime but its reply was lost', () => {
+    const existing = automationFixture();
+    let held: { automationId: string; revision: number; name: string };
+    beforeEach(() => {
+      mocks.getAutomation.mockResolvedValue(existing);
+      mocks.replaceAutomation.mockImplementation(async (_db, automation) => automation);
+      mocks.buildAutomationDeployment.mockImplementation((automation: Automation) =>
+        ok({ automationId: automation.id, revision: automation.revision, name: automation.name })
+      );
+      // The runtime's own rule: a revision that is not newer changes nothing.
+      mocks.deploy.mockImplementation(async (deployment: typeof held) => {
+        if (deployment.revision > held.revision) held = deployment;
+        return { success: true, data: { deployment: held, deployedAt: 100 } };
+      });
+    });
+    const deployedRevisions = () => mocks.deploy.mock.calls.map(([sent]) => sent.revision);
+
+    it('same revision with different content redeploys', async () => {
+      held = { automationId: existing.id, revision: 2, name: 'Lost save' };
+      const result = await createService().update(existing.id, { name: 'Next save' });
+
+      expect(result).toMatchObject({ success: true, data: { name: 'Next save', revision: 3 } });
+      expect(deployedRevisions()).toEqual([2, 3]);
+      expect(held).toMatchObject({ name: 'Next save', revision: 3 });
+      expect(mocks.replaceAutomation).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ revision: 3 }),
+        existing.revision
+      );
+    });
+    it('goes above a runtime that is several revisions ahead', async () => {
+      held = { automationId: existing.id, revision: 5, name: 'Lost save' };
+      const result = await createService().update(existing.id, { name: 'Next save' });
+
+      expect(result).toMatchObject({ success: true, data: { revision: 6 } });
+      expect(held).toMatchObject({ name: 'Next save', revision: 6 });
+    });
+    it('does not redeploy a repeat of the lost save', async () => {
+      held = { automationId: existing.id, revision: 2, name: 'Lost save' };
+      const result = await createService().update(existing.id, { name: 'Lost save' });
+
+      expect(result).toMatchObject({ success: true, data: { revision: 2 } });
+      expect(deployedRevisions()).toEqual([2]);
+    });
+    it('restores the previous deployment above the redeployed revision', async () => {
+      held = { automationId: existing.id, revision: 2, name: 'Lost save' };
+      mocks.replaceAutomation.mockResolvedValue(null);
+      const result = await createService().update(existing.id, { name: 'Next save' });
+
+      expect(result).toMatchObject({ success: false, error: { type: 'automation-conflict' } });
+      expect(held).toMatchObject({ name: existing.name, revision: 4 });
+      expect(mocks.setAutomationRevision).toHaveBeenCalledWith(expect.anything(), existing.id, 4);
+    });
+  });
   it('publishes deletion hooks for callers that tombstoned an automation', () => {
     const service = createService();
     const hook = vi.fn();

@@ -2,7 +2,6 @@ import type { HostRef } from '@emdash/core/primitives/host/api';
 import type { TrustRepositoryResult } from '@emdash/core/runtimes/git/api';
 import type { RuntimeBroker } from '@emdash/core/services/runtime-broker/api';
 import { err, type Result } from '@emdash/shared';
-import { WireError } from '@emdash/wire/rpc';
 import type { TrustProjectRepositoryError } from '@core/features/projects/api';
 import { hostPathFromNative } from '@core/primitives/desktop-runtime/api';
 
@@ -29,17 +28,5 @@ export async function trustProjectRepository(
     });
   }
 
-  try {
-    return await runtime.data.git.trustRepository({ path: hostPath, safeDirectory });
-  } catch (error) {
-    // Workspace servers before protocol 12.1 do not serve the procedure.
-    if (error instanceof WireError && error.code === 'UNKNOWN_PROCEDURE') {
-      return err({
-        type: 'unsupported',
-        message:
-          'The Emdash workspace server on this machine is too old to trust repositories. Update it, or run the command on that machine.',
-      });
-    }
-    throw error;
-  }
+  return runtime.data.git.trustRepository({ path: hostPath, safeDirectory });
 }

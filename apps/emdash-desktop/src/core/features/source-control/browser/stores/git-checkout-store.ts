@@ -62,6 +62,9 @@ export class GitCheckoutStore {
   private startPromise: Promise<void> | null = null;
   private started = false;
   private syncError: string | null = null;
+  /** Errors of the live states after startup; each clears with that state's next good value. */
+  private statusError: string | null = null;
+  private headError: string | null = null;
   private statusData: CheckoutStatusState | null = null;
   private headData: CheckoutHeadState | null = null;
   private changesMetadata: Cell<CheckoutChangesState> | null = null;
@@ -85,6 +88,8 @@ export class GitCheckoutStore {
       GitCheckoutStore,
       | 'model'
       | 'syncError'
+      | 'statusError'
+      | 'headError'
       | 'statusData'
       | 'headData'
       | 'stagedChanges'
@@ -93,6 +98,8 @@ export class GitCheckoutStore {
     >(this, {
       model: observable.ref,
       syncError: observable,
+      statusError: observable,
+      headError: observable,
       statusData: observable.ref,
       headData: observable.ref,
       stagedChanges: observable.ref,
@@ -146,6 +153,8 @@ export class GitCheckoutStore {
       this.model = null;
       this.startPromise = null;
       this.syncError = null;
+      this.statusError = null;
+      this.headError = null;
       this.statusData = null;
       this.headData = null;
       this.changesMetadata = null;
@@ -232,16 +241,17 @@ export class GitCheckoutStore {
 
   /** Only a failed status read makes file membership unknown. Diff metadata is optional. */
   get statusIssue(): string | undefined {
-    if (this.status?.kind === 'error') return 'Git status unavailable';
+    if (this.status?.kind === 'error' || this.statusError !== null) return 'Git status unavailable';
     if (this.status?.kind === 'too-many-files') return TOO_MANY_FILES_MSG;
     return undefined;
   }
 
   get error(): string | undefined {
     const status = this.status;
+    if (this.statusError !== null) return this.statusError;
     if (status?.kind === 'too-many-files') return TOO_MANY_FILES_MSG;
     if (status?.kind === 'error') return status.message;
-    return this.syncError ?? undefined;
+    return this.headError ?? this.syncError ?? undefined;
   }
 
   get branchName(): string | null {
@@ -540,6 +550,12 @@ export class GitCheckoutStore {
               this.headData = head;
               this.revision += 1;
             },
+            setStatusError: (error) => {
+              this.statusError = error;
+            },
+            setHeadError: (error) => {
+              this.headError = error;
+            },
           }),
         { timeoutMs: CHECKOUT_MODEL_STARTUP_TIMEOUT_MS }
       );
@@ -676,12 +692,19 @@ async function settleMutation<
   return invocation.result;
 }
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 function waitForCheckoutModel(
   model: CheckoutRemoteMember,
   scope: Scope,
   handlers: {
     setStatus(status: CheckoutStatusState): void;
     setHead(head: CheckoutHeadState): void;
+    /** Report a live error once the model has started, and null when the state is good again. */
+    setStatusError(error: string | null): void;
+    setHeadError(error: string | null): void;
   }
 ): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -699,9 +722,12 @@ function waitForCheckoutModel(
       (current) => {
         runInAction(() => {
           if (current.status === 'error') {
-            reject(current.error);
+            if (resolved) handlers.setStatusError(errorMessage(current.error));
+            else reject(current.error);
             return;
           }
+          // Loading again after an error still carries the old value.
+          if (current.status !== 'loading') handlers.setStatusError(null);
           if (!current.value) return;
           handlers.setStatus(current.value);
           hasStatus = true;
@@ -715,9 +741,11 @@ function waitForCheckoutModel(
       (current) => {
         runInAction(() => {
           if (current.status === 'error') {
-            reject(current.error);
+            if (resolved) handlers.setHeadError(errorMessage(current.error));
+            else reject(current.error);
             return;
           }
+          if (current.status !== 'loading') handlers.setHeadError(null);
           if (!current.value) return;
           handlers.setHead(current.value);
           hasHead = true;

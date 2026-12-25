@@ -1,15 +1,16 @@
 import type { GitFileSource } from '@emdash/core/runtimes/git/api';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createRoot } from 'react-dom/client';
-import { expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { gitFilePath } from '@core/features/source-control/api/browser/client';
 import { commitRef } from '@core/primitives/git/api';
 import { DiffTabResource } from '../stores/diff-tab-resource';
 import { ImageDiffView } from './image-diff-view';
 
-const { download, png } = vi.hoisted(() => ({
+const { download, readImageFile, png } = vi.hoisted(() => ({
   download: vi.fn(),
+  readImageFile: vi.fn(),
   png: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==',
 }));
 
@@ -23,8 +24,46 @@ vi.mock('@core/features/workbench/api/browser/task-composition-context', () => (
 }));
 
 vi.mock('@core/features/files/api/browser/file-content', () => ({
-  readImageFile: async () => ({ success: true, data: { dataUrl: 'data:image/png;base64,' + png } }),
+  readImageFile,
 }));
+
+beforeEach(() => {
+  readImageFile.mockResolvedValue({
+    success: true,
+    data: { dataUrl: 'data:image/png;base64,' + png },
+  });
+});
+
+it('shows failure when the image read rejects', async () => {
+  readImageFile.mockRejectedValue(new Error('host disconnected'));
+  download.mockRejectedValue(new Error('host disconnected'));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  try {
+    root.render(
+      <QueryClientProvider client={client}>
+        <ImageDiffView
+          projectId="project"
+          workspaceId="workspace"
+          activeFile={{
+            path: gitFilePath('picture.png'),
+            type: 'disk',
+            group: 'disk',
+            originalRef: commitRef('HEAD'),
+          }}
+        />
+      </QueryClientProvider>
+    );
+    await expect.poll(() => host.textContent?.match(/Failed to load image/g)?.length).toBe(2);
+    expect(host.textContent).not.toContain('Loading');
+  } finally {
+    root.unmount();
+    host.remove();
+    client.clear();
+    download.mockReset();
+  }
+});
 
 it.each([
   { group: 'disk', error: null, message: null },
@@ -32,11 +71,13 @@ it.each([
   { group: 'disk', error: 'too-large', message: 'Preview unavailable — file is too large' },
   { group: 'disk', error: 'git_error', message: 'Preview unavailable' },
   { group: 'staged', error: null, message: null },
+  { group: 'git', error: null, message: null },
 ] as const)('renders a $group image with Git error $error', async ({ group, error, message }) => {
   const tab = new DiffTabResource('tab', {
     path: gitFilePath('picture.png'),
     diffGroup: group,
     originalRef: commitRef('HEAD'),
+    modifiedRef: group === 'git' ? commitRef('abc1234') : undefined,
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const host = document.createElement('div');
@@ -72,10 +113,16 @@ it.each([
     expect(original?.state.error).toBeNull();
     if (message) await expect.element(page.getByText(message)).toBeVisible();
     else await expect.element(page.getByAltText('original')).toBeVisible();
+    // The same sides as a text diff: unstaged changes compare with the index.
     expect(sources).toEqual(
-      group === 'disk'
-        ? [{ kind: 'revision', revision: commitRef('HEAD') }]
-        : [{ kind: 'head' }, { kind: 'index' }]
+      {
+        disk: [{ kind: 'index' }],
+        staged: [{ kind: 'head' }, { kind: 'index' }],
+        git: [
+          { kind: 'revision', revision: commitRef('HEAD') },
+          { kind: 'revision', revision: commitRef('abc1234') },
+        ],
+      }[group]
     );
   } finally {
     root.unmount();
