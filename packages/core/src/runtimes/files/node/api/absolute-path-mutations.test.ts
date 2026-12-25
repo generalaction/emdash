@@ -133,6 +133,38 @@ describe('files runtime fs mutations', () => {
     }
   });
 
+  it('concurrent moves to one destination do not overwrite', async () => {
+    const dir = await makeDir();
+    await writeFile(path.join(dir, 'first.txt'), 'first\n');
+    await writeFile(path.join(dir, 'second.txt'), 'second\n');
+    const { connection, dispose } = await makeRuntime();
+
+    try {
+      const [first, second] = await Promise.all([
+        connection.api.fs.move({
+          from: runtimeRoot(path.join(dir, 'first.txt')),
+          to: runtimeRoot(path.join(dir, 'destination.txt')),
+        }),
+        connection.api.fs.move({
+          from: runtimeRoot(path.join(dir, 'second.txt')),
+          to: runtimeRoot(path.join(dir, 'destination.txt')),
+        }),
+      ]);
+
+      expect([first, second].filter((result) => result.success)).toHaveLength(1);
+      expect([first, second].filter((result) => !result.success)).toEqual([
+        expect.objectContaining({ error: { type: 'already-exists' } }),
+      ]);
+      expect(await readFile(path.join(dir, 'first.txt'), 'utf8')).toBe('first\n');
+      expect(await readFile(path.join(dir, 'second.txt'), 'utf8')).toBe('second\n');
+      expect(['first\n', 'second\n']).toContain(
+        await readFile(path.join(dir, 'destination.txt'), 'utf8')
+      );
+    } finally {
+      await dispose();
+    }
+  });
+
   it.skipIf(!NAMES_FOLD_CASE)('renames when only the letter case changes', async () => {
     const dir = await makeDir();
     await writeFile(path.join(dir, 'Readme.md'), 'hello\n');
