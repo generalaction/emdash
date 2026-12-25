@@ -389,6 +389,48 @@ describe('AcpChatStore prompt submission', () => {
     }
   });
 
+  it.each(['replayed without ids', 'another prompt id'] as const)(
+    'returns the lost one of two follow-ups with the same text (%s)',
+    async (source) => {
+      const reattached = deferred<void>();
+      const ids = [crypto.randomUUID(), crypto.randomUUID()];
+      const sendPrompt = vi.fn();
+      for (const id of ids)
+        sendPrompt.mockRejectedValueOnce(
+          new AcpPromptDeliveryUnknownError(id, new Error('disconnected'))
+        );
+      const live = unconfirmedFollowUp({ sendPrompt, revalidate: vi.fn(() => reattached.promise) });
+      const store = await bootstrapWithSession(live.session);
+      const message = {
+        kind: 'message' as const,
+        id: 'message',
+        seq: 0,
+        role: 'user' as const,
+        text: 'continue',
+        ...(source === 'another prompt id' ? { promptId: ids[1] } : {}),
+      };
+      // An older message without an id, so the text is looked at in both cases.
+      const older = { ...message, id: 'older', text: 'start', promptId: undefined };
+      live.loadHistory.mockResolvedValue({
+        success: true,
+        data: availableHistory([
+          { id: 'turn', seq: 0, initiator: 'user', items: [older, { ...message, seq: 1 }] },
+        ]),
+      });
+      try {
+        store.submitPrompt('continue');
+        store.submitPrompt('continue');
+        await vi.waitFor(() => expect(store.unconfirmedPromptIds).toEqual(ids));
+        reattached.resolve();
+        await vi.waitFor(() => expect(store.unconfirmedPromptIds).toEqual([]));
+        expect(store.draftText).toBe('continue');
+      } finally {
+        reattached.resolve();
+        store.dispose();
+      }
+    }
+  );
+
   it('does not call a follow-up lost while history is unavailable', async () => {
     const live = unconfirmedFollowUp({ revalidate: vi.fn(async () => {}) });
     const store = await bootstrapWithSession(live.session);

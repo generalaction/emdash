@@ -104,8 +104,10 @@ type UnconfirmedPrompt = {
   id: string;
   text: string;
   attachments: AcpPromptAttachment[];
-  /** Messages with this text in the transcript when it was sent. */
+  /** Messages with this text in the transcript that cannot be this prompt. */
   sameTextBefore: number;
+  /** Prompt ids in the transcript when it was sent. */
+  idsBefore: ReadonlySet<string | undefined>;
   /** The session was reattached since the send, so its queue and history show what arrived. */
   reattached: boolean;
 };
@@ -954,7 +956,9 @@ export class AcpChatStore {
       return 'rejected';
     }
 
-    const sameTextBefore = countText(this._userMessages(), text);
+    const messagesBefore = this._userMessages();
+    const sameTextBefore = messagesBefore.filter((message) => hasText(message, text)).length;
+    const idsBefore = new Set(messagesBefore.map((message) => message.promptId));
     let resolvedHiddenContext: string | undefined;
     try {
       resolvedHiddenContext = await hiddenContext;
@@ -992,7 +996,14 @@ export class AcpChatStore {
         runInAction(() => {
           this._unconfirmedPrompts.set([
             ...this._unconfirmedPrompts.get(),
-            { id: error.promptId, text, attachments, sameTextBefore, reattached: false },
+            {
+              id: error.promptId,
+              text,
+              attachments,
+              sameTextBefore,
+              idsBefore,
+              reattached: false,
+            },
           ]);
           this._syncMessageCount();
         });
@@ -1260,12 +1271,22 @@ export class AcpChatStore {
         ...messages.map((message) => message.promptId),
       ]);
       // A transcript the provider replayed has no prompt ids: there, one more message with the
-      // same text is the prompt.
-      const replayed = messages.some((message) => !message.promptId);
-      const remaining = unconfirmed.filter(
-        ({ id, text, sameTextBefore }) =>
-          !accepted.has(id) && !(replayed && countText(messages, text) > sameTextBefore)
-      );
+      // same text is the prompt. Each such message stands for one prompt only.
+      const matched: UnconfirmedPrompt[] = [];
+      const remaining: UnconfirmedPrompt[] = [];
+      for (const prompt of unconfirmed) {
+        if (accepted.has(prompt.id)) continue;
+        const sameTextBefore =
+          prompt.sameTextBefore + matched.filter((other) => hasText(other, prompt.text)).length;
+        const sameText = messages.filter(
+          (message) =>
+            hasText(message, prompt.text) &&
+            // A new message with an id is known to be another prompt.
+            (!message.promptId || prompt.idsBefore.has(message.promptId))
+        ).length;
+        if (sameText > sameTextBefore) matched.push(prompt);
+        else remaining.push({ ...prompt, sameTextBefore });
+      }
       if (remaining.length < unconfirmed.length) this._unconfirmedPrompts.set(remaining);
     }
     const committedCount = state.displayTurns.reduce((count, turn) => count + turn.items.length, 0);
@@ -1321,8 +1342,8 @@ export class AcpChatStore {
   }
 }
 
-function countText(messages: ReadonlyArray<{ text: string }>, text: string): number {
-  return messages.filter((message) => message.text.trim() === text.trim()).length;
+function hasText(message: { text: string }, text: string): boolean {
+  return message.text.trim() === text.trim();
 }
 
 function isUnsupportedQueueAction(error: unknown): error is WireError {
