@@ -4,7 +4,6 @@ import type { IssueData } from '../../types';
 export function toIssueData(issue: ForgejoIssue, repoName: string): IssueData {
   const assignee = issue.assignee;
   const assigneeName = assignee?.full_name || assignee?.login;
-  const assigneeLogin = assignee?.login || assignee?.full_name;
 
   return {
     identifier: `#${issue.number ?? 0}`,

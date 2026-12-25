@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { FetchLike } from '../../helpers/oauth-device';
 import type { IntegrationHostContext } from '../../host';
 import { gitLabAuthHeaders } from './client';
-import { createGitLabAuthBehavior, GITLAB_OAUTH_CLIENT_ID, provider } from './index';
+import { createGitLabAuthBehavior, provider } from './index';
 import { gitLabCredentialsSchema } from './types';
 
 const host = {

@@ -27,7 +27,7 @@ vi.mocked(jiraClient.createJiraClient).mockReturnValue({
   issueSearch: { searchForIssuesUsingJqlEnhancedSearchPost: search },
 } as unknown as JiraClient);
 const host: ConnectedIntegrationHostContext = {
-  log,
+  log: noopLogger,
   credentials: { siteUrl: 'https://example.atlassian.net', email: 'u@example.com', apiToken: 't' },
 };
 

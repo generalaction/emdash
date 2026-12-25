@@ -32,7 +32,7 @@ vi.mock('@linear/sdk', async (importOriginal) => {
     },
   };
 });
-const host: ConnectedIntegrationHostContext = { log, credentials: { apiKey: 'lin_api_test' } };
+const host: ConnectedIntegrationHostContext = { log: noopLogger, credentials: { apiKey: 'lin_api_test' } };
 
 type Node = ReturnType<typeof node>;
 function node(i: number, type: string, updatedAt: string) {

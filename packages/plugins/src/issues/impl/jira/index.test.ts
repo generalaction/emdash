@@ -23,7 +23,7 @@ if (!issues) {
 
 function makeHost(): ConnectedIntegrationHostContext {
   return {
-    log,
+    log: noopLogger,
     credentials: {
       siteUrl: 'https://example.atlassian.net',
       email: 'user@example.com',
