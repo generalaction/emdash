@@ -35,11 +35,11 @@ describe('TuiAgentsRuntime with a first prompt longer than a command line takes'
   ] as const)(
     'on %s with %s, sends a 140,000-byte prompt through a file',
     async (platform, _route, shellSetup) => {
-      const { runtime, spawner, buildPromptCommand } = createRuntime(
+      const { runtime, spawner, buildPromptCommand } = createRuntime({
         platform,
-        POSIX_ENV,
-        '/usr/bin/agent'
-      );
+        env: POSIX_ENV,
+        command: '/usr/bin/agent',
+      });
       const result = await runtime.startSession(input(LONG, { shellSetup }));
       expect(result.success).toBe(true);
       expect(spawner.specs).toHaveLength(1);
@@ -52,7 +52,11 @@ describe('TuiAgentsRuntime with a first prompt longer than a command line takes'
   it.each(['linux', 'darwin'] as const)(
     'on %s, looks the tmux session up once when the prompt goes to a file',
     async (platform) => {
-      const { runtime, exec } = createRuntime(platform, POSIX_ENV, '/usr/bin/agent');
+      const { runtime, exec } = createRuntime({
+        platform,
+        env: POSIX_ENV,
+        command: '/usr/bin/agent',
+      });
       const result = await runtime.startSession(input(LONG, { tmux: true }));
       expect(result.success).toBe(true);
       const lookups = exec.mock.calls.filter((call) =>
@@ -65,11 +69,11 @@ describe('TuiAgentsRuntime with a first prompt longer than a command line takes'
 
   it('on Windows, sends a 10,000-character plain prompt to a .cmd agent through a file', async () => {
     const prompt = 'Fix the login form '.repeat(527).slice(0, 10_000);
-    const { runtime, spawner, buildPromptCommand } = createRuntime(
-      'win32',
-      { Path: 'C:\\Tools', ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
-      'C:\\npm\\agent.cmd'
-    );
+    const { runtime, spawner, buildPromptCommand } = createRuntime({
+      platform: 'win32',
+      env: { Path: 'C:\\Tools', ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
+      command: 'C:\\npm\\agent.cmd',
+    });
     const result = await runtime.startSession(input(prompt, { cwd: 'C:\\work' }));
     expect(result.success).toBe(true);
     const invocation = spawner.specs.at(-1)!.invocation;
@@ -87,11 +91,11 @@ describe('TuiAgentsRuntime with a first prompt longer than a command line takes'
   ] as const)(
     'on Windows with %s, sends a 140,000-byte prompt through a file',
     async (_route, command, shellSetup) => {
-      const { runtime, spawner, buildPromptCommand } = createRuntime(
-        'win32',
-        { Path: 'C:\\Tools', ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
-        command
-      );
+      const { runtime, spawner, buildPromptCommand } = createRuntime({
+        platform: 'win32',
+        env: { Path: 'C:\\Tools', ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
+        command,
+      });
       const result = await runtime.startSession(input(LONG, { cwd: 'C:\\work', shellSetup }));
       expect(result.success).toBe(true);
       expect(spawner.specs).toHaveLength(1);
@@ -144,7 +148,11 @@ describe('TuiAgentsRuntime with a first prompt longer than a command line takes'
     'on %s, keeps a short prompt with any characters on the command line',
     async (platform) => {
       const prompt = 'say "hi", use 100% & R&D; done!';
-      const { runtime, buildPromptCommand } = createRuntime(platform, POSIX_ENV, '/usr/bin/agent');
+      const { runtime, buildPromptCommand } = createRuntime({
+        platform,
+        env: POSIX_ENV,
+        command: '/usr/bin/agent',
+      });
       expect((await runtime.startSession(input(prompt))).success).toBe(true);
       expect(buildPromptCommand.mock.calls.at(-1)![1].initialPrompt).toBe(prompt);
       await runtime.dispose();

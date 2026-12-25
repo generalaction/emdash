@@ -40,7 +40,10 @@ describe('TuiAgentsRuntime with a first prompt containing a NUL character', () =
   ] as const)(
     'on Windows with %s, sends it through a file',
     async (_route, command, setup, prompt) => {
-      const { runtime, spawner, buildPromptCommand } = createRuntime('win32', command);
+      const { runtime, spawner, buildPromptCommand } = createRuntime({
+        platform: 'win32',
+        command,
+      });
       expect((await runtime.startSession(input('win32', prompt, setup))).success).toBe(true);
       expect(spawner.specs).toHaveLength(1);
       expect(await pointedContents(buildPromptCommand)).toBe(prompt);
@@ -51,13 +54,13 @@ describe('TuiAgentsRuntime with a first prompt containing a NUL character', () =
   it.each(['linux', 'darwin'] as const)(
     'on %s, sends a long one through a file and fails a short one on a shell setup line',
     async (platform) => {
-      const first = createRuntime(platform, '/usr/bin/agent');
+      const first = createRuntime({ platform, command: '/usr/bin/agent' });
       const started = await first.runtime.startSession(input(platform, long, 'export READY=1'));
       expect(started.success).toBe(true);
       expect(await pointedContents(first.buildPromptCommand)).toBe(long);
       await first.runtime.dispose();
 
-      const second = createRuntime(platform, '/usr/bin/agent');
+      const second = createRuntime({ platform, command: '/usr/bin/agent' });
       const failed = await second.runtime.startSession(input(platform, short, 'export READY=1'));
       expect(failed).toMatchObject({ success: false, error: { type: 'spawn-failed' } });
       expect(second.spawner.specs).toEqual([]);
@@ -74,7 +77,9 @@ describe('TuiAgentsRuntime launch steps that fail', () => {
     ['the second launch plan', 1, 'plan'],
   ] as const)('on Windows, returns spawn-failed when %s throws', async (_step, index, kind) => {
     let builds = 0;
-    const { runtime, spawner } = createRuntime('win32', 'C:\\npm\\agent.cmd', {
+    const { runtime, spawner } = createRuntime({
+      platform: 'win32',
+      command: 'C:\\npm\\agent.cmd',
       build: (context) => {
         if (kind === 'build' && builds++ === index) return Promise.reject(new Error('crashed'));
         return Promise.resolve(
@@ -102,7 +107,9 @@ describe('TuiAgentsRuntime command builds that return an error', () => {
     'on %s, reports the error of build %i as spawn-failed',
     async (platform, command, failing) => {
       let builds = 0;
-      const { runtime, spawner } = createRuntime(platform, command, {
+      const { runtime, spawner } = createRuntime({
+        platform,
+        command,
         build: async (context) =>
           ++builds === failing
             ? err({ type: 'plugin-failed', detail: 'no binary' })
@@ -161,7 +168,9 @@ describe('TuiAgentsRuntime launches deleted while a step waits', () => {
         if (deleted) after.push(name);
       };
       const command = platform === 'win32' ? 'C:\\npm\\agent.cmd' : '/usr/bin/agent';
-      const { runtime, spawner } = createRuntime(platform, command, {
+      const { runtime, spawner } = createRuntime({
+        platform,
+        command,
         // A held step that then fails would show a report as a session entry; one that succeeds
         // would show any further step.
         build: async (context) => {

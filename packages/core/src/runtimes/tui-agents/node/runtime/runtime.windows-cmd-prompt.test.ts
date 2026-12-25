@@ -26,7 +26,7 @@ function input(initialPrompt: string, shellSetup?: string): TuiAgentStartInput {
 }
 
 async function launchedLine(prompt: string, shellSetup?: string, env = CMD_ENV, command?: string) {
-  const { runtime, spawner } = createRuntime('win32', env, command);
+  const { runtime, spawner } = createRuntime({ platform: 'win32', env, command });
   const result = await runtime.startSession(input(prompt, shellSetup));
   expect(result.success).toBe(true);
   const spec = spawner.specs.at(-1)!;
@@ -70,7 +70,7 @@ describe('TuiAgentsRuntime on Windows with a shell setup', () => {
       await mkdir(join(base, 'Jörg'));
       for (const key of ['TMPDIR', 'TEMP', 'TMP']) process.env[key] = join(base, 'Jörg');
       delete process.env.SystemRoot;
-      const { runtime, spawner } = createRuntime('win32', CMD_ENV);
+      const { runtime, spawner } = createRuntime({ platform: 'win32', env: CMD_ENV });
       const result = await runtime.startSession(input('say "hi"', 'set READY=1'));
       expect(result).toMatchObject({
         success: false,
@@ -152,12 +152,12 @@ describe('TuiAgentsRuntime on Windows: the prompt step uses the plan that is spa
   it.each(['PATH', 'Path'])(
     'passes the prompt through a file when the provider %s finds a .CMD agent',
     async (key) => {
-      const { runtime, spawner } = createRuntime(
-        'win32',
-        { Path: 'C:\\Windows\\System32', ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
-        'myagent',
-        (path) => path.toLowerCase() === 'c:\\providers\\myagent.cmd'
-      );
+      const { runtime, spawner } = createRuntime({
+        platform: 'win32',
+        env: { Path: 'C:\\Windows\\System32', ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
+        command: 'myagent',
+        fileExists: (path) => path.toLowerCase() === 'c:\\providers\\myagent.cmd',
+      });
       const prompt = 'say "hi" & use 100% of it';
       const result = await runtime.startSession({
         ...input(prompt),
@@ -176,7 +176,11 @@ describe('TuiAgentsRuntime on Windows: the prompt step uses the plan that is spa
   );
 
   it('passes the prompt through a file when a resumed agent exits at once and starts fresh', async () => {
-    const { runtime, spawner } = createRuntime('win32', CMD_ENV, 'C:\\npm\\agent.cmd');
+    const { runtime, spawner } = createRuntime({
+      platform: 'win32',
+      env: CMD_ENV,
+      command: 'C:\\npm\\agent.cmd',
+    });
     const prompt = 'say "hi" & use 100% of it';
     const result = await runtime.resumeSession({ ...input(prompt), sessionId: 'provider-session' });
     expect(result.success).toBe(true);
@@ -198,11 +202,11 @@ describe('TuiAgentsRuntime on Windows: the prompt step uses the plan that is spa
   });
 
   it('passes the prompt through a file when a PowerShell shell setup starts a .cmd agent', async () => {
-    const { runtime, spawner, agentHost } = createRuntime(
-      'win32',
-      { Path: 'C:\\Tools', ComSpec: 'C:\\Program Files\\PowerShell\\7\\pwsh.exe' },
-      'C:\\npm\\agent.cmd'
-    );
+    const { runtime, spawner, agentHost } = createRuntime({
+      platform: 'win32',
+      env: { Path: 'C:\\Tools', ComSpec: 'C:\\Program Files\\PowerShell\\7\\pwsh.exe' },
+      command: 'C:\\npm\\agent.cmd',
+    });
     const prompt = 'say "hi" & use 100% of it';
     expect((await runtime.startSession(input(prompt, '$env:READY = 1'))).success).toBe(true);
     expect(spawner.specs.at(-1)!.invocation.kind).toBe('argv');
@@ -214,17 +218,16 @@ describe('TuiAgentsRuntime on Windows: the prompt step uses the plan that is spa
   });
 
   it('refuses to spawn a cmd.exe line whose prompt step left a prompt that is not plain', async () => {
-    const { runtime, spawner } = createRuntime(
-      'win32',
-      CMD_ENV,
-      'C:\\npm\\agent.cmd',
-      undefined,
-      async () => ({
+    const { runtime, spawner } = createRuntime({
+      platform: 'win32',
+      env: CMD_ENV,
+      command: 'C:\\npm\\agent.cmd',
+      spillPrompt: async () => ({
         prompt: 'still 100% "quoted"',
         spilled: true,
         cleanup: async () => undefined,
       })
-    );
+    });
     const result = await runtime.startSession(input('say "hi"'));
     expect(result).toMatchObject({ success: false, error: { type: 'spawn-failed' } });
     expect(spawner.specs).toEqual([]);
@@ -232,7 +235,11 @@ describe('TuiAgentsRuntime on Windows: the prompt step uses the plan that is spa
   });
 
   it('writes a new file for a different prompt instead of reusing the earlier one', async () => {
-    const { runtime } = createRuntime('win32', CMD_ENV, 'C:\\npm\\agent.cmd');
+    const { runtime } = createRuntime({
+      platform: 'win32',
+      env: CMD_ENV,
+      command: 'C:\\npm\\agent.cmd',
+    });
     const internals = runtime as unknown as {
       claimGeneration(id: string): number;
       promptForLine(id: string, generation: number, prompt: string, cmd: boolean): Promise<string>;

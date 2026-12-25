@@ -31,45 +31,7 @@ export type RuntimeFactoryResult = {
 const WINDOWS_ENV = { Path: 'C:\\Tools', ComSpec: 'C:\\Windows\\System32\\cmd.exe' };
 const POSIX_ENV = { PATH: '/usr/bin:/bin', SHELL: '/bin/bash', HOME: '/home/test' };
 
-export function createRuntime(options?: RuntimeFactoryOptions): RuntimeFactoryResult;
-export function createRuntime(
-  platform: NodeJS.Platform,
-  command: string,
-  options?: Pick<RuntimeFactoryOptions, 'build' | 'spillPrompt'>
-): RuntimeFactoryResult;
-export function createRuntime(
-  platform: NodeJS.Platform,
-  env: Record<string, string>,
-  command?: string,
-  fileExists?: FileExists,
-  spillPrompt?: (prompt: string) => Promise<PromptSpillResult>
-): RuntimeFactoryResult;
-export function createRuntime(
-  first: NodeJS.Platform | RuntimeFactoryOptions = {},
-  second?: string | Record<string, string>,
-  third?: string | Pick<RuntimeFactoryOptions, 'build' | 'spillPrompt'>,
-  fourth?: FileExists,
-  fifth?: (prompt: string) => Promise<PromptSpillResult>
-): RuntimeFactoryResult {
-  let options: RuntimeFactoryOptions;
-  if (typeof first === 'object') {
-    options = first;
-  } else if (typeof second === 'string') {
-    options = {
-      platform: first,
-      command: second,
-      ...(typeof third === 'object' ? third : {}),
-    };
-  } else {
-    options = {
-      platform: first,
-      env: second,
-      command: typeof third === 'string' ? third : undefined,
-      fileExists: fourth,
-      spillPrompt: fifth,
-    };
-  }
-
+export function createRuntime(options: RuntimeFactoryOptions = {}): RuntimeFactoryResult {
   const platform = options.platform ?? 'linux';
   const command =
     options.command ?? (platform === 'win32' ? 'C:\\Tools\\agent.exe' : '/usr/bin/agent');
