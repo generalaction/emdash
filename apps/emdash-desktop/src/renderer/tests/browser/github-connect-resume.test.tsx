@@ -142,13 +142,14 @@ describe('GitHub connect-and-resume', () => {
     });
 
     void modalStore.open('integrationSetupModal', { integration: 'github' });
-    expect(modalStore.activeModalId).toBe('integrationSetupModal');
+    expect(modalStore.topEntry?.id).toBe('integrationSetupModal');
 
-    modalStore.complete(undefined);
+    modalStore.completeEntry(modalStore.topEntry!.key, undefined);
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(modalStore.activeModalId).toBe('createPrModal');
+    // No renderer is mounted, so the closing connect modal stays on the stack.
+    expect(modalStore.stack.filter((entry) => !entry.closing).at(-1)?.id).toBe('createPrModal');
     expect(interruptedSettled).toBe(false);
   });
 

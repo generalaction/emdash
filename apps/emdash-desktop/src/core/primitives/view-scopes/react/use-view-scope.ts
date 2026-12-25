@@ -72,20 +72,6 @@ export function ViewScopeInstanceProvider({ instance, children }: ViewScopeInsta
   return createElement(ViewScopeInstanceContext.Provider, { value: instance }, children);
 }
 
-export function useViewScopeInstance(): ViewScopeInstance | undefined {
-  return useContext(ViewScopeInstanceContext);
-}
-
-export function useFocusDelegate<TElement extends HTMLElement>(): RefCallback<TElement> {
-  const instance = useViewScopeInstance();
-  return useCallback(
-    (element) => {
-      instance?.attachFocusDelegate(element);
-    },
-    [instance]
-  );
-}
-
 export interface UseViewScopeResult {
   readonly instance: ViewScopeInstance | undefined;
   readonly attachRef: RefCallback<HTMLElement>;

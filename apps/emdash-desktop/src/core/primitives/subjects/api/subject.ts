@@ -16,10 +16,8 @@ export interface SubjectRetention {
 export interface SubjectDef<TKind extends string, TKeySchema extends z.ZodType> {
   (key: z.input<TKeySchema>): Subject<TKind>;
   readonly kind: TKind;
-  readonly keySchema: TKeySchema;
   readonly retention: SubjectRetention | undefined;
   encode(key: z.input<TKeySchema>): string;
-  is(subject: Subject): subject is Subject<TKind>;
 }
 
 export interface DefineSubjectOptions<TKind extends string, TKeySchema extends z.ZodType> {
@@ -48,10 +46,8 @@ export function defineSubject<TKind extends string, TKeySchema extends z.ZodType
 
   return Object.assign(create, {
     kind: options.kind,
-    keySchema: options.key,
     retention: options.retention,
     encode,
-    is: (subject: Subject): subject is Subject<TKind> => subject.kind === options.kind,
   });
 }
 

@@ -18,8 +18,7 @@ type ShareableFieldAccessor = {
   path: string[];
   get(settings: ShareableProjectSettings): unknown;
   set(settings: ShareableProjectSettings, value: unknown): void;
-  clear(settings: ShareableProjectSettings): void;
-  displayValue(settings: ShareableProjectSettings): string | null;
+  displayValue?(settings: ShareableProjectSettings): string | null;
 };
 
 function ensureScripts(
@@ -31,12 +30,6 @@ function ensureScripts(
 
 function displayText(value: string | undefined): string | null {
   return value?.trim() ? value : null;
-}
-
-function compactScripts(settings: ShareableProjectSettings): void {
-  if (settings.scripts && Object.values(settings.scripts).every((value) => value === undefined)) {
-    delete settings.scripts;
-  }
 }
 
 function normalizePatterns(patterns: string[] | undefined): string[] {
@@ -82,23 +75,12 @@ export const SHAREABLE_FIELD_ACCESSORS = {
     set: (settings, value) => {
       settings.preservePatterns = value as string[] | undefined;
     },
-    clear: (settings) => {
-      delete settings.preservePatterns;
-    },
-    displayValue: (settings) => {
-      const value = normalizePatterns(settings.preservePatterns);
-      return value?.length ? value.join('\n') : null;
-    },
   },
   'scripts.prepare': {
     path: ['scripts', 'prepare'],
     get: (settings) => settings.scripts?.prepare,
     set: (settings, value) => {
       ensureScripts(settings).prepare = value as string | undefined;
-    },
-    clear: (settings) => {
-      if (settings.scripts) delete settings.scripts.prepare;
-      compactScripts(settings);
     },
     displayValue: (settings) => displayText(settings.scripts?.prepare),
   },
@@ -108,10 +90,6 @@ export const SHAREABLE_FIELD_ACCESSORS = {
     set: (settings, value) => {
       ensureScripts(settings).setup = value as string | undefined;
     },
-    clear: (settings) => {
-      if (settings.scripts) delete settings.scripts.setup;
-      compactScripts(settings);
-    },
     displayValue: (settings) => displayText(settings.scripts?.setup),
   },
   'scripts.run': {
@@ -120,10 +98,6 @@ export const SHAREABLE_FIELD_ACCESSORS = {
     set: (settings, value) => {
       ensureScripts(settings).run = value as string | undefined;
     },
-    clear: (settings) => {
-      if (settings.scripts) delete settings.scripts.run;
-      compactScripts(settings);
-    },
     displayValue: (settings) => displayText(settings.scripts?.run),
   },
   'scripts.teardown': {
@@ -131,10 +105,6 @@ export const SHAREABLE_FIELD_ACCESSORS = {
     get: (settings) => settings.scripts?.teardown,
     set: (settings, value) => {
       ensureScripts(settings).teardown = value as string | undefined;
-    },
-    clear: (settings) => {
-      if (settings.scripts) delete settings.scripts.teardown;
-      compactScripts(settings);
     },
     displayValue: (settings) => displayText(settings.scripts?.teardown),
   },
@@ -158,23 +128,6 @@ export function tombstonePatchFor(
     if ('scripts' in tombstone) patch.scripts = { ...patch.scripts, ...tombstone.scripts };
   }
   return patch;
-}
-
-export function clearShareableProjectSettingsFields<T extends ShareableProjectSettings>(
-  settings: T,
-  fields: ShareableProjectSettingsWriteField[]
-): T {
-  const next: ShareableProjectSettings = {
-    ...settings,
-    preservePatterns: settings.preservePatterns ? [...settings.preservePatterns] : undefined,
-    scripts: settings.scripts ? { ...settings.scripts } : undefined,
-  };
-
-  for (const field of fields) {
-    SHAREABLE_FIELD_ACCESSORS[field].clear(next);
-  }
-
-  return next as T;
 }
 
 export function mergeShareableProjectSettings(

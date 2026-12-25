@@ -17,7 +17,6 @@ import {
   THEME_CLASSES,
   THEME_STORAGE_KEY,
 } from './theme-classes';
-import { getNextTheme } from './theme-toggle-model';
 
 export type EffectiveTheme = (typeof THEME_CLASSES)[number];
 
@@ -54,7 +53,6 @@ function applyTheme(effective: EffectiveTheme) {
 export interface ThemeContextType {
   theme: Theme;
   setTheme: (theme: Theme) => void;
-  toggleTheme: () => void;
   effectiveTheme: EffectiveTheme;
 }
 
@@ -96,17 +94,12 @@ export function ThemeProvider({
     onThemeChange(newTheme);
   };
 
-  const toggleTheme = () => {
-    const next = getNextTheme(theme, effectiveTheme);
-    setTheme(next);
-  };
-
   useEffect(() => {
     if (!isLoading) onThemeApplied?.(effectiveTheme);
   }, [effectiveTheme, isLoading, onThemeApplied]);
 
   return (
-    <ThemeContext.Provider value={{ theme, setTheme, toggleTheme, effectiveTheme }}>
+    <ThemeContext.Provider value={{ theme, setTheme, effectiveTheme }}>
       {/* Context-only @emdash/ui provider: the app's applyTheme above stays the
           sole DOM class writer; this makes @emdash/ui's useTheme() (needed by
           theme-aware components like markdown/shiki) work app-wide. */}

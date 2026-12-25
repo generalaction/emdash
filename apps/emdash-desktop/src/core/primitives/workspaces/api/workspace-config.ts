@@ -110,11 +110,5 @@ export const workspaceConfig = defineVersionedSchema()
 // Exports
 // ---------------------------------------------------------------------------
 
-/** The Zod schema for the latest (v2) workspace config. */
-export const workspaceConfigSchema = workspaceConfig.schema;
-
 /** The TypeScript type for the latest (v2) workspace config. */
 export type WorkspaceConfig = typeof workspaceConfig.Type;
-
-/** The TypeScript type for the `workspace` field of a v2 config. */
-export type WorkspaceTarget = z.infer<typeof workspaceTargetSchema>;

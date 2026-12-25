@@ -11,7 +11,6 @@ import { CODE_TO_US_CHAR, codeToChar, type KeyCode } from '../api/key-codes';
 export interface KeyboardLayoutApi {
   getLayoutMap(): Promise<Iterable<readonly [string, string]>>;
   addEventListener?(type: 'layoutchange', listener: () => void): void;
-  removeEventListener?(type: 'layoutchange', listener: () => void): void;
 }
 
 const MAIN_KEY_LABELS: Readonly<Record<string, string>> = {
@@ -114,11 +113,6 @@ export class KeyboardLayoutService {
 
   onDidChangeLayout(listener: () => void): Unsubscribe {
     return this.didChangeEmitter.subscribe(listener);
-  }
-
-  dispose(): void {
-    this.keyboardApi?.removeEventListener?.('layoutchange', this.handleNativeChange);
-    this.didChangeEmitter.clear();
   }
 
   private async load(): Promise<void> {

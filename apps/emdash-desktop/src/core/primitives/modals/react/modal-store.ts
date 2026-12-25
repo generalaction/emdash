@@ -56,24 +56,12 @@ export class ModalStore {
     return pendingOpen.promise;
   }
 
-  complete(result: unknown): void {
-    const entry = this.topOpenEntry;
-    if (!entry) return;
-    this.completeEntry(entry.key, result);
-  }
-
   completeEntry(key: number, result: unknown): void {
     const entry = this.findEntry(key);
     if (!entry || entry.closing) return;
     entry.pendingOpen?.resolve(ok(result));
     entry.pendingOpen = null;
     this.scheduleEntryClose(entry);
-  }
-
-  dismiss(reason: ModalDismissReason = 'explicit'): void {
-    const entry = this.topOpenEntry;
-    if (!entry) return;
-    this.dismissEntry(entry.key, reason);
   }
 
   dismissEntry(key: number, reason: ModalDismissReason = 'explicit'): void {
@@ -90,12 +78,6 @@ export class ModalStore {
         this.dismissEntry(entry.key, reason);
       }
     }
-  }
-
-  setCloseGuard(active: boolean): void {
-    const entry = this.topOpenEntry;
-    if (!entry) return;
-    this.setEntryCloseGuard(entry.key, active);
   }
 
   setEntryCloseGuard(key: number, active: boolean): void {
@@ -121,18 +103,6 @@ export class ModalStore {
 
   get isOpen(): boolean {
     return this.topOpenEntry !== null;
-  }
-
-  get activeModalId(): string | null {
-    return this.topOpenEntry?.id ?? null;
-  }
-
-  get activeModalArgs(): Record<string, unknown> | null {
-    return this.topOpenEntry?.args ?? null;
-  }
-
-  get closeGuardActive(): boolean {
-    return this.topOpenEntry?.closeGuardActive ?? false;
   }
 
   get topEntry(): ModalEntry | null {

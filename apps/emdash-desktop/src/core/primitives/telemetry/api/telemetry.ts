@@ -116,22 +116,12 @@ export type TelemetryEventProperties = {
   terminal_created: { terminal_id: string };
   terminal_deleted: { terminal_id: string };
 
-  pr_created: { is_draft: boolean };
-  pr_creation_failed: { error_type: string };
   pr_merged: {
     strategy: PullRequestMergeStrategy;
     bypass_requirements: boolean;
     success: boolean;
     error_type?: string;
   };
-
-  vcs_branch_published: { success: boolean; error_type?: string };
-  vcs_fetch: { success: boolean; error_type?: string };
-  vcs_push: { success: boolean; error_type?: string };
-  vcs_pull: { success: boolean; strategy?: string; conflicts?: boolean; error_type?: string };
-  vcs_files_staged: { count: number; scope: 'single' | 'multiple' | 'all' };
-  vcs_files_unstaged: { count: number; scope: 'single' | 'multiple' | 'all' };
-  vcs_files_discarded: { count: number; scope: 'single' | 'multiple' | 'all' };
 
   user_signed_in: EmptyProps;
   user_signed_out: EmptyProps;
@@ -162,7 +152,6 @@ export type TelemetryEventProperties = {
   skill_created: EmptyProps;
 
   setting_changed: { setting: SettingName };
-  sidebar_toggled: { side: 'left' | 'right'; state: 'open' | 'closed' };
 
   /**
    * Sampled-session performance vitals from the main process and workers.
@@ -192,8 +181,6 @@ export type TelemetryEventProperties = {
     inp_ms: number;
     interval_ms: number;
   };
-
-  error: { error_type: string; scope: string };
 };
 
 export type TelemetryEvent = keyof TelemetryEventProperties;

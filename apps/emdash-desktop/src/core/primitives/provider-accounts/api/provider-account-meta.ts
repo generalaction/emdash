@@ -51,8 +51,5 @@ export const providerAccountMeta = defineVersionedSchema().initial('1', v1Schema
 // Exports
 // ---------------------------------------------------------------------------
 
-/** The Zod schema for the latest provider account meta shape. */
-export const providerAccountMetaSchema = providerAccountMeta.schema;
-
 /** The TypeScript type for provider account metadata. */
 export type ProviderAccountMeta = typeof providerAccountMeta.Type;

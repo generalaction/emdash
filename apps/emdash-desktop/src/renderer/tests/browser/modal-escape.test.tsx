@@ -217,7 +217,7 @@ describe('Modal Escape routing', () => {
     await flushOpen();
 
     await act(async () => {
-      modalStore.setCloseGuard(true);
+      modalStore.setEntryCloseGuard(modalStore.topEntry!.key, true);
     });
 
     await act(async () => {

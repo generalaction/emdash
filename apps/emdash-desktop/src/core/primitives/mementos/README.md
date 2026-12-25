@@ -32,7 +32,7 @@ but it is not storage identity.
 ```mermaid
 flowchart LR
   subgraph renderer [Renderer]
-    ReactAdapter[SubjectProvider and useMemento]
+    ReactAdapter[SubjectProvider]
     Handle[MementoHandle]
     Optimistic[Per-memento optimistic view]
     Transient[Transient LRU]
@@ -217,28 +217,12 @@ import {
 </MementoClientProvider>;
 ```
 
-Consume state without manually wiring persistence:
+Below the provider, `useSubjectSpace` returns the hydrated subject space. Take
+handles from it as in the headless example above.
 
-```tsx
-import { useMemento } from '@core/primitives/mementos/react';
-
-function TerminalDrawer() {
-  const [drawer, setDrawer, { reset }] = useMemento(terminalDrawerMemento);
-
-  return (
-    <Drawer
-      open={drawer.open}
-      height={drawer.heightPx}
-      onOpenChange={(open) => setDrawer((current) => ({ ...current, open }))}
-      onReset={() => void reset()}
-    />
-  );
-}
-```
-
-Subject providers may be nested. `useSubject(taskSubject)` and
-`useMemento(terminalDrawerMemento)` walk the provider chain to find the matching
-subject kind; storage still uses only the matched subject identity.
+Subject providers may be nested. `useSubjectSpace(taskSubject)` walks the
+provider chain to find the matching subject kind; storage still uses only the
+matched subject identity.
 
 ## Schema evolution
 

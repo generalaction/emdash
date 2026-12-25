@@ -1,5 +1,5 @@
 import { defineVersionedSchema } from '@emdash/core/primitives/versioned-schema/api';
-import { describe, expect, expectTypeOf, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { defineSubject } from '@core/primitives/subjects/api';
 import {
@@ -7,7 +7,6 @@ import {
   defineMemento,
   DEFAULT_PERSISTED_MAX_ENTRIES,
   DEFAULT_TRANSIENT_MAX_ENTRIES,
-  type MementoValue,
 } from './define-memento';
 
 const taskSubject = defineSubject({
@@ -40,10 +39,6 @@ describe('defineMemento', () => {
       maxAge: days(60),
       maxEntries: DEFAULT_PERSISTED_MAX_ENTRIES,
     });
-    expectTypeOf<MementoValue<typeof definition>>().toEqualTypeOf<{
-      version: '1';
-      open: boolean;
-    }>();
   });
 
   it('normalizes transient retention defaults', () => {

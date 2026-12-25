@@ -1,9 +1,5 @@
-import type { GitBranchRef, GitObjectRef, GitRemote, MergeBaseRange } from './types';
+import type { GitBranchRef, GitObjectRef, MergeBaseRange } from './types';
 import type { GitRef } from './types';
-
-export function toRangeString(range: MergeBaseRange): string {
-  return `${toRefString(range.base)}...${toRefString(range.head)}`;
-}
 
 export function mergeBaseRange(base: GitObjectRef, head: GitObjectRef): MergeBaseRange {
   return { base, head };
@@ -50,15 +46,6 @@ export function refsEqual(a: GitRef, b: GitRef): boolean {
     case 'tag':
       return a.name === (b as typeof a).name;
   }
-}
-
-export function remoteRef(remote: GitRemote | string, branch: string): GitObjectRef {
-  const value: GitRemote = typeof remote === 'string' ? { name: remote, url: '' } : remote;
-  return { kind: 'branch', branch: { type: 'remote', branch, remote: value } };
-}
-
-export function localRef(branch: string): GitObjectRef {
-  return { kind: 'branch', branch: { type: 'local', branch } };
 }
 
 export function commitRef(sha: string): GitObjectRef {

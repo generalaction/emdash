@@ -8,7 +8,6 @@ export {
   type DefineMementoOptions,
   type MementoDef,
   type MementoRetention,
-  type MementoValue,
   type PersistedMementoRetention,
   type TransientMementoRetention,
 } from './define-memento';

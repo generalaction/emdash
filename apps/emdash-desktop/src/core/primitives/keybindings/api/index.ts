@@ -4,7 +4,6 @@ export {
   chordsEqual,
   code,
   detectPlatformContext,
-  isValidChord,
   parseChord,
   resolveChordSpec,
   toElectronAccelerator,
