@@ -7,17 +7,15 @@ import { getSidebarStore } from '@core/features/workbench/contributions/browser/
 import { useDelayedBoolean } from '@core/primitives/react-hooks/browser/use-delay-boolean';
 import { getSortInstant, sortKindFor } from './sidebar-store';
 
-/**
- * Sidebar trailing slot: spinner while bootstrapping, the live agent status
- * indicator while an agent is active (non-idle), otherwise the relative
- * timestamp. The whole metadata cluster is right-aligned by the parent, so
- * the slot just hugs its content — no fixed width to avoid an empty gap
- * between the timestamp and the line-changes / PR icon to its left.
- */
 function Slot({ children }: { children: React.ReactNode }) {
   return <span className="flex w-[3ch] shrink-0 items-center justify-end">{children}</span>;
 }
 
+/**
+ * Sidebar trailing slot: spinner while bootstrapping, the live agent status
+ * indicator while an agent is active (non-idle), otherwise the relative
+ * timestamp.
+ */
 export const TaskSidebarTrailingSlot = observer(function TaskSidebarTrailingSlot({
   task,
   showTimestamp,
