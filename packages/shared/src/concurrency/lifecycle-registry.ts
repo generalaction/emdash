@@ -263,7 +263,7 @@ class LifecycleRegistryImpl<
       if (!scope) return ok<void>();
 
       this.transition(entry, { kind: 'stopping', value });
-      const stoppingValue = value;
+      const stoppingValue: Value = value;
       try {
         if (this._options.interrupt) {
           const interruptedValue = value;
@@ -279,12 +279,13 @@ class LifecycleRegistryImpl<
           await this.removeEntry(entry, 'stop without value');
           return ok<void>();
         }
+        const stopValue: Value = valueAfterWait;
         const result = await scope
-          .run('stop', (signal) => this._options.stop(key, valueAfterWait, context, scope, signal))
+          .run('stop', (signal) => this._options.stop(key, stopValue, context, scope, signal))
           .value();
 
         if (!result.success) {
-          this.transition(entry, { kind: 'stop-failed', value: valueAfterWait, error: result.error });
+          this.transition(entry, { kind: 'stop-failed', value: stopValue, error: result.error });
           return err(result.error);
         }
 
