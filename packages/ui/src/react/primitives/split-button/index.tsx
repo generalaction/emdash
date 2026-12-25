@@ -15,9 +15,6 @@ import { controlVariants } from '@styles/recipes/control';
 import { cx } from '@styles/utilities/cx';
 import { ChevronDownIcon } from 'lucide-react';
 import * as React from 'react';
-// Relative type import: the dts emitter rewrites `@styles/*` type imports to a
-// dangling relative path, silently degrading the variant prop types.
-import type { ControlVariantProps } from '../../../styles/recipes/control';
 import {
   Button,
   resolveButtonControlVariant,
@@ -66,7 +63,6 @@ export interface SplitButtonProps extends Omit<React.ComponentPropsWithoutRef<'d
   icon?: React.ReactNode;
   size?: ButtonProps['size'];
   variant?: ButtonVariant;
-  tone?: ControlVariantProps['tone'];
   /** Stretch to the container width; the face grows and truncates. */
   fullWidth?: boolean;
   className?: string;
@@ -93,7 +89,6 @@ export const SplitButton = React.forwardRef<HTMLDivElement, SplitButtonProps>(fu
     icon,
     size = 'xs',
     variant = 'primary',
-    tone = 'neutral',
     fullWidth = false,
     className,
     menuClassName,
@@ -104,7 +99,7 @@ export const SplitButton = React.forwardRef<HTMLDivElement, SplitButtonProps>(fu
 ) {
   const selectedOption =
     (selectedId ? options.find((o) => o.id === selectedId) : undefined) ?? options[0];
-  const controlVariant = resolveButtonControlVariant({ variant, tone, size });
+  const controlVariant = resolveButtonControlVariant({ variant, tone: 'neutral', size });
   const hasFilledSegment =
     variant === 'primary' || variant === 'destructive' || variant === 'secondary';
   const isDisabled = disabled || loading;
@@ -125,7 +120,6 @@ export const SplitButton = React.forwardRef<HTMLDivElement, SplitButtonProps>(fu
       <Button
         variant={variant}
         size={size}
-        tone={tone}
         disabled={isDisabled}
         className={cx(styles.splitButtonFace, fullWidth && styles.splitButtonFaceFull)}
         title={selectedOption?.label}

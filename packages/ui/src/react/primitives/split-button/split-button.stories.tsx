@@ -20,7 +20,6 @@ const meta: Meta<typeof SplitButton> = {
   argTypes: {
     variant: { control: 'select', options: buttonVariants },
     size: { control: 'select', options: ['base', 'sm'] },
-    tone: { table: { disable: true } },
     disabled: { control: 'boolean' },
   },
   args: {

@@ -12,7 +12,7 @@
 
 import type * as React from 'react';
 import { Toaster as SonnerToaster, toast as sonnerToast, type ExternalToast } from 'sonner';
-import { THEME_MANIFEST, useThemeOptional, type ThemeId } from '../theme-provider';
+import { THEME_MANIFEST, useThemeOptional } from '../theme-provider';
 import * as styles from './toast.css';
 
 export type ToastId = string | number;
@@ -82,22 +82,13 @@ export function useToast(): { toast: typeof toast } {
   return { toast };
 }
 
-export interface ToasterProps {
-  /**
-   * Fallback theme for hosts rendering outside a ThemeProvider. Inside a
-   * provider the context theme wins and this prop is ignored.
-   */
-  theme?: ThemeId;
-}
-
 /**
  * Renders the toast stack. Mount once per window, app-owned. Resolves light
- * vs dark from the surrounding ThemeProvider, falling back to the `theme`
- * prop outside one.
+ * vs dark from the surrounding ThemeProvider, falling back to light outside
+ * one.
  */
-export function Toaster({ theme }: ToasterProps) {
-  const themeCtx = useThemeOptional();
-  const themeId = themeCtx?.themeId ?? theme;
+export function Toaster() {
+  const themeId = useThemeOptional()?.themeId;
   const polarity = THEME_MANIFEST.find((e) => e.id === themeId)?.polarity ?? 'light';
   return <SonnerToaster theme={polarity} className={styles.toaster} />;
 }

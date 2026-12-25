@@ -91,7 +91,6 @@ export {
   type ToastId,
   type ToastOptions,
   type ToastPromiseMessages,
-  type ToasterProps,
 } from './toast';
 
 // ── Theme / provider ──────────────────────────────────────────────────────────
