@@ -60,7 +60,6 @@ const CLEAN_ARTIFACTS_DESCRIPTION =
 /** One durable script failure (overlay lifecycle step) or a live overlay notice. */
 type WorkspaceScriptIssue = {
   script: string;
-  outcome: 'failed' | 'timed-out';
   at: number;
   message?: string;
 };
@@ -76,7 +75,6 @@ type WorkspaceDetailListItem = {
   usage?: ProjectWorkspaceUsage;
   linkedTaskCount: number;
   activeTaskCount: number;
-  loadingGitStats: boolean;
   loadingUsage: boolean;
   pendingRemoval: boolean;
   removalNeedsAttention: boolean;
@@ -153,7 +151,7 @@ const DETAIL_COLUMNS: CollectionViewColumn<WorkspaceDetailListItem>[] = [
     cell: (item) => (
       <CollectionViewCell
         primary={item.branch ?? 'No branch'}
-        secondary={<GitStatsCell stats={item.gitStats} loading={item.loadingGitStats} />}
+        secondary={<GitStatsCell stats={item.gitStats} />}
       />
     ),
   },
@@ -235,7 +233,7 @@ export const WorkspaceDetailPage = observer(function WorkspaceDetailPage({
     ? worktreeItems.filter((item) => matchWorktree(item, trimmedWorktreeQuery))
     : worktreeItems;
 
-  const handleDelete = useCallback(async () => {
+  const handleDelete = async () => {
     if (!group) return;
     // Tombstoned rows already fold into `canDelete: false` — no second delete.
     const deletableRows = group.workspaces.filter((row) => row.row.canDelete);
@@ -284,7 +282,7 @@ export const WorkspaceDetailPage = observer(function WorkspaceDetailPage({
         description: error instanceof Error ? error.message : String(error),
       });
     }
-  }, [group, onDeletedAll, openConfirm]);
+  };
 
   const refreshUsage = useCallback(() => {
     void queryClient.invalidateQueries({
@@ -427,7 +425,6 @@ export const WorkspaceDetailPage = observer(function WorkspaceDetailPage({
           loadingUsage={
             (usageQuery.isLoading || usageQuery.isFetching) && rootRow.pathState === 'measured'
           }
-          loadingGitStats={false}
           warnings={group.warnings}
           onDelete={() => void handleDelete()}
           actionDisabledReason={hostActionDisabledReason}
@@ -490,7 +487,6 @@ function buildWorktreeItem({
     linkedTaskCount: row.tasks.length,
     activeTaskCount: activeTaskCount(row),
     loadingUsage: loadingUsage && row.pathState === 'measured',
-    loadingGitStats: false,
     pendingRemoval: joined.pendingRemoval,
     removalNeedsAttention: joined.removalNeedsAttention,
     statusMessage: joined.statusMessage,
@@ -576,7 +572,6 @@ function workspaceScriptIssues(row: ProjectWorkspaceRow): WorkspaceScriptIssue[]
     if (step && step.status === 'failed') {
       issues.push({
         script,
-        outcome: 'failed',
         at: step.finishedAt ?? step.startedAt ?? 0,
         message: step.message,
       });
@@ -588,7 +583,6 @@ function workspaceScriptIssues(row: ProjectWorkspaceRow): WorkspaceScriptIssue[]
     covered.add(notice.script);
     issues.push({
       script: notice.script,
-      outcome: 'failed',
       at: notice.at,
       message: notice.message,
     });
@@ -614,7 +608,7 @@ function ScriptIssueChip({ issue }: { issue: WorkspaceScriptIssue }) {
 
 function scriptIssueLabel(issue: WorkspaceScriptIssue): string {
   const script = issue.script[0]!.toUpperCase() + issue.script.slice(1);
-  return `${script} ${issue.outcome === 'timed-out' ? 'timed out' : 'failed'}`;
+  return `${script} failed`;
 }
 
 function activeTaskCount(row: ProjectWorkspaceRow): number {

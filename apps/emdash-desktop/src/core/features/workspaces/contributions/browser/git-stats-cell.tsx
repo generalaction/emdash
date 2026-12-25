@@ -1,12 +1,6 @@
 import type { ProjectWorkspaceGitStats } from '@core/primitives/workspaces/api';
 
-export function GitStatsCell({
-  stats,
-  loading,
-}: {
-  stats: ProjectWorkspaceGitStats | undefined;
-  loading: boolean;
-}) {
+export function GitStatsCell({ stats }: { stats: ProjectWorkspaceGitStats | undefined }) {
   if (stats) {
     const hasStats = stats.added > 0 || stats.removed > 0 || stats.ahead > 0 || stats.behind > 0;
     if (!hasStats) return '-';
@@ -22,5 +16,5 @@ export function GitStatsCell({
       </span>
     );
   }
-  return loading ? 'Loading...' : '-';
+  return '-';
 }

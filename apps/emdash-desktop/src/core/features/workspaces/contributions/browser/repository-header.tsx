@@ -19,7 +19,6 @@ export function RepositoryHeader({
   usage,
   gitStats,
   loadingUsage,
-  loadingGitStats,
   warnings,
   onDelete,
   actionDisabledReason,
@@ -31,26 +30,22 @@ export function RepositoryHeader({
   usage: ProjectWorkspaceUsage | undefined;
   gitStats: ProjectWorkspaceGitStats | undefined;
   loadingUsage: boolean;
-  loadingGitStats: boolean;
   warnings: readonly string[];
   onDelete(): void;
   actionDisabledReason?: string;
 }) {
-  const healthStatus = status;
   const disabledReasonId = useId();
 
   return (
     <section className="rounded-lg border border-border bg-background-secondary/40 px-4 py-3">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 items-start gap-3">
-          <WorkspaceIcon type="repository" status={healthStatus} size="2.75rem" />
+          <WorkspaceIcon type="repository" status={status} size="2.75rem" />
           <div className="min-w-0">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <h2 className="truncate text-base font-semibold text-foreground">{project.name}</h2>
-              {healthStatus !== 'idle' && (
-                <span className={runtimeStatusPillClass(healthStatus)}>
-                  {runtimeStatusLabel(healthStatus)}
-                </span>
+              {status !== 'idle' && (
+                <span className={runtimeStatusPillClass(status)}>{runtimeStatusLabel(status)}</span>
               )}
               <PathIssueSummaryPill rows={rows} className="px-2" />
               <RemovalSummaryPill rows={rows} className="px-2" />
@@ -59,7 +54,7 @@ export function RepositoryHeader({
             <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-foreground-muted">
               <span>{rootRow.branch ?? 'No branch'}</span>
               <span>
-                <GitStatsCell stats={gitStats} loading={loadingGitStats} />
+                <GitStatsCell stats={gitStats} />
               </span>
               <span>{usageLabel(usage, loadingUsage)}</span>
               {usage && <span>{formatBytes(usage.artifactBytes)} artifacts</span>}
