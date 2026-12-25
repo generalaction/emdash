@@ -864,7 +864,7 @@ export class SessionManager {
   }
 
   private waitForInitialReconcile(): Promise<void> {
-    return this.initialReconcilePromise ?? this.reconcile();
+    return this.initialReconcilePromise ?? Promise.resolve();
   }
 
   /** Deterministic lifecycle sweep seam used by runtime tests. */
