@@ -62,7 +62,6 @@ describe('OPEN_IN_APPS', () => {
       id: 'hyper',
       iconPath: 'hyper.svg',
       label: 'Hyper',
-      supportsRemote: true,
     });
   });
 
@@ -81,7 +80,6 @@ describe('OPEN_IN_APPS', () => {
       id: 'athas',
       iconPath: 'athas.svg',
       label: 'Athas',
-      supportsRemote: true,
     });
   });
 
