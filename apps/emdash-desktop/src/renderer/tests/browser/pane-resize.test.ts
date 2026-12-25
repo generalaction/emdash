@@ -37,7 +37,9 @@ describe('PaneDimensionProvider', () => {
     const zeroRoot = createRoot(zeroHost);
     const zeroSink = createPaneDimensionSink();
     await act(async () => {
-      zeroRoot.render(createElement(PaneDimensionProvider, { sink: zeroSink }, createElement('span')));
+      zeroRoot.render(
+        createElement(PaneDimensionProvider, { sink: zeroSink }, createElement('span'))
+      );
     });
     expect(zeroSink.dimensions).toBeNull();
     await act(async () => zeroRoot.unmount());
