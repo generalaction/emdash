@@ -140,10 +140,14 @@ prompt id follows the existing queue and synthesized user transcript message so 
 can be reconciled without matching text. Wire marks failures known to occur before posting as
 "not-sent", including held-call overflow and cancellation or disposal before posting. This evidence
 survives gateway forwarding, allowing the desktop to report rejection and restore the draft.
-Failures without that evidence remain uncertain and do not restore or resubmit the prompt.
-This is not a durable outbox:
-provider-replayed history may lack the correlation id after a worker restart, leaving delivery
-explicitly uncertain. No receipt journal or new persistence authority is introduced.
+Failures without that evidence remain uncertain, and the desktop never resubmits the prompt. It
+keeps the text in memory and reattaches; once history has loaded and the prompt is in neither the
+queue, the returned prompts nor the transcript, the text goes back into the composer. History that
+is unavailable proves nothing, so the prompt then stays uncertain. Provider-replayed history may
+lack the correlation id after a worker restart; there, one more user message with the same text
+than before the send counts as delivery.
+This is not a durable outbox: closing the chat drops an uncertain prompt. No receipt journal or new
+persistence authority is introduced.
 The changed acknowledgement semantics require protocol major 8. Older clients or servers must
 upgrade through the existing protocol-incompatibility flow; there is no legacy sending fallback.
 
