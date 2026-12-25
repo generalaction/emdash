@@ -1077,7 +1077,7 @@ describe('workspace registry contract', () => {
       success: true,
       data: { lastCreateOutcome: { status: 'succeeded' } },
     });
-    const reordered = await wire.client.createWorktree({
+    const reordered = await runtime.createWorktree({
       ...orderedInput,
       gitSetup: { followRef: true, breadcrumb: orderedGitSetup.breadcrumb },
     });

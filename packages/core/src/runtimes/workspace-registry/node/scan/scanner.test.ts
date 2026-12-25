@@ -153,36 +153,39 @@ describe('RegistryScanner', () => {
     expect(remoteUrlLookups).toBe(1);
   });
 
-  it('reuses unchanged untracked line counts through the default observe seam', async () => {
-    const workspacePath = path.join(root, 'cached-workspace');
-    await fs.mkdir(workspacePath, { recursive: true });
-    await git(workspacePath, 'init', '--initial-branch=main');
-    await git(workspacePath, 'config', 'user.email', 'test@example.com');
-    await git(workspacePath, 'config', 'user.name', 'Test');
-    await fs.writeFile(path.join(workspacePath, 'tracked.txt'), 'tracked\n');
-    await git(workspacePath, 'add', '.');
-    await git(workspacePath, 'commit', '-m', 'init');
-    const untrackedPath = path.join(workspacePath, 'untracked.txt');
-    await fs.writeFile(untrackedPath, 'one\ntwo\n');
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'reuses unchanged untracked line counts through the default observe seam',
+    async () => {
+      const workspacePath = path.join(root, 'cached-workspace');
+      await fs.mkdir(workspacePath, { recursive: true });
+      await git(workspacePath, 'init', '--initial-branch=main');
+      await git(workspacePath, 'config', 'user.email', 'test@example.com');
+      await git(workspacePath, 'config', 'user.name', 'Test');
+      await fs.writeFile(path.join(workspacePath, 'tracked.txt'), 'tracked\n');
+      await git(workspacePath, 'add', '.');
+      await git(workspacePath, 'commit', '-m', 'init');
+      const untrackedPath = path.join(workspacePath, 'untracked.txt');
+      await fs.writeFile(untrackedPath, 'one\ntwo\n');
 
-    const target = record({ id: 'ws-cache', path: workspacePath });
-    const { landing, log } = fakeLanding([target]);
-    const scanner = new RegistryScanner(landing, { git: createRegistryGitContext() });
+      const target = record({ id: 'ws-cache', path: workspacePath });
+      const { landing, log } = fakeLanding([target]);
+      const scanner = new RegistryScanner(landing, { git: createRegistryGitContext() });
 
-    await scanner.scanRecord(target.id);
-    const mode = (await fs.stat(untrackedPath)).mode & 0o777;
-    await fs.chmod(untrackedPath, 0o000);
-    try {
       await scanner.scanRecord(target.id);
-    } finally {
-      await fs.chmod(untrackedPath, mode);
-    }
+      const mode = (await fs.stat(untrackedPath)).mode & 0o777;
+      await fs.chmod(untrackedPath, 0o000);
+      try {
+        await scanner.scanRecord(target.id);
+      } finally {
+        await fs.chmod(untrackedPath, mode);
+      }
 
-    const observations = log.observationPatches.get(target.id) ?? [];
-    expect(observations).toHaveLength(2);
-    expect(observations[0]?.git?.diffStats?.added).toBe(2);
-    expect(observations[1]?.git?.diffStats?.added).toBe(2);
-  });
+      const observations = log.observationPatches.get(target.id) ?? [];
+      expect(observations).toHaveLength(2);
+      expect(observations[0]?.git?.diffStats?.added).toBe(2);
+      expect(observations[1]?.git?.diffStats?.added).toBe(2);
+    }
+  );
 
   it('loads config before publishing a present standalone scan observation', async () => {
     const target = await standaloneRecord('ws-configured');

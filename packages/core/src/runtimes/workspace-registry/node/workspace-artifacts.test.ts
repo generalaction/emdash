@@ -115,7 +115,7 @@ describe('workspace artifacts', () => {
       nestedWorkspacePaths: [],
       createGitExec: gitListing(
         'Would remove plain name.log',
-        // Git quotes a backslash-n sequence without turning it into a newline.
+        // Git C-quotes a newline in a name, so the listing keeps one record per line.
         'Would remove "line\\nbreak.log"',
         'Would remove "caf\\303\\251 \\"q\\" back\\\\slash\\ttab.log"',
         'Would remove "dir \\342\\234\\223/"',
