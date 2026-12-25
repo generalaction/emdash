@@ -515,7 +515,7 @@ export class ProjectManagerStore {
 
         case 'create': {
           const provider = data.repositoryProvider ?? 'github';
-          const accountId = data.repositoryAccountId ?? data.githubAccountId;
+          const accountId = data.repositoryAccountId;
           const repoResult =
             provider === 'gitlab'
               ? await (
