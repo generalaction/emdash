@@ -226,8 +226,6 @@ export async function bootServices(
   const getMementosRuntimeClient = async () => clients.mementos;
   const getPullRequestsRuntimeClient = async () => clients.pullRequests;
   previewServerService.attachSshRuntime({
-    getConnectionState: (connectionId) =>
-      infrastructure.ssh.manager.getConnectionState(connectionId),
     isUserDisconnected: (connectionId) =>
       peek(infrastructure.hosts.availability(connectionId)).kind === 'suspended',
     getSshProxy: async (connectionId) => {
