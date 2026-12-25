@@ -7,9 +7,6 @@
  * class selectors. The contract is derived programmatically from the single
  * source of truth: SEMANTIC_TEMPLATE (semantic slots) + allSurfaceVarNames()
  * (surface cascade and elevation vars from roles.ts).
- *
- * The file path is kept stable so all downstream .css.ts consumers are
- * unaffected by internal refactors.
  */
 
 import { allSurfaceVarNames, nsName, SEMANTIC_TEMPLATE, SHADOW_NAMES } from '@emdash/theme';
@@ -33,5 +30,3 @@ export const vars = createGlobalThemeContract(
   { ...semanticKeys, ...surfaceKeys, ...shadowKeys },
   (name) => nsName(name ?? '')
 );
-
-export type Vars = typeof vars;

@@ -52,7 +52,7 @@
 import '@styles/global.css';
 // Generated palette ramps + per-theme semantic aliases (wrapped in @layer tokens).
 import '@emdash/theme/theme.css';
-// JetBrains Mono variable font + structural keyframes (accordion, panel-blur).
+// JetBrains Mono variable font.
 import '@styles/theme.base.css';
 // Scroll-aware overflow-fade utility (.scroll-fade / .scroll-fade__viewport).
 import '@styles/effects/overflow-fade.css';

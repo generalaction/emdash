@@ -1,10 +1,6 @@
 /**
  * card.css.ts — Vanilla Extract recipe for card containers.
  *
- * Composes the surface recipe for elevation + border + radius + padding.
- * The card pattern appears across ~88 desktop renderer files — highest-leverage
- * abstraction in the design system.
- *
  * Usage:
  *   import { card } from '@emdash/ui/styles/recipes/card';
  *   <div className={card({ padding: 'md', interactive: true })} />

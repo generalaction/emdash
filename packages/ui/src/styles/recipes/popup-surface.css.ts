@@ -68,8 +68,8 @@ export const popupSurfaceInverted = style([
 
 /**
  * Shadow tokens for popup containers.
- * - ringSm: subtle ring + gentle shadow (combobox, tooltips)
- * - ringMd: deeper shadow (dropdown menus, selects)
+ * - popupShadowSm: subtle ring + gentle shadow (combobox, tooltips)
+ * - popupShadowMd: deeper shadow (dropdown menus, selects)
  */
 export const popupShadowSm = style({
   boxShadow: `${vars.shadowSm}, 0 0 0 1px color-mix(in srgb, ${vars.foreground} 10%, transparent)`,
