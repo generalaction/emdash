@@ -126,6 +126,29 @@ describe('watchReturnedPrompts', () => {
     dispose();
   });
 
+  it('keeps returned prompts when the draft grows too long again during the save', async () => {
+    const w = world([returned('p1', 'direct message')], { draft: 'long draft' });
+    w.store.draftExceedsSaveLimit = () => w.draftText.get().length > 20;
+    const dispose = watchReturnedPrompts(() => w.published.get(), w.store);
+    await vi.waitFor(() => expect(w.errors).toHaveLength(1));
+
+    const flush = w.memento.flush.getMockImplementation()!;
+    w.memento.flush.mockImplementationOnce(async () => {
+      await flush();
+      runInAction(() => w.draftText.set('a pasted text that is too long'));
+    });
+    runInAction(() => w.draftText.set('short'));
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
+    expect(w.memento.flush).toHaveBeenCalledTimes(2);
+    expect(w.deleteQueuedPrompt).not.toHaveBeenCalled();
+    expect(w.errors).toHaveLength(1);
+
+    runInAction(() => w.draftText.set('short'));
+    await idle(w);
+    expect(w.deleteQueuedPrompt).toHaveBeenCalledOnce();
+    dispose();
+  });
+
   it('explains a single refused send without implying it was queued', async () => {
     const w = world([returned('p1', 'direct message')]);
     const dispose = watchReturnedPrompts(() => w.published.get(), w.store);

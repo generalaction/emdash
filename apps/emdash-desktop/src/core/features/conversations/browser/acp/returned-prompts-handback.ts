@@ -113,8 +113,11 @@ async function handBack<TDraft>(
       store.toast.error('Returned messages could not be saved in full', {
         message: 'The draft is too long. Copy the text before closing this chat or quitting.',
       });
-      // The runtime keeps them until the user has sent or shortened the draft. Holding this
-      // hand-back open also keeps later snapshots from adding or reporting them again.
+    }
+    // The runtime keeps them until the user has sent or shortened the draft. Holding this
+    // hand-back open also keeps later snapshots from adding or reporting them again. The draft
+    // can grow during a save, so check after each one.
+    while (store.draftExceedsSaveLimit?.()) {
       await when(() => !store.draftExceedsSaveLimit?.());
       store.draft.update(store.draftValue());
       await store.draft.flush();
