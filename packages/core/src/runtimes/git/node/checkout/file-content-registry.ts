@@ -9,7 +9,6 @@ type ContentInvalidation = 'index' | 'refs' | 'history';
 export type GitFileContentRegistryOptions = Readonly<{
   commands: GitCheckout;
   execute: <T>(run: (signal: AbortSignal) => Promise<T>, signal: AbortSignal) => Promise<T>;
-  maxEntries?: number;
   onError?: (context: string, error: unknown) => void;
 }>;
 
@@ -31,12 +30,9 @@ const CONTENT_DEBOUNCE_MS = 25;
 /** Bounded, demand-driven live state for Git-owned file revisions. */
 export class GitFileContentRegistry {
   private readonly entries = new Map<string, Entry>();
-  private readonly maxEntries: number;
   private disposed = false;
 
-  constructor(private readonly options: GitFileContentRegistryOptions) {
-    this.maxEntries = Math.max(1, options.maxEntries ?? DEFAULT_MAX_ENTRIES);
-  }
+  constructor(private readonly options: GitFileContentRegistryOptions) {}
 
   state(key: BoundGitFileContentKey, scope: Scope): Query<GitFileContentState> {
     this.assertActive();
@@ -106,12 +102,12 @@ export class GitFileContentRegistry {
   }
 
   private evictIdleEntries(): void {
-    if (this.entries.size <= this.maxEntries) return;
+    if (this.entries.size <= DEFAULT_MAX_ENTRIES) return;
     const idle = [...this.entries.values()]
       .filter((entry) => entry.leases === 0)
       .sort((left, right) => left.lastUsed - right.lastUsed);
     for (const entry of idle) {
-      if (this.entries.size <= this.maxEntries) break;
+      if (this.entries.size <= DEFAULT_MAX_ENTRIES) break;
       this.evict(entry);
     }
   }

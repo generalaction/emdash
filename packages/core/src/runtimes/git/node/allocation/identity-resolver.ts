@@ -14,7 +14,6 @@ import { realpathOrResolve, toNativeAbsolutePath } from './paths';
 
 export type CanonicalGitIdentityResolverOptions = Readonly<{
   exec: BoundExec;
-  aliasTtlMs?: number;
 }>;
 
 type AliasEntry = {
@@ -27,12 +26,9 @@ const DEFAULT_ALIAS_TTL_MS = 30_000;
 /** Resolves user path aliases once, sharing concurrent rev-parse work. */
 export class CanonicalGitIdentityResolver implements GitIdentityResolver {
   private readonly entries = new Map<string, AliasEntry>();
-  private readonly aliasTtlMs: number;
   private disposed = false;
 
-  constructor(private readonly options: CanonicalGitIdentityResolverOptions) {
-    this.aliasTtlMs = options.aliasTtlMs ?? DEFAULT_ALIAS_TTL_MS;
-  }
+  constructor(private readonly options: CanonicalGitIdentityResolverOptions) {}
 
   resolve(selector: GitSelector): Promise<Result<CheckoutIdentity, GitResolutionError>> {
     if (this.disposed) return Promise.reject(new Error('GitIdentityResolver is disposed'));
@@ -117,8 +113,8 @@ export class CanonicalGitIdentityResolver implements GitIdentityResolver {
 
   private armExpiry(alias: string, entry: AliasEntry): void {
     if (entry.timer) clearTimeout(entry.timer);
-    if (this.aliasTtlMs <= 0) return;
-    entry.timer = setTimeout(() => this.deleteEntry(alias, entry), this.aliasTtlMs);
+    if (DEFAULT_ALIAS_TTL_MS <= 0) return;
+    entry.timer = setTimeout(() => this.deleteEntry(alias, entry), DEFAULT_ALIAS_TTL_MS);
     entry.timer.unref?.();
   }
 

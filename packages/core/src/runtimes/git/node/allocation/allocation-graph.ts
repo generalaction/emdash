@@ -27,10 +27,7 @@ export type GitAllocationGraphOptions = Readonly<{
   watcher: IWatchService;
   watchIgnoreGlobs?: readonly string[];
   identityResolver?: GitIdentityResolver;
-  objectStoreMutex?: KeyedMutex;
   idleTtlMs?: number;
-  aliasTtlMs?: number;
-  maxFileContentStates?: number;
   untrackedStats?: UntrackedStatsOptions;
   clock?: Clock;
   onError?: (context: string, error: unknown) => void;
@@ -54,13 +51,12 @@ export class GitAllocationGraph {
 
   constructor(private readonly options: GitAllocationGraphOptions) {
     const idleTtlMs = options.idleTtlMs ?? DEFAULT_IDLE_TTL_MS;
-    const objectStoreMutex = options.objectStoreMutex ?? new KeyedMutex();
+    const objectStoreMutex = new KeyedMutex();
     const onError = options.onError ?? (() => {});
     const contentWatchIgnore = workspaceContentWatchIgnore(options.watchIgnoreGlobs);
     this.ownsResolver = !options.identityResolver;
     this.resolver =
-      options.identityResolver ??
-      new CanonicalGitIdentityResolver({ exec: options.exec, aliasTtlMs: options.aliasTtlMs });
+      options.identityResolver ?? new CanonicalGitIdentityResolver({ exec: options.exec });
 
     this.repositories = createResourceCache({
       key: (identity: RepositoryIdentity) => identity.repositoryId,
@@ -68,7 +64,6 @@ export class GitAllocationGraph {
       onError: (error, id) => onError(`git repository ${id}`, error),
       create: async (identity, scope) => {
         const commands = new GitRepository({
-          identity,
           exec: bindGitDir(options.exec, identity.gitCommonDir),
         });
         const resource = new RepositoryResource({
@@ -103,7 +98,6 @@ export class GitAllocationGraph {
           repository,
           watcher: options.watcher,
           watchIgnore: contentWatchIgnore,
-          maxFileContentStates: options.maxFileContentStates,
           clock: options.clock,
           onError,
         });

@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { describe, expect, it, vi } from 'vitest';
-import type { RepositoryIdentity } from '#runtimes/git/node/allocation/identity';
 import { bindGitDir } from '#runtimes/git/node/exec/git-exec';
 import { hostPath } from '#runtimes/git/node/testing/paths';
 import { createBoundExec, type BoundExec } from '#services/exec/api';
@@ -41,15 +40,7 @@ async function makeRepo(): Promise<string> {
 async function makeRepository() {
   const repo = await makeRepo();
   const gitCommonDir = await realpath(path.join(repo, '.git'));
-  const objectStoreDir = await realpath(path.join(gitCommonDir, 'objects'));
-  const identity = {
-    repositoryId: gitCommonDir,
-    objectStoreId: objectStoreDir,
-    gitCommonDir,
-    objectStoreDir,
-  } as RepositoryIdentity;
   const repository = new GitRepository({
-    identity,
     exec: bindGitDir(
       // LC_ALL=C keeps Git's diagnostics English, as in production, so a -z rejection is recognised.
       createBoundExec({ file: 'git', cwd: tmpdir(), env: { ...process.env, LC_ALL: 'C' } }),
@@ -207,7 +198,6 @@ describe('GitRepository', () => {
     const run = vi.fn();
     const exec = { exec: run } as unknown as BoundExec;
     const repository = new GitRepository({
-      identity: {} as RepositoryIdentity,
       exec,
     });
 

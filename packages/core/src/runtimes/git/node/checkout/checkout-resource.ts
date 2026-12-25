@@ -57,7 +57,6 @@ export type CheckoutResourceOptions = Readonly<{
   watchIgnore: readonly string[];
   onError?: (context: string, error: unknown) => void;
   clock?: Clock;
-  maxFileContentStates?: number;
 }>;
 
 /** One canonical checkout, including commands, live state, ordering, and reconciliation. */
@@ -92,7 +91,6 @@ export class CheckoutResource {
     this.fileContents = new GitFileContentRegistry({
       commands: this.commands,
       execute: (run, signal) => this.repository.readContent(signal, run),
-      maxEntries: options.maxFileContentStates,
       onError: this.onError,
     });
     this.worktreeWatch = this.attachWorktreeWatch(options.watcher, options.watchIgnore);

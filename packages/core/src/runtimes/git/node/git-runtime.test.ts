@@ -118,7 +118,7 @@ describe('GitRuntime', () => {
       file: 'git-truncated-worktree-list',
       exec: async () => ({ stdout: 'worktree /repo\0HEAD 123\0branch refs/heads/main' }),
     } as unknown as BoundExec;
-    const repository = new GitRepository({ identity: {} as never, exec });
+    const repository = new GitRepository({ exec });
     const repositoryRuntime = new GitRepositoryRuntime({
       useRepository: async (_selector: unknown, run: (repository: unknown) => Promise<unknown>) =>
         run(repository),
