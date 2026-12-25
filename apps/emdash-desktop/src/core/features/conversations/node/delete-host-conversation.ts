@@ -4,8 +4,38 @@ import { createConversationRegistry } from '@core/features/conversations/api/nod
 import type { TelemetryService } from '@core/primitives/telemetry/api/telemetry';
 import type { AppDb } from '@core/services/app-db/node/db';
 import { appDbPokes } from '@core/services/app-db/node/pokes';
+import type { ConversationRow } from '@core/services/app-db/node/schema';
 import { conversationWireEvents } from './event-host';
 import { removeConversationOrTombstone } from './remove-conversation';
+
+/**
+ * Removes a live row and announces it. The caller looks the row up, so each surface keeps its own
+ * scope, and names the telemetry properties it sends.
+ */
+export async function removeAndAnnounceConversation(
+  db: AppDb,
+  runtimes: ConversationRemovalBroker,
+  row: Pick<ConversationRow, 'id' | 'projectId' | 'taskId' | 'location' | 'sshConnectionId'>,
+  telemetry: Pick<TelemetryService, 'capture'>,
+  properties: { conversation_id: string; project_id?: string; task_id?: string }
+): Promise<void> {
+  await removeConversationOrTombstone(db, runtimes, row);
+
+  conversationEvents._emit('conversation:deleted', row.id);
+  if (row.projectId !== null && row.taskId !== null) {
+    conversationWireEvents.emit(undefined, {
+      type: 'deleted',
+      conversationId: row.id,
+      projectId: row.projectId,
+      taskId: row.taskId,
+    });
+  }
+  appDbPokes.conversations.poke({
+    projectId: row.projectId ?? undefined,
+    taskId: row.taskId ?? undefined,
+  });
+  telemetry.capture('conversation_deleted', properties);
+}
 
 /**
  * The machine page's per-record delete (spec §8): the same removal verb as task-scoped
@@ -23,20 +53,7 @@ export async function deleteHostConversation(
   // Idempotent toward the caller: an absent row is a no-op.
   if (!row) return;
 
-  await removeConversationOrTombstone(db, runtimes, row);
-
-  conversationEvents._emit('conversation:deleted', conversationId);
-  if (row.projectId !== null && row.taskId !== null) {
-    conversationWireEvents.emit(undefined, {
-      type: 'deleted',
-      conversationId,
-      projectId: row.projectId,
-      taskId: row.taskId,
-    });
-  }
-  appDbPokes.conversations.poke({
-    projectId: row.projectId ?? undefined,
-    taskId: row.taskId ?? undefined,
+  await removeAndAnnounceConversation(db, runtimes, row, telemetry, {
+    conversation_id: conversationId,
   });
-  telemetry.capture('conversation_deleted', { conversation_id: conversationId });
 }

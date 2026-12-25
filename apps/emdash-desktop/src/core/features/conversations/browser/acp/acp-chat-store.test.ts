@@ -1,8 +1,6 @@
+import type { TerminalOutputSnapshot } from '@emdash/chat-ui';
 import { describe, expect, it, vi } from 'vitest';
-import {
-  bindSessionTerminalOutputs,
-  type TerminalOutputSnapshot,
-} from './acp-terminal-output-binding';
+import { bindSessionTerminalOutputs } from './acp-terminal-output-binding';
 
 class FakeLiveList<T> {
   private listeners = new Set<() => void>();

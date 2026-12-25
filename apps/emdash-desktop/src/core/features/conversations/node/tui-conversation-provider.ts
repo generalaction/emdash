@@ -180,8 +180,7 @@ export class TuiConversationProvider implements ConversationProvider {
     initialPrompt: string | undefined,
     agentSession: AgentSession
   ): Promise<TuiAgentStartInput> {
-    const effectiveInitialPrompt =
-      !agentSession.isResuming && mode === 'start' ? initialPrompt : undefined;
+    const effectiveInitialPrompt = mode === 'start' ? initialPrompt : undefined;
     const sessionId = makePtySessionId(this.projectId, this.taskId, conversation.id);
     const [providerConfig, taskSettings, colorEnv, launchContext, gitCredentials] =
       await Promise.all([

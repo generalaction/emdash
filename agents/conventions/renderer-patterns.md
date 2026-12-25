@@ -124,8 +124,7 @@ The PTY frontend is owned by the terminals slice:
 - `browser/pty/pty-pool-provider.tsx` — `TerminalPoolProvider` managing reusable xterm.js
   instances
 - `contributions/browser/pty/pty-pane.tsx` — terminal pane component
-- `browser/pty/pty-input-buffer.ts`, `browser/pty/pty-keybindings.ts`,
-  `browser/pty/pty-clipboard.ts` — input handling
+- `browser/pty/pty-keybindings.ts`, `browser/pty/pty-clipboard.ts` — input handling
 
 **Rules:**
 - Historical output comes from the main-process ring buffer; do not add renderer-side buffering

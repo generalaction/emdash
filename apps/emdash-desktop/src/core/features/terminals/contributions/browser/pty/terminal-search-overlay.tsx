@@ -3,14 +3,12 @@ import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
 import React, { type RefObject } from 'react';
 import type { TerminalSearchStatus } from '@core/features/terminals/api/browser/pty/use-terminal-search';
 import { terminalSearchScope } from '@core/features/workbench/contributions/scopes';
-import { cn } from '@core/primitives/styling/browser/cn';
 import type { ViewScopeImpl } from '@core/primitives/view-scopes/api';
 import { useViewScope } from '@core/primitives/view-scopes/react';
 
 interface Props {
   sessionId: string;
   isOpen: boolean;
-  fullWidth?: boolean;
   searchQuery: string;
   searchStatus: TerminalSearchStatus;
   searchInputRef: RefObject<HTMLInputElement | null>;
@@ -23,7 +21,6 @@ interface Props {
 export function TerminalSearchOverlay({
   sessionId,
   isOpen,
-  fullWidth = false,
   searchQuery,
   searchStatus,
   searchInputRef,
@@ -43,10 +40,7 @@ export function TerminalSearchOverlay({
   return (
     <div
       ref={attachRef}
-      className={cn(
-        'absolute top-3 z-20 flex items-center gap-1 rounded-md border border-border bg-background/95 p-1.5 shadow-lg backdrop-blur',
-        fullWidth ? 'left-3 right-3 w-auto max-w-none' : 'right-3 w-[min(28rem,calc(100%-1.5rem))]'
-      )}
+      className="absolute top-3 right-3 left-3 z-20 flex w-auto max-w-none items-center gap-1 rounded-md border border-border bg-background/95 p-1.5 shadow-lg backdrop-blur"
     >
       <div className="relative min-w-0 flex-1">
         <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-foreground-muted" />

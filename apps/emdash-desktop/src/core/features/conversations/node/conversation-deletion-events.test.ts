@@ -68,6 +68,12 @@ describe.each(['task', 'machine'] as const)('%s conversation deletion events', (
         projectId: row.projectId,
         taskId: row.taskId,
       });
+      expect(telemetry.capture).toHaveBeenCalledExactlyOnceWith(
+        'conversation_deleted',
+        surface === 'task'
+          ? { project_id: row.projectId, task_id: row.taskId, conversation_id: row.id }
+          : { conversation_id: row.id }
+      );
     }
   );
 

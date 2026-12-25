@@ -66,9 +66,7 @@ function resolveMatch(
 ): TerminalSearchMatch {
   const first = segmentIndexAt(segments, startIndex);
   const last = segmentIndexAt(segments, startIndex + length - 1);
-  const segment = segments[first];
-  if (!segment) return { row: 0, col: 0, length };
-
+  const segment = segments[first]!;
   const lastSegment = segments[last]!;
   const col = columnsOf(segment).start(startIndex - segment.startIndex) - 1;
   let end = columnsOf(lastSegment).end(startIndex + length - 1 - lastSegment.startIndex) - 1;
@@ -96,7 +94,6 @@ export function collectTerminalSearchMatches(
   if (!query) return [];
 
   const normalizedQuery = query.toLocaleLowerCase();
-  if (!normalizedQuery) return [];
 
   const matches: TerminalSearchMatch[] = [];
   const logicalLines = buildLogicalLines(buffer);
@@ -111,7 +108,7 @@ export function collectTerminalSearchMatches(
 
       matches.push(resolveMatch(logicalLine.segments, matchIndex, query.length));
 
-      fromIndex = matchIndex + Math.max(1, normalizedQuery.length);
+      fromIndex = matchIndex + normalizedQuery.length;
     }
   }
 

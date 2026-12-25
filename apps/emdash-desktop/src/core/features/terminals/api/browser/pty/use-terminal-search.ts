@@ -3,7 +3,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   collectTerminalSearchMatches,
   getNextTerminalSearchIndex,
-  type TerminalSearchBufferLike,
   type TerminalSearchMatch,
 } from '@core/features/terminals/browser/pty/terminal-search';
 
@@ -76,16 +75,7 @@ export function useTerminalSearch({ terminal, enabled, onCloseFocus }: UseTermin
         return EMPTY_SEARCH_STATUS;
       }
 
-      const buffer = terminal.buffer?.active as TerminalSearchBufferLike | undefined;
-      if (!buffer) {
-        searchedTerminalRef.current = terminal;
-        activeSearchQueryRef.current = query;
-        activeSearchMatchRef.current = null;
-        setSearchStatus(EMPTY_SEARCH_STATUS);
-        return EMPTY_SEARCH_STATUS;
-      }
-
-      const matches = collectTerminalSearchMatches(buffer, query);
+      const matches = collectTerminalSearchMatches(terminal.buffer.active, query);
       if (matches.length === 0) {
         searchedTerminalRef.current = terminal;
         activeSearchQueryRef.current = query;

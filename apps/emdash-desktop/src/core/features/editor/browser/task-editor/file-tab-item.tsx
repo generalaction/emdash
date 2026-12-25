@@ -47,7 +47,6 @@ export const FileTabBarItem = observer(function FileTabBarItem({
       id: 'file:reveal',
       label: 'Reveal File',
       icon: FolderOpen,
-      group: 'file',
       run: () => {
         taskView.revealWorkspaceFile(resource.path);
       },
@@ -58,7 +57,6 @@ export const FileTabBarItem = observer(function FileTabBarItem({
       id: 'file:language-services',
       label: 'Language services…',
       icon: Code,
-      group: 'file',
       run: () => {
         void openModal('languageServicesDialog', { file });
       },

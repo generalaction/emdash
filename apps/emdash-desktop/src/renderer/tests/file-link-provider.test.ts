@@ -130,6 +130,21 @@ describe('file link provider', () => {
     ]);
   });
 
+  it('wrapped path after CJK text maps to cell columns on both rows', () => {
+    const buffer = makeBuffer([
+      new MockBufferLine('中文 src/main/', false, 14),
+      new MockBufferLine('a.ts 中文', true, 14),
+    ]);
+    const link = {
+      range: { start: { x: 6, y: 1 }, end: { x: 4, y: 2 } },
+      text: 'src/main/a.ts',
+      isExternal: false,
+    };
+
+    expect(findFileLinks(buffer, 1)).toEqual([link]);
+    expect(findFileLinks(buffer, 2)).toEqual([link]);
+  });
+
   it('does not join unrelated hard line breaks', () => {
     const buffer = makeBuffer([
       new MockBufferLine('  See src/main/core/'),

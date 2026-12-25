@@ -1,5 +1,4 @@
 import { and, eq } from 'drizzle-orm';
-import { conversationEvents } from '@core/features/conversations/api/node/conversation-events';
 import type { ConversationRemovalBroker } from '@core/features/conversations/api/node/operations/conversation-removal';
 import {
   conversationRegistryTable as conversations,
@@ -7,9 +6,7 @@ import {
 } from '@core/features/conversations/api/node/registry';
 import type { TelemetryService } from '@core/primitives/telemetry/api/telemetry';
 import type { AppDb } from '@core/services/app-db/node/db';
-import { appDbPokes } from '@core/services/app-db/node/pokes';
-import { conversationWireEvents } from './event-host';
-import { removeConversationOrTombstone } from './remove-conversation';
+import { removeAndAnnounceConversation } from './delete-host-conversation';
 
 /**
  * User-initiated conversation deletion, task-scoped (conversation spec §4.3 as amended
@@ -44,12 +41,8 @@ export async function deleteConversation(
   // Idempotent toward the caller: an already-deleted row is a no-op.
   if (!convRow) return;
 
-  await removeConversationOrTombstone(db, runtimes, convRow);
-
-  conversationEvents._emit('conversation:deleted', conversationId);
-  conversationWireEvents.emit(undefined, { type: 'deleted', conversationId, projectId, taskId });
-  appDbPokes.conversations.poke({ projectId, taskId });
-  telemetry.capture('conversation_deleted', {
+  const row = { ...convRow, projectId, taskId };
+  await removeAndAnnounceConversation(db, runtimes, row, telemetry, {
     project_id: projectId,
     task_id: taskId,
     conversation_id: conversationId,

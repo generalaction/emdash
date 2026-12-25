@@ -4,12 +4,13 @@ import {
   wrapHiddenContext,
 } from '@emdash/core/runtimes/acp/api';
 import { describe, expect, it, vi } from 'vitest';
-import { ISSUE_TEXT_ENCODING_NOTE, issueMentionToken } from '@core/primitives/issues/api';
-import type { LinkedIssue } from '@core/primitives/linked-issues/api';
 import {
   buildIssueMentionHiddenContext,
   extractIssueMentionTargets,
-} from './issue-mention-context';
+  ISSUE_TEXT_ENCODING_NOTE,
+  issueMentionToken,
+} from '@core/primitives/issues/api';
+import type { LinkedIssue } from '@core/primitives/linked-issues/api';
 
 const issue: LinkedIssue = {
   provider: 'linear',

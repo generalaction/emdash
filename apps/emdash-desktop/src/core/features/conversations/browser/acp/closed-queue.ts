@@ -191,7 +191,7 @@ export class ClosedQueue implements PendingAcpReturn {
     const { data } = await client.acp.session.state({ conversationId }, 'state').snapshot();
     if (!owns()) return 'gone';
     if (!data.suspended) return 'gone';
-    const batch = data.suspended ? data.returnedPrompts : undefined;
+    const batch = data.returnedPrompts;
     const returned = batch?.filter((p) => this.ids.has(p.id));
     if (this.edit && !this.ids.has(this.edit.id)) this.edit = undefined;
     // Never save past an unknown ID. Reopen would append that earlier prompt last.

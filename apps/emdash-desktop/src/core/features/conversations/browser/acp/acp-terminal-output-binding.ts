@@ -1,9 +1,4 @@
-/** Snapshot pushed into chat state per coalesced flush; matches chat-ui's TerminalOutputSnapshot. */
-export type TerminalOutputSnapshot = {
-  readonly lines: readonly string[];
-  readonly truncated: boolean;
-  readonly version: number;
-};
+import type { TerminalOutputSnapshot } from '@emdash/chat-ui';
 
 type TerminalOutputBinding = {
   lines(): readonly string[];

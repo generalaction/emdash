@@ -78,7 +78,6 @@ vi.mock('@core/primitives/workbench-shell/browser/tabs/pane-context', () => ({
 }));
 vi.mock('./pane-selectors', () => ({
   activeConversationResource: () => ({ store: conversation }),
-  activeConversationId: () => 'conversation-1',
 }));
 vi.mock('@core/features/workbench/api/browser/task-composition-context', () => ({
   useTaskComposition: () => ({ focusedRegion: 'other', setFocusedRegion: () => {} }),

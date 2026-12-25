@@ -49,7 +49,6 @@ type Props = {
   /** Pre-connected FrontendPty owned by the entity's PtySession store. */
   pty: FrontendPty;
   className?: string;
-  contentFilter?: string;
   inputContext?: UsePtyOptions['inputContext'];
   mapShiftEnterToCtrlJ?: boolean;
   readOnly?: boolean;
@@ -58,10 +57,6 @@ type Props = {
   themeOverride?: SessionTheme['override'];
   /** Overrides only the bottom of xterm's otherwise uniform internal padding. */
   paddingBottom?: number;
-  onActivity?: () => void;
-  onExit?: (info: { exitCode: number | undefined; signal?: number }) => void;
-  onFirstMessage?: (message: string) => void;
-  onEnterPress?: (message: string) => void;
   onInterruptPress?: () => void;
   onFind?: () => void;
 };
@@ -167,7 +162,6 @@ const PtyPaneInner = forwardRef<{ focus: () => void }, Props>(
       sessionId,
       pty,
       className,
-      contentFilter,
       inputContext,
       mapShiftEnterToCtrlJ,
       readOnly = false,
@@ -175,9 +169,6 @@ const PtyPaneInner = forwardRef<{ focus: () => void }, Props>(
       workspaceId,
       themeOverride,
       paddingBottom,
-      onActivity,
-      onFirstMessage,
-      onEnterPress,
       onInterruptPress,
       onFind,
     },
@@ -284,9 +275,6 @@ const PtyPaneInner = forwardRef<{ focus: () => void }, Props>(
         inputContext,
         mapShiftEnterToCtrlJ,
         readOnly,
-        onActivity,
-        onFirstMessage,
-        onEnterPress,
         onInterruptPress,
         onPasteFromClipboard: readOnly ? undefined : handleSystemPaste,
       },
@@ -300,10 +288,6 @@ const PtyPaneInner = forwardRef<{ focus: () => void }, Props>(
     }, [focus, terminalScopeInstance]);
 
     useImperativeHandle(ref, () => ({ focus }), [focus]);
-
-    const handleFocus = () => {
-      focus();
-    };
 
     const handlePaste = useCallback(
       (event: React.ClipboardEvent<HTMLDivElement>) => {
@@ -402,10 +386,9 @@ const PtyPaneInner = forwardRef<{ focus: () => void }, Props>(
             height: '100%',
             minHeight: 0,
             overflow: 'hidden',
-            filter: contentFilter || undefined,
           }}
-          onClick={handleFocus}
-          onMouseDown={handleFocus}
+          onClick={focus}
+          onMouseDown={focus}
           onPasteCapture={handlePaste}
           onDragOver={(event) => event.preventDefault()}
           onDrop={handleDrop}

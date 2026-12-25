@@ -42,6 +42,7 @@ describe('ACP dropped files', () => {
     ['diagram.svg', ''],
     ['photo.avif', 'application/octet-stream'],
     ['scan.tiff', 'image/tiff'],
+    ['diagram', 'image/svg+xml'],
   ])('routes unsupported image %s as a regular file', (name, type) => {
     const file = { name, type };
 
@@ -55,5 +56,12 @@ describe('ACP dropped files', () => {
     ['clipboard-image', 'image/webp'],
   ])('routes supported image %s as an ACP image attachment', (name, type) => {
     expect(shouldUseAcpImageAttachment({ name, type })).toBe(true);
+  });
+
+  it.each([
+    ['clipboard-image', 'IMAGE/PNG', 'image/png'],
+    ['photo.jpg', '', 'image/jpeg'],
+  ])('gives image %s of declared type "%s" the MIME type %s', (name, type, mimeType) => {
+    expect(toAcpImageAttachmentMimeType({ name, type })).toBe(mimeType);
   });
 });
