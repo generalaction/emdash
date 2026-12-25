@@ -41,6 +41,12 @@ describe('redactSecrets', () => {
     );
   });
 
+  it('redacts a password-only credential URL', () => {
+    expect(redactSecrets('redis://:pw@cache:6379')).toBe(
+      'redis://[REDACTED_CREDENTIALS]@cache:6379'
+    );
+  });
+
   it('keeps the host of a credential URL in a Git diagnostic', () => {
     const stderr = `fatal: unable to access 'https://x-access-token:${GITHUB_TOKEN}@github.com/acme/app.git/': The requested URL returned error: 403`;
 
@@ -467,6 +473,22 @@ describe('redactPii', () => {
     expect(redactPii('/home/bob/work')).toContain('[REDACTED_USER]');
   });
 
+  it('masks a bare home directory in a serialized line without breaking JSON', () => {
+    const line = JSON.stringify({ p: '/home/alice', n: 1 });
+    const redacted = redactAll(line);
+    expect(redacted).not.toContain('alice');
+    expect(JSON.parse(redacted)).toEqual({ p: '/home/[REDACTED_USER]', n: 1 });
+  });
+
+  it('masks Windows user names in serialized lines', () => {
+    for (const user of ['bob', "O'Brien"]) {
+      const line = JSON.stringify({ p: `C:\\Users\\${user}\\x` });
+      const redacted = redactAll(line);
+      expect(redacted).not.toContain(user);
+      expect(JSON.parse(redacted)).toEqual({ p: 'C:\\Users\\[REDACTED_USER]' });
+    }
+  });
+
   it('redacts IPv4 addresses', () => {
     expect(redactPii('192.168.1.25')).toContain('[REDACTED_IP]');
   });
@@ -501,6 +523,11 @@ describe('IP and MAC addresses', () => {
       'connect to h port 22 failed: IPv4 [REDACTED_IP] connection refused (ECONNREFUSED); IPv6 [REDACTED_IP] network unreachable (ENETUNREACH)',
     ],
     ['MAC address, as a MAC', 'ether aa:bb:cc:dd:ee:ff up', 'ether [REDACTED_MAC] up'],
+    [
+      'MAC after an escaped newline and IPv4 after a control escape',
+      JSON.stringify({ mac: 'x\naa:bb:cc:dd:ee:ff', ip: '\u000b10.0.0.1' }),
+      '{"mac":"x\\n[REDACTED_MAC]","ip":"\\u000b[REDACTED_IP]"}',
+    ],
     // Unbracketed ports, as Node's net.connect errors print them.
     [
       'full form with a port',

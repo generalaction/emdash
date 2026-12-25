@@ -696,7 +696,7 @@ const SECRET_PATTERNS: Redaction[] = [
   // Runs first so a credential URL keeps its host instead of matching as `token:value`.
   // The scheme is bounded so a long dotted or dashed run is not rescanned from every position; a
   // longer run keeps its leading characters and still has its credentials redacted.
-  [/([a-z0-9+.-]{1,32}:\/\/)[^\s:/?#@]+:[^\s@/?#]+@/gi, '$1[REDACTED_CREDENTIALS]@'],
+  [/([a-z0-9+.-]{1,32}:\/\/)[^\s:/?#@]*:[^\s@/?#]+@/gi, '$1[REDACTED_CREDENTIALS]@'],
   // JSON-quoted key/value: "key":"value" or \"key\":\"value\", with escapes inside the value and
   // raw or serialized whitespace, line breaks included, around the colon (pretty-printed JSON), and
   // a line prefix such as `remote:` before a value on the next line. The value's quoting level is
@@ -849,13 +849,7 @@ const BACKSLASH = 92;
  * the letter of an escape (`\n`, `\t`, `\r`) in JSON-serialized text, which starts a line.
  */
 function startsAfterBoundary(value: string, index: number): boolean {
-  if (index === 0 || !isWordCode(value.charCodeAt(index - 1))) return true;
-  const letter = value[index - 1];
-  return (
-    index >= 2 &&
-    value.charCodeAt(index - 2) === BACKSLASH &&
-    (letter === 'n' || letter === 't' || letter === 'r')
-  );
+  return isKeyStart(value, index);
 }
 
 /** Whether the text after `index` closes `quote`, allowing escaping backslashes before it. */
@@ -993,16 +987,32 @@ function redactIpAddresses(value: string): string {
   return replaceTokens(ipv6, 'REDACTED_IP', addressFinder(isDottedRunCode, ipv4InRun));
 }
 
+function redactMacAddresses(value: string): string {
+  const mac = /(?:[A-F0-9]{2}:){5}[A-F0-9]{2}/gi;
+  const find = (text: string, from: number): TokenMatch | null => {
+    mac.lastIndex = from;
+    for (const match of text.matchAll(mac)) {
+      const start = match.index;
+      const end = start + match[0].length;
+      if (!isKeyStart(text, start)) continue;
+      if (end < text.length && isWordCode(text.charCodeAt(end))) continue;
+      return { start, end, resume: end };
+    }
+    return null;
+  };
+  return replaceTokens(value, 'REDACTED_MAC', find);
+}
+
 const PII_PATTERNS: Redaction[] = [
   [/\b(git|hg|svn)@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/g, '$1@[REDACTED_HOST]'],
   // The local part starts only where its character run starts (see the token prefixes above).
   [/(?<![\w.%+-])[\w.%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[REDACTED_EMAIL]'],
   redactIpAddresses,
   // A MAC address is a hardware identifier, not an IP address: masked with its own label.
-  [/\b(?:[A-F0-9]{2}:){5}[A-F0-9]{2}\b/gi, '[REDACTED_MAC]'],
-  [/\/Users\/[^\s/]+/gi, '/Users/[REDACTED_USER]'],
-  [/\/home\/[^\s/]+/g, '/home/[REDACTED_USER]'],
-  [/[A-Z]:\\Users\\[^\s\\]+/gi, (match) => `${match.slice(0, 9)}[REDACTED_USER]`],
+  redactMacAddresses,
+  [/\/Users\/[^\s/"\\]+/gi, '/Users/[REDACTED_USER]'],
+  [/\/home\/[^\s/"\\]+/g, '/home/[REDACTED_USER]'],
+  [/([A-Z]:\\+Users\\+)[^\s\\"]+/gi, '$1[REDACTED_USER]'],
 ];
 
 function applyRedactions(value: string, redactions: Redaction[]): string {

@@ -150,7 +150,10 @@ temporary_metadata=${TMPDIR:-/tmp}/emdash-workspace-server-metadata-$$
 cleanup_metadata() {
   rm -f -- "$temporary_metadata"
 }
-trap cleanup_metadata EXIT HUP INT TERM
+trap cleanup_metadata EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 if ! printf '%s\n' "$version" |
   grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?(\+[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$'; then
@@ -209,8 +212,22 @@ while ! mkdir "$lock" 2>/dev/null; do
   else
     lock_pid=
   fi
+  stale_lock=
   if [ -n "$lock_pid" ] && ! kill -0 "$lock_pid" 2>/dev/null; then
-    rm -rf -- "$lock"
+    stale_lock=$lock.stale.$$.$attempt
+  elif [ -z "$lock_pid" ] && find "$lock" -prune -mmin +1 -print 2>/dev/null | grep -q .; then
+    stale_lock=$lock.stale.$$.$attempt
+  fi
+  if [ -n "$stale_lock" ] && mv -- "$lock" "$stale_lock" 2>/dev/null; then
+    moved_pid=
+    if [ -r "$stale_lock/pid" ]; then
+      moved_pid=$(cat "$stale_lock/pid" 2>/dev/null || true)
+    fi
+    if [ "$moved_pid" = "$lock_pid" ] && { [ -z "$moved_pid" ] || ! kill -0 "$moved_pid" 2>/dev/null; }; then
+      rm -rf -- "$stale_lock"
+    else
+      mv -- "$stale_lock" "$lock" 2>/dev/null || rm -rf -- "$stale_lock"
+    fi
     continue
   fi
   attempt=$((attempt + 1))
@@ -225,7 +242,10 @@ cleanup() {
   rm -rf -- "$staging" "$archive" "$next_link"
   rm -rf -- "$lock"
 }
-trap cleanup EXIT HUP INT TERM
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 mkdir -p -- "$versions_dir" "$staging_dir" "$run_dir"
 

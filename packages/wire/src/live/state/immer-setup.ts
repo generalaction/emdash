@@ -1,4 +1,5 @@
 import { enablePatches, Immer, type Patch } from 'immer';
+import { readNodeEnv } from './node-env';
 
 const configuredImmer = createConfiguredImmer();
 
@@ -26,8 +27,4 @@ function createConfiguredImmer(): Immer {
   // mutations into an immediate TypeError. It is disabled in production
   // because Object.freeze is O(N).
   return new Immer({ autoFreeze: readNodeEnv() !== 'production' });
-}
-
-function readNodeEnv(): string | undefined {
-  return typeof process !== 'undefined' ? process.env['NODE_ENV'] : undefined;
 }

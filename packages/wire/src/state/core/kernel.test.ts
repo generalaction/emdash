@@ -1,5 +1,5 @@
 import { createScope } from '@emdash/shared/concurrency';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { recordSnapshots } from '../testing';
 import { batch, cell, derived, flushStateTurn, observe, peek, revisionOf, snapshot } from './index';
 
@@ -90,6 +90,25 @@ describe('state kernel', () => {
 
     expect(errors).toHaveLength(2);
     expect(seen).toEqual([0, 1, 2]);
+    await scope.dispose();
+  });
+
+  it('observer errors are logged without a hook', async () => {
+    const scope = createScope();
+    const error = new Error('observer failed');
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const current = cell(0);
+    observe(
+      current,
+      () => {
+        throw error;
+      },
+      { scope }
+    );
+
+    current.set(1);
+    await vi.waitFor(() => expect(consoleError).toHaveBeenCalledWith('State observer failed', error));
+    consoleError.mockRestore();
     await scope.dispose();
   });
 

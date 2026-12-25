@@ -263,31 +263,36 @@ class LifecycleRegistryImpl<
       if (!scope) return ok<void>();
 
       this.transition(entry, { kind: 'stopping', value });
-      if (this._options.interrupt) {
-        const interruptedValue = value;
-        await scope
-          .run('interrupt', (signal) =>
-            this._options.interrupt!(key, interruptedValue, context, signal)
-          )
+      try {
+        if (this._options.interrupt) {
+          const interruptedValue = value;
+          await scope
+            .run('interrupt', (signal) =>
+              this._options.interrupt!(key, interruptedValue, context, signal)
+            )
+            .value();
+        }
+        await this.waitForLeases(entry);
+        value = valueFromState(entry.state);
+        if (value === undefined) {
+          await this.removeEntry(entry, 'stop without value');
+          return ok<void>();
+        }
+        const result = await scope
+          .run('stop', (signal) => this._options.stop(key, value, context, scope, signal))
           .value();
-      }
-      await this.waitForLeases(entry);
-      value = valueFromState(entry.state);
-      if (value === undefined) {
-        await this.removeEntry(entry, 'stop without value');
+
+        if (!result.success) {
+          this.transition(entry, { kind: 'stop-failed', value, error: result.error });
+          return err(result.error);
+        }
+
+        await this.removeEntry(entry, 'stop');
         return ok<void>();
+      } catch (error) {
+        this.transition(entry, { kind: 'stop-failed', value, error: error as StopError });
+        return err(error as StopError);
       }
-      const result = await scope
-        .run('stop', (signal) => this._options.stop(key, value, context, scope, signal))
-        .value();
-
-      if (!result.success) {
-        this.transition(entry, { kind: 'stop-failed', value, error: result.error });
-        return err(result.error);
-      }
-
-      await this.removeEntry(entry, 'stop');
-      return ok<void>();
     }).finally(() => {
       if (entry.stopPromise === promise) entry.stopPromise = undefined;
     });

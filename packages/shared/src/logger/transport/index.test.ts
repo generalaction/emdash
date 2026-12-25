@@ -1,6 +1,6 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createFileTransport, trimToLineBoundary } from './index';
 
@@ -94,6 +94,20 @@ describe('createFileTransport redaction contract', () => {
     expect(written).toContain('destination <custom>');
     // The default scan is replaced, not layered: the email survives untouched.
     expect(written).toContain('person@example.com');
+  });
+
+  it('recreates a removed log directory', async () => {
+    const path = await tempLogPath();
+    const transport = createFileTransport({ path });
+
+    transport.write('first');
+    await transport.flush();
+    await rm(dirname(path), { recursive: true, force: true });
+
+    transport.write('second');
+    await transport.flush();
+
+    expect(await readFile(path, 'utf8')).toContain('second');
   });
 });
 

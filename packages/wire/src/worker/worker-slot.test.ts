@@ -484,6 +484,36 @@ describe('WireWorkerHost and WorkerSlot', () => {
     expect(worker.state.kind).toBe('disposed');
   });
 
+  it('stop after stop/ready keeps the worker stopped', async () => {
+    const spawner = new FakeWorkerProcessSpawner();
+    const scope = createScope({ label: 'root' });
+    const host = createWireWorkerHost({ scope, processSpawner: spawner });
+    const worker = host.create(apiComponent, {
+      name: 'demo',
+      executable: 'worker',
+      dependencies: {},
+      config: {},
+      shutdownGraceMs: 0,
+    });
+
+    const firstReady = worker.ready();
+    await flush();
+    void startChild(spawner.latest());
+    await firstReady;
+    await worker.stop();
+
+    const secondReady = worker.ready();
+    await waitFor(() => spawner.processes.length === 2);
+    void startChild(spawner.latest());
+    await secondReady;
+    await worker.stop();
+
+    expect(worker.state.kind).toBe('idle');
+    await flush();
+    expect(spawner.processes).toHaveLength(2);
+    await host.dispose();
+  });
+
   it('spawns a component worker with explicit bridged dependencies', async () => {
     const spawner = new FakeWorkerProcessSpawner();
     const scope = createScope({ label: 'root' });

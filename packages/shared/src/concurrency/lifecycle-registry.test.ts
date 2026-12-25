@@ -296,6 +296,30 @@ describe('LifecycleRegistry', () => {
     expect(registry.state('task-1')).toEqual({ kind: 'idle' });
   });
 
+  it('a throwing stop callback leaves stop-failed, not stopping', async () => {
+    const resource = { id: 'task-1', generation: 1 };
+    const thrown = new Error('stop threw');
+    let shouldThrow = true;
+    const start = vi.fn(async () => ok(resource));
+    const registry = createLifecycleRegistry<{ id: string }, Resource, Error>({
+      keyOf: (input) => input.id,
+      start,
+      stop: async () => {
+        if (shouldThrow) throw thrown;
+        return ok<void>();
+      },
+    });
+    await registry.register('task-1', resource);
+
+    await expect(registry.stop('task-1')).resolves.toEqual(err(thrown));
+    expect(registry.state('task-1')).toEqual({ kind: 'stop-failed', value: resource, error: thrown });
+
+    shouldThrow = false;
+    await expect(registry.start({ id: 'task-1' })).resolves.toEqual(ok(resource));
+    expect(start).not.toHaveBeenCalled();
+    await registry.stop('task-1');
+  });
+
   it('force-removes retained failed stop ownership', async () => {
     const resource = { id: 'task-1', generation: 1 };
     const registry = createLifecycleRegistry<{ id: string }, Resource, TestError>({

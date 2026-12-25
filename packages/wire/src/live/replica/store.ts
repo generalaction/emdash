@@ -4,6 +4,7 @@ import { takeReceivedCopy } from '../../api/ownership';
 import type { LiveFollowerApplyResult, LiveMaterializer } from '../follower';
 import type { Patch } from '../state/immer-setup';
 import { applyPatchesSafely, assertPatchShape, clonePlainData } from '../state/patch-safety';
+import { readNodeEnv } from '../state/node-env';
 
 /**
  * Local storage for a replicated live state.
@@ -20,7 +21,6 @@ export interface StateStore<T> {
   current(): T;
   serialize(): T;
 }
-
 export function createPlainStore<T>(): StateStore<T> {
   let ready = false;
   let value: T | undefined;
@@ -86,12 +86,4 @@ function clonePatchValues(delta: Patch[]): Patch[] {
   return delta.map((patch) =>
     patch.op === 'remove' ? patch : { ...patch, value: clonePlainData(patch.value) }
   );
-}
-
-// Structural declaration keeps this browser-reachable file free of node
-// ambient types; the typeof guard already handles environments without it.
-declare const process: { env: Record<string, string | undefined> } | undefined;
-
-function readNodeEnv(): string | undefined {
-  return typeof process !== 'undefined' ? process.env['NODE_ENV'] : undefined;
 }

@@ -194,6 +194,22 @@ describe('state query', () => {
     await recorded.dispose();
   });
 
+  it('sync throwing fetch does not leave inFlight', async () => {
+    let fetchCount = 0;
+    const model = query({
+      fetch: () => {
+        fetchCount += 1;
+        throw new Error('sync failure');
+      },
+      debounceMs: 0,
+      scope,
+    });
+
+    await expect(model.refresh()).rejects.toThrow('sync failure');
+    await expect(model.refresh()).rejects.toThrow('sync failure');
+    expect(fetchCount).toBe(2);
+  });
+
   it('revalidates only while observed and disposes with its scope', async () => {
     const clock = createManualClock();
     const queryScope = createScope();
