@@ -44,7 +44,6 @@ import type { MementosRuntimeClient } from '@core/services/runtime-broker/api/cl
  * immediately in one transaction and never block on a host. The host-artifact half
  * rides the workspace removal verbs: a reachable host removes the worktree now, while
  * a mid-call disconnect leaves the workspace row unchanged for an explicit retry.
- * Nothing submits to the operations kernel.
  */
 
 export type DeleteTaskInput = {

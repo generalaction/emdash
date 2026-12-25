@@ -16,10 +16,9 @@ import { deleteTask, WORKTREE_NOT_REMOVED, type TaskDeletionDependencies } from 
 
 /**
  * Task deletion as a plain function (operation-log retirement spec §3, §7): the
- * desktop-local stages complete immediately in one transaction, the host-artifact half
- * rides the workspace removal verbs (reachable → verb, unreachable → durable tombstone,
- * ADR 0006), and nothing submits to the operations kernel — the dependency surface has
- * no submitter at all. Ported from the retired delete-task-definition tests.
+ * desktop-local stages complete immediately in one transaction, and the host-artifact
+ * half rides the workspace removal verbs (reachable → verb; unreachable → the workspace
+ * row stays unchanged, no tombstone, for an explicit retry).
  */
 describe('deleteTask', () => {
   let fixture: Awaited<ReturnType<typeof openFixture>>;

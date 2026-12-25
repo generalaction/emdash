@@ -122,10 +122,9 @@ export async function prepareCreateTask(
   const branchName = gitPlan?.branch;
   // Tombstone-aware creation admission (ADR 0006, spec §4): a pending deletion
   // tombstone on the target workspace or its branch refuses creation — a data check
-  // against the mirror, the successor to the retired claim-conflict preflight.
-  // Recreating waits for sweep convergence or the user's untrack. The requested
-  // worktree path gets the symmetric check inside the allocator below, which refuses
-  // tombstone-pending paths instead of suffixing past them.
+  // against the mirror. Recreating waits for sweep convergence or the user's untrack.
+  // The requested worktree path gets the symmetric check inside the allocator below,
+  // which refuses tombstone-pending paths instead of suffixing past them.
   const isRemoteHost = project.host.type === 'remote';
   const tombstoneConflict = findWorkspaceTombstoneConflict(
     db,

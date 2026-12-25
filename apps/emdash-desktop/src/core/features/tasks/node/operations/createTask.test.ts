@@ -779,8 +779,7 @@ describe('createTask', () => {
         },
       });
 
-      // One rule (spec §6.3): this path was previously ungated because it only
-      // wrote client SQLite; under host residency it refuses like new-worktree.
+      // One rule (spec §6.3): under host residency this path refuses like new-worktree.
       expect(result.success).toBe(false);
       expect(captured).toHaveLength(0);
       expect(mocks.transaction).not.toHaveBeenCalled();

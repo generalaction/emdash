@@ -48,7 +48,7 @@ describe('executeTeardown', () => {
     expect(deactivateParticipants).not.toHaveBeenCalled();
   });
 
-  it('terminates sessions and deactivates desktop participants', async () => {
+  it('terminates sessions without deactivating desktop participants', async () => {
     const { task, conversations } = makeTask();
     await executeTeardown(dependencies, task, 'workspace-1', 'terminate');
 

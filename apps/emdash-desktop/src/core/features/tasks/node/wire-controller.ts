@@ -159,8 +159,6 @@ export function createTasksWireController(options: {
       generateTaskName: (input) => taskOperations.generateTaskName(input),
       taskList: taskListProvider,
       taskStats: taskStatsProvider,
-      // Plain deletion (no kernel submit); the contract's mutation-result shape stays
-      // for wire compatibility, with no operation id to report.
       delete: async (input) => {
         const result = await options.service.delete(input);
         return result.success ? ok({}) : err(result.error);
