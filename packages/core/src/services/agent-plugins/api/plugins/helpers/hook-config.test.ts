@@ -66,6 +66,15 @@ describe('hook config parsing', () => {
     expect(fs.write).toHaveBeenCalledWith('config.toml.bak', content);
   });
 
+  it('backs up comments after multiline strings with extra closing quotes', async () => {
+    const content = 'basic = """say "hi""""\nliteral = \'\'\'say \'hi\'\'\'\'\n# keep\n';
+    const fs = configFs(content);
+
+    await backupTomlConfig(fs, 'config.toml');
+
+    expect(fs.write).toHaveBeenCalledWith('config.toml.bak', content);
+  });
+
   it('does not overwrite a structurally incompatible JSON hooks field', async () => {
     const fs = configFs('{"hooks":[]}');
     const hooks = buildFlatJsonHookConfig('hooks.json', [{ hookKey: 'Stop', command: 'emdash' }]);

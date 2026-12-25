@@ -148,7 +148,38 @@ describe('AgentHookInstaller', () => {
     );
   });
 
-  it('does not follow symlinked workspace hook files', async () => {
+  it('follows symlinked global hook config files when installation writes', async () => {
+    const homeDir = await makeTempDir();
+    const configRoot = path.join(homeDir, 'global-config');
+    const outsideRoot = path.join(homeDir, 'outside');
+    await nodeFs.mkdir(configRoot);
+    await nodeFs.mkdir(outsideRoot);
+    const configPath = path.join(configRoot, 'hooks.json');
+    const targetPath = path.join(outsideRoot, 'hooks.json');
+    await nodeFs.writeFile(targetPath, 'before');
+    await nodeFs.symlink(targetPath, configPath);
+    let installed = false;
+    const behavior = hookBehavior({
+      resolveConfigRoots: () => [configRoot],
+      getHooksInstalled: async () => installed,
+      writeHooks: async (fs) => {
+        await fs.write('hooks.json', 'installed');
+        installed = true;
+        return ['hooks.json'];
+      },
+    });
+    const installer = createInstaller(homeDir, {}, [hookProvider('global-hooks', behavior)]);
+
+    await expect(
+      installer.ensureHooksInstalled({ providerId: 'global-hooks', workspacePath: '/workspace' })
+    ).resolves.toBe(true);
+
+    expect(installed).toBe(true);
+    await expect(nodeFs.readFile(targetPath, 'utf8')).resolves.toBe('installed');
+    expect((await nodeFs.lstat(configPath)).isSymbolicLink()).toBe(true);
+  });
+
+  it('does not follow symlinked workspace hook files when installation writes', async () => {
     const homeDir = await makeTempDir();
     const workspaceRoot = path.join(homeDir, 'workspace');
     const outsideRoot = path.join(homeDir, 'outside');
@@ -159,12 +190,16 @@ describe('AgentHookInstaller', () => {
       path.join(outsideRoot, 'hooks.json'),
       path.join(workspaceRoot, 'hooks.json')
     );
+    let installed = false;
+    const writeHooks = vi.fn(async (fs) => {
+      await fs.write('hooks.json', 'installed');
+      installed = true;
+      return ['hooks.json'];
+    });
     const behavior = hookBehavior({
       resolveConfigRoots: () => [workspaceRoot],
-      writeHooks: async (fs) => {
-        await fs.write('hooks.json', 'installed');
-        return ['hooks.json'];
-      },
+      getHooksInstalled: async () => installed,
+      writeHooks,
     });
     const installer = createInstaller(homeDir, {}, [
       hookProvider('workspace-hooks', behavior, 'workspace'),
@@ -177,11 +212,15 @@ describe('AgentHookInstaller', () => {
       })
     ).resolves.toBe(true);
 
+    expect(writeHooks).toHaveBeenCalledOnce();
     await expect(nodeFs.readFile(path.join(outsideRoot, 'hooks.json'), 'utf8')).resolves.toBe(
       'outside'
     );
+    await expect(nodeFs.readFile(path.join(workspaceRoot, 'hooks.json'), 'utf8')).resolves.toBe(
+      'installed'
+    );
     expect((await nodeFs.lstat(path.join(workspaceRoot, 'hooks.json'))).isSymbolicLink()).toBe(
-      true
+      false
     );
   });
 });

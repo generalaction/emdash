@@ -74,6 +74,9 @@ function hasTomlComment(content: string): boolean {
       } else if (content.startsWith('"""', index)) {
         mode = 'none';
         index += 2;
+        for (let extraQuotes = 0; extraQuotes < 2 && content[index + 1] === '"'; extraQuotes += 1) {
+          index += 1;
+        }
       }
       continue;
     }
@@ -81,6 +84,9 @@ function hasTomlComment(content: string): boolean {
       if (content.startsWith("'''", index)) {
         mode = 'none';
         index += 2;
+        for (let extraQuotes = 0; extraQuotes < 2 && content[index + 1] === "'"; extraQuotes += 1) {
+          index += 1;
+        }
       }
       continue;
     }

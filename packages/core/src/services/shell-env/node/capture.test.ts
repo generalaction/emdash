@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const spawnMock = vi.fn();
 const existsSyncMock = vi.fn();
@@ -52,6 +52,14 @@ function childResult(
   });
   return child;
 }
+
+beforeEach(() => {
+  vi.spyOn(process, 'kill').mockImplementation(() => true);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe('parseEnvOutput', () => {
   it('parses shell env output and ignores invalid keys', () => {
@@ -178,6 +186,7 @@ describe('captureShellEnv', () => {
       success: false,
       error: { type: 'capture-failed', shell: '/bin/bash', message: 'Timed out after 1ms' },
     });
-    expect(child.kill).toHaveBeenCalledWith('SIGKILL');
+    expect(process.kill).toHaveBeenCalledWith(-child.pid, 'SIGKILL');
+    expect(child.kill).not.toHaveBeenCalled();
   });
 });
