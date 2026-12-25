@@ -18,10 +18,6 @@ import {
   type PromptLibraryListViewModel,
 } from './prompt-library-list-model';
 
-function createPromptId() {
-  return globalThis.crypto?.randomUUID?.() ?? `prompt-${Date.now()}`;
-}
-
 /** Row content (two-line text + tiered actions) — the CollectionView shell owns interaction. */
 function PromptRow({
   item,
@@ -130,7 +126,7 @@ export function PromptLibraryView() {
   const createPrompt = () => {
     void openPromptModal().then((outcome) => {
       if (!outcome.success) return;
-      upsertPrompt({ id: createPromptId(), ...outcome.data }, 'Prompt added');
+      upsertPrompt({ id: crypto.randomUUID(), ...outcome.data }, 'Prompt added');
     });
   };
 
