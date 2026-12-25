@@ -1,11 +1,5 @@
 import type { SerializedError } from '@emdash/shared';
 
-export type AccountInitializeError = AccountSessionPersistenceError;
-
-export type AccountSessionReadError = AccountSessionPersistenceError;
-
-export type AccountSessionValidationError = AccountSessionPersistenceError | AccountAuthServerError;
-
 export type AccountSignInError =
   | AccountInvalidAuthResponseError
   | AccountOAuthError
@@ -21,8 +15,6 @@ export type AccountLinkProviderError =
   | AccountSessionExpiredError
   | AccountSessionPersistenceError
   | AccountUnsupportedProviderError;
-
-export type AccountSignOutError = AccountSessionPersistenceError;
 
 export type AccountLinkStartError =
   | AccountAuthServerError
