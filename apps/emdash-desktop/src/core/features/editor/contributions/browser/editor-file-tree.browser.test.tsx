@@ -6,12 +6,45 @@ import {
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { EditorViewStore } from '@core/features/editor/api/browser/task-editor/stores/editor-view-store';
+import type { TaskEditorTreeState } from '@core/features/tasks/contributions/mementos';
+import type { MementoHandle } from '@core/primitives/mementos/browser';
+import type { PaneLayoutStore } from '@core/primitives/workbench-shell/browser/tabs/pane-layout-store';
 import {
+  EditorFileTree,
   FileTreeGitChangeIndicator,
   FileTreeHeaderBar,
   fileTreeGitStatusTone,
 } from './editor-file-tree';
 import '@emdash/ui/style.css';
+
+const taskView = vi.hoisted(() => ({ editorView: undefined as unknown }));
+vi.mock('@core/features/workbench/api/browser/task-composition-context', () => ({
+  useTaskComposition: () => ({
+    projectId: 'project-1',
+    taskId: 'task-1',
+    editorView: taskView.editorView,
+    paneLayout: { groups: [] },
+  }),
+  useWorkspace: () => ({ path: '/repo', get: () => ({ fileChanges: [] }) }),
+  useWorkspaceId: () => 'workspace-1',
+}));
+vi.mock('@core/features/workbench/api/browser/task-tab-registry', () => ({
+  useTabLayout: () => ({ focusedPane: { activeResourceOfKind: () => undefined } }),
+}));
+vi.mock('@core/features/settings/api/browser/use-app-settings-key', () => ({
+  useAppSettingsKey: () => ({ value: undefined }),
+}));
+vi.mock('@core/manifests/browser/modal-api', () => ({
+  openModal: vi.fn(),
+  useOpenModal: () => vi.fn(),
+}));
+vi.mock('@core/manifests/browser/project-availability-ui', () => ({
+  projectAvailabilityUi: { getLiveActionDisabledReason: () => null },
+}));
+vi.mock('@core/primitives/view-scopes/react', () => ({
+  useViewScope: () => ({ attachRef: () => {} }),
+}));
 
 beforeAll(() => {
   (
@@ -183,5 +216,55 @@ describe('FileTree Git decorations', () => {
     expect(bubble).not.toBeNull();
     expect(bubble).toHaveStyle({ color: 'var(--em-foreground-success)' });
     expect(getComputedStyle(folderName!).color).toBe(getComputedStyle(bubble!).color);
+  });
+});
+
+describe('file search focus request', () => {
+  let host: HTMLDivElement;
+
+  beforeEach(() => {
+    host = document.createElement('div');
+    host.style.cssText = 'width: 400px; height: 240px';
+    document.body.append(host);
+  });
+
+  afterEach(() => host.remove());
+
+  /** Mounts the Files tab as the sidebar does; returns its search input and an unmount. */
+  async function openFilesTab() {
+    const root = createRoot(host);
+    await act(async () => root.render(<EditorFileTree />));
+    const search = host.querySelector<HTMLInputElement>('[aria-label="Search"]');
+    expect(search).not.toBeNull();
+    return { search: search!, close: () => act(async () => root.unmount()) };
+  }
+
+  it('does not refocus search on a later mount', async () => {
+    const store = new EditorViewStore(
+      { groups: [] } as unknown as PaneLayoutStore,
+      'project-1',
+      'workspace-1',
+      {
+        value: { version: '1', expandedPaths: [] },
+      } as unknown as MementoHandle<TaskEditorTreeState>
+    );
+    taskView.editorView = store;
+
+    store.requestFileSearchFocus();
+    const first = await openFilesTab();
+    expect(document.activeElement).toBe(first.search);
+    await first.close();
+
+    const second = await openFilesTab();
+    expect(document.activeElement).not.toBe(second.search);
+
+    // The command still works while the tab is open, and more than once.
+    for (let use = 0; use < 2; use += 1) {
+      await act(async () => store.requestFileSearchFocus());
+      expect(document.activeElement).toBe(second.search);
+      second.search.blur();
+    }
+    await second.close();
+    store.dispose();
   });
 });

@@ -49,7 +49,10 @@ export class EditorViewStore {
   pendingConflictPaths: string[] = [];
   private conflictPrompt: { stop: () => void; users: number } | null = null;
 
-  /** Monotonic signal used by the task-level search command to focus the sidebar input. */
+  /**
+   * Above 0 while the task-level search command waits for the sidebar input to take focus;
+   * the file tree consumes it once the input is focused.
+   */
   fileSearchFocusRequest = 0;
 
   /** One-shot presentation request consumed by the file tree after Runtime reveal settles. */
@@ -91,6 +94,7 @@ export class EditorViewStore {
       files: observable.ref,
       expandedPaths: computed.struct,
       requestFileSearchFocus: action,
+      consumeFileSearchFocusRequest: action,
       consumeRevealFileRequest: action,
       treeHandle: false,
     });
@@ -102,6 +106,10 @@ export class EditorViewStore {
 
   requestFileSearchFocus(): void {
     this.fileSearchFocusRequest += 1;
+  }
+
+  consumeFileSearchFocusRequest(): void {
+    this.fileSearchFocusRequest = 0;
   }
 
   async revealFile(path: string): Promise<void> {
