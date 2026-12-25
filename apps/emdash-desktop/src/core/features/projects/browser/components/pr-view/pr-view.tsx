@@ -21,6 +21,7 @@ import { getGitRepositoryStore } from '@core/features/source-control/api/browser
 import { useSearchFocusHotkeys } from '@core/primitives/keybindings/browser';
 import { useCurrentViewParams } from '@core/primitives/navigation/browser/navigation-hooks';
 import { providerRepositoryErrorMessage } from '@core/primitives/repository/api';
+import { cn } from '@core/primitives/styling/browser/cn';
 import { pullRequestErrorMessage } from '@root/src/core/services/pull-requests/api';
 import {
   usePullRequestsStore,
@@ -30,7 +31,7 @@ import { PrRow } from './pr-row';
 import { ProjectPullRequestsProvider } from './pr-store-provider';
 import { PrSyncStatusCard } from './pr-sync-status-card';
 
-function FilterButton({
+export function FilterButton({
   label,
   active,
   disabled,
@@ -45,10 +46,10 @@ function FilterButton({
     <Popover.Root>
       <Popover.Trigger
         disabled={disabled}
-        className={
-          'flex items-center gap-1 text-sm hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40' +
-          (active ? 'font-medium text-foreground' : 'text-foreground-muted')
-        }
+        className={cn(
+          'flex items-center gap-1 text-sm hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40',
+          active ? 'font-medium text-foreground' : 'text-foreground-muted'
+        )}
       >
         {label}
         <ChevronDownIcon className="size-3.5" />

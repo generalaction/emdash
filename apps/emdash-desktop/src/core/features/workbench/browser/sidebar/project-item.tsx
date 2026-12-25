@@ -113,19 +113,23 @@ export const SidebarProjectItem = observer(function SidebarProjectItem({
       : undefined;
   const navigateToProject = () => navigate(projectViewDef({ projectId }));
 
-  const renderSpinnerWithTooltip = () => {
+  const renderCreationStatus = () => {
     if (!isUnregisteredProject(project)) return null;
-    const label =
-      project.creation.kind === 'failed'
-        ? 'Failed'
-        : UNREGISTERED_STAGE_LABEL[project.creation.stage];
+    const failed = project.creation.kind === 'failed';
+    const label = failed ? 'Failed' : UNREGISTERED_STAGE_LABEL[project.creation.stage];
     return (
       <Tooltip.Root>
-        <Tooltip.Trigger>
-          <SidebarItemMiniButton type="button" disabled aria-label="Loading">
-            <Loader2 className="h-4 w-4 animate-spin text-foreground/60" />
-          </SidebarItemMiniButton>
-        </Tooltip.Trigger>
+        <Tooltip.Trigger
+          render={
+            <SidebarItemMiniButton type="button" aria-label={label}>
+              {failed ? (
+                <TriangleAlert className="h-4 w-4 text-foreground-destructive" />
+              ) : (
+                <Loader2 className="h-4 w-4 animate-spin text-foreground/60" />
+              )}
+            </SidebarItemMiniButton>
+          }
+        />
         <Tooltip.Content>{label}</Tooltip.Content>
       </Tooltip.Root>
     );
@@ -143,7 +147,7 @@ export const SidebarProjectItem = observer(function SidebarProjectItem({
         >
           <div className="flex min-w-0 flex-1 items-center gap-1">
             {project.state === 'unregistered' ? (
-              renderSpinnerWithTooltip()
+              renderCreationStatus()
             ) : (
               <SidebarItemMiniButton
                 type="button"

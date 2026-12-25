@@ -175,6 +175,26 @@ describe('SearchService entity index updates', () => {
     }
   );
 
+  it('renaming an archived task keeps it out of the index', async () => {
+    taskEvents.callHookSync('task:updated', task);
+    await expect(search('task', 'Triage')).resolves.toHaveLength(1);
+    taskEvents.callHookSync('task:archived', task.id, task.projectId);
+
+    taskEvents.callHookSync('task:updated', {
+      ...task,
+      name: 'Triage Renamed',
+      archivedAt: '2026-01-02',
+    });
+    expect(indexRows('task', task.id)).toEqual([]);
+    await expect(search('task', 'Triage')).resolves.toEqual([]);
+
+    // Restoring it puts it back under its new name.
+    taskEvents.callHookSync('task:updated', { ...task, name: 'Triage Renamed' });
+    await expect(search('task', 'Triage')).resolves.toEqual([
+      expect.objectContaining({ id: task.id, title: 'Triage Renamed' }),
+    ]);
+  });
+
   it('replaces repeated project inserts without removing another entity with the same ID', async () => {
     const project: Project = {
       type: 'local',

@@ -223,7 +223,11 @@ describe('TaskManagerStore lifecycle', () => {
     hostState = { kind: 'ready', hostGeneration: 1 };
     wire = createTaskWire();
     mocks.deleteBySubject.mockResolvedValue(undefined);
-    mocks.deleteTasks.mockResolvedValue({ worktreeErrors: [], removedWorktreeTaskIds: [] });
+    mocks.deleteTasks.mockResolvedValue({
+      worktreeErrors: [],
+      removedWorktreeTaskIds: [],
+      failures: [],
+    });
     mocks.getTasks.mockResolvedValue([]);
     mocks.getProjectManagerStore.mockReturnValue({ projects: new Map() });
   });
@@ -341,7 +345,11 @@ describe('TaskManagerStore lifecycle', () => {
     '%s unsaved buffers of a deleted task by whether its worktree was removed: %j',
     async (_verb, removedWorktreeTaskIds) => {
       const manager = makeTaskManager();
-      mocks.deleteTasks.mockResolvedValueOnce({ worktreeErrors: [], removedWorktreeTaskIds });
+      mocks.deleteTasks.mockResolvedValueOnce({
+        worktreeErrors: [],
+        removedWorktreeTaskIds,
+        failures: [],
+      });
       const discardUnder = vi.spyOn(openFileStore, 'discardUnder').mockImplementation(() => {});
       const store = createUnprovisionedTask(makeTask());
       store.transitionToProvisioned(makeTask(), '/tmp/workspace-1', 'workspace-1');
@@ -367,6 +375,7 @@ describe('TaskManagerStore lifecycle', () => {
     mocks.deleteTasks.mockResolvedValueOnce({
       worktreeErrors: ['worktree stayed'],
       removedWorktreeTaskIds: [],
+      failures: [],
     });
     runInAction(() => {
       manager.tasks.set('task-1', createUnprovisionedTask(makeTask()));
@@ -377,6 +386,36 @@ describe('TaskManagerStore lifecycle', () => {
     expect(manager.tasks.has('task-1')).toBe(false);
     expect(vi.mocked(toast.error)).toHaveBeenCalledWith('Worktree not removed', {
       description: 'worktree stayed',
+    });
+    manager.dispose();
+  });
+
+  it('failed bulk delete restores only failed tasks', async () => {
+    const manager = makeTaskManager();
+    const deleted = createUnprovisionedTask(makeTask());
+    const failed = createUnprovisionedTask({ ...makeTask(), id: 'task-2' });
+    const disposeDeleted = vi.spyOn(deleted, 'dispose');
+    const disposeFailed = vi.spyOn(failed, 'dispose');
+    mocks.deleteTasks.mockResolvedValueOnce({
+      worktreeErrors: [],
+      removedWorktreeTaskIds: ['task-1'],
+      failures: [{ taskId: 'task-2', message: 'Project is being deleted.' }],
+    });
+    runInAction(() => {
+      manager.tasks.set('task-1', deleted);
+      manager.tasks.set('task-2', failed);
+    });
+
+    await expect(manager.deleteTasks(['task-1', 'task-2'])).rejects.toThrow(
+      'Project is being deleted.'
+    );
+
+    expect(manager.tasks.has('task-1')).toBe(false);
+    expect(disposeDeleted).toHaveBeenCalledOnce();
+    expect(manager.tasks.get('task-2')).toBe(failed);
+    expect(disposeFailed).not.toHaveBeenCalled();
+    expect(vi.mocked(toast.error)).toHaveBeenCalledExactlyOnceWith('Could not delete task', {
+      description: 'Project is being deleted.',
     });
     manager.dispose();
   });

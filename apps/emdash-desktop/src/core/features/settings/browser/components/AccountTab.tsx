@@ -54,7 +54,8 @@ export function AccountTab() {
 
   const performSignOut = async () => {
     try {
-      await signOutMutation.mutateAsync();
+      const result = await signOutMutation.mutateAsync();
+      if (!result.success) toast.error('Sign out failed', { description: result.error });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Sign out failed';
       toast.error('Sign out failed', { description: message });

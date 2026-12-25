@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   toast: Object.assign(vi.fn(), { error: vi.fn(), warning: vi.fn() }),
   getSession: vi.fn(),
   signIn: vi.fn(),
+  signOut: vi.fn(),
 }));
 
 vi.mock('@emdash/ui/react/primitives', async (importOriginal) => ({
@@ -18,13 +19,16 @@ vi.mock('@core/features/account/api/browser/client', () => ({
   getAccountClient: async () => ({
     getSession: mocks.getSession,
     signIn: mocks.signIn,
+    signOut: mocks.signOut,
     checkHealth: async () => true,
   }),
 }));
 vi.mock('@core/features/integrations/api/browser/use-provider-accounts', () => ({
   invalidateProviderAccountState: async () => undefined,
 }));
-vi.mock('@core/manifests/browser/modal-api', () => ({ useOpenModal: () => vi.fn() }));
+vi.mock('@core/manifests/browser/modal-api', () => ({
+  useOpenModal: () => async () => ({ success: true }),
+}));
 
 const user = { userId: 'u1', username: 'ada', avatarUrl: '', email: '' };
 
@@ -93,5 +97,28 @@ it('warns when sign-in succeeded but GitHub was not connected', async () => {
     .toEqual([
       ['Signed in, but GitHub was not connected', { description: 'secure storage failed' }],
     ]);
+  expect(mocks.toast.error).not.toHaveBeenCalled();
+});
+
+async function signOut() {
+  mocks.getSession.mockResolvedValue({ user, isSignedIn: true, hasAccount: true });
+  await renderTab();
+  await page.getByRole('button', { name: 'Sign Out' }).click();
+  await expect.poll(() => mocks.signOut.mock.calls.length).toBe(1);
+  // The session is read again once signing out has finished.
+  await expect.poll(() => mocks.getSession.mock.calls.length).toBe(2);
+}
+
+it('shows an error when sign-out fails', async () => {
+  mocks.signOut.mockResolvedValue({ success: false, error: 'keychain is locked' });
+  await signOut();
+  await expect
+    .poll(() => mocks.toast.error.mock.calls)
+    .toEqual([['Sign out failed', { description: 'keychain is locked' }]]);
+});
+
+it('shows no error when sign-out succeeds', async () => {
+  mocks.signOut.mockResolvedValue({ success: true });
+  await signOut();
   expect(mocks.toast.error).not.toHaveBeenCalled();
 });

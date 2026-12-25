@@ -93,7 +93,7 @@ vi.mock('@tanstack/react-virtual', () => ({
     measureElement: () => undefined,
   }),
 }));
-vi.mock('../pane-selectors', () => ({ activeDiffEntry: () => null }));
+vi.mock('../pane-selectors', () => ({ activeDiffResource: () => null }));
 vi.mock('./hooks/use-prefetch-diff-models', () => ({
   usePrefetchDiffModels: () => vi.fn(),
 }));

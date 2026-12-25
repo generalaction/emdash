@@ -65,6 +65,9 @@ function setup() {
       });
     },
     parent,
+    scrollToBottomSmoothly() {
+      view?.scrollToBottom({ behavior: 'smooth' });
+    },
     away() {
       view?.setModel(other);
     },
@@ -255,4 +258,59 @@ describe('independent pending and live presentation', () => {
       }
     }
   );
+});
+
+describe('interrupted smooth scroll', () => {
+  const history = (prefix: string, count: number) =>
+    Array.from({ length: count }, (_, i) =>
+      turn(`${prefix}${i}`, i, `Prompt ${i}\n\n${'Some more text to scroll past. '.repeat(20)}`)
+    );
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  async function startJump() {
+    const h = setup();
+    h.state.transcript.history.replace(history('a', 60));
+    h.other.transcript.history.replace(history('b', 20));
+    await wait(300);
+    const scroller = h.parent.querySelector<HTMLElement>('[data-chat-scroll]')!;
+    const fromBottom = () => scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+    scroller.scrollTop = 0;
+    await expect.poll(() => h.state.scroll.get().kind).toBe('anchor');
+    await wait(300);
+    h.scrollToBottomSmoothly();
+    await expect.poll(() => scroller.scrollTop).toBeGreaterThan(0);
+    expect(fromBottom()).toBeGreaterThan(100);
+    return { h, scroller, fromBottom };
+  }
+
+  it('interrupted smooth scrollToBottom still sticks to new replies', async () => {
+    const { h, fromBottom } = await startJump();
+    try {
+      h.away();
+      await wait(300);
+      expect(fromBottom()).toBeLessThanOrEqual(1);
+      h.other.transcript.history.append([turn('reply', 20, 'A new reply. '.repeat(100))]);
+      await wait(500);
+      expect(h.parent.querySelector('[data-user-card="reply-user"]')).not.toBeNull();
+      expect(fromBottom()).toBeLessThanOrEqual(1);
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it('a wheel during a smooth scroll hands the position back to the user', async () => {
+    const { h, scroller, fromBottom } = await startJump();
+    try {
+      scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }));
+      scroller.scrollTop = 400;
+      await expect.poll(() => h.state.scroll.get().kind).toBe('anchor');
+      const anchor = h.state.scroll.get();
+      h.state.transcript.history.append([turn('reply', 60, 'A new reply. '.repeat(100))]);
+      await wait(500);
+      expect(h.state.scroll.get()).toEqual(anchor);
+      expect(fromBottom()).toBeGreaterThan(100);
+    } finally {
+      h.dispose();
+    }
+  });
 });
