@@ -7,8 +7,7 @@ import { promisify } from 'node:util';
 import { describe, expect, it, vi } from 'vitest';
 import type { PortableRelativePath } from '#primitives/path/api';
 import type { CheckoutStatusState } from '#runtimes/git/api';
-import type { CheckoutIdentity } from '#runtimes/git/node/allocation/identity';
-import { gitPath } from '#runtimes/git/node/testing/paths';
+import { checkoutIdentity, gitPath } from '#runtimes/git/node/testing/paths';
 import { createBoundExec, ExecError } from '#services/exec/api';
 import { GitCheckout } from './git-checkout';
 
@@ -42,16 +41,7 @@ async function makeRepo(): Promise<string> {
 
 async function makeCheckout(existingRepo?: string) {
   const repo = existingRepo ?? (await makeRepo());
-  const gitDir = path.join(repo, '.git');
-  const identity = {
-    repositoryId: gitDir,
-    objectStoreId: path.join(gitDir, 'objects'),
-    checkoutId: JSON.stringify([repo, gitDir]),
-    checkoutRoot: repo,
-    gitDir,
-    gitCommonDir: gitDir,
-    objectStoreDir: path.join(gitDir, 'objects'),
-  } as CheckoutIdentity;
+  const identity = checkoutIdentity(repo);
   // LC_ALL=C keeps Git's diagnostics English, as in production.
   const exec = createBoundExec({
     file: 'git',

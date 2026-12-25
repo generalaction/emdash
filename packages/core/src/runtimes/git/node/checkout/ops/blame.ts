@@ -1,7 +1,5 @@
-import { ok, type Result } from '@emdash/shared';
-import { type BlameHunk, type BlameResult, type GitCommandError } from '#runtimes/git/api';
+import { type BlameHunk, type BlameResult } from '#runtimes/git/api';
 import { assertSafeRevision } from '#runtimes/git/node/checkout/errors';
-import { commandFailed } from '#runtimes/git/node/exec/errors';
 import type { BoundExec } from '#services/exec/api';
 
 // Object ids are 40 hex chars in SHA-1 repositories and 64 in SHA-256 ones.
@@ -15,24 +13,16 @@ type CommitMeta = {
   summary: string;
 };
 
-export async function blame(
-  exec: BoundExec,
-  filePath: string,
-  ref?: string
-): Promise<Result<BlameResult, GitCommandError>> {
+export async function blame(exec: BoundExec, filePath: string, ref?: string): Promise<BlameResult> {
   if (ref !== undefined) assertSafeRevision(ref);
-  try {
-    const { stdout } = await exec.exec([
-      'blame',
-      '--porcelain',
-      ...(ref ? [ref] : []),
-      '--',
-      filePath,
-    ]);
-    return ok(parseBlamePorcelain(stdout));
-  } catch (error) {
-    return commandFailed(error);
-  }
+  const { stdout } = await exec.exec([
+    'blame',
+    '--porcelain',
+    ...(ref ? [ref] : []),
+    '--',
+    filePath,
+  ]);
+  return parseBlamePorcelain(stdout);
 }
 
 /**

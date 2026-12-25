@@ -1,12 +1,11 @@
 import type { StatOptions } from 'node:fs';
 import type * as FsPromises from 'node:fs/promises';
-import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ok } from '@emdash/shared';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { FilesRuntime } from '#runtimes/files/node/files-runtime';
-import { runtimeRoot } from '#runtimes/files/node/testing/paths';
+import { makeRoot, runtimeRoot } from '#runtimes/files/node/testing/paths';
 
 // Emulates a host whose filesystem compares names without case (APFS and NTFS by
 // default): lstat finds an entry under any spelling of its name.
@@ -24,16 +23,9 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   };
 });
 
-const roots: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
-
 describe('rename on an insensitive host', () => {
   it('renames when only the letter case changes', async () => {
-    const root = await realpath(await mkdtemp(path.join(tmpdir(), 'emdash-files-rename-')));
-    roots.push(root);
+    const root = await makeRoot('emdash-files-rename-');
     await writeFile(path.join(root, 'Readme.md'), 'hello\n');
     await writeFile(path.join(root, 'notes.md'), 'notes\n');
     const runtime = new FilesRuntime({

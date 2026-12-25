@@ -1,31 +1,15 @@
-import {
-  chmod,
-  mkdir,
-  mkdtemp,
-  readFile,
-  realpath,
-  rm,
-  symlink,
-  writeFile,
-} from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { chmod, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { ok } from '@emdash/shared';
 import { waitFor } from '@emdash/shared/testing';
 import { client, connect, memoryTransportPair, serve, type LiveUpdate } from '@emdash/wire/rpc';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { HostAbsolutePath } from '#primitives/path/api';
 import { filesContract } from '#runtimes/files/api';
 import { FilesRuntime, type FilesRuntimeOptions } from '#runtimes/files/node/files-runtime';
+import { makeRoot as makeTempRoot } from '#runtimes/files/node/testing/paths';
 import { runtimeRoot } from '#runtimes/files/node/testing/paths';
-import type { IWatchService, WatchEvent, WatchOptions } from '#services/fs-watch/api';
+import { ManualWatcher } from '#runtimes/files/node/testing/watchers';
 import { createFilesController } from './controller';
-
-const roots: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
 
 describe('files runtime absolute-path content', () => {
   it('serves one-shot fs operations for an absolute path with no registered root', async () => {
@@ -365,45 +349,4 @@ async function makeRuntime(options: FilesRuntimeOptions = {}) {
   };
 }
 
-async function makeDir(): Promise<string> {
-  const dir = await realpath(await mkdtemp(path.join(tmpdir(), 'emdash-files-absolute-')));
-  roots.push(dir);
-  return dir;
-}
-
-class ManualWatcher implements IWatchService {
-  private readonly entries = new Map<
-    string,
-    { onEvents: (events: WatchEvent[]) => void; options: WatchOptions }
-  >();
-
-  watch(root: string, onEvents: (events: WatchEvent[]) => void, options: WatchOptions = {}) {
-    this.entries.set(root, { onEvents, options });
-    return {
-      ready: async () => ok(undefined),
-      release: async () => {
-        this.entries.delete(root);
-      },
-    };
-  }
-
-  watchedRoots(): string[] {
-    return [...this.entries.keys()];
-  }
-
-  optionsFor(root: string): WatchOptions | undefined {
-    return this.entries.get(root)?.options;
-  }
-
-  emit(root: string, events: WatchEvent[]): void {
-    this.entries.get(root)?.onEvents(events);
-  }
-
-  resync(root: string): void {
-    this.entries.get(root)?.options.onResync?.();
-  }
-
-  async dispose(): Promise<void> {
-    this.entries.clear();
-  }
-}
+const makeDir = () => makeTempRoot('emdash-files-absolute-');

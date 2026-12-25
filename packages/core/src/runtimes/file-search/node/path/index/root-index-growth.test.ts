@@ -1,15 +1,14 @@
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { ok } from '@emdash/shared';
 import { createScope } from '@emdash/shared/concurrency';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PortableRelativePath } from '#primitives/path/api';
-import type { IWatchService } from '#services/fs-watch/api';
 import { DefaultFileSearchExclusions } from '../../exclusions';
 import { GenerationReclaimer } from '../../storage/generation-reclaimer';
 import { SqliteFileSearchStore } from '../../storage/sqlite-file-search-store';
 import { fileSearchStore } from '../../storage/store';
+import { NoopWatchService } from '../../testing/watch';
 import type { PathIndexEntry } from './path-index-store';
 import { RootIndex } from './root-index';
 import type { PathScanOptions, PathScanner } from './scanner';
@@ -35,7 +34,7 @@ describe('RootIndex rebuild growth', () => {
     const index = new RootIndex({
       root,
       store,
-      watcher: new AttachedWatchService(),
+      watcher: new NoopWatchService(),
       scanner: new FixedTreeScanner(),
       exclusions: new DefaultFileSearchExclusions({ caseSensitive: true }),
       scope,
@@ -74,7 +73,7 @@ describe('RootIndex rebuild growth', () => {
       new RootIndex({
         root,
         store,
-        watcher: new AttachedWatchService(),
+        watcher: new NoopWatchService(),
         scanner,
         exclusions: new DefaultFileSearchExclusions({ caseSensitive: true }),
         scope: buildScope,
@@ -180,12 +179,4 @@ class FixedTreeScanner implements PathScanner {
       };
     }
   }
-}
-
-class AttachedWatchService implements IWatchService {
-  watch() {
-    return { ready: async () => ok(undefined), release: async () => {} };
-  }
-
-  async dispose(): Promise<void> {}
 }

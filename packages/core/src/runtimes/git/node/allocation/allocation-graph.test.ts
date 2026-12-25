@@ -49,6 +49,11 @@ const exec: BoundExec = {
   },
 };
 
+const neverReadyWatcher: IWatchService = {
+  watch: () => ({ ready: () => new Promise(() => {}), release: async () => {} }),
+  dispose: async () => {},
+};
+
 describe('GitAllocationGraph', () => {
   afterEach(() => vi.useRealTimers());
 
@@ -62,10 +67,7 @@ describe('GitAllocationGraph', () => {
         exec: async () => ({ stdout: 'blob-oid\n', stderr: '' }),
         execBuffer: read,
       },
-      watcher: {
-        watch: () => ({ ready: () => new Promise(() => {}), release: async () => {} }),
-        dispose: async () => {},
-      },
+      watcher: neverReadyWatcher,
       identityResolver: resolver,
     });
     const scope = createScope();
@@ -98,10 +100,7 @@ describe('GitAllocationGraph', () => {
   it('bounds repository content reads and drops cancelled queued reads', async () => {
     const graph = new GitAllocationGraph({
       exec,
-      watcher: {
-        watch: () => ({ ready: () => new Promise(() => {}), release: async () => {} }),
-        dispose: async () => {},
-      },
+      watcher: neverReadyWatcher,
       identityResolver: resolver,
     });
     const lease = graph.acquireRepository({ repository: hostPath('/repo') });
@@ -138,10 +137,7 @@ describe('GitAllocationGraph', () => {
   it('cancels active and queued content reads when the repository is disposed', async () => {
     const graph = new GitAllocationGraph({
       exec,
-      watcher: {
-        watch: () => ({ ready: () => new Promise(() => {}), release: async () => {} }),
-        dispose: async () => {},
-      },
+      watcher: neverReadyWatcher,
       identityResolver: resolver,
     });
     const lease = graph.acquireRepository({ repository: hostPath('/repo') });
@@ -178,10 +174,7 @@ describe('GitAllocationGraph', () => {
           );
         },
       },
-      watcher: {
-        watch: () => ({ ready: () => new Promise(() => {}), release: async () => {} }),
-        dispose: async () => {},
-      },
+      watcher: neverReadyWatcher,
       identityResolver: resolver,
     });
     const lease = graph.acquireCheckout({ checkout: hostPath('/repo') });
@@ -275,14 +268,11 @@ describe('GitAllocationGraph', () => {
   });
 
   it('allocates a checkout while watcher readiness is still pending', async () => {
-    const watcher: IWatchService = {
-      watch: () => ({
-        ready: () => new Promise(() => {}),
-        release: async () => {},
-      }),
-      dispose: async () => {},
-    };
-    const graph = new GitAllocationGraph({ exec, watcher, identityResolver: resolver });
+    const graph = new GitAllocationGraph({
+      exec,
+      watcher: neverReadyWatcher,
+      identityResolver: resolver,
+    });
 
     const lease = graph.acquireCheckout({ checkout: hostPath('/repo') });
     await expect(lease.ready()).resolves.toMatchObject({

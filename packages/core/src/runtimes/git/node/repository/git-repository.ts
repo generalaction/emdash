@@ -14,10 +14,7 @@ import { toHostAbsolutePath } from '#runtimes/git/node/allocation/paths';
 import { assertSafeGitRemoteUrl, assertSafeRevision } from '#runtimes/git/node/checkout/errors';
 import { commandFailed, gitFailure } from '#runtimes/git/node/exec/errors';
 import type { GitOperationContext } from '#runtimes/git/node/exec/operation-context';
-import {
-  execGitWithProgress,
-  throwIfGitOpAborted,
-} from '#runtimes/git/node/exec/transfer-progress';
+import { execGitWithProgress } from '#runtimes/git/node/exec/transfer-progress';
 import { computeRefsState } from '#runtimes/git/node/repository/ops/refs';
 import {
   computeRemotesState,
@@ -97,7 +94,7 @@ export class GitRepository {
     if (remote) assertSafeRevision(remote);
     if (options.refspec) assertSafeRevision(options.refspec);
     try {
-      throwIfGitOpAborted(context.signal);
+      context.signal?.throwIfAborted();
       await execGitWithProgress(
         this.exec,
         [

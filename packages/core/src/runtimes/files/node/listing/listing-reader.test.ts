@@ -1,18 +1,11 @@
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { deferred } from '@emdash/shared/testing';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { isExpandableListingEntry } from '#runtimes/files/api';
 import { RootPathPolicy } from '#runtimes/files/node/fs/path-policy';
-import { relativePath } from '#runtimes/files/node/testing/paths';
+import { makeRoot as makeTempRoot, relativePath } from '#runtimes/files/node/testing/paths';
 import { ListingReader, type ReadEntry } from './listing-reader';
-
-const roots: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
 
 describe('ListingReader', () => {
   it('reads metadata concurrently with a bounded number of outstanding reads', async () => {
@@ -158,8 +151,4 @@ function names(result: { success: true; data: ReadEntry[] } | { success: false }
   return result.success ? result.data.map((entry) => entry.name).sort() : [];
 }
 
-async function makeRoot(): Promise<string> {
-  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'emdash-listing-reader-')));
-  roots.push(root);
-  return root;
-}
+const makeRoot = () => makeTempRoot('emdash-listing-reader-');

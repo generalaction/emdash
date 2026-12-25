@@ -16,16 +16,11 @@ export type ResolvedEntryPath = {
 
 export type ResolvedFollowedPath = ResolvedEntryPath & {
   realPath: string;
-  outsideRoot: boolean;
 };
 
-export type ResolvedExistingEntryPath = ResolvedEntryPath & {
-  realParentPath: string;
-};
+export type ResolvedExistingEntryPath = ResolvedEntryPath;
 
-export type ResolvedDestinationPath = ResolvedEntryPath & {
-  canonicalParent: string;
-};
+export type ResolvedDestinationPath = ResolvedEntryPath;
 
 export class RootPathPolicy {
   constructor(readonly rootPath: string) {}
@@ -49,7 +44,6 @@ export class RootPathPolicy {
       return ok({
         ...entry.data,
         realPath: canonical,
-        outsideRoot: !containsPath(this.rootPath, canonical),
       });
     } catch (error) {
       return err(toFsError(error, entry.data.path));
@@ -72,7 +66,7 @@ export class RootPathPolicy {
           invalidPath(entry.data.path, 'Entry parent resolves outside the workspace root')
         );
       }
-      return ok({ ...entry.data, realParentPath });
+      return ok(entry.data);
     } catch (error) {
       return err(toFsError(error, entry.data.path));
     }
@@ -93,7 +87,7 @@ export class RootPathPolicy {
         if (!containsPath(this.rootPath, canonicalParent)) {
           return err(invalidPath(entry.data.path, 'Destination parent resolves outside the root'));
         }
-        return ok({ ...entry.data, canonicalParent });
+        return ok(entry.data);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
           return err(toFsError(error, entry.data.path));

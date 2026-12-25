@@ -51,14 +51,8 @@ export function createContentSearchPreview(
   sourceRanges: readonly ContentSearchRange[],
   options: ContentSearchPreviewOptions = {}
 ): ContentSearchPreview {
-  const charsPerMatch = positiveInteger(
-    options.charsPerMatch ?? DEFAULT_CONTENT_PREVIEW_CHARS_PER_MATCH,
-    'charsPerMatch'
-  );
-  const maxLength = positiveInteger(
-    options.maxLength ?? DEFAULT_CONTENT_PREVIEW_MAX_LENGTH,
-    'maxLength'
-  );
+  const charsPerMatch = options.charsPerMatch ?? DEFAULT_CONTENT_PREVIEW_CHARS_PER_MATCH;
+  const maxLength = options.maxLength ?? DEFAULT_CONTENT_PREVIEW_MAX_LENGTH;
   const leadingContextRatio = ratio(options.leadingContextRatio ?? DEFAULT_LEADING_CONTEXT_RATIO);
   const ranges = normalizeRanges(text, sourceRanges);
   const selectedRanges = selectLocations(ranges, text.length, maxLength);
@@ -324,13 +318,6 @@ function isHighSurrogate(codeUnit: number): boolean {
 
 function isLowSurrogate(codeUnit: number): boolean {
   return codeUnit >= 0xdc00 && codeUnit <= 0xdfff;
-}
-
-function positiveInteger(value: number, name: string): number {
-  if (!Number.isInteger(value) || value <= 0) {
-    throw new RangeError(`Content preview ${name} must be a positive integer`);
-  }
-  return value;
 }
 
 function ratio(value: number): number {

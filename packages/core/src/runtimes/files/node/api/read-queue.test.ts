@@ -3,12 +3,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { ok } from '@emdash/shared';
 import { createConcurrencyLimiter } from '@emdash/shared/concurrency';
+import { deferred, type Deferred } from '@emdash/shared/testing';
 import { createTestWire } from '@emdash/wire/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { filesContract } from '#runtimes/files/api';
 import { FilesRuntime } from '#runtimes/files/node/files-runtime';
 import { runtimeRoot } from '#runtimes/files/node/testing/paths';
-import type { IWatchService } from '#services/fs-watch/api';
+import { SilentWatcher } from '#runtimes/files/node/testing/watchers';
 import { createFilesProcedures } from './procedures';
 
 /**
@@ -52,7 +53,7 @@ describe('files read queue', () => {
     releasing = false;
     const slots = createConcurrencyLimiter(2);
     runtime = new FilesRuntime({
-      watcher: noopWatcher(),
+      watcher: new SilentWatcher(),
       idleTtlMs: 0,
       readLimiter: {
         run: (signal, operation) => {
@@ -191,16 +192,6 @@ describe('files read queue', () => {
   });
 });
 
-type Deferred<T> = { promise: Promise<T>; resolve(value: T): void };
-
-function deferred<T>(): Deferred<T> {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((settle) => {
-    resolve = settle;
-  });
-  return { promise, resolve };
-}
-
 /** Counts arrivals; `nth(n)` settles once the nth (0-based) arrival has happened. */
 type Arrivals = { arrive(): void; nth(index: number): Promise<void> };
 
@@ -214,12 +205,5 @@ function arrivals(): Arrivals {
       count += 1;
     },
     nth: (index) => at(index).promise,
-  };
-}
-
-function noopWatcher(): IWatchService {
-  return {
-    watch: () => ({ ready: async () => ok(undefined), release: async () => {} }),
-    dispose: async () => {},
   };
 }

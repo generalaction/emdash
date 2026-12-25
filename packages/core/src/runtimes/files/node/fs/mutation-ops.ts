@@ -9,18 +9,14 @@ import type { RootChange, RootResource } from '#runtimes/files/node/root/root-re
 
 export async function createFileInRoot(
   root: RootResource,
-  input: { path: PortableRelativePath; content?: string }
+  input: { path: PortableRelativePath }
 ): Promise<Result<RootChange[], FsError>> {
   const destination = await root.paths.resolveDestination(input.path);
   if (!destination.success) return destination;
   return root.runFileMutation(destination.data.absolutePath, async () => {
     try {
       const handle = await open(destination.data.absolutePath, 'wx');
-      try {
-        if (input.content !== undefined) await handle.writeFile(input.content, 'utf8');
-      } finally {
-        await handle.close();
-      }
+      await handle.close();
       return ok<RootChange[]>([{ kind: 'create', path: destination.data.path }]);
     } catch (error) {
       return err(toFsError(error, destination.data.path));

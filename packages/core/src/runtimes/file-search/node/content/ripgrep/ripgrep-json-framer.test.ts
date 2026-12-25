@@ -53,8 +53,6 @@ describe('RipgrepJsonFramer', () => {
     expect(oversized.push(bytes('😀a\n'))).toEqual([
       {
         type: 'oversized-record',
-        maxRecordBytes: 4,
-        observedRecordBytes: 5,
       },
     ]);
   });
@@ -66,8 +64,6 @@ describe('RipgrepJsonFramer', () => {
     expect(framer.push(bytes('456'))).toEqual([
       {
         type: 'oversized-record',
-        maxRecordBytes: 5,
-        observedRecordBytes: 6,
       },
     ]);
     expect(framer.push(bytes('789\nok\n'))).toEqual([{ type: 'line', line: 'ok' }]);
@@ -80,8 +76,6 @@ describe('RipgrepJsonFramer', () => {
     expect(framer.push(bytes('123456789\nok\nend'))).toEqual([
       {
         type: 'oversized-record',
-        maxRecordBytes: 5,
-        observedRecordBytes: 9,
       },
       { type: 'line', line: 'ok' },
     ]);
@@ -94,13 +88,9 @@ describe('RipgrepJsonFramer', () => {
     expect(framer.push(bytes('abc\ndef\nok\n'))).toEqual([
       {
         type: 'oversized-record',
-        maxRecordBytes: 2,
-        observedRecordBytes: 3,
       },
       {
         type: 'oversized-record',
-        maxRecordBytes: 2,
-        observedRecordBytes: 3,
       },
       { type: 'line', line: 'ok' },
     ]);
@@ -112,8 +102,6 @@ describe('RipgrepJsonFramer', () => {
     expect(framer.push(bytes('abcd'))).toEqual([
       {
         type: 'oversized-record',
-        maxRecordBytes: 3,
-        observedRecordBytes: 4,
       },
     ]);
     expect(framer.push(bytes('efgh'))).toEqual([]);

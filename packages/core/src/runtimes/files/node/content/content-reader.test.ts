@@ -1,16 +1,9 @@
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { RootPathPolicy } from '#runtimes/files/node/fs/path-policy';
-import { relativePath } from '#runtimes/files/node/testing/paths';
+import { makeRoot as makeTempRoot, relativePath } from '#runtimes/files/node/testing/paths';
 import { ContentReader } from './content-reader';
-
-const roots: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
 
 describe('ContentReader', () => {
   it('classifies EOL, over-limit, binary content, and unavailable files', async () => {
@@ -48,8 +41,4 @@ describe('ContentReader', () => {
   });
 });
 
-async function makeRoot(): Promise<string> {
-  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'emdash-content-reader-')));
-  roots.push(root);
-  return root;
-}
+const makeRoot = () => makeTempRoot('emdash-content-reader-');

@@ -1,10 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CONTENT_SEARCH_DEFAULT_LIMIT,
   CONTENT_SEARCH_MAX_LIMIT,
   CONTENT_SEARCH_MAX_PREVIEW_LENGTH,
   FILE_SEARCH_MAX_QUERY_LENGTH,
-  PATH_SEARCH_DEFAULT_LIMIT,
   PATH_SEARCH_MAX_LIMIT,
   contentSearchInputSchema,
   contentSearchProgressSchema,
@@ -29,8 +27,6 @@ describe('file-search schemas', () => {
       query: 'button',
       kinds: ['file', 'directory'],
     });
-    expect(PATH_SEARCH_DEFAULT_LIMIT).toBe(20);
-    expect(CONTENT_SEARCH_DEFAULT_LIMIT).toBe(1_000);
   });
 
   it('allows an empty path query and requires at least one unique entry kind', () => {

@@ -5,7 +5,6 @@ import {
   mkdtemp,
   readdir,
   readFile,
-  realpath,
   rm,
   stat,
   symlink,
@@ -13,21 +12,19 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { ok } from '@emdash/shared';
 import { client, connect, memoryTransportPair, serve } from '@emdash/wire/rpc';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { filesContract, listingEntryName } from '#runtimes/files/api';
 import { FilesRuntime, type FilesRuntimeOptions } from '#runtimes/files/node/files-runtime';
-import { relativePath, runtimeRoot } from '#runtimes/files/node/testing/paths';
-import type { IWatchService, WatchEvent, WatchOptions } from '#services/fs-watch/api';
+import {
+  makeRoot as makeTempRoot,
+  relativePath,
+  runtimeRoot,
+} from '#runtimes/files/node/testing/paths';
+import { SilentWatcher } from '#runtimes/files/node/testing/watchers';
 import { createFilesController } from './controller';
 
-const roots: string[] = [];
 const NAMES_FOLD_CASE = await namesFoldCase();
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
 
 describe('files runtime fs mutations', () => {
   it('creates files and directories at absolute paths', async () => {
@@ -400,11 +397,7 @@ describe('files runtime fs mutations', () => {
     }
   });
 
-  // Spec §3.4: the runtime reflects its own stateless mutations into affected
-  // folder listings at ack time. The watcher here is a stub that never emits,
-  // so every listing update observed after a mutation ack must come from the
-  // synchronous republish path.
-  it('reflects fs mutations into listed folders at ack time without the watcher', async () => {
+  it('reflects fs mutations into listed folders at ack time without watcher events', async () => {
     const dir = await makeDir();
     await mkdir(path.join(dir, 'src'));
     await writeFile(path.join(dir, 'src/kept.ts'), 'kept\n');
@@ -473,11 +466,7 @@ async function makeRuntime(options: FilesRuntimeOptions = {}) {
   };
 }
 
-async function makeDir(): Promise<string> {
-  const dir = await realpath(await mkdtemp(path.join(tmpdir(), 'emdash-files-mutations-')));
-  roots.push(dir);
-  return dir;
-}
+const makeDir = () => makeTempRoot('emdash-files-mutations-');
 
 async function settlesWithin<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -497,27 +486,6 @@ async function settlesWithin<T>(promise: Promise<T>, timeoutMs: number): Promise
 }
 
 /** Accepts watch registrations but never reports any filesystem events. */
-class SilentWatcher implements IWatchService {
-  private readonly entries = new Map<
-    string,
-    { onEvents: (events: WatchEvent[]) => void; options: WatchOptions }
-  >();
-
-  watch(root: string, onEvents: (events: WatchEvent[]) => void, options: WatchOptions = {}) {
-    this.entries.set(root, { onEvents, options });
-    return {
-      ready: async () => ok(undefined),
-      release: async () => {
-        this.entries.delete(root);
-      },
-    };
-  }
-
-  async dispose(): Promise<void> {
-    this.entries.clear();
-  }
-}
-
 /** Whether this file system treats names that differ only by case as one name. */
 async function namesFoldCase(): Promise<boolean> {
   const probe = await mkdtemp(path.join(tmpdir(), 'emdash-files-case-'));

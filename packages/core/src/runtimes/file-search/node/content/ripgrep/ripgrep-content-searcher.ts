@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
 import { abortReason } from '@emdash/shared/scheduling';
+import type { ExclusionMatcher } from '#primitives/exclusion-policy/api';
 import type { EnvSource } from '#primitives/exec/api';
 import { parsePortableRelativePath, type PortableRelativePath } from '#primitives/path/api';
 import {
@@ -8,7 +9,7 @@ import {
   type ContentSearchResult,
 } from '#runtimes/file-search/api';
 import { createBoundExec, type BoundExec } from '#services/exec/api';
-import { DefaultFileSearchExclusions, type FileSearchExclusions } from '../../exclusions';
+import { DefaultFileSearchExclusions } from '../../exclusions';
 import { containsNativePath } from '../../native-paths';
 import { errorMessage, nodeErrorCode } from '../../node-errors';
 import type {
@@ -28,7 +29,7 @@ const DEFAULT_MAX_JSON_RECORD_BYTES = 32 * 1024 * 1024;
 type RipgrepContentSearcherOptions = Readonly<{
   executable?: string;
   env?: EnvSource;
-  exclusions: FileSearchExclusions;
+  exclusions: ExclusionMatcher;
   maxRecordBytes?: number;
 }>;
 
@@ -41,17 +42,14 @@ type RipgrepRunState =
 export class RipgrepContentSearcher implements FileContentSearcher {
   private readonly executable: string;
   private readonly env: EnvSource;
-  private readonly exclusions: FileSearchExclusions;
+  private readonly exclusions: ExclusionMatcher;
   private readonly maxRecordBytes: number;
 
   constructor(options: RipgrepContentSearcherOptions) {
     this.executable = options.executable ?? 'rg';
     this.env = options.env ?? (async () => process.env);
     this.exclusions = options.exclusions;
-    this.maxRecordBytes = positiveSafeInteger(
-      options.maxRecordBytes ?? DEFAULT_MAX_JSON_RECORD_BYTES,
-      'maxRecordBytes'
-    );
+    this.maxRecordBytes = options.maxRecordBytes ?? DEFAULT_MAX_JSON_RECORD_BYTES;
   }
 
   async search(
@@ -74,7 +72,7 @@ async function runRipgrep(
   executable: BoundExec,
   input: ResolvedContentSearchInput,
   context: ContentSearchContext,
-  exclusions: FileSearchExclusions,
+  exclusions: ExclusionMatcher,
   maxRecordBytes: number
 ): Promise<Result<ContentSearchResult, ContentSearchExecutionError>> {
   const args = createRipgrepContentSearchArgs(input, exclusions);
@@ -98,6 +96,13 @@ async function runRipgrep(
       if (settled) return;
       settled = true;
       reject(error);
+    };
+    const succeedWithMatches = (complete: boolean): void => {
+      try {
+        succeed(ok(accumulator.result(complete)));
+      } catch (error) {
+        crash(error);
+      }
     };
     const kill = (): void => {
       try {
@@ -127,11 +132,7 @@ async function runRipgrep(
       if (!line.trim() || state.kind !== 'running') return;
       const remainingOccurrences = accumulator.remainingOccurrences(limit);
       const remainingTextLength = accumulator.remainingTextLength();
-      if (remainingOccurrences === 0) {
-        stopForLimit();
-        return;
-      }
-      if (remainingTextLength === 0) {
+      if (remainingOccurrences === 0 || remainingTextLength === 0) {
         stopForLimit();
         return;
       }
@@ -229,22 +230,14 @@ async function runRipgrep(
 
       if (code !== 0 && code !== 1) {
         if (receivedValidJsonRecord) {
-          try {
-            succeed(ok(accumulator.result(false)));
-          } catch (error) {
-            crash(error);
-          }
+          succeedWithMatches(false);
         } else {
           succeed(err(ripgrepExitError(input, code, stderr)));
         }
         return;
       }
 
-      try {
-        succeed(ok(accumulator.result(!skippedOversizedRecord)));
-      } catch (error) {
-        crash(error);
-      }
+      succeedWithMatches(!skippedOversizedRecord);
     });
     child.stdin.end();
 
@@ -259,11 +252,7 @@ async function runRipgrep(
           succeed(err(ioError(input, errorMessage(state.error, 'Unable to parse ripgrep output'))));
           return true;
         case 'limit':
-          try {
-            succeed(ok(accumulator.result(false)));
-          } catch (error) {
-            crash(error);
-          }
+          succeedWithMatches(false);
           return true;
       }
     }
@@ -319,11 +308,4 @@ function spawnError(
 
 function ioError(input: ResolvedContentSearchInput, message: string): ContentSearchExecutionError {
   return { type: 'io', root: input.root, message };
-}
-
-function positiveSafeInteger(value: number, name: string): number {
-  if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new RangeError(`${name} must be a positive safe integer`);
-  }
-  return value;
 }

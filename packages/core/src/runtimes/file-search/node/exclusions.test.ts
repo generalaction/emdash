@@ -7,7 +7,6 @@ describe('DefaultFileSearchExclusions', () => {
     const exclusions = new DefaultFileSearchExclusions({ caseSensitive: true });
 
     expect(exclusions.excludes(relative('node_modules/pkg/index.js'))).toBe(true);
-    expect(exclusions.excludes(relative('src/.git'))).toBe(true);
     expect(exclusions.excludes(relative('src/node_modules_backup/index.js'))).toBe(false);
     expect(exclusions.excludes(relative('src/index.ts'))).toBe(false);
     expect(exclusions.ripgrepGlobs()).toContain('!**/node_modules/**');

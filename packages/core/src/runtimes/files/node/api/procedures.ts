@@ -1,13 +1,10 @@
 import type { ContractImpl } from '@emdash/wire/rpc';
-import { filesContract, type FilesContract } from '#runtimes/files/api';
+import type { FilesContract } from '#runtimes/files/api';
 import type { FilesRuntime } from '#runtimes/files/node/files-runtime';
 
 export type FilesProcedures = ContractImpl<FilesContract>;
 
-export function createFilesProcedures(
-  runtime: FilesRuntime,
-  contract: FilesContract = filesContract
-): FilesProcedures {
+export function createFilesProcedures(runtime: FilesRuntime): FilesProcedures {
   return {
     getHomeDir: () => runtime.getHomeDir(),
     fs: {
@@ -30,7 +27,7 @@ export function createFilesProcedures(
       delete: (input) => runtime.fs.delete(input),
       listDirectory: (input) => runtime.fs.listDirectory(input),
     },
-    listing: runtime.listing.modelHost(contract.listing),
-    content: runtime.content.modelHost(contract.content),
+    listing: runtime.listing.model,
+    content: runtime.content.model,
   };
 }

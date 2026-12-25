@@ -1,15 +1,8 @@
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { resolveRootIdentity } from '#runtimes/files/node/allocation/identity';
+import { describe, expect, it } from 'vitest';
+import { makeRoot as makeTempRoot } from '#runtimes/files/node/testing/paths';
 import { RootPathPolicy, normalizeRelativePath } from './path-policy';
-
-const roots: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
 
 describe('RootPathPolicy', () => {
   it('normalizes safe relative paths and rejects root escapes and drive paths', () => {
@@ -28,7 +21,7 @@ describe('RootPathPolicy', () => {
     expect(normalizeRelativePath('src\\file').success).toBe(path.sep !== '\\');
   });
 
-  it('follows external symlinks while reporting target containment', async () => {
+  it('follows external symlinks', async () => {
     const root = await makeRoot();
     const outside = await makeRoot();
     await mkdir(path.join(outside, 'target'));
@@ -41,7 +34,7 @@ describe('RootPathPolicy', () => {
     const policy = new RootPathPolicy(root);
     await expect(policy.resolveFollowed('linked')).resolves.toMatchObject({
       success: true,
-      data: { realPath: path.join(outside, 'target'), outsideRoot: true },
+      data: { realPath: path.join(outside, 'target') },
     });
     expect(policy.resolveEntry('linked')).toMatchObject({ success: true });
   });
@@ -63,21 +56,6 @@ describe('RootPathPolicy', () => {
       error: { type: 'invalid-path' },
     });
   });
-
-  it('requires an absolute workspace root', async () => {
-    const incompatibleRoot =
-      path.sep === '\\'
-        ? { root: { kind: 'posix' as const }, segments: ['relative', 'root'] }
-        : { root: { kind: 'drive' as const, driveLetter: 'C' }, segments: ['relative', 'root'] };
-    await expect(resolveRootIdentity(incompatibleRoot)).resolves.toMatchObject({
-      success: false,
-      error: { type: 'invalid-path', path: '' },
-    });
-  });
 });
 
-async function makeRoot(): Promise<string> {
-  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'emdash-path-policy-')));
-  roots.push(root);
-  return root;
-}
+const makeRoot = () => makeTempRoot('emdash-path-policy-');

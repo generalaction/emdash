@@ -4,7 +4,8 @@ import { cell, expose } from '@emdash/wire/state';
 import { createTestWire } from '@emdash/wire/testing';
 import { describe, expect, it } from 'vitest';
 import { fileSearchContract, type ActiveRootStatus } from '#runtimes/file-search/api';
-import { hostPath as absolute, relativePath as relative } from '../testing/paths';
+import { hostAbsolutePathFromNative } from '../native-paths';
+import { relativePath as relative } from '../testing/paths';
 import { createFileSearchController } from './controller';
 import type { FileSearchRuntimeApi } from './procedures';
 
@@ -46,7 +47,7 @@ describe('createFileSearchController', () => {
       },
     };
     const wire = createTestWire(fileSearchContract, createFileSearchController(runtime));
-    const root = absolute('/workspace');
+    const root = hostAbsolutePathFromNative('/workspace');
 
     try {
       await expect(

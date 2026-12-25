@@ -5,11 +5,10 @@ import { createScope, type Scope } from '@emdash/shared/concurrency';
 import type Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { StoreHandle } from '#primitives/sqlite-store/api';
-import { RootWatchError } from '../path/index/errors';
+import { hostAbsolutePathFromNative } from '../native-paths';
 import type { RootIndex } from '../path/index/root-index';
 import { SqliteFileSearchStore } from '../storage/sqlite-file-search-store';
 import { fileSearchStore, type FileSearchDb } from '../storage/store';
-import { hostPath as absolute } from '../testing/paths';
 import type { RegisteredRoot, StoredFileSearchRoot } from './registered-root';
 import { NodeFileSearchRootResolver } from './root-identity';
 import { FileSearchRootRegistry } from './root-registry';
@@ -29,7 +28,7 @@ describe('FileSearchRootRegistry', () => {
     const rootPath = await createRoot();
     const createRegistered = vi.fn(fakeRoot);
     const { registry } = createRegistry({ createRoot: createRegistered });
-    const root = absolute(rootPath);
+    const root = hostAbsolutePathFromNative(rootPath);
 
     await expect(registry.acquireRoot({ root })).resolves.toMatchObject({ success: true });
     expect(createRegistered).toHaveBeenCalledOnce();
@@ -42,7 +41,7 @@ describe('FileSearchRootRegistry', () => {
     const rootPath = await createRoot();
     const createRegistered = vi.fn(fakeRoot);
     const { registry } = createRegistry({ createRoot: createRegistered });
-    const root = absolute(rootPath);
+    const root = hostAbsolutePathFromNative(rootPath);
 
     const first = await registry.acquireRoot({ root });
     if (!first.success) throw new Error('Expected lease to acquire');
@@ -62,7 +61,7 @@ describe('FileSearchRootRegistry', () => {
     const rootPath = await createRoot();
     const createRegistered = vi.fn(fakeRoot);
     const { registry } = createRegistry({ createRoot: createRegistered });
-    const root = absolute(rootPath);
+    const root = hostAbsolutePathFromNative(rootPath);
 
     await registry.acquireRoot({ root, exclusions: ['dist', 'build'] });
     await registry.acquireRoot({ root, exclusions: ['build', 'dist'] });
@@ -74,7 +73,7 @@ describe('FileSearchRootRegistry', () => {
   it('keeps durable registrations when registry shutdown stops maintenance', async () => {
     const rootPath = await createRoot();
     const { registry, store } = createRegistry();
-    await registry.acquireRoot({ root: absolute(rootPath) });
+    await registry.acquireRoot({ root: hostAbsolutePathFromNative(rootPath) });
 
     await registry.dispose();
 
@@ -88,7 +87,7 @@ describe('FileSearchRootRegistry', () => {
     const { registry } = createRegistry({ store, createRoot: createRegistered });
 
     expect(createRegistered).not.toHaveBeenCalled();
-    expect(registry.resolveRegisteredRoot(absolute(rootPath))).toMatchObject({
+    expect(registry.resolveRegisteredRoot(hostAbsolutePathFromNative(rootPath))).toMatchObject({
       success: false,
       error: { type: 'root-not-registered' },
     });
@@ -124,7 +123,7 @@ describe('FileSearchRootRegistry', () => {
 
   it('never prunes a root that registers while its validation probe is in flight', async () => {
     const rootPath = await createRoot();
-    const root = absolute(rootPath);
+    const root = hostAbsolutePathFromNative(rootPath);
     const store = await createPersistedStore(rootPath);
     let enterProbe: () => void = () => {};
     const probeEntered = new Promise<void>((resolve) => {
@@ -157,7 +156,9 @@ describe('FileSearchRootRegistry', () => {
     const createRegistered = vi.fn(fakeRoot);
     const { registry } = createRegistry({ store, createRoot: createRegistered });
 
-    await expect(registry.evictRoot({ root: absolute(rootPath) })).resolves.toEqual({
+    await expect(
+      registry.evictRoot({ root: hostAbsolutePathFromNative(rootPath) })
+    ).resolves.toEqual({
       success: true,
       data: undefined,
     });
@@ -167,7 +168,7 @@ describe('FileSearchRootRegistry', () => {
 
   it('shares maintenance across identical leases and stops after the last release', async () => {
     const rootPath = await createRoot();
-    const root = absolute(rootPath);
+    const root = hostAbsolutePathFromNative(rootPath);
     const createRegistered = vi.fn(fakeRoot);
     const { registry, store } = createRegistry({ createRoot: createRegistered });
 
@@ -190,7 +191,7 @@ describe('FileSearchRootRegistry', () => {
 
   it('rejects a concurrent conflicting exclusion policy with a typed error', async () => {
     const rootPath = await createRoot();
-    const root = absolute(rootPath);
+    const root = hostAbsolutePathFromNative(rootPath);
     const { registry } = createRegistry();
 
     const holder = await registry.acquireRoot({ root, exclusions: ['dist'] });
@@ -207,7 +208,7 @@ describe('FileSearchRootRegistry', () => {
 
   it('hands over deterministically when release precedes a different-policy acquire', async () => {
     const rootPath = await createRoot();
-    const root = absolute(rootPath);
+    const root = hostAbsolutePathFromNative(rootPath);
     const createRegistered = vi.fn(fakeRoot);
     const { registry } = createRegistry({ createRoot: createRegistered });
 
@@ -227,7 +228,7 @@ describe('FileSearchRootRegistry', () => {
 
   it('invalidates outstanding leases when the root is evicted', async () => {
     const rootPath = await createRoot();
-    const root = absolute(rootPath);
+    const root = hostAbsolutePathFromNative(rootPath);
     const { registry, store } = createRegistry();
     const lease = await registry.acquireRoot({ root });
     if (!lease.success) throw new Error('Expected lease to acquire');
@@ -249,11 +250,13 @@ describe('FileSearchRootRegistry', () => {
     const failure = Object.assign(new Error('root disappeared'), { code: 'ENOENT' });
     const { registry, store } = createRegistry({
       createRoot: (_record, _scope, _exclusions, _fingerprint) => {
-        throw new RootWatchError('File-search watcher could not be created for the root', failure);
+        throw failure;
       },
     });
 
-    await expect(registry.acquireRoot({ root: absolute(rootPath) })).resolves.toMatchObject({
+    await expect(
+      registry.acquireRoot({ root: hostAbsolutePathFromNative(rootPath) })
+    ).resolves.toMatchObject({
       success: false,
       error: { type: 'root-unavailable', reason: 'not-found' },
     });
@@ -271,17 +274,14 @@ describe('FileSearchRootRegistry', () => {
     const { registry } = createRegistry({
       store,
       createRoot: (_record, _scope, _exclusions, _fingerprint) => {
-        throw new RootWatchError(
-          'File-search watcher could not be created for the root',
-          attachmentFailure
-        );
+        throw attachmentFailure;
       },
     });
 
-    const registration = registry.acquireRoot({ root: absolute(rootPath) });
+    const registration = registry.acquireRoot({ root: hostAbsolutePathFromNative(rootPath) });
     await expect(registration).rejects.toBeInstanceOf(AggregateError);
     await expect(registration).rejects.toMatchObject({
-      errors: [{ cause: attachmentFailure }, rollbackFailure],
+      errors: [attachmentFailure, rollbackFailure],
     });
     expect(store.listRoots()).toHaveLength(1);
   });
@@ -323,7 +323,9 @@ function createRegistry(
 }
 
 async function createPersistedStore(rootPath: string): Promise<SqliteFileSearchStore> {
-  const resolved = await new NodeFileSearchRootResolver().resolve(absolute(rootPath));
+  const resolved = await new NodeFileSearchRootResolver().resolve(
+    hostAbsolutePathFromNative(rootPath)
+  );
   if (!resolved.success) throw new Error('Expected root to resolve');
   const store = createStore();
   store.upsertRoot(resolved.data);

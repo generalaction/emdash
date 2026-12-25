@@ -1,10 +1,10 @@
 import { createController, type Controller } from '@emdash/wire/rpc';
-import { gitContract, type GitContract } from '#runtimes/git/api';
+import { gitContract } from '#runtimes/git/api';
 import type { GitRuntime } from '#runtimes/git/node/git-runtime';
 import { createGitProcedures } from './procedures';
 
 export type GitControllerOptions = {
-  contract?: GitContract;
+  contract?: typeof gitContract;
 };
 
 export function createGitController(

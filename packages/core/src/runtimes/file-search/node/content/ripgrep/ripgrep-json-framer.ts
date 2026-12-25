@@ -7,8 +7,6 @@ export type RipgrepJsonFramerEvent =
     }>
   | Readonly<{
       type: 'oversized-record';
-      maxRecordBytes: number;
-      observedRecordBytes: number;
     }>;
 
 export type RipgrepJsonFramerOptions = Readonly<{
@@ -54,7 +52,6 @@ export class RipgrepJsonFramer {
 
     if (this.discardingOversizedRecord) {
       this.discardingOversizedRecord = false;
-      this.recordByteLength = 0;
       return events;
     }
     if (this.recordByteLength > 0) {
@@ -76,11 +73,7 @@ export class RipgrepJsonFramer {
         if (observedRecordBytes > this.maxRecordBytes) {
           this.discardingOversizedRecord = true;
           this.recordByteLength = 0;
-          events.push({
-            type: 'oversized-record',
-            maxRecordBytes: this.maxRecordBytes,
-            observedRecordBytes,
-          });
+          events.push({ type: 'oversized-record' });
         } else if (newline >= 0) {
           this.append(segment);
           events.push({ type: 'line', line: this.decodeRecord() });
@@ -93,7 +86,6 @@ export class RipgrepJsonFramer {
       if (newline < 0) return;
       if (this.discardingOversizedRecord) {
         this.discardingOversizedRecord = false;
-        this.recordByteLength = 0;
       }
       offset = newline + 1;
     }

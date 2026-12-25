@@ -15,7 +15,7 @@ import {
   serve,
   type LiveUpdate,
 } from '@emdash/wire/rpc';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { gitContract } from '#runtimes/git/api';
 import { GitCheckout } from '#runtimes/git/node/checkout/git-checkout';
 import { GitRuntime } from '#runtimes/git/node/git-runtime';
@@ -39,12 +39,13 @@ function makeClient(runtime: GitRuntime) {
   const controller = createGitController(runtime);
   const stop = serve(pair.right, controller);
   const contractClient = client(gitContract, connect(pair.left));
+  onTestFinished(async () => {
+    stop();
+    await controller.dispose?.();
+    await runtime.dispose();
+  });
   return {
     client: contractClient,
-    dispose: () => {
-      stop();
-      controller.dispose?.();
-    },
   };
 }
 
@@ -68,7 +69,9 @@ async function makeRepo(): Promise<string> {
   await writeFile(path.join(repo, 'tracked.txt'), 'before\n', 'utf8');
   await execFileAsync('git', ['add', 'tracked.txt'], { cwd: repo });
   await execFileAsync('git', ['commit', '-m', 'initial'], { cwd: repo });
-  return await realpath(repo);
+  const resolved = await realpath(repo);
+  onTestFinished(() => rm(resolved, { recursive: true, force: true }));
+  return resolved;
 }
 
 async function makeRepoAndBareRemote(): Promise<{ repo: string; remote: string }> {
@@ -123,96 +126,83 @@ describe('createGitController', () => {
       stop();
       controller.dispose?.();
       await runtime.dispose();
-      await rm(repo, { recursive: true, force: true });
     }
   });
 
   it('serves live snapshots and streams checkout status updates through a mutation', async () => {
     const repo = await makeRepo();
     const runtime = new GitRuntime({ watcher: createNoopWatcher() });
-    const { client: git, dispose } = makeClient(runtime);
+    const { client: git } = makeClient(runtime);
 
-    try {
-      const repository = repositorySelector(repo);
-      const refs = await git.repository.model.state(repository, 'refs').snapshot();
-      expect(refs.data.branches).toEqual([
-        expect.objectContaining({ type: 'local', ref: 'refs/heads/main' }),
-      ]);
+    const repository = repositorySelector(repo);
+    const refs = await git.repository.model.state(repository, 'refs').snapshot();
+    expect(refs.data.branches).toEqual([
+      expect.objectContaining({ type: 'local', ref: 'refs/heads/main' }),
+    ]);
 
-      const checkout = checkoutSelector(repo);
-      await writeFile(path.join(repo, 'tracked.txt'), 'after\n', 'utf8');
+    const checkout = checkoutSelector(repo);
+    await writeFile(path.join(repo, 'tracked.txt'), 'after\n', 'utf8');
 
-      const updates: LiveUpdate[] = [];
-      const detach = await git.checkout.model
-        .state(checkout, 'status')
-        .attach((update) => updates.push(update));
+    const updates: LiveUpdate[] = [];
+    const detach = await git.checkout.model
+      .state(checkout, 'status')
+      .attach((update) => updates.push(update));
 
-      const stageResult = await git.checkout.model.mutate('stage', {
-        key: checkout,
-        input: { paths: [gitPath('tracked.txt')] },
-      });
-      expect(stageResult.success).toBe(true);
+    const stageResult = await git.checkout.model.mutate('stage', {
+      key: checkout,
+      input: { paths: [gitPath('tracked.txt')] },
+    });
+    expect(stageResult.success).toBe(true);
 
-      await waitFor(() => updates.length > 0, 'expected a status update after staging');
+    await waitFor(() => updates.length > 0, 'expected a status update after staging');
 
-      const status = await git.checkout.model.state(checkout, 'status').snapshot();
-      expect(status.data.kind).toBe('ok');
-      if (status.data.kind !== 'ok') throw new Error(`Expected ok status, got ${status.data.kind}`);
-      expect(status.data.entries[gitPath('tracked.txt')]).toMatchObject({
-        index: 'modified',
-        worktree: 'unmodified',
-      });
+    const status = await git.checkout.model.state(checkout, 'status').snapshot();
+    expect(status.data.kind).toBe('ok');
+    if (status.data.kind !== 'ok') throw new Error(`Expected ok status, got ${status.data.kind}`);
+    expect(status.data.entries[gitPath('tracked.txt')]).toMatchObject({
+      index: 'modified',
+      worktree: 'unmodified',
+    });
 
-      await detach();
-    } finally {
-      dispose();
-      await runtime.dispose();
-      await rm(repo, { recursive: true, force: true });
-    }
+    await detach();
   });
 
   it('streams Git-owned file content for the index and mutable refs', async () => {
     const repo = await makeRepo();
     const runtime = new GitRuntime({ watcher: createNoopWatcher() });
-    const { client: git, dispose } = makeClient(runtime);
+    const { client: git } = makeClient(runtime);
     const checkout = checkoutSelector(repo);
     const filePath = gitPath('tracked.txt');
     const headKey = { ...checkout, path: filePath, source: { kind: 'head' as const } };
     const indexKey = { ...checkout, path: filePath, source: { kind: 'index' as const } };
 
-    try {
-      await expect(
-        git.checkout.content.state(headKey, 'content').snapshot()
-      ).resolves.toMatchObject({ data: { kind: 'text', content: 'before\n' } });
+    await expect(git.checkout.content.state(headKey, 'content').snapshot()).resolves.toMatchObject({
+      data: { kind: 'text', content: 'before\n' },
+    });
 
-      await writeFile(path.join(repo, filePath), 'after\n', 'utf8');
-      await expect(
-        git.checkout.model.mutate('stage', {
-          key: checkout,
-          input: { paths: [filePath] },
-        })
-      ).resolves.toMatchObject({ success: true });
-      await expect(
-        git.checkout.content.state(indexKey, 'content').snapshot()
-      ).resolves.toMatchObject({ data: { kind: 'text', content: 'after\n' } });
-      await expect(
-        git.checkout.content.state(headKey, 'content').snapshot()
-      ).resolves.toMatchObject({ data: { kind: 'text', content: 'before\n' } });
+    await writeFile(path.join(repo, filePath), 'after\n', 'utf8');
+    await expect(
+      git.checkout.model.mutate('stage', {
+        key: checkout,
+        input: { paths: [filePath] },
+      })
+    ).resolves.toMatchObject({ success: true });
+    await expect(git.checkout.content.state(indexKey, 'content').snapshot()).resolves.toMatchObject(
+      { data: { kind: 'text', content: 'after\n' } }
+    );
+    await expect(git.checkout.content.state(headKey, 'content').snapshot()).resolves.toMatchObject({
+      data: { kind: 'text', content: 'before\n' },
+    });
 
-      await expect(
-        git.checkout.model.mutate('commit', {
-          key: checkout,
-          input: { message: 'update content' },
-        })
-      ).resolves.toMatchObject({ success: true });
-      await expect(
-        git.checkout.content.state(headKey, 'content').snapshot()
-      ).resolves.toMatchObject({ data: { kind: 'text', content: 'after\n' } });
-    } finally {
-      dispose();
-      await runtime.dispose();
-      await rm(repo, { recursive: true, force: true });
-    }
+    await expect(
+      git.checkout.model.mutate('commit', {
+        key: checkout,
+        input: { message: 'update content' },
+      })
+    ).resolves.toMatchObject({ success: true });
+    await expect(git.checkout.content.state(headKey, 'content').snapshot()).resolves.toMatchObject({
+      data: { kind: 'text', content: 'after\n' },
+    });
   });
 
   it('refreshes live content when an externally updated tag moves', async () => {
@@ -220,7 +210,7 @@ describe('createGitController', () => {
     await execFileAsync('git', ['tag', 'v1'], { cwd: repo });
     const watcher = new ManualWatcher();
     const runtime = new GitRuntime({ watcher });
-    const { client: git, dispose } = makeClient(runtime);
+    const { client: git } = makeClient(runtime);
     const key = {
       ...checkoutSelector(repo),
       path: gitPath('tracked.txt'),
@@ -230,75 +220,63 @@ describe('createGitController', () => {
       },
     };
 
-    try {
-      const state = git.checkout.content.state(key, 'content');
-      await expect(state.snapshot()).resolves.toMatchObject({
-        data: { kind: 'text', content: 'before\n' },
-      });
-      const updates: LiveUpdate[] = [];
-      const detach = await state.attach((update) => updates.push(update));
-      updates.length = 0;
+    const state = git.checkout.content.state(key, 'content');
+    await expect(state.snapshot()).resolves.toMatchObject({
+      data: { kind: 'text', content: 'before\n' },
+    });
+    const updates: LiveUpdate[] = [];
+    const detach = await state.attach((update) => updates.push(update));
+    updates.length = 0;
 
-      await writeFile(path.join(repo, 'tracked.txt'), 'after tag\n');
-      await execFileAsync('git', ['commit', '-am', 'move tag'], { cwd: repo });
-      await execFileAsync('git', ['tag', '-f', 'v1'], { cwd: repo });
-      const gitDir = await realpath(path.join(repo, '.git'));
-      watcher.emit(gitDir, [{ kind: 'update', path: path.join(gitDir, 'refs/tags/v1') }]);
+    await writeFile(path.join(repo, 'tracked.txt'), 'after tag\n');
+    await execFileAsync('git', ['commit', '-am', 'move tag'], { cwd: repo });
+    await execFileAsync('git', ['tag', '-f', 'v1'], { cwd: repo });
+    const gitDir = await realpath(path.join(repo, '.git'));
+    watcher.emit(gitDir, [{ kind: 'update', path: path.join(gitDir, 'refs/tags/v1') }]);
 
-      await waitFor(() => updates.length > 0, 'expected moved tag content reconciliation');
-      await expect(state.snapshot()).resolves.toMatchObject({
-        data: { kind: 'text', content: 'after tag\n' },
-      });
-      await detach();
-    } finally {
-      dispose();
-      await runtime.dispose();
-      await rm(repo, { recursive: true, force: true });
-    }
+    await waitFor(() => updates.length > 0, 'expected moved tag content reconciliation');
+    await expect(state.snapshot()).resolves.toMatchObject({
+      data: { kind: 'text', content: 'after tag\n' },
+    });
+    await detach();
   });
 
   it('reconciles checkout head and repository refs beside commit', async () => {
     const repo = await makeRepo();
     const runtime = new GitRuntime({ watcher: createNoopWatcher() });
-    const { client: git, dispose } = makeClient(runtime);
+    const { client: git } = makeClient(runtime);
     const checkout = checkoutSelector(repo);
     const repository = repositorySelector(repo);
 
-    try {
-      const headUpdates: LiveUpdate[] = [];
-      const refUpdates: LiveUpdate[] = [];
-      const detachHead = await git.checkout.model
-        .state(checkout, 'head')
-        .attach((update) => headUpdates.push(update));
-      const detachRefs = await git.repository.model
-        .state(repository, 'refs')
-        .attach((update) => refUpdates.push(update));
-      const before = await git.checkout.model.state(checkout, 'head').snapshot();
+    const headUpdates: LiveUpdate[] = [];
+    const refUpdates: LiveUpdate[] = [];
+    const detachHead = await git.checkout.model
+      .state(checkout, 'head')
+      .attach((update) => headUpdates.push(update));
+    const detachRefs = await git.repository.model
+      .state(repository, 'refs')
+      .attach((update) => refUpdates.push(update));
+    const before = await git.checkout.model.state(checkout, 'head').snapshot();
 
-      await writeFile(path.join(repo, 'tracked.txt'), 'committed\n', 'utf8');
-      await git.checkout.model.mutate('stage', {
-        key: checkout,
-        input: { paths: [gitPath('tracked.txt')] },
-      });
-      const committed = await git.checkout.model.mutate('commit', {
-        key: checkout,
-        input: { message: 'second' },
-      });
-      expect(committed).toMatchObject({ success: true });
+    await writeFile(path.join(repo, 'tracked.txt'), 'committed\n', 'utf8');
+    await git.checkout.model.mutate('stage', {
+      key: checkout,
+      input: { paths: [gitPath('tracked.txt')] },
+    });
+    const committed = await git.checkout.model.mutate('commit', {
+      key: checkout,
+      input: { message: 'second' },
+    });
+    expect(committed).toMatchObject({ success: true });
 
-      await waitFor(() => headUpdates.length > 0, 'expected checkout head reconciliation');
-      await waitFor(() => refUpdates.length > 0, 'expected repository refs reconciliation');
-      const after = await git.checkout.model.state(checkout, 'head').snapshot();
-      expect(after.data).toMatchObject({ kind: 'branch', ref: 'refs/heads/main' });
-      expect(after.data).not.toEqual(before.data);
+    await waitFor(() => headUpdates.length > 0, 'expected checkout head reconciliation');
+    await waitFor(() => refUpdates.length > 0, 'expected repository refs reconciliation');
+    const after = await git.checkout.model.state(checkout, 'head').snapshot();
+    expect(after.data).toMatchObject({ kind: 'branch', ref: 'refs/heads/main' });
+    expect(after.data).not.toEqual(before.data);
 
-      await detachRefs();
-      await detachHead();
-    } finally {
-      dispose();
-      await runtime.dispose();
-      await rm(repo, { recursive: true, force: true });
-    }
+    await detachRefs();
+    await detachHead();
   });
 
   it('streams binary blobs for head and index over the download blob channel', async () => {
@@ -311,70 +289,58 @@ describe('createGitController', () => {
     await writeFile(path.join(repo, 'blob.png'), stagedBytes);
     await execFileAsync('git', ['add', 'blob.png'], { cwd: repo });
     const runtime = new GitRuntime({ watcher: createNoopWatcher() });
-    const { client: git, dispose } = makeClient(runtime);
+    const { client: git } = makeClient(runtime);
     const checkout = checkoutSelector(repo);
 
-    try {
-      const atHead = await git.checkout.download({
-        ...checkout,
-        path: gitPath('blob.png'),
-        source: { kind: 'head' },
+    const atHead = await git.checkout.download({
+      ...checkout,
+      path: gitPath('blob.png'),
+      source: { kind: 'head' },
+    });
+    expect(atHead.success).toBe(true);
+    if (atHead.success) {
+      expect(atHead.data.meta).toEqual({
+        name: 'blob.png',
+        mimeType: 'image/png',
+        size: committedBytes.length,
       });
-      expect(atHead.success).toBe(true);
-      if (atHead.success) {
-        expect(atHead.data.meta).toEqual({
-          name: 'blob.png',
-          mimeType: 'image/png',
-          size: committedBytes.length,
-        });
-        expect(Buffer.from(await atHead.data.bytes())).toEqual(committedBytes);
-      }
-
-      const atIndex = await git.checkout.download({
-        ...checkout,
-        path: gitPath('blob.png'),
-        source: { kind: 'index' },
-      });
-      expect(atIndex.success).toBe(true);
-      if (atIndex.success) {
-        expect(atIndex.data.meta).toEqual({
-          name: 'blob.png',
-          mimeType: 'image/png',
-          size: stagedBytes.length,
-        });
-        expect(Buffer.from(await atIndex.data.bytes())).toEqual(stagedBytes);
-      }
-
-      await expect(
-        git.checkout.download({
-          ...checkout,
-          path: gitPath('missing.png'),
-          source: { kind: 'head' },
-        })
-      ).resolves.toEqual({ success: false, error: { type: 'missing' } });
-    } finally {
-      dispose();
-      await runtime.dispose();
-      await rm(repo, { recursive: true, force: true });
+      expect(Buffer.from(await atHead.data.bytes())).toEqual(committedBytes);
     }
+
+    const atIndex = await git.checkout.download({
+      ...checkout,
+      path: gitPath('blob.png'),
+      source: { kind: 'index' },
+    });
+    expect(atIndex.success).toBe(true);
+    if (atIndex.success) {
+      expect(atIndex.data.meta).toEqual({
+        name: 'blob.png',
+        mimeType: 'image/png',
+        size: stagedBytes.length,
+      });
+      expect(Buffer.from(await atIndex.data.bytes())).toEqual(stagedBytes);
+    }
+
+    await expect(
+      git.checkout.download({
+        ...checkout,
+        path: gitPath('missing.png'),
+        source: { kind: 'head' },
+      })
+    ).resolves.toEqual({ success: false, error: { type: 'missing' } });
   });
 
   it('delegates checkout queries', async () => {
     const repo = await makeRepo();
     const runtime = new GitRuntime({ watcher: createNoopWatcher() });
-    const { client: git, dispose } = makeClient(runtime);
+    const { client: git } = makeClient(runtime);
 
-    try {
-      const log = unwrap(
-        await git.checkout.getLog({ ...checkoutSelector(repo), options: { limit: 1 } })
-      );
-      expect(log.commits).toHaveLength(1);
-      expect(log.commits[0]?.subject).toBe('initial');
-    } finally {
-      dispose();
-      await runtime.dispose();
-      await rm(repo, { recursive: true, force: true });
-    }
+    const log = unwrap(
+      await git.checkout.getLog({ ...checkoutSelector(repo), options: { limit: 1 } })
+    );
+    expect(log.commits).toHaveLength(1);
+    expect(log.commits[0]?.subject).toBe('initial');
   });
 
   it('releases retained repository and checkout sessions when the runtime is disposed', async () => {
@@ -385,45 +351,35 @@ describe('createGitController', () => {
         releaseCount += 1;
       }),
     });
-    const { client: git, dispose } = makeClient(runtime);
+    const { client: git } = makeClient(runtime);
 
-    try {
-      await git.repository.model.state(repositorySelector(repo), 'refs').snapshot();
-      await git.checkout.model.state(checkoutSelector(repo), 'status').snapshot();
+    await git.repository.model.state(repositorySelector(repo), 'refs').snapshot();
+    await git.checkout.model.state(checkoutSelector(repo), 'status').snapshot();
 
-      await runtime.dispose();
+    await runtime.dispose();
 
-      await waitFor(
-        () => releaseCount === 2,
-        `Expected runtime dispose to release 2 retained watch handles, got ${releaseCount}`
-      );
-    } finally {
-      dispose();
-      await rm(repo, { recursive: true, force: true });
-    }
+    await waitFor(
+      () => releaseCount === 2,
+      `Expected runtime dispose to release 2 retained watch handles, got ${releaseCount}`
+    );
   });
 
   it('evicts failed acquisitions so a later request retries the same selector', async () => {
     const directory = await mkdtemp(path.join(tmpdir(), 'emdash-git-controller-non-repo-'));
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
     const runtime = new GitRuntime({ watcher: createNoopWatcher() });
-    const { client: git, dispose } = makeClient(runtime);
+    const { client: git } = makeClient(runtime);
 
-    try {
-      const state = git.checkout.model.state(checkoutSelector(directory), 'head');
-      await expect(state.snapshot()).rejects.toBeTruthy();
+    const state = git.checkout.model.state(checkoutSelector(directory), 'head');
+    await expect(state.snapshot()).rejects.toBeTruthy();
 
-      await execFileAsync('git', ['init', '-b', 'main'], { cwd: directory });
-      await execFileAsync('git', ['config', 'user.email', 'test@example.com'], { cwd: directory });
-      await execFileAsync('git', ['config', 'user.name', 'Test User'], { cwd: directory });
+    await execFileAsync('git', ['init', '-b', 'main'], { cwd: directory });
+    await execFileAsync('git', ['config', 'user.email', 'test@example.com'], { cwd: directory });
+    await execFileAsync('git', ['config', 'user.name', 'Test User'], { cwd: directory });
 
-      await expect(state.snapshot()).resolves.toMatchObject({
-        data: { kind: 'unborn', ref: expect.stringMatching(/^refs\/heads\//) },
-      });
-    } finally {
-      dispose();
-      await runtime.dispose();
-      await rm(directory, { recursive: true, force: true });
-    }
+    await expect(state.snapshot()).resolves.toMatchObject({
+      data: { kind: 'unborn', ref: expect.stringMatching(/^refs\/heads\//) },
+    });
   });
 
   it('reports the merge base with the changed files of a merge-base range', async () => {
@@ -441,62 +397,51 @@ describe('createGitController', () => {
     await git('commit', '-q', '-m', 'main moves on');
     const baseTip = await git('rev-parse', 'HEAD');
     const runtime = new GitRuntime({ watcher: createNoopWatcher() });
-    const { client: wire, dispose } = makeClient(runtime);
+    const { client: wire } = makeClient(runtime);
 
-    try {
-      const range = unwrap(
-        await wire.checkout.getChangedFiles({
-          ...checkoutSelector(repo),
-          target: {
-            kind: 'merge-base',
-            base: { kind: 'commit', sha: baseTip },
-            head: { kind: 'commit', sha: head },
-          },
-        })
-      );
-      expect(range.mergeBase).toBe(forkPoint);
-      expect(range.files.map((file) => file.path)).toEqual(['tracked.txt']);
-      const working = unwrap(
-        await wire.checkout.getChangedFiles({
-          ...checkoutSelector(repo),
-          target: { kind: 'working-vs-head' },
-        })
-      );
-      expect(working.mergeBase).toBeUndefined();
-    } finally {
-      dispose();
-      await runtime.dispose();
-      await rm(repo, { recursive: true, force: true });
-    }
+    const range = unwrap(
+      await wire.checkout.getChangedFiles({
+        ...checkoutSelector(repo),
+        target: {
+          kind: 'merge-base',
+          base: { kind: 'commit', sha: baseTip },
+          head: { kind: 'commit', sha: head },
+        },
+      })
+    );
+    expect(range.mergeBase).toBe(forkPoint);
+    expect(range.files.map((file) => file.path)).toEqual(['tracked.txt']);
+    const working = unwrap(
+      await wire.checkout.getChangedFiles({
+        ...checkoutSelector(repo),
+        target: { kind: 'working-vs-head' },
+      })
+    );
+    expect(working.mergeBase).toBeUndefined();
   });
 
   it('returns selector resolution failures through fallible procedures', async () => {
     const directory = await mkdtemp(path.join(tmpdir(), 'emdash-git-controller-resolution-'));
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
     const runtime = new GitRuntime({ watcher: createNoopWatcher() });
-    const { client: git, dispose } = makeClient(runtime);
+    const { client: git } = makeClient(runtime);
 
-    try {
-      await expect(
-        git.checkout.getFile({
-          ...checkoutSelector(directory),
-          path: gitPath('missing.txt'),
-          source: { kind: 'index' },
-        })
-      ).resolves.toMatchObject({
-        success: false,
-        error: { type: 'resolution_failed', path: hostPath(directory) },
-      });
-    } finally {
-      dispose();
-      await runtime.dispose();
-      await rm(directory, { recursive: true, force: true });
-    }
+    await expect(
+      git.checkout.getFile({
+        ...checkoutSelector(directory),
+        path: gitPath('missing.txt'),
+        source: { kind: 'index' },
+      })
+    ).resolves.toMatchObject({
+      success: false,
+      error: { type: 'resolution_failed', path: hostPath(directory) },
+    });
   });
 
   it('settles a newly added remote so it can be fetched and published to immediately', async () => {
     const { repo, remote } = await makeRepoAndBareRemote();
     const runtime = new GitRuntime({ watcher: createNoopWatcher() });
-    const { client: git, dispose } = makeClient(runtime);
+    const { client: git } = makeClient(runtime);
     const fetchJobs = createLiveJobReplicaCache(gitContract.repository.fetch, git.repository.fetch);
     const jobs = createLiveJobReplicaCache(gitContract.checkout.publish, git.checkout.publish);
 
@@ -556,9 +501,6 @@ describe('createGitController', () => {
     } finally {
       await fetchJobs.dispose();
       await jobs.dispose();
-      dispose();
-      await runtime.dispose();
-      await rm(repo, { recursive: true, force: true });
       await rm(remote, { recursive: true, force: true });
     }
   });
@@ -566,7 +508,7 @@ describe('createGitController', () => {
   it('settles a removed remote so the remote list is empty when removeRemote resolves', async () => {
     const { repo, remote } = await makeRepoAndBareRemote();
     const runtime = new GitRuntime({ watcher: createNoopWatcher() });
-    const { client: git, dispose } = makeClient(runtime);
+    const { client: git } = makeClient(runtime);
 
     try {
       const repository = repositorySelector(repo);
@@ -591,9 +533,6 @@ describe('createGitController', () => {
         stdout: '',
       });
     } finally {
-      dispose();
-      await runtime.dispose();
-      await rm(repo, { recursive: true, force: true });
       await rm(remote, { recursive: true, force: true });
     }
   });
@@ -601,40 +540,34 @@ describe('createGitController', () => {
   it('settles a revert so the status is clean when revert resolves', async () => {
     const repo = await makeRepo();
     const runtime = new GitRuntime({ watcher: createNoopWatcher() });
-    const { client: git, dispose } = makeClient(runtime);
+    const { client: git } = makeClient(runtime);
     const checkout = checkoutSelector(repo);
     const status = git.checkout.model.state(checkout, 'status');
 
-    try {
-      await writeFile(path.join(repo, 'tracked.txt'), 'after\n', 'utf8');
-      expect((await status.snapshot()).data).toMatchObject({
-        kind: 'ok',
-        summary: { unstaged: 1 },
-      });
+    await writeFile(path.join(repo, 'tracked.txt'), 'after\n', 'utf8');
+    expect((await status.snapshot()).data).toMatchObject({
+      kind: 'ok',
+      summary: { unstaged: 1 },
+    });
 
-      const reverted = await git.checkout.model.mutate('revert', {
-        key: checkout,
-        input: { paths: [gitPath('tracked.txt')] },
-      });
-      expect(unwrap(reverted).cursors).toContainEqual(
-        expect.objectContaining({ model: gitContract.checkout.model.states.status.id })
-      );
-      const after = await status.snapshot();
-      expect(after.data.kind).toBe('ok');
-      if (after.data.kind !== 'ok') throw new Error(`Expected ok status, got ${after.data.kind}`);
-      expect(after.data.entries[gitPath('tracked.txt')]).toBeUndefined();
-      await expect(readFile(path.join(repo, 'tracked.txt'), 'utf8')).resolves.toBe('before\n');
-    } finally {
-      dispose();
-      await runtime.dispose();
-      await rm(repo, { recursive: true, force: true });
-    }
+    const reverted = await git.checkout.model.mutate('revert', {
+      key: checkout,
+      input: { paths: [gitPath('tracked.txt')] },
+    });
+    expect(unwrap(reverted).cursors).toContainEqual(
+      expect.objectContaining({ model: gitContract.checkout.model.states.status.id })
+    );
+    const after = await status.snapshot();
+    expect(after.data.kind).toBe('ok');
+    if (after.data.kind !== 'ok') throw new Error(`Expected ok status, got ${after.data.kind}`);
+    expect(after.data.entries[gitPath('tracked.txt')]).toBeUndefined();
+    await expect(readFile(path.join(repo, 'tracked.txt'), 'utf8')).resolves.toBe('before\n');
   });
 
   it('settles a revertAll so the status has only staged changes when revertAll resolves', async () => {
     const repo = await makeRepo();
     const runtime = new GitRuntime({ watcher: createNoopWatcher() });
-    const { client: git, dispose } = makeClient(runtime);
+    const { client: git } = makeClient(runtime);
     const checkout = checkoutSelector(repo);
     const status = git.checkout.model.state(checkout, 'status');
     const index = git.checkout.content.state(
@@ -642,93 +575,81 @@ describe('createGitController', () => {
       'content'
     );
 
-    try {
-      await writeFile(path.join(repo, 'tracked.txt'), 'staged\n', 'utf8');
-      await execFileAsync('git', ['add', 'tracked.txt'], { cwd: repo });
-      await writeFile(path.join(repo, 'tracked.txt'), 'after\n', 'utf8');
-      await writeFile(path.join(repo, 'untracked.txt'), 'untracked\n', 'utf8');
-      expect((await status.snapshot()).data).toMatchObject({
-        kind: 'ok',
-        summary: { staged: 1, unstaged: 1, untracked: 1 },
-      });
-      await expect(index.snapshot()).resolves.toMatchObject({
-        data: { kind: 'text', content: 'staged\n' },
-      });
+    await writeFile(path.join(repo, 'tracked.txt'), 'staged\n', 'utf8');
+    await execFileAsync('git', ['add', 'tracked.txt'], { cwd: repo });
+    await writeFile(path.join(repo, 'tracked.txt'), 'after\n', 'utf8');
+    await writeFile(path.join(repo, 'untracked.txt'), 'untracked\n', 'utf8');
+    expect((await status.snapshot()).data).toMatchObject({
+      kind: 'ok',
+      summary: { staged: 1, unstaged: 1, untracked: 1 },
+    });
+    await expect(index.snapshot()).resolves.toMatchObject({
+      data: { kind: 'text', content: 'staged\n' },
+    });
 
-      const reverted = await git.checkout.model.mutate('revertAll', {
-        key: checkout,
-        input: {},
-      });
-      expect(unwrap(reverted).cursors).toContainEqual(
-        expect.objectContaining({ model: gitContract.checkout.model.states.status.id })
-      );
-      const after = await status.snapshot();
-      expect(after.data.kind).toBe('ok');
-      if (after.data.kind !== 'ok') throw new Error(`Expected ok status, got ${after.data.kind}`);
-      expect(after.data.summary).toMatchObject({ staged: 1, unstaged: 0, untracked: 0 });
-      expect(after.data.entries[gitPath('untracked.txt')]).toBeUndefined();
-      await expect(index.snapshot()).resolves.toMatchObject({
-        data: { kind: 'text', content: 'staged\n' },
-      });
-      await expect(readFile(path.join(repo, 'tracked.txt'), 'utf8')).resolves.toBe('staged\n');
-      await expect(readFile(path.join(repo, 'untracked.txt'), 'utf8')).rejects.toThrow();
-    } finally {
-      dispose();
-      await runtime.dispose();
-      await rm(repo, { recursive: true, force: true });
-    }
+    const reverted = await git.checkout.model.mutate('revertAll', {
+      key: checkout,
+      input: {},
+    });
+    expect(unwrap(reverted).cursors).toContainEqual(
+      expect.objectContaining({ model: gitContract.checkout.model.states.status.id })
+    );
+    const after = await status.snapshot();
+    expect(after.data.kind).toBe('ok');
+    if (after.data.kind !== 'ok') throw new Error(`Expected ok status, got ${after.data.kind}`);
+    expect(after.data.summary).toMatchObject({ staged: 1, unstaged: 0, untracked: 0 });
+    expect(after.data.entries[gitPath('untracked.txt')]).toBeUndefined();
+    await expect(index.snapshot()).resolves.toMatchObject({
+      data: { kind: 'text', content: 'staged\n' },
+    });
+    await expect(readFile(path.join(repo, 'tracked.txt'), 'utf8')).resolves.toBe('staged\n');
+    await expect(readFile(path.join(repo, 'untracked.txt'), 'utf8')).rejects.toThrow();
   });
 
   it('settles a commit so status and head reflect it when commit resolves', async () => {
     const repo = await makeRepo();
     const runtime = new GitRuntime({ watcher: createNoopWatcher() });
-    const { client: git, dispose } = makeClient(runtime);
+    const { client: git } = makeClient(runtime);
     const checkout = checkoutSelector(repo);
     const status = git.checkout.model.state(checkout, 'status');
     const head = git.checkout.model.state(checkout, 'head');
 
-    try {
-      const before = await head.snapshot();
-      await status.snapshot();
-      await writeFile(path.join(repo, 'tracked.txt'), 'committed\n', 'utf8');
-      unwrap(
-        await git.checkout.model.mutate('stage', {
-          key: checkout,
-          input: { paths: [gitPath('tracked.txt')] },
-        })
-      );
+    const before = await head.snapshot();
+    await status.snapshot();
+    await writeFile(path.join(repo, 'tracked.txt'), 'committed\n', 'utf8');
+    unwrap(
+      await git.checkout.model.mutate('stage', {
+        key: checkout,
+        input: { paths: [gitPath('tracked.txt')] },
+      })
+    );
 
-      const committed = unwrap(
-        await git.checkout.model.mutate('commit', {
-          key: checkout,
-          input: { message: 'second' },
-        })
-      );
-      expect(committed.cursors).toContainEqual(
-        expect.objectContaining({ model: gitContract.checkout.model.states.status.id })
-      );
-      expect(committed.cursors).toContainEqual(
-        expect.objectContaining({ model: gitContract.checkout.model.states.head.id })
-      );
+    const committed = unwrap(
+      await git.checkout.model.mutate('commit', {
+        key: checkout,
+        input: { message: 'second' },
+      })
+    );
+    expect(committed.cursors).toContainEqual(
+      expect.objectContaining({ model: gitContract.checkout.model.states.status.id })
+    );
+    expect(committed.cursors).toContainEqual(
+      expect.objectContaining({ model: gitContract.checkout.model.states.head.id })
+    );
 
-      const afterHead = await head.snapshot();
-      expect(afterHead.data).toMatchObject({
-        kind: 'branch',
-        ref: 'refs/heads/main',
-        oid: committed.data.hash,
-      });
-      expect(afterHead.data).not.toEqual(before.data);
-      const afterStatus = await status.snapshot();
-      expect(afterStatus.data.kind).toBe('ok');
-      if (afterStatus.data.kind !== 'ok') {
-        throw new Error(`Expected ok status, got ${afterStatus.data.kind}`);
-      }
-      expect(afterStatus.data.entries[gitPath('tracked.txt')]).toBeUndefined();
-    } finally {
-      dispose();
-      await runtime.dispose();
-      await rm(repo, { recursive: true, force: true });
+    const afterHead = await head.snapshot();
+    expect(afterHead.data).toMatchObject({
+      kind: 'branch',
+      ref: 'refs/heads/main',
+      oid: committed.data.hash,
+    });
+    expect(afterHead.data).not.toEqual(before.data);
+    const afterStatus = await status.snapshot();
+    expect(afterStatus.data.kind).toBe('ok');
+    if (afterStatus.data.kind !== 'ok') {
+      throw new Error(`Expected ok status, got ${afterStatus.data.kind}`);
     }
+    expect(afterStatus.data.entries[gitPath('tracked.txt')]).toBeUndefined();
   });
 
   it('keeps a successful commit when its head refresh fails', async () => {
@@ -737,7 +658,7 @@ describe('createGitController', () => {
     const readHead = vi.spyOn(GitCheckout.prototype, 'getHead').mockRejectedValue(error);
     const onError = vi.fn();
     const runtime = new GitRuntime({ watcher: createNoopWatcher(), onError });
-    const { client: git, dispose } = makeClient(runtime);
+    const { client: git } = makeClient(runtime);
 
     try {
       const committed = unwrap(
@@ -754,9 +675,6 @@ describe('createGitController', () => {
       expect(committed.data.hash).toBe(stdout.trim());
     } finally {
       readHead.mockRestore();
-      dispose();
-      await runtime.dispose();
-      await rm(repo, { recursive: true, force: true });
     }
   });
 
@@ -775,7 +693,7 @@ describe('createGitController', () => {
     });
     const onError = vi.fn();
     const runtime = new GitRuntime({ watcher: createNoopWatcher(), clock, onError });
-    const { client: git, dispose } = makeClient(runtime);
+    const { client: git } = makeClient(runtime);
     const checkout = checkoutSelector(repo);
     const head = git.checkout.model.state(checkout, 'head');
 
@@ -809,9 +727,6 @@ describe('createGitController', () => {
     } finally {
       releaseHead.resolve();
       readHead.mockRestore();
-      dispose();
-      await runtime.dispose();
-      await rm(repo, { recursive: true, force: true });
     }
   });
 
@@ -830,7 +745,7 @@ describe('createGitController', () => {
       });
     const onError = vi.fn();
     const runtime = new GitRuntime({ watcher: createNoopWatcher(), clock, onError });
-    const { client: git, dispose } = makeClient(runtime);
+    const { client: git } = makeClient(runtime);
 
     try {
       const commitPromise = git.checkout.model.mutate('commit', {
@@ -858,15 +773,12 @@ describe('createGitController', () => {
     } finally {
       releaseStatus.resolve();
       readStatus.mockRestore();
-      dispose();
-      await runtime.dispose();
-      await rm(repo, { recursive: true, force: true });
     }
   });
 
   it('fails checkout jobs fast when the selector cannot be resolved', async () => {
     const runtime = new GitRuntime({ watcher: createNoopWatcher() });
-    const { client: git, dispose } = makeClient(runtime);
+    const { client: git } = makeClient(runtime);
     const jobs = createLiveJobReplicaCache(gitContract.checkout.pull, git.checkout.pull);
 
     try {
@@ -876,8 +788,6 @@ describe('createGitController', () => {
       await lease.release();
     } finally {
       await jobs.dispose();
-      dispose();
-      await runtime.dispose();
     }
   });
 });

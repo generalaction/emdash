@@ -18,7 +18,6 @@ import { RootWatchError } from './path/index/errors';
 import { isOperationalSqliteError } from './storage/errors';
 
 type RootUnavailableError = Extract<FileSearchRegisterRootError, { type: 'root-unavailable' }>;
-type RootOrIoError = FileSearchRegisterRootError;
 
 export function rootUnavailable(
   root: HostAbsolutePath,
@@ -95,7 +94,7 @@ export function toExpectedRootOrIndexError(
   error: unknown,
   fallback: string,
   boundary: 'root' | 'path-index'
-): RootOrIoError | undefined {
+): FileSearchRegisterRootError | undefined {
   if (error instanceof RootWatchError) {
     return (
       toExpectedRootAccessError(root, error.cause) ?? ioError(root, error.cause, error.message)

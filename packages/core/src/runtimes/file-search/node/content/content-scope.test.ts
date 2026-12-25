@@ -1,21 +1,17 @@
-import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
-import os from 'node:os';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { hostPath as absolute, relativePath as relative } from '../testing/paths';
+import { describe, expect, it } from 'vitest';
+import { hostAbsolutePathFromNative } from '../native-paths';
+import { relativePath as relative, createTempRoots } from '../testing/paths';
 import { resolveContentScope } from './content-scope';
 
-const roots: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
+const createRoot = createTempRoots('emdash-content-scope-');
 
 describe('resolveContentScope', () => {
   it('resolves a portable relative directory beneath the canonical root', async () => {
     const rootPath = await createRoot();
     await mkdir(path.join(rootPath, 'src', 'nested'), { recursive: true });
-    const root = absolute(rootPath);
+    const root = hostAbsolutePathFromNative(rootPath);
 
     await expect(
       resolveContentScope(rootPath, { root, query: 'term', under: relative('src/nested') })
@@ -28,7 +24,7 @@ describe('resolveContentScope', () => {
   it('returns typed availability errors for missing and non-directory scopes', async () => {
     const rootPath = await createRoot();
     await writeFile(path.join(rootPath, 'file.txt'), 'content');
-    const root = absolute(rootPath);
+    const root = hostAbsolutePathFromNative(rootPath);
 
     await expect(
       resolveContentScope(rootPath, { root, query: 'term', under: relative('missing') })
@@ -50,7 +46,7 @@ describe('resolveContentScope', () => {
       const rootPath = await createRoot();
       await mkdir(path.join(rootPath, 'real'));
       await symlink('real', path.join(rootPath, 'alias'));
-      const root = absolute(rootPath);
+      const root = hostAbsolutePathFromNative(rootPath);
 
       await expect(
         resolveContentScope(rootPath, { root, query: 'term', under: relative('alias') })
@@ -61,9 +57,3 @@ describe('resolveContentScope', () => {
     }
   );
 });
-
-async function createRoot(): Promise<string> {
-  const directory = await mkdtemp(path.join(os.tmpdir(), 'emdash-content-scope-'));
-  roots.push(directory);
-  return realpath(directory);
-}

@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { RepositoryIdentity } from '#runtimes/git/node/allocation/identity';
 import { bindGitDir } from '#runtimes/git/node/exec/git-exec';
 import { hostPath } from '#runtimes/git/node/testing/paths';
-import { createBoundExec } from '#services/exec/api';
+import { createBoundExec, type BoundExec } from '#services/exec/api';
 import { GitRepository } from './git-repository';
 import { deleteHiddenPrRef } from './ops/hidden-pr-ref';
 
@@ -198,6 +198,21 @@ describe('GitRepository', () => {
       await cleanup();
       await rm(remoteRepo, { recursive: true, force: true });
     }
+  });
+
+  it('throws the native abort reason before starting a fetch', async () => {
+    const controller = new AbortController();
+    const reason = new Error('cancelled');
+    controller.abort(reason);
+    const run = vi.fn();
+    const exec = { exec: run } as unknown as BoundExec;
+    const repository = new GitRepository({
+      identity: {} as RepositoryIdentity,
+      exec,
+    });
+
+    await expect(repository.fetch('origin', { signal: controller.signal })).rejects.toBe(reason);
+    expect(run).not.toHaveBeenCalled();
   });
 
   it('fetches tracking refs without writing FETCH_HEAD or spawning auto-maintenance', async () => {

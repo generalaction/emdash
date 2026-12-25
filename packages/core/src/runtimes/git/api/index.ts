@@ -7,11 +7,9 @@ export {
 } from '#runtimes/git/api/checkout/file-content-key';
 export {
   checkoutSelectorSchema,
-  gitPathSelectorSchema,
   gitSelectorSchema,
   repositorySelectorSchema,
   type CheckoutSelector,
-  type GitPathSelector,
   type GitSelector,
   type RepositorySelector,
 } from '#runtimes/git/api/selectors';
@@ -70,7 +68,6 @@ export type {
   DiffMode,
   DiffTarget,
   DownloadMeta,
-  FileChange,
   GitChange,
   GitChangeStatus,
   GitFileSource,
