@@ -1,6 +1,7 @@
+import { stableStringify } from '@emdash/shared/util';
 import type { z } from 'zod';
 import type { CommandDef, CommandInput, CommandOutput } from '@core/primitives/commands/api';
-import { deepFreeze, type JsonObject, type JsonValue } from '@core/primitives/json/api';
+import { deepFreeze, type JsonObject } from '@core/primitives/json/api';
 
 const viewScopeDefSymbol = Symbol('viewScopeDef');
 
@@ -120,25 +121,6 @@ export type ViewScopeImpl<TDef extends ViewScopeDefinition> = {
   ) => CommandBinding<TCommand>;
 };
 
-function stableJson(value: JsonValue): string {
-  if (value === null || typeof value !== 'object') {
-    const serialized = JSON.stringify(value);
-    if (serialized === undefined) {
-      throw new TypeError('Cannot serialize a non-JSON value');
-    }
-    return serialized;
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map(stableJson).join(',')}]`;
-  }
-
-  return `{${Object.entries(value)
-    .filter((entry): entry is [string, JsonValue] => entry[1] !== undefined)
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([key, nested]) => `${JSON.stringify(key)}:${stableJson(nested)}`)
-    .join(',')}}`;
-}
-
 export function defineViewScope<
   const TId extends string,
   TParamsSchema extends z.ZodType<JsonObject>,
@@ -159,7 +141,7 @@ export function defineViewScope<
   }
 
   const commands = Object.freeze([...options.commands]) as unknown as TCommands;
-  const key = options.key ?? ((params: z.output<TParamsSchema>) => stableJson(params));
+  const key = options.key ?? ((params: z.output<TParamsSchema>) => stableStringify(params));
 
   const createRef = (
     parsed: z.output<TParamsSchema>

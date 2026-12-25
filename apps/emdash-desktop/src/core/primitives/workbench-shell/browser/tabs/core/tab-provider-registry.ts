@@ -1,4 +1,4 @@
-import type { OpenTarget, TabProvider, TabResource } from './tab-provider';
+import type { OpenTarget, TabProvider } from './tab-provider';
 
 // oxlint-disable-next-line typescript/no-explicit-any
 export type AnyTabProvider = TabProvider<any, any, any, any>;
@@ -52,26 +52,6 @@ export interface TabRegistry {
 export interface TypedTabRegistry<P extends readonly AnyTabProvider[]> extends TabRegistry {
   /** @internal Used for type-level inference only; do not call at runtime. */
   readonly _providers: P;
-}
-
-/**
- * Identity helper that captures the generic parameters so providers
- * can be authored as plain object literals without losing type inference.
- *
- * ```ts
- * export const myTabProvider = createTabProvider({
- *   kind: 'my-kind',
- *   mount: { type: 'single', dedupKey: (s) => s.id },
- *   initialize: (entry, handle, ctx) => { ... },
- *   dispose: (entry, resource, ctx) => { ... },
- *   ...
- * });
- * ```
- */
-export function createTabProvider<K extends string, S, T extends TabResource, OpenArgs = S>(
-  impl: TabProvider<K, S, T, OpenArgs>
-): TabProvider<K, S, T, OpenArgs> {
-  return impl;
 }
 
 /**

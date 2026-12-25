@@ -37,9 +37,6 @@ export const TaskPaletteRow = observer(function TaskPaletteRow({
       { preview: false }
     );
     onSelect();
-    if (!target.keepCurrentTask) {
-      navigate(taskViewDef({ projectId: target.projectId, taskId: target.taskId }));
-    }
   };
 
   if (target.kind === 'task') {

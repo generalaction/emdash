@@ -5,7 +5,6 @@ export interface KeybindingOptions {
   readonly ignoreWhenEditorFocused?: boolean;
   readonly ignoreWhenBrowserFocused?: boolean;
   readonly allowWhenTerminalFocused?: boolean;
-  readonly allowRepeat?: boolean;
 }
 
 export interface FixedKeybinding {

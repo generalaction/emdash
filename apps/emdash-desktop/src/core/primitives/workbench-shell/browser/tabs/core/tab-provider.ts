@@ -87,22 +87,6 @@ export interface TabHandle {
 }
 
 /**
- * A named capability surfaced through the tab context menu and command palette.
- * Examples: `rename`, `export`, `duplicate`.
- *
- */
-export interface CommandEntry<T> {
-  label: string;
-  /**
-   * Execute the command.
-   * For rename commands, `args[0]` is the new name string provided by the inline editor.
-   */
-  // oxlint-disable-next-line typescript/no-explicit-any
-  exec(resource: T, ...args: any[]): void;
-  isAvailable?(resource: T): boolean;
-}
-
-/**
  * Generic ambient context passed to all tab-kind method implementations.
  * The engine only requires a stable viewId; domain-specific fields
  * (projectId, workspaceId, taskId) live in TaskTabContext in
@@ -124,9 +108,6 @@ export type ResolvedTab<T extends TabResource = TabResource> = {
   readonly isActive: boolean;
   readonly resource: T;
 };
-
-// Re-export renderer-chrome types so provider files can import from one location.
-export type { TabBarItemProps, TabContentProps } from './tab-host';
 
 /**
  * The core contract for a tab kind.
@@ -190,8 +171,8 @@ export interface TabProvider<
    */
   dispose(entry: TabEntry<S>, resource: T, ctx: TabViewContext): void;
 
-  /** Named capabilities surfaced as context-menu items and keyboard commands. */
-  commands?: Record<string, CommandEntry<T>>;
+  /** Commits an inline rename of the tab. Kinds without it cannot be renamed. */
+  rename?(resource: T, name: string): void;
 
   /** Renders the tab's chip in the tab bar. */
   TabBarItem: React.ComponentType<TabBarItemProps<T>>;

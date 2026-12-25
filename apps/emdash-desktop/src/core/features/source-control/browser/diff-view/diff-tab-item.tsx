@@ -1,9 +1,7 @@
 import { observer } from 'mobx-react-lite';
 import { FileIcon } from '@core/features/editor/contributions/browser/file-icon';
-import type {
-  TabBarItemProps,
-  ResolvedTab,
-} from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
+import type { TabBarItemProps } from '@core/primitives/workbench-shell/browser/tabs/core/tab-host';
+import type { ResolvedTab } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
 import {
   GenericTabDragPreview,
   GenericTabItem,

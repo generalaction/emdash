@@ -19,13 +19,8 @@ export function createRequiredProviderAccountSelectState<Account extends Provide
   accounts: Account[]
 ): RequiredProviderAccountSelectState<Account> {
   const sortedAccounts = sortProviderAccountsByDefault(accounts);
-  const selectedAccountId = typeof accountId === 'string' && accountId.trim() ? accountId : null;
   const selectedAccount =
-    (selectedAccountId
-      ? sortedAccounts.find((account) => account.accountId === selectedAccountId)
-      : undefined) ??
-    sortedAccounts[0] ??
-    null;
+    sortedAccounts.find((account) => account.accountId === accountId) ?? sortedAccounts[0] ?? null;
 
   return {
     accounts: sortedAccounts,

@@ -1,16 +1,15 @@
 import { observer } from 'mobx-react-lite';
 import { conversationRegistry } from '@core/features/conversations/api/browser/stores/conversation-registry';
 import type { TaskTabContext } from '@core/features/workbench/api/browser/tabs/task-tab-context';
+import type { TabBarItemProps } from '@core/primitives/workbench-shell/browser/tabs/core/tab-host';
 import type {
   ResolvedTab,
-  TabBarItemProps,
   TabEntry,
   TabHandle,
   TabProvider,
   TabResource,
   TabViewContext,
 } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
-import { createTabProvider } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider-registry';
 import {
   GenericTabDragPreview,
   GenericTabItem,
@@ -129,7 +128,7 @@ export const acpSubagentTabProvider: TabProvider<
   AcpSubagentState,
   AcpSubagentTab,
   AcpSubagentOpenArgs
-> = createTabProvider({
+> = {
   kind: ACP_SUBAGENT_TAB_KIND,
   mount: 'single',
   resourceKey: (state: AcpSubagentState) => `${state.conversationId}:${state.sessionId}`,
@@ -171,4 +170,4 @@ export const acpSubagentTabProvider: TabProvider<
   TabBarItem: AcpSubagentTabBarItem,
   TabBarItemDragPreview: AcpSubagentTabBarItemDragPreview,
   TabContent: AcpSubagentPanel,
-});
+};

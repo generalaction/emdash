@@ -6,7 +6,6 @@ type ResolveTaskBranchNameInput = {
   suffix: string;
   appendRandomSuffix: boolean;
   linkedIssue?: LinkedIssue;
-  disableRandomSuffix?: boolean;
 };
 
 export function resolveTaskBranchName({
@@ -15,7 +14,6 @@ export function resolveTaskBranchName({
   suffix,
   appendRandomSuffix,
   linkedIssue,
-  disableRandomSuffix = false,
 }: ResolveTaskBranchNameInput): string {
   const linearBranchName =
     linkedIssue?.provider === 'linear' ? linkedIssue.branchName?.trim() : undefined;
@@ -24,8 +22,7 @@ export function resolveTaskBranchName({
     return linearBranchName;
   }
 
-  const shouldAppendSuffix =
-    appendRandomSuffix && !disableRandomSuffix && linkedIssue?.provider !== 'linear';
+  const shouldAppendSuffix = appendRandomSuffix && linkedIssue?.provider !== 'linear';
   const branch = shouldAppendSuffix ? `${rawBranch}-${suffix}` : rawBranch;
   return branchPrefix ? `${branchPrefix}/${branch}` : branch;
 }

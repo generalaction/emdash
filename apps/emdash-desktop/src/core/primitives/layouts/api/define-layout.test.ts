@@ -11,7 +11,6 @@ describe('defineLayout', () => {
         wrap: slot.wrapper(),
         titlebar: slot.optional(),
         main: slot.main(),
-        status: slot.multi(),
       },
     });
 
@@ -20,7 +19,6 @@ describe('defineLayout', () => {
       wrap: { kind: 'wrapper' },
       titlebar: { kind: 'optional' },
       main: { kind: 'main' },
-      status: { kind: 'multi' },
     });
     expect(Object.isFrozen(layout)).toBe(true);
     expect(Object.isFrozen(layout.slots)).toBe(true);
@@ -32,14 +30,13 @@ describe('defineLayout', () => {
     );
   });
 
-  it('derives required, optional, wrapper, and excluded multi-slot fills', () => {
+  it('derives required, optional, and wrapper fills', () => {
     const layout = defineLayout({
       id: 'workbench',
       slots: {
         wrap: slot.wrapper(),
         titlebar: slot.optional(),
         main: slot.main(),
-        status: slot.multi(),
       },
     });
 

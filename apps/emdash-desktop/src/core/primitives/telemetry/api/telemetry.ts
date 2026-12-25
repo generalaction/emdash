@@ -5,6 +5,7 @@ import type {
   AutomationRunStatus,
   AutomationRunTriggerKind,
 } from '@core/primitives/automations/api';
+import type { LinkedIssue } from '@core/primitives/linked-issues/api';
 import type { OpenInAppId } from '@core/primitives/open-in-apps/api/open-in-apps';
 import type { TaskLifecycleStatus } from '@core/primitives/tasks/api';
 
@@ -89,17 +90,7 @@ export type TelemetryEventProperties = {
   task_created: {
     strategy: 'blank' | 'branch' | 'issue' | 'pr';
     has_initial_prompt: boolean;
-    has_issue:
-      | 'github'
-      | 'linear'
-      | 'jira'
-      | 'gitlab'
-      | 'plane'
-      | 'plain'
-      | 'forgejo'
-      | 'featurebase'
-      | 'asana'
-      | 'none';
+    has_issue: LinkedIssue['provider'] | 'none';
     provider: AgentProviderId | null;
   };
   task_provisioned: EmptyProps;
@@ -128,18 +119,7 @@ export type TelemetryEventProperties = {
 
   integration_connected: { provider: 'github' | 'linear' | 'jira' | 'asana' };
   integration_disconnected: { provider: 'github' | 'linear' | 'jira' | 'asana' };
-  issue_linked_to_task: {
-    provider:
-      | 'github'
-      | 'linear'
-      | 'jira'
-      | 'gitlab'
-      | 'plane'
-      | 'plain'
-      | 'forgejo'
-      | 'featurebase'
-      | 'asana';
-  };
+  issue_linked_to_task: { provider: LinkedIssue['provider'] };
 
   open_in_external: { app: OpenInAppId | 'browser' };
   ssh_connection_attempted: { success: boolean };

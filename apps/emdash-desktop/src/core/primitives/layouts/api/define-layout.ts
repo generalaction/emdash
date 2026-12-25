@@ -1,6 +1,6 @@
 declare const layoutBrand: unique symbol;
 
-export type SlotKind = 'main' | 'optional' | 'wrapper' | 'multi';
+export type SlotKind = 'main' | 'optional' | 'wrapper';
 
 export interface SlotSpec<TKind extends SlotKind = SlotKind> {
   readonly kind: TKind;
@@ -14,7 +14,6 @@ export const slot = Object.freeze({
   main: (): SlotSpec<'main'> => defineSlot('main'),
   optional: (): SlotSpec<'optional'> => defineSlot('optional'),
   wrapper: (): SlotSpec<'wrapper'> => defineSlot('wrapper'),
-  multi: (): SlotSpec<'multi'> => defineSlot('multi'),
 });
 
 export interface LayoutDef<

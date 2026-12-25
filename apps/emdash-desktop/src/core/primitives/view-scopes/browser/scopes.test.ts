@@ -8,7 +8,7 @@ import {
   hidden,
   type ViewScopeImpl,
 } from '@core/primitives/view-scopes/api';
-import { focusScope as focusScopeInstance, ViewScopes } from './scopes';
+import { ViewScopes } from './scopes';
 
 const archiveCommand = defineCommand({
   id: 'task.archive',
@@ -54,6 +54,14 @@ const focusScope = defineViewScope({
   activation: 'focus',
 });
 
+function taskImpl(archive = () => ({ execute: vi.fn() })) {
+  return {
+    'task.archive': archive,
+    'task.pin': () => ({ execute: vi.fn() }),
+    'task.createBranch': () => ({ execute: vi.fn() }),
+  };
+}
+
 describe('ViewScopes', () => {
   it('resolves and executes the innermost enabled command', () => {
     const outerExecute = vi.fn();
@@ -64,11 +72,7 @@ describe('ViewScopes', () => {
     });
     const inner = scopes.instantiate(taskScope({ taskId: 'task-1' }), {
       parent: outer,
-      impl: {
-        'task.archive': () => ({ execute: innerExecute }),
-        'task.pin': () => ({ execute: vi.fn() }),
-        'task.createBranch': () => ({ execute: vi.fn() }),
-      },
+      impl: taskImpl(() => ({ execute: innerExecute })),
     });
     scopes.activate(inner);
 
@@ -206,11 +210,7 @@ describe('ViewScopes', () => {
     });
     const inner = scopes.instantiate(taskScope({ taskId: 'task-1' }), {
       parent: outer,
-      impl: {
-        'task.archive': () => ({ execute: vi.fn() }),
-        'task.pin': () => ({ execute: vi.fn() }),
-        'task.createBranch': () => ({ execute: vi.fn() }),
-      },
+      impl: taskImpl(),
     });
     scopes.activate(inner);
 
@@ -229,19 +229,11 @@ describe('ViewScopes', () => {
     });
     const middle = scopes.instantiate(taskScope({ taskId: 'task-1' }), {
       parent: outer,
-      impl: {
-        'task.archive': () => ({ execute: vi.fn() }),
-        'task.pin': () => ({ execute: vi.fn() }),
-        'task.createBranch': () => ({ execute: vi.fn() }),
-      },
+      impl: taskImpl(),
     });
     const inner = scopes.instantiate(taskScope({ taskId: 'task-2' }), {
       parent: middle,
-      impl: {
-        'task.archive': () => ({ execute: vi.fn() }),
-        'task.pin': () => ({ execute: vi.fn() }),
-        'task.createBranch': () => ({ execute: vi.fn() }),
-      },
+      impl: taskImpl(),
     });
     scopes.activate(inner);
 
@@ -443,19 +435,11 @@ describe('ViewScopes', () => {
     });
     const firstTask = scopes.instantiate(taskScope({ taskId: 'task-1' }), {
       parent: outer,
-      impl: {
-        'task.archive': () => ({ execute: vi.fn() }),
-        'task.pin': () => ({ execute: vi.fn() }),
-        'task.createBranch': () => ({ execute: vi.fn() }),
-      },
+      impl: taskImpl(),
     });
     const nextTask = scopes.instantiate(taskScope({ taskId: 'task-2' }), {
       parent: outer,
-      impl: {
-        'task.archive': () => ({ execute: vi.fn() }),
-        'task.pin': () => ({ execute: vi.fn() }),
-        'task.createBranch': () => ({ execute: vi.fn() }),
-      },
+      impl: taskImpl(),
     });
     const modal = scopes.instantiate(capturingScope(), { impl: {} });
     scopes.activate(firstTask);
@@ -482,11 +466,7 @@ describe('ViewScopes', () => {
     });
     const nextView = scopes.instantiate(taskScope({ taskId: 'task-2' }), {
       parent: outer,
-      impl: {
-        'task.archive': () => ({ execute: vi.fn() }),
-        'task.pin': () => ({ execute: vi.fn() }),
-        'task.createBranch': () => ({ execute: vi.fn() }),
-      },
+      impl: taskImpl(),
     });
     terminal.attachRef(dom.window.document.querySelector<HTMLElement>('#terminal'));
     dom.window.document
@@ -510,11 +490,11 @@ describe('ViewScopes', () => {
     terminal.attachRef(root);
     terminal.setFocusDelegate(() => delegate?.focus());
 
-    expect(focusScopeInstance(terminal)).toBe(true);
+    expect(terminal.focus()).toBe(true);
     expect(dom.window.document.activeElement).toBe(delegate);
 
     terminal.setFocusDelegate(undefined);
-    expect(focusScopeInstance(terminal)).toBe(true);
+    expect(terminal.focus()).toBe(true);
     expect(dom.window.document.activeElement).toBe(root);
     scopes.dispose();
   });
@@ -675,18 +655,10 @@ describe('ViewScopes', () => {
     const firstExecute = vi.fn();
     const nextExecute = vi.fn();
     const firstTask = scopes.instantiate(taskScope({ taskId: 'task-1' }), {
-      impl: {
-        'task.archive': () => ({ execute: firstExecute }),
-        'task.pin': () => ({ execute: vi.fn() }),
-        'task.createBranch': () => ({ execute: vi.fn() }),
-      },
+      impl: taskImpl(() => ({ execute: firstExecute })),
     });
     const nextTask = scopes.instantiate(taskScope({ taskId: 'task-2' }), {
-      impl: {
-        'task.archive': () => ({ execute: nextExecute }),
-        'task.pin': () => ({ execute: vi.fn() }),
-        'task.createBranch': () => ({ execute: vi.fn() }),
-      },
+      impl: taskImpl(() => ({ execute: nextExecute })),
     });
     const modal = scopes.instantiate(capturingScope(), { impl: {} });
     scopes.activate(firstTask);
@@ -708,18 +680,10 @@ describe('ViewScopes', () => {
     const firstExecute = vi.fn();
     const nextExecute = vi.fn();
     const firstTask = scopes.instantiate(taskScope({ taskId: 'task-1' }), {
-      impl: {
-        'task.archive': () => ({ execute: firstExecute }),
-        'task.pin': () => ({ execute: vi.fn() }),
-        'task.createBranch': () => ({ execute: vi.fn() }),
-      },
+      impl: taskImpl(() => ({ execute: firstExecute })),
     });
     const nextTask = scopes.instantiate(taskScope({ taskId: 'task-2' }), {
-      impl: {
-        'task.archive': () => ({ execute: nextExecute }),
-        'task.pin': () => ({ execute: vi.fn() }),
-        'task.createBranch': () => ({ execute: vi.fn() }),
-      },
+      impl: taskImpl(() => ({ execute: nextExecute })),
     });
     const modal = scopes.instantiate(capturingScope(), { impl: {} });
     scopes.activate(firstTask);

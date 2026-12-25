@@ -177,7 +177,6 @@ describe('task palette provider', () => {
           projectId: 'project-1',
           taskId: 'task-active',
           conversationId: 'conversation-unseen',
-          keepCurrentTask: true,
         },
       },
     ];
@@ -217,7 +216,6 @@ describe('task palette provider', () => {
           projectId: 'project-1',
           taskId: 'task-active',
           conversationId: 'conversation-unseen',
-          keepCurrentTask: true,
         },
       },
       {

@@ -7,7 +7,6 @@ import type {
   TabProvider,
   TabViewContext,
 } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
-import { createTabProvider } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider-registry';
 import type { MissingConversationTab } from './close-tab-on-membership-loss';
 import { ConversationTabBarItem, ConversationTabBarItemDragPreview } from './conversation-tab-item';
 import { ConversationTabResource } from './conversation-tab-resource';
@@ -37,7 +36,7 @@ export const conversationTabProvider: TabProvider<
   ConversationState,
   ConversationTab,
   ConversationOpenArgs
-> = createTabProvider({
+> = {
   kind: 'conversation',
   mount: 'single',
   resourceKey: (s: ConversationState) => s.conversationId,
@@ -76,16 +75,11 @@ export const conversationTabProvider: TabProvider<
     getConversationSessionManager(taskCtx.taskId).release(entry.state.conversationId);
   },
 
-  commands: {
-    rename: {
-      label: 'Rename',
-      exec: (resource: ConversationTab, name?: string) => {
-        if (name && resource.store) resource.rename(name);
-      },
-    },
+  rename(resource: ConversationTab, name: string): void {
+    if (name && resource.store) resource.rename(name);
   },
 
   TabBarItem: ConversationTabBarItem,
   TabBarItemDragPreview: ConversationTabBarItemDragPreview,
   TabContent: ConversationTabContent,
-});
+};

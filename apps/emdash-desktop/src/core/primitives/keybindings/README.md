@@ -81,9 +81,9 @@ the current keyboard layout and to supply runtime conflict translation.
 The dispatcher has one window listener. It pre-parses bindings with tinykeys,
 collects every command whose press matches, and asks the scope tree to resolve
 exactly once. Collect-then-resolve prevents a char and code binding for the same
-keystroke from firing twice. Per-binding repeat and text-input gating happens
-before resolution, and `preventDefault()` happens only after a command resolves
-successfully.
+keystroke from firing twice. Repeat events are always ignored. Per-binding
+text-input gating happens before resolution, and `preventDefault()` happens only
+after a command resolves successfully.
 
 ## Downstream command integration
 

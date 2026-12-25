@@ -214,3 +214,32 @@ describe('reopen closed tab', () => {
     expect(pane.activeTabId).toBe(tabId);
   });
 });
+
+describe('tab rename', () => {
+  it('passes the new name to the provider, and only offers rename to kinds that have it', () => {
+    const rename = vi.fn();
+    const kind = (name: string, extra: object = {}) => ({
+      kind: name,
+      resourceKey: () => name,
+      initialize: () => ({ dispose: vi.fn() }),
+      dispose() {},
+      TabBarItem: () => null,
+      TabBarItemDragPreview: () => null,
+      TabContent: () => null,
+      ...extra,
+    });
+    const pane = new PaneStore(createTabRegistry([kind('chat', { rename }), kind('diff')]), {
+      viewId: 'test-view',
+    });
+    panes.push(pane);
+    pane.openKind('chat', {});
+    const chat = pane.resolvedTabs[0]!;
+    expect(pane.canRenameActiveTab()).toBe(true);
+
+    pane.commitRename(chat.tabId, 'New name');
+    expect(rename).toHaveBeenCalledExactlyOnceWith(chat.resource, 'New name');
+
+    pane.openKind('diff', {});
+    expect(pane.canRenameActiveTab()).toBe(false);
+  });
+});

@@ -61,8 +61,6 @@ export const WORKSPACE_PRESETS: WorkspacePresetMeta[] = [
 export type PresetContext = {
   /** Default branch of the project repository. */
   defaultBranch?: GitBranchRef;
-  /** Current HEAD branch name on the project. */
-  currentBranch?: string;
   /** Linked PR, required for checkout-pr and pr-new-branch presets. */
   pr?: PullRequest;
   /**

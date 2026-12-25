@@ -53,7 +53,7 @@ describe('Resource', () => {
       {
         kind: 'event',
         subscribe: (handler) => {
-          emitReload = () => handler(undefined);
+          emitReload = () => handler();
           return () => {};
         },
         onEvent: 'reload',
@@ -81,7 +81,7 @@ describe('Resource', () => {
       {
         kind: 'event',
         subscribe: (handler) => {
-          emit = () => handler(undefined);
+          emit = () => handler();
           return () => {};
         },
         onEvent: 'reload',
@@ -162,7 +162,7 @@ describe('Resource', () => {
   });
 
   describe('poll strategy on an injected clock', () => {
-    it('runs the initial load and then one fetch per interval', async () => {
+    it('loads when first observed, then fetches once per interval until unobserved', async () => {
       const clock = createManualClock();
       let fetchCount = 0;
       const resource = new Resource(
@@ -170,11 +170,11 @@ describe('Resource', () => {
           fetchCount += 1;
           return fetchCount;
         },
-        [{ kind: 'poll', intervalMs: 1_000 }],
+        [{ kind: 'poll', intervalMs: 1_000, demandGated: true }],
         { clock }
       );
 
-      resource.start();
+      const stopObserving = autorun(() => void resource.data);
       await settle();
       expect(fetchCount).toBe(1);
 
@@ -190,6 +190,11 @@ describe('Resource', () => {
       await settle();
       expect(fetchCount).toBe(3);
       expect(resource.data).toBe(3);
+
+      stopObserving();
+      await clock.advanceBy(10_000);
+      await settle();
+      expect(fetchCount).toBe(3);
     });
 
     it('stops polling after dispose, idempotently', async () => {
@@ -200,11 +205,11 @@ describe('Resource', () => {
           fetchCount += 1;
           return fetchCount;
         },
-        [{ kind: 'poll', intervalMs: 1_000 }],
+        [{ kind: 'poll', intervalMs: 1_000, demandGated: true }],
         { clock }
       );
 
-      resource.start();
+      const stopObserving = autorun(() => void resource.data);
       await settle();
       await clock.advanceBy(1_000);
       await settle();
@@ -217,6 +222,7 @@ describe('Resource', () => {
       await clock.advanceBy(10_000);
       await settle();
       expect(fetchCount).toBe(2);
+      stopObserving();
     });
 
     it('stamps lastUpdatedAt from the injected clock', async () => {
@@ -248,7 +254,7 @@ describe('Resource', () => {
           {
             kind: 'event',
             subscribe: (handler) => {
-              emit = () => handler(undefined);
+              emit = () => handler();
               return () => {
                 unsubscribeCount += 1;
               };
@@ -354,11 +360,11 @@ describe('Resource', () => {
           fetchCount += 1;
           return fetchCount;
         },
-        [{ kind: 'poll', intervalMs: 1_000, pauseWhenHidden: true }],
+        [{ kind: 'poll', intervalMs: 1_000, pauseWhenHidden: true, demandGated: true }],
         { clock }
       );
 
-      resource.start();
+      const stopObserving = autorun(() => void resource.data);
       await settle();
       expect(fetchCount).toBe(1);
 
@@ -381,6 +387,7 @@ describe('Resource', () => {
       await clock.advanceBy(5_000);
       await settle();
       expect(fetchCount).toBe(3);
+      stopObserving();
     });
   });
 });

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import { paneScope } from '@core/features/workbench/contributions/scopes';
 import { disabled, enabled, hidden, type ViewScopeImpl } from '@core/primitives/view-scopes/api';
-import { focusScope, scopes, type ViewScopeInstance } from '@core/primitives/view-scopes/browser';
+import { scopes, type ViewScopeInstance } from '@core/primitives/view-scopes/browser';
 import { useViewScope } from '@core/primitives/view-scopes/react';
 import type { TabNavigationProvider } from '@core/primitives/workbench-shell/browser/tabs/tab-navigation-provider';
 
@@ -17,7 +17,7 @@ export function usePaneScope(
 ) {
   const instanceRef = useRef<ViewScopeInstance | undefined>(undefined);
   const focusContent = () => {
-    if (provider.focusActiveContent) focusScope(instanceRef.current);
+    if (provider.focusActiveContent) instanceRef.current?.focus();
   };
   const selectIndex = (index: number) => {
     provider.setTabActiveIndex(index);

@@ -40,11 +40,8 @@ describe('shouldIgnoreForOptions', () => {
     ).toBe(true);
   });
 
-  it('ignores repeat unless the binding explicitly allows it', () => {
+  it('always ignores repeat events', () => {
     expect(shouldIgnoreForOptions(event({ repeat: true }), undefined, focus())).toBe(true);
-    expect(shouldIgnoreForOptions(event({ repeat: true }), { allowRepeat: true }, focus())).toBe(
-      false
-    );
   });
 
   it('applies text-input gating per binding', () => {

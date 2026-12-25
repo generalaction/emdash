@@ -11,7 +11,7 @@ const linux = { os: 'linux' } as const;
 
 describe('keybinding', () => {
   it('creates frozen fixed and settings bindings', () => {
-    const fixed = keybinding.fixed('Escape', { allowRepeat: false });
+    const fixed = keybinding.fixed('Escape', { allowWhenTerminalFocused: true });
     const configurable = keybinding.settings('archiveTask', 'Mod+Shift+E', {
       ignoreWhenTextInputFocused: true,
     });
@@ -19,7 +19,7 @@ describe('keybinding', () => {
     expect(fixed).toEqual({
       kind: 'fixed',
       chord: 'Escape',
-      options: { allowRepeat: false },
+      options: { allowWhenTerminalFocused: true },
     });
     expect(configurable).toEqual({
       kind: 'settings',

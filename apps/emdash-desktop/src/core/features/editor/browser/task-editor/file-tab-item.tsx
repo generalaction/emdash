@@ -6,10 +6,8 @@ import { FileIcon } from '@core/features/editor/contributions/browser/file-icon'
 import { useTaskComposition } from '@core/features/workbench/api/browser/task-composition-context';
 import { openModal } from '@core/manifests/browser/modal-api';
 import { useDelayedBoolean } from '@core/primitives/react-hooks/browser/use-delay-boolean';
-import type {
-  TabBarItemProps,
-  ResolvedTab,
-} from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
+import type { TabBarItemProps } from '@core/primitives/workbench-shell/browser/tabs/core/tab-host';
+import type { ResolvedTab } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
 import {
   GenericTabDragPreview,
   GenericTabItem,

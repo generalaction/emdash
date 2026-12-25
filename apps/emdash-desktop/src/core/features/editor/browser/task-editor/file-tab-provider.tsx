@@ -15,14 +15,13 @@ import {
   hostPathFromNative,
   relativePathWithin,
 } from '@core/primitives/desktop-runtime/api';
+import type { TabContentProps } from '@core/primitives/workbench-shell/browser/tabs/core/tab-host';
 import type {
   TabEntry,
   TabHandle,
   TabProvider,
   TabViewContext,
-  TabContentProps,
 } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
-import { createTabProvider } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider-registry';
 import { registerLanguageContext } from '../lsp/language-services';
 import { EditorProvider } from './editor-provider';
 import { FileContentPreview } from './file-content-preview';
@@ -110,108 +109,107 @@ const FileContent = observer(function FileContent({ host, ctx }: TabContentProps
 
 const languageContexts = new WeakMap<FileTabResource, () => void>();
 
-export const fileTabProvider: TabProvider<'file', FilePayload, FileTabResource, FileOpenArgs> =
-  createTabProvider({
-    kind: 'file',
-    mount: 'single',
-    resourceKey: (s: FilePayload) => s.path,
+export const fileTabProvider: TabProvider<'file', FilePayload, FileTabResource, FileOpenArgs> = {
+  kind: 'file',
+  mount: 'single',
+  resourceKey: (s: FilePayload) => s.path,
 
-    onBeforeOpen: (args: FileOpenArgs, ctx: TabViewContext): FilePayload | null => {
-      const taskCtx = ctx as TaskTabContext;
-      return { path: resolveWorkspacePath(taskCtx.workspacePath, args.path) };
-    },
+  onBeforeOpen: (args: FileOpenArgs, ctx: TabViewContext): FilePayload | null => {
+    const taskCtx = ctx as TaskTabContext;
+    return { path: resolveWorkspacePath(taskCtx.workspacePath, args.path) };
+  },
 
-    initialize(
-      entry: TabEntry<FilePayload>,
-      handle: TabHandle,
-      ctx: TabViewContext
-    ): FileTabResource {
-      const taskCtx = ctx as TaskTabContext;
-      // Identity resolution happens here at the edge (spec §10): the tab path
-      // is absolute after onBeforeOpen (workspace-resolved when it was
-      // relative), and the task's workspace binding carries the host (local
-      // vs. ssh connection) — including for paths outside the workspace root.
-      const path = entry.state.path;
-      const connectionId = taskCtx.getRemoteConnectionId?.();
-      let ref: HostFileRef | null = null;
-      try {
-        ref = hostFileRefFromNativePath(path, connectionId);
-      } catch {
-        ref = null;
-      }
-      const inWorkspace = isWithinWorkspace(taskCtx.workspacePath, path);
-      const releaseLanguage =
-        ref && taskCtx.workspacePath
-          ? registerLanguageContext(
-              ref,
-              hostFileRefFromNativePath(taskCtx.workspacePath, connectionId),
-              { projectId: taskCtx.projectId, taskId: taskCtx.taskId }
-            )
-          : undefined;
-      const resource = new FileTabResource(entry.state, {
-        ref,
-        handle,
-        inWorkspace,
-        displayPath: displayPathFor(path, inWorkspace, connectionId),
+  initialize(
+    entry: TabEntry<FilePayload>,
+    handle: TabHandle,
+    ctx: TabViewContext
+  ): FileTabResource {
+    const taskCtx = ctx as TaskTabContext;
+    // Identity resolution happens here at the edge (spec §10): the tab path
+    // is absolute after onBeforeOpen (workspace-resolved when it was
+    // relative), and the task's workspace binding carries the host (local
+    // vs. ssh connection) — including for paths outside the workspace root.
+    const path = entry.state.path;
+    const connectionId = taskCtx.getRemoteConnectionId?.();
+    let ref: HostFileRef | null = null;
+    try {
+      ref = hostFileRefFromNativePath(path, connectionId);
+    } catch {
+      ref = null;
+    }
+    const inWorkspace = isWithinWorkspace(taskCtx.workspacePath, path);
+    const releaseLanguage =
+      ref && taskCtx.workspacePath
+        ? registerLanguageContext(
+            ref,
+            hostFileRefFromNativePath(taskCtx.workspacePath, connectionId),
+            { projectId: taskCtx.projectId, taskId: taskCtx.taskId }
+          )
+        : undefined;
+    const resource = new FileTabResource(entry.state, {
+      ref,
+      handle,
+      inWorkspace,
+      displayPath: displayPathFor(path, inWorkspace, connectionId),
+    });
+    if (releaseLanguage) languageContexts.set(resource, releaseLanguage);
+    return resource;
+  },
+
+  dispose(_entry: TabEntry<FilePayload>, resource: FileTabResource): void {
+    languageContexts.get(resource)?.();
+    languageContexts.delete(resource);
+    resource.dispose();
+  },
+
+  async onBeforeClose(
+    entry: TabEntry<FilePayload>,
+    resource: FileTabResource,
+    ctx: TabViewContext
+  ): Promise<boolean> {
+    const fileEntry = resource.entry;
+    if (!fileEntry?.dirty) return true;
+    const liveActionDisabledReason = projectAvailabilityUi.getLiveActionDisabledReason(
+      (ctx as TaskTabContext).projectId
+    );
+    if (liveActionDisabledReason) {
+      toast.error('Unsaved file kept open', { description: liveActionDisabledReason });
+      return false;
+    }
+
+    const fileName = entry.state.path.split('/').pop() ?? entry.state.path;
+    const unsavedOutcome = await openModal('unsavedChangesModal', { fileName });
+    if (!unsavedOutcome.success) return false;
+    if (unsavedOutcome.data === 'discard') {
+      openFileStore.reloadFromDisk(fileEntry);
+      return true;
+    }
+
+    try {
+      const saved = await openFileStore.save(fileEntry);
+      if (saved.success) return true;
+      if (saved.error.type !== 'conflict') return false;
+
+      const conflictOutcome = await openModal('conflictDialog', {
+        filePath: entry.state.path,
       });
-      if (releaseLanguage) languageContexts.set(resource, releaseLanguage);
-      return resource;
-    },
-
-    dispose(_entry: TabEntry<FilePayload>, resource: FileTabResource): void {
-      languageContexts.get(resource)?.();
-      languageContexts.delete(resource);
-      resource.dispose();
-    },
-
-    async onBeforeClose(
-      entry: TabEntry<FilePayload>,
-      resource: FileTabResource,
-      ctx: TabViewContext
-    ): Promise<boolean> {
-      const fileEntry = resource.entry;
-      if (!fileEntry?.dirty) return true;
-      const liveActionDisabledReason = projectAvailabilityUi.getLiveActionDisabledReason(
-        (ctx as TaskTabContext).projectId
-      );
-      if (liveActionDisabledReason) {
-        toast.error('Unsaved file kept open', { description: liveActionDisabledReason });
-        return false;
-      }
-
-      const fileName = entry.state.path.split('/').pop() ?? entry.state.path;
-      const unsavedOutcome = await openModal('unsavedChangesModal', { fileName });
-      if (!unsavedOutcome.success) return false;
-      if (unsavedOutcome.data === 'discard') {
+      if (!conflictOutcome.success) return false;
+      if (conflictOutcome.data) {
         openFileStore.reloadFromDisk(fileEntry);
         return true;
       }
 
-      try {
-        const saved = await openFileStore.save(fileEntry);
-        if (saved.success) return true;
-        if (saved.error.type !== 'conflict') return false;
+      const overwritten = await openFileStore.save(fileEntry, { overwrite: true });
+      return overwritten.success;
+    } catch {
+      return false;
+    }
+  },
 
-        const conflictOutcome = await openModal('conflictDialog', {
-          filePath: entry.state.path,
-        });
-        if (!conflictOutcome.success) return false;
-        if (conflictOutcome.data) {
-          openFileStore.reloadFromDisk(fileEntry);
-          return true;
-        }
-
-        const overwritten = await openFileStore.save(fileEntry, { overwrite: true });
-        return overwritten.success;
-      } catch {
-        return false;
-      }
-    },
-
-    TabBarItem: FileTabBarItem,
-    TabBarItemDragPreview: FileTabBarItemDragPreview,
-    TabContent: FileTabContent,
-  });
+  TabBarItem: FileTabBarItem,
+  TabBarItemDragPreview: FileTabBarItemDragPreview,
+  TabContent: FileTabContent,
+};
 
 function isWithinWorkspace(workspacePath: string | undefined, path: string): boolean {
   if (!workspacePath) return false;

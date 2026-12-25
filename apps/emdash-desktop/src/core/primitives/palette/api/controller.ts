@@ -1,22 +1,10 @@
 import { log } from '@emdash/shared/logger';
-import type {
-  PaletteContext,
-  PaletteMatchBand,
-  PaletteProviderDef,
-  PaletteProviderMatch,
-} from './provider';
+import { BAND_ORDER } from './fuzzy-match';
+import type { PaletteContext, PaletteProviderDef, PaletteProviderMatch } from './provider';
 import type { PaletteProviderCatalog } from './provider-catalog';
 
 const PROVIDER_RESULT_LIMIT = 12;
 const TOTAL_RESULT_LIMIT = 20;
-
-const BAND_ORDER: Record<PaletteMatchBand, number> = {
-  exact: 0,
-  prefix: 1,
-  substring: 2,
-  fuzzy: 3,
-  secondary: 4,
-};
 
 export interface PaletteResult {
   readonly identity: string;

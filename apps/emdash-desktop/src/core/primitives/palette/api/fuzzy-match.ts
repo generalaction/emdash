@@ -5,7 +5,7 @@ export interface PaletteTextFields {
   readonly secondary?: readonly string[];
 }
 
-const BAND_ORDER: Record<PaletteMatchBand, number> = {
+export const BAND_ORDER: Record<PaletteMatchBand, number> = {
   exact: 0,
   prefix: 1,
   substring: 2,
