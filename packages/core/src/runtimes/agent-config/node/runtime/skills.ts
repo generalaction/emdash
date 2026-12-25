@@ -9,6 +9,8 @@ import {
   isValidSkillName,
   parseFrontmatter,
   type CatalogSkill,
+  type CreateSkillInput,
+  type SkillInstallPayload,
 } from '#primitives/skills/api';
 import type { AgentConfigSkillsError } from '#runtimes/agent-config/api';
 import type { AgentConfigSkillsModel } from '#runtimes/agent-config/node/state/live-models';
@@ -29,9 +31,6 @@ const AGENT_SKILL_DIRS = [
 ] as const;
 type AgentDir = (typeof AGENT_SKILL_DIRS)[number];
 
-type { SkillInstallPayload, CreateSkillInput } from '#primitives/skills/api';
-
-
 type SkillShInstallRecord = {
   sourceRef: string;
   catalogSkillId: string;
@@ -47,7 +46,6 @@ export class AgentSkillsManager {
     private readonly deps: AgentConfigRuntimeDeps,
     private readonly model: AgentConfigSkillsModel
   ) {}
-
 
   async refresh(): Promise<CatalogSkill[]> {
     const run = this.refreshQueue.then(() => this.refreshNow());
