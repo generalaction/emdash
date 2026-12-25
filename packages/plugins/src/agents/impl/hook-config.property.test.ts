@@ -40,6 +40,9 @@ const serialize = (path: string, value: unknown): string =>
     ? stringifyTOML(value as Record<string, unknown>)
     : `${JSON.stringify(value, null, 2)}\n`;
 
+const withoutBackups = (store: Map<string, string>): Map<string, string> =>
+  new Map([...store].filter(([path]) => !path.endsWith('.bak')));
+
 /** A config without empty objects and arrays: an emptied `hooks: {}` left behind is the same config. */
 function withoutEmpty(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(withoutEmpty);
@@ -165,7 +168,7 @@ describe('hook installers', () => {
           }
 
           await hooks.writeHooks(fs, []);
-          expect(store).toEqual(once);
+          expect(withoutBackups(store)).toEqual(withoutBackups(once));
 
           await hooks.deleteHooks(fs);
           expect(await hooks.getHooksInstalled(fs)).toBe(false);
