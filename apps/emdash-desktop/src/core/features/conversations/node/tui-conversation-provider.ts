@@ -2,7 +2,6 @@ import type { GitCredentialsSessionSpec } from '@emdash/core/primitives/git-cred
 import type { HostRef } from '@emdash/core/primitives/host/api';
 import type { TuiAgentStartInput } from '@emdash/core/runtimes/tui-agents/api';
 import { and, eq, isNull, ne, or } from 'drizzle-orm';
-import { getPlugin, isValidProviderId } from '@core/features/agents/api/node/plugin-registry';
 import {
   conversationRegistryTable as conversations,
   liveConversations,
@@ -33,6 +32,13 @@ const PROVIDER_SESSION_ID_REQUIRED_FOR_RESUME = new Set([
   'pi',
   'prime-agent',
 ]);
+
+/**
+ * Without a native session id these resume the latest session in the folder (`--continue`), which
+ * may be another conversation's. Do not add a provider that never captures a native id, or whose
+ * resume ignores it: beside a sibling it would start empty on every reopen.
+ */
+const PROVIDER_CONTINUES_LATEST_SESSION = new Set(['opencode', 'mimocode']);
 
 export type TuiConversationProviderOptions = {
   host: HostRef;
@@ -94,7 +100,9 @@ export class TuiConversationProvider implements ConversationProvider {
     let agentSession = resolveAgentSession(conversation, mode);
     if (
       agentSession.isResuming &&
-      resumesLatestSession(conversation, agentSession.sessionId) &&
+      // The conversation's own id stands in for a native one that was never captured.
+      agentSession.sessionId === conversation.id &&
+      PROVIDER_CONTINUES_LATEST_SESSION.has(conversation.providerId) &&
       (await this.hasSiblingInFolder(conversation))
     ) {
       // The latest session may be the sibling's.
@@ -229,31 +237,6 @@ export class TuiConversationProvider implements ConversationProvider {
 }
 
 type AgentSession = { sessionId: string; isResuming: boolean };
-
-/**
- * Whether the provider's resume command would reopen the latest session in the folder: it names no
- * session, yet differs from a new start. Read from the command the runtime will build, so it holds
- * for every provider, including those that ignore a session id they are given.
- */
-export function resumesLatestSession(
-  { id, providerId }: Pick<Conversation, 'id' | 'providerId'>,
-  sessionId: string
-): boolean {
-  if (!isValidProviderId(providerId)) return false;
-  const { prompt } = getPlugin(providerId).behavior;
-  if (!prompt) return false;
-  const base = { cli: providerId, autoApprove: false, model: '' };
-  const resume = prompt.buildCommand({
-    ...base,
-    isResuming: true,
-    sessionId: id,
-    providerSessionId: sessionId,
-  }).args;
-  if (resume.some((arg) => arg.includes(sessionId) || arg.includes(id))) return false;
-  // No conversation id here, so that a new session's own id is not taken for a difference.
-  const start = prompt.buildCommand({ ...base, isResuming: false }).args;
-  return resume.join('\0') !== start.join('\0');
-}
 
 function resolveAgentSession(conversation: Conversation, mode: 'start' | 'resume'): AgentSession {
   const isResuming = mode === 'resume';

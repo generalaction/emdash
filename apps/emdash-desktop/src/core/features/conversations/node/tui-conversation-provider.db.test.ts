@@ -3,55 +3,19 @@ import type { TuiAgentStartInput } from '@emdash/core/runtimes/tui-agents/api';
 import { ok } from '@emdash/shared';
 import { openFixture } from '@tooling/utils/db';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getPlugin, listPlugins } from '@core/features/agents/api/node/plugin-registry';
+import { listPlugins } from '@core/features/agents/api/node/plugin-registry';
 import { createConversationRegistry } from '@core/features/conversations/api/node/registry';
 import type { Conversation } from '@core/primitives/conversations/api';
 import { sshConnections } from '@core/services/app-db/node/schema';
-import { resumesLatestSession, TuiConversationProvider } from './tui-conversation-provider';
+import { TuiConversationProvider } from './tui-conversation-provider';
 
-const resumable = listPlugins()
-  .filter((plugin) => plugin.capabilities.sessions.kind === 'resumable')
+const GUARDED = ['mimocode', 'opencode'];
+/** Their resume always continues the latest session in the folder, whatever id it is given. */
+const ALWAYS_LATEST = ['bob', 'continue', 'devin', 'hermes', 'kilocode', 'letta'];
+const UNGUARDED = listPlugins()
   .map((plugin) => plugin.metadata.id)
+  .filter((providerId) => !GUARDED.includes(providerId))
   .sort();
-const NATIVE_ID: Record<string, string> = {
-  amp: 'T-native',
-  mimocode: 'ses_native',
-  opencode: 'ses_native',
-};
-const nativeId = (providerId: string) =>
-  NATIVE_ID[providerId] ?? '99999999-aaaa-4bbb-8ccc-dddddddddddd';
-
-describe('resumesLatestSession', () => {
-  const providersThatDo = (sessionId: (providerId: string) => string) =>
-    resumable.filter((providerId) =>
-      resumesLatestSession({ id: 'mine', providerId } as Conversation, sessionId(providerId))
-    );
-
-  // Nothing depends on these lists: they show which providers the check in the commands finds.
-  it('finds the providers that continue the latest session without a native id', () => {
-    expect(providersThatDo(() => 'mine')).toEqual([
-      'bob',
-      'continue',
-      'devin',
-      'hermes',
-      'kilocode',
-      'letta',
-      'mimocode',
-      'opencode',
-    ]);
-  });
-
-  it('finds the providers that do so whatever id they are given', () => {
-    expect(providersThatDo(nativeId)).toEqual([
-      'bob',
-      'continue',
-      'devin',
-      'hermes',
-      'kilocode',
-      'letta',
-    ]);
-  });
-});
 
 describe('resuming beside another conversation', () => {
   let fixture: Awaited<ReturnType<typeof openFixture>>;
@@ -124,43 +88,64 @@ describe('resuming beside another conversation', () => {
     });
   }
 
+  describe.each(GUARDED)('%s', (providerId) => {
+    it.each([undefined, 'mine'])('starts fresh without a native id (%s)', async (sessionId) => {
+      register('mine', providerId);
+      register('sibling', providerId);
+      await resumeMine(providerId, sessionId);
+      expect(startSession).toHaveBeenCalledWith(expect.objectContaining({ sessionId: null }));
+      expect(resume).not.toHaveBeenCalled();
+    });
+
+    it('resumes its native id', async () => {
+      register('mine', providerId);
+      register('sibling', providerId);
+      await resumeMine(providerId, 'ses_native');
+      expect(resume).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'ses_native' }));
+      expect(startSession).not.toHaveBeenCalled();
+    });
+
+    it('still continues when no sibling shares its folder', async () => {
+      register('mine', providerId);
+      register('other-provider', 'claude');
+      register('other-folder', providerId, { taskId: 't2', cwd: '/elsewhere' });
+      register('other-host', providerId, { taskId: 't2', sshConnectionId: 'ssh-1' });
+      register('removed', providerId);
+      createConversationRegistry(fixture.db).untrack(['removed'], '2026-01-01T00:00:00.000Z');
+      await resumeMine(providerId);
+      expect(resume).toHaveBeenCalledOnce();
+      expect(startSession).not.toHaveBeenCalled();
+    });
+  });
+
+  // Guarding these would lose their resume completely: no id makes them resume their own session.
   it.each(
-    resumable.flatMap((providerId) => [
-      { providerId, id: 'no native id', sessionId: 'mine' },
-      { providerId, id: 'a native id', sessionId: nativeId(providerId) },
+    ALWAYS_LATEST.flatMap((providerId) => [
+      { providerId, sessionId: undefined },
+      { providerId, sessionId: 'native' },
     ])
-  )('$providerId with $id never resumes an unnamed session', async ({ providerId, sessionId }) => {
+  )('$providerId still resumes (native id: $sessionId)', async ({ providerId, sessionId }) => {
     register('mine', providerId);
     register('sibling', providerId);
     await resumeMine(providerId, sessionId);
-
-    expect(startSession.mock.calls.length + resume.mock.calls.length).toBe(1);
-    const input = resume.mock.calls[0]?.[0];
-    if (!input) return;
-    // As the runtime builds it (promptCommandContext).
-    const { args } = getPlugin(providerId).behavior.prompt!.buildCommand({
-      cli: 'agent',
-      autoApprove: false,
-      model: '',
-      isResuming: true,
-      sessionId: input.conversationId,
-      providerSessionId: input.sessionId ?? undefined,
-    });
-    // Junie has no resume flag: its command is that of a new start.
-    if (providerId === 'junie') expect(args).toEqual([]);
-    else expect(args.join(' ')).toContain(sessionId);
+    expect(resume).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: sessionId ?? 'mine' })
+    );
+    expect(startSession).not.toHaveBeenCalled();
   });
 
-  it.each(['devin', 'opencode', 'letta'])('a single %s conversation still resumes', async (id) => {
-    register('mine', id);
-    register('other-provider', 'claude');
-    register('other-folder', id, { taskId: 't2', cwd: '/elsewhere' });
-    register('other-host', id, { taskId: 't2', sshConnectionId: 'ssh-1' });
-    register('removed', id);
-    createConversationRegistry(fixture.db).untrack(['removed'], '2026-01-01T00:00:00.000Z');
-    await resumeMine(id);
-    expect(resume).toHaveBeenCalledOnce();
-    expect(startSession).not.toHaveBeenCalled();
+  it.each(UNGUARDED)('makes no difference to %s', async (providerId) => {
+    const calls = () => ({ start: startSession.mock.calls, resume: resume.mock.calls });
+    register('mine', providerId);
+    await resumeMine(providerId);
+    await resumeMine(providerId, 'native');
+    const alone = structuredClone(calls());
+    vi.clearAllMocks();
+
+    register('sibling', providerId);
+    await resumeMine(providerId);
+    await resumeMine(providerId, 'native');
+    expect(calls()).toEqual(alone);
   });
 
   it.each([
@@ -168,10 +153,10 @@ describe('resuming beside another conversation', () => {
     { name: 'a remote host', sshConnectionId: 'ssh-1' },
     { name: 'a row without a recorded folder', cwd: null as never },
   ])('counts a sibling from $name', async ({ name: _name, ...sibling }) => {
-    register('mine', 'devin', { sshConnectionId: sibling.sshConnectionId });
-    register('sibling', 'devin', sibling);
+    register('mine', 'opencode', { sshConnectionId: sibling.sshConnectionId });
+    register('sibling', 'opencode', sibling);
     await resumeMine(
-      'devin',
+      'opencode',
       undefined,
       sibling.sshConnectionId ? hostRef('remote', sibling.sshConnectionId) : LOCAL_HOST_REF
     );
