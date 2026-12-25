@@ -7,7 +7,7 @@ import { defineMemento } from '@core/primitives/mementos/api';
 import { MementoClient } from '@core/primitives/mementos/browser/memento-client';
 import { sanitizedMemento } from '@core/primitives/mementos/browser/sanitized';
 import { defineSubject } from '@core/primitives/subjects/api';
-import { createSetup } from './testing/memento-setup';
+import { createSetup, readyWithFakeTimers } from './testing/memento-setup';
 
 const taskSubject = defineSubject({
   kind: 'task',
