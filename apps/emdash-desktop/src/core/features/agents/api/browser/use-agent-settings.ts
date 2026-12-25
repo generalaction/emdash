@@ -26,27 +26,19 @@ export function useAgentSettings(id: string, host: HostRef) {
     staleTime: 60_000,
   });
 
-  // Each save replaces the whole config, so saves of one agent run one at a time, in order.
-  // Otherwise a slow older save could overwrite a newer one.
-  const scope = { id: queryKey.join(':') };
+  const save = async (config: Partial<ProviderCustomConfig>) =>
+    unwrapAgentsResult((await getAgentsClient()).updateSettings({ host, id, config }));
 
+  // Saves and resets may overlap: the main process stores them in the order they were sent.
   const updateMutation = useMutation<void, RuntimeResolveError, Partial<ProviderCustomConfig>>({
-    mutationFn: async (config) =>
-      unwrapAgentsResult((await getAgentsClient()).updateSettings({ host, id, config })),
+    mutationFn: save,
     onSuccess: invalidate,
-    scope,
   });
 
   const resetMutation = useMutation<void, RuntimeResolveError, void>({
-    mutationFn: async () => {
-      const client = await getAgentsClient();
-      const defaults = await unwrapAgentsResult(client.getDefaultSettings({ host, id }));
-      if (defaults) {
-        await unwrapAgentsResult(client.updateSettings({ host, id, config: defaults }));
-      }
-    },
+    // Storing no values removes the agent's overrides. One call, so a later save cannot overtake it.
+    mutationFn: () => save({}),
     onSuccess: invalidate,
-    scope,
   });
 
   const { data } = query;

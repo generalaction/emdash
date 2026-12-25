@@ -46,23 +46,22 @@ async function renderForm(initial: ProviderCustomConfig) {
   };
 }
 
-/** The form on the real settings hook. The first write is held until `releaseFirstWrite`. */
+/**
+ * The form on the real settings hook. Like the main process, saves are stored in the order they
+ * arrive and then refresh the host; the refresh of the first save hangs until `releaseFirstSave`.
+ */
 async function renderConnectedForm(initial: ProviderCustomConfig) {
   let stored = initial;
   const writes: ProviderCustomConfig[] = [];
-  let releaseFirstWrite!: () => void;
-  let held: Promise<void> | undefined = new Promise((resolve) => (releaseFirstWrite = resolve));
-  const updateSettings = vi.fn(async ({ config }: { config: ProviderCustomConfig }) => {
-    const wait = held;
-    held = undefined;
-    await wait;
+  let releaseFirstSave!: () => void;
+  const firstRefresh = new Promise<void>((resolve) => (releaseFirstSave = resolve));
+  const updateSettings = async ({ config }: { config: ProviderCustomConfig }) => {
     stored = config;
-    writes.push(config);
+    if (writes.push(config) === 1) await firstRefresh;
     return ok();
-  });
+  };
   mocks.getAgentsClient.mockResolvedValue({
     getSettings: async () => ok({ value: stored, defaults: {}, overrides: stored }),
-    getDefaultSettings: async () => ok({}),
     updateSettings,
   });
   function ConnectedForm() {
@@ -86,9 +85,8 @@ async function renderConnectedForm(initial: ProviderCustomConfig) {
   await expect.poll(() => queryClient.isFetching()).toBe(0);
   await page.getByText('Advanced settings').click();
   return {
-    updateSettings,
     writes,
-    releaseFirstWrite,
+    releaseFirstSave,
     settled: () => expect.poll(() => queryClient.isMutating() + queryClient.isFetching()).toBe(0),
   };
 }
@@ -136,37 +134,52 @@ describe('InstalledAgentContent', () => {
     await expect.element(value(1)).toHaveValue('mine');
   });
 
-  it('keeps the newest values when an earlier save is slow', async () => {
-    const { updateSettings, writes, releaseFirstWrite, settled } = await renderConnectedForm({});
+  it('stores later edits while the host refresh of an earlier save hangs', async () => {
+    const { writes, releaseFirstSave, settled } = await renderConnectedForm({});
     await page.getByRole('button', { name: 'Add variable' }).click();
     await name(1).fill('API_KEY');
     await value(1).click();
-    await expect.poll(() => updateSettings.mock.calls.length).toBe(1);
     await value(1).fill('secret');
     await name(1).click();
     await value(1).fill('secret and more');
-    // Time for the later saves to overtake the first one, if they can.
-    await new Promise((resolve) => setTimeout(resolve, 200));
 
-    releaseFirstWrite();
-    await expect.poll(() => writes.length).toBe(3);
+    await expect
+      .poll(() => writes.map((config) => config.env?.API_KEY))
+      .toEqual(['', 'secret', 'secret']);
+
+    releaseFirstSave();
     await settled();
-
-    expect.soft(writes.map((config) => config.env?.API_KEY)).toEqual(['', 'secret', 'secret']);
     await expect.element(value(1)).toHaveValue('secret and more');
   });
 
+  it('stores an edit made while the host refresh of a reset hangs', async () => {
+    const { writes, releaseFirstSave, settled } = await renderConnectedForm({
+      extraArgs: '--old',
+    });
+    const extraArgs = page.getByLabelText('Additional parameters');
+    await page.getByText('Reset to defaults').click();
+    await extraArgs.fill('--new');
+    await page.getByRole('button', { name: 'Add variable' }).click();
+
+    await expect.poll(() => writes.map((config) => config.extraArgs)).toEqual([undefined, '--new']);
+
+    releaseFirstSave();
+    await settled();
+    await expect.element(extraArgs).toHaveValue('--new');
+    await expect.element(name(1)).toBeVisible();
+  });
+
   it('keeps text typed while a reset to defaults is pending', async () => {
-    const { updateSettings, releaseFirstWrite, settled } = await renderConnectedForm({
+    const { writes, releaseFirstSave, settled } = await renderConnectedForm({
       extraArgs: '--old',
     });
     const extraArgs = page.getByLabelText('Additional parameters');
     await page.getByText('Reset to defaults').click();
     await expect.element(extraArgs).toHaveValue('');
-    await expect.poll(() => updateSettings.mock.calls.length).toBe(1);
+    await expect.poll(() => writes).toEqual([{}]);
     await extraArgs.fill('--new');
 
-    releaseFirstWrite();
+    releaseFirstSave();
     await settled();
 
     await expect.element(extraArgs).toHaveValue('--new');
