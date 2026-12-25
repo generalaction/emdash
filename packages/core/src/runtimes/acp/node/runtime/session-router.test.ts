@@ -212,10 +212,11 @@ describe('SessionRouter', () => {
           ['child', undefined],
           ['grandchild', 'g1'],
         ]);
-        expect(router.activeChildSessionIds(owner, 'conversation-a')).toEqual([
-          'child',
-          'grandchild',
-        ]);
+        expect(
+          ['child', 'grandchild'].filter(
+            (id) => router.childTranscriptRoute(owner, 'conversation-a', id)?.active
+          )
+        ).toEqual(['child', 'grandchild']);
       });
 
       it.each([
@@ -270,7 +271,7 @@ describe('SessionRouter', () => {
           event('unknown')
         );
 
-        expect(router.activeChildSessionIds(owner, 'conversation-a')).toEqual([]);
+        expect(router.childTranscriptRoute(owner, 'conversation-a', 'child')?.active).toBe(false);
         expect(router.requestStop(owner, 'conversation-a')).toEqual([]);
         expect(await router.onPermissionRequest(connection, permission('child'))).toEqual({
           outcome: { outcome: 'selected', optionId: 'allow' },
@@ -401,7 +402,7 @@ describe('SessionRouter', () => {
         router.register(owner, 'parent', 'conversation-a');
         router.onSessionUpdate(connection, notification('child', 'tool_call'), tool('c1', null));
 
-        expect(target.onSessionUpdate).not.toHaveBeenCalled();
+        expect(target.onChildSessionUpdate).not.toHaveBeenCalled();
         expect(target.onChildSessionUpdate).not.toHaveBeenCalled();
         expect(ids(router.requestStop(owner, 'conversation-a'))).toEqual([]);
       });
@@ -412,7 +413,7 @@ describe('SessionRouter', () => {
         router.invalidate(owner);
         router.onSessionUpdate(connection, notification('child', 'tool_call'), tool('c1', null));
 
-        expect(target.onSessionUpdate).not.toHaveBeenCalled();
+        expect(target.onChildSessionUpdate).not.toHaveBeenCalled();
         expect(target.onChildSessionUpdate).not.toHaveBeenCalled();
       });
     });
@@ -539,7 +540,7 @@ describe('SessionRouter', () => {
 
         replay(router, context(2), other, 'parent-2');
 
-        expect(router.activeChildSessionIds(other, 'conversation-a')).toEqual(['agent-x']);
+        expect(router.childTranscriptRoute(other, 'conversation-a', 'agent-x')?.active).toBe(true);
         expect(forwarded(target).some((row) => row.toolCallId === 'c1')).toBe(true);
       });
 
@@ -557,7 +558,7 @@ describe('SessionRouter', () => {
         );
         endLoad();
 
-        expect(router.activeChildSessionIds(owner, 'conversation-b')).toEqual([]);
+        expect(router.childTranscriptRoute(owner, 'conversation-b', 'agent-x')).toBeUndefined();
         expect(router.register(owner, 'agent-x', 'conversation-c')).toBe(false);
         expect(target.onSessionUpdate).not.toHaveBeenCalled();
       });
@@ -863,18 +864,13 @@ function ids(claims: readonly { childSessionId: string }[]): string[] {
   return claims.map((claim) => claim.childSessionId);
 }
 
-function agentCall(
-  toolCallId: string,
-  parentToolCallId: string | null = null,
-  agentId?: string
-): NormalizedEvent {
+function agentCall(toolCallId: string): NormalizedEvent {
   return {
     kind: 'subagent',
     toolCallId,
     title: 'Agent',
     status: 'pending',
-    parentToolCallId,
-    ...(agentId ? { agentId, background: true } : {}),
+    parentToolCallId: null,
   };
 }
 

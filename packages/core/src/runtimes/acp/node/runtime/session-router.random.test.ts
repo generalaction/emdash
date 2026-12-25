@@ -228,7 +228,7 @@ function runSeed(seed: number): void {
         ? conv.retired.splice(r.int(conv.retired.length), 1)[0]!
         : `child-${ids++}`;
       announceChild(conv, childId);
-      if (!router.activeChildSessionIds(OWNERS[conv.ownerIndex], conv.id).includes(childId)) {
+      if (!router.childTranscriptRoute(OWNERS[conv.ownerIndex], conv.id, childId)?.active) {
         fail(`step ${step}: ${conv.id} could not take back its own child ${childId}`);
       }
     } else if ((action === 2 || action === 3) && children.length > 0) {

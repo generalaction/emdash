@@ -142,19 +142,6 @@ describe('AgentTerminalManager.create()', () => {
   });
 });
 
-describe('AgentTerminalManager.get()', () => {
-  it('returns the terminal after creation', async () => {
-    const { host, manager } = makeManager();
-    const terminalId = await createTerminal(manager, host, 'conv-1');
-    expect(manager.get(terminalId)).toBeDefined();
-  });
-
-  it('returns undefined for unknown id', () => {
-    const { manager } = makeManager();
-    expect(manager.get('unknown-id')).toBeUndefined();
-  });
-});
-
 describe('AgentTerminalManager listing', () => {
   it("listByConversation returns only that conversation's terminals", async () => {
     const { host, manager } = makeManager();

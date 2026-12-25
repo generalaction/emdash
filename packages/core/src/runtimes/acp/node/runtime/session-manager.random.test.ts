@@ -411,9 +411,7 @@ async function runSeed(seed: number): Promise<void> {
 }
 
 describe('Stop and child routing under random interleavings', () => {
-  // The cell ends an agent-initiated turn after a quiet period (a 250 ms timer). Fake
-  // timers make that happen only in the step that advances them, so a step's state change
-  // is caused by that step's event alone.
+  // Fake timers make the quiet-period transition happen only in the step that advances them.
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   });

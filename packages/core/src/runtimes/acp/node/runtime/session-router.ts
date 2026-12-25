@@ -362,13 +362,6 @@ export class SessionRouter implements InboundRouter {
     route.claim = null;
   }
 
-  /** Children announced into `conversationId` that have not reported `idle`. */
-  activeChildSessionIds(processOwner: string, conversationId: string): string[] {
-    return [...(this.childRoutes.get(processOwner) ?? [])]
-      .filter(([, route]) => route.conversationId === conversationId && route.active)
-      .map(([childSessionId]) => childSessionId);
-  }
-
   childTranscriptRoute(
     processOwner: string,
     conversationId: string,

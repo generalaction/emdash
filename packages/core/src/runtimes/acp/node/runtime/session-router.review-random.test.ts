@@ -143,7 +143,6 @@ function runIndependentRouterSeed(
     rootId: string;
     alive: boolean;
     nextCallNo: number;
-    callNo: Map<string, number>;
     stopMark: number;
     retiredChildIds: string[];
   }
@@ -156,9 +155,6 @@ function runIndependentRouterSeed(
     active: boolean;
     /** Number of cancels emitted for the child's current active run (reset on idle or new run above stopMark). */
     cancelsInActiveRun: number;
-    /** Call number that started the current active run (if known yet). */
-    runCallNo: number | null;
-    linkedLaunch: boolean;
     /** Pending SendMessage callId whose running state was announced before session_message. */
     pendingResumeCallId: string | null;
   }
@@ -169,7 +165,6 @@ function runIndependentRouterSeed(
       rootId: 'root-A',
       alive: true,
       nextCallNo: 0,
-      callNo: new Map(),
       stopMark: -1,
       retiredChildIds: [],
     },
@@ -178,7 +173,6 @@ function runIndependentRouterSeed(
       rootId: 'root-B',
       alive: true,
       nextCallNo: 0,
-      callNo: new Map(),
       stopMark: -1,
       retiredChildIds: [],
     },
@@ -210,7 +204,6 @@ function runIndependentRouterSeed(
       // Parent emits Agent call
       const callId = `ag-${seq++}`;
       const callNo = c.nextCallNo++;
-      c.callNo.set(callId, callNo);
       router.onSessionUpdate(conn, toolNotif(c.rootId, 'tool_call', callId), {
         kind: 'subagent',
         toolCallId: callId,
@@ -241,8 +234,6 @@ function runIndependentRouterSeed(
           alive: true,
           active: true,
           cancelsInActiveRun: 0,
-          runCallNo: launch.callNo,
-          linkedLaunch: true,
           pendingResumeCallId: null,
         };
         // A re-announced id is the same child again: its retired entry is superseded.
@@ -259,7 +250,7 @@ function runIndependentRouterSeed(
         const newDue = stopDueEvents.slice(dueBefore);
         if (reuseRetired) {
           // Verify the reopened child actually bound!
-          if (!router.activeChildSessionIds(owner, c.id).includes(childId)) {
+          if (!router.childTranscriptRoute(owner, c.id, childId)?.active) {
             return `seed ${seed} step ${step}: reopened conv ${c.id} could not rebind its own retired child ${childId}`;
           }
         }
@@ -430,8 +421,6 @@ function runIndependentRouterSeed(
         const ownerConv = getConv(ch.ownerConv);
         const smId = `sm-${seq++}`;
         ownerConv.nextCallNo++;
-        const smNo = ownerConv.nextCallNo - 1;
-        ownerConv.callNo.set(smId, smNo);
         router.onSessionUpdate(conn, toolNotif(ownerConv.rootId, 'tool_call', smId), {
           kind: 'tool_call',
           toolCallId: smId,
@@ -447,7 +436,6 @@ function runIndependentRouterSeed(
         });
         ch.active = true;
         ch.cancelsInActiveRun = 0;
-        ch.runCallNo = smNo;
         ch.pendingResumeCallId = smId;
       }
     } else if (op === 7 && options.includeResumeBeforeLink) {
@@ -489,7 +477,6 @@ function runIndependentRouterSeed(
         }
         router.unregister(owner, c.id);
         c.alive = false;
-        c.callNo.clear();
         c.nextCallNo = 0;
         c.stopMark = -1;
         for (const ch of children) {

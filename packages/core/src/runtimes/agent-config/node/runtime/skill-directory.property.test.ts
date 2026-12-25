@@ -309,8 +309,8 @@ const isWindowsFixtureName = (name: string) =>
   (!/[<>:"/\\|?*\u0000-\u001f]/.test(name) &&
     !/[\uD800-\uDFFF]/.test(name) &&
     !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i.test(name));
-const writable = (name: string) => isValidSkillName(name) && name !== LINKED && name !== EMPTY_LINK;
 /** Install and create never write into a linked folder. */
+const writable = (name: string) => isValidSkillName(name) && name !== LINKED && name !== EMPTY_LINK;
 const acceptedFor = {
   install: writable,
   installById: writable,

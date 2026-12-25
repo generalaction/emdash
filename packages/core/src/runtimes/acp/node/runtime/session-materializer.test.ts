@@ -207,13 +207,7 @@ describe('SessionMaterializer', () => {
 
     const first = setup.materialize();
     await vi.waitFor(() => expect(h.agent.loadSession).toHaveBeenCalledTimes(1));
-    const second = setup.materializer.materialize(
-      secondEntry,
-      secondEntry.descriptor,
-      1,
-      setup.scope,
-      setup.controller.signal
-    );
+    const second = setup.materialize(secondEntry);
     await Promise.resolve();
 
     expect(h.agent.loadSession).toHaveBeenCalledTimes(1);
@@ -245,13 +239,7 @@ describe('SessionMaterializer', () => {
     } as ConversationHandle;
 
     const first = setup.materialize();
-    const second = setup.materializer.materialize(
-      secondEntry,
-      secondEntry.descriptor,
-      1,
-      setup.scope,
-      setup.controller.signal
-    );
+    const second = setup.materialize(secondEntry);
 
     await vi.waitFor(() => expect(h.agent.newSession).toHaveBeenCalledTimes(2));
     firstNew.resolve({ sessionId: 'new-session-1' });

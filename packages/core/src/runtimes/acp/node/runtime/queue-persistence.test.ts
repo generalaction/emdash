@@ -22,6 +22,7 @@ import {
   type SessionIntentStore,
 } from '#services/session-intents/api';
 import { createFileSessionIntentStore } from '#services/session-intents/node';
+import { persistedHeldPromptSchema } from './session-intent-schemas';
 import { AcpRuntime } from './runtime';
 
 const CONVERSATION = 'conv-persisted';
@@ -36,8 +37,11 @@ function persisted(intents: MemorySessionIntentStore) {
 
 /** The prompts written with the intent: handed back in memory, not taken by the composer yet. */
 function persistedTexts(intents: MemorySessionIntentStore): string[] {
-  const payload = persisted(intents)?.payload as { heldPrompts?: { text: string }[] } | undefined;
-  return payload?.heldPrompts?.map((prompt) => prompt.text) ?? [];
+  const payload = persisted(intents)?.payload;
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return [];
+  const heldPrompts = 'heldPrompts' in payload ? payload.heldPrompts : undefined;
+  const parsed = persistedHeldPromptSchema.array().safeParse(heldPrompts);
+  return parsed.success ? parsed.data.map((prompt) => prompt.text) : [];
 }
 
 const state = (rt: AcpRuntime) => peek(rt.sessionLiveModels(CONVERSATION)!.states.state);

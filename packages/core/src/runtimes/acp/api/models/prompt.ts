@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { promptAttachmentSchema } from './attachments';
 import type { PromptAttachment } from './attachments';
-export type { PromptAttachment } from './attachments';
 
 export const promptInputSchema = z.object({
   text: z.string(),

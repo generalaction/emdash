@@ -1,7 +1,7 @@
 /**
  * Converts raw ACP SDK SessionUpdate notifications into the parser's internal
  * NormalizedEvent vocabulary. Stateless and pure; handles all ACP-specific
- * decoding.
+ * decoding rules.
  */
 
 import type { SessionUpdate, ToolCallContent, ToolCallLocation } from '@agentclientprotocol/sdk';
