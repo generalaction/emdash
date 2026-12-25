@@ -59,8 +59,6 @@ import type {
   WorkspaceInsert,
 } from '@core/services/app-db/node/schema';
 
-type ConvInsert = ConversationInsert;
-
 export interface PreparedCreateTask {
   params: CreateTaskParams;
   initialStatus: TaskLifecycleStatus;
@@ -68,7 +66,7 @@ export interface PreparedCreateTask {
   workspaceId: string;
   newWorkspaceValues: WorkspaceInsert | null;
   registryCreate?: RegistryWorktreeSpec;
-  convInsert: ConvInsert | undefined;
+  convInsert: ConversationInsert | undefined;
   hostConversationInput: CreateConversationInput | undefined;
 }
 
@@ -137,7 +135,7 @@ export async function prepareCreateTask(
           kind: 'placement',
           location: isRemoteHost ? 'remote' : 'local',
           sshConnectionId: isRemoteHost ? project.host.id : null,
-          branch: branchName ?? undefined,
+          branch: branchName,
         }
   );
   if (tombstoneConflict) {
@@ -253,7 +251,7 @@ export async function prepareCreateTask(
     };
   }
 
-  let convInsert: ConvInsert | undefined;
+  let convInsert: ConversationInsert | undefined;
   let hostConversationInput: CreateConversationInput | undefined;
   if (params.taskConfig.initialConversation) {
     const ic = params.taskConfig.initialConversation;

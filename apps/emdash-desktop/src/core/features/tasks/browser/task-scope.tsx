@@ -50,7 +50,7 @@ function activeBrowser(params: TaskScopeParams) {
   const tab = taskView?.activePane?.resolvedTabs.find(
     (candidate) => candidate.isActive && candidate.kind === 'browser'
   ) as ResolvedTab<BrowserTabResource> | undefined;
-  const resource = tab?.resource as BrowserTabResource | undefined;
+  const resource = tab?.resource;
   return {
     resource,
     session: resource?.session ?? null,
