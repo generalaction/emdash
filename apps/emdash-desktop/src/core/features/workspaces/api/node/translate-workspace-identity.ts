@@ -1,12 +1,13 @@
+import { nativePathIdentityKey } from '@emdash/core/primitives/path/api';
 import { isDeepEqual, err, type Result } from '@emdash/shared';
 import { and, eq, isNull } from 'drizzle-orm';
 import {
   createWorkspaceRegistry,
+  identityConflict,
   workspaceRegistryTable as workspaces,
   type WorkspaceClaimError,
   type WorkspaceClaimInput,
 } from '@core/features/workspaces/api/node/registry';
-import { workspacePathIdentityKey } from '@core/features/workspaces/api/workspace-path-identity';
 import type { AppDb } from '@core/services/app-db/node/db';
 import { projects, tasks, type WorkspaceRow } from '@core/services/app-db/node/schema';
 
@@ -55,7 +56,7 @@ export function translateWorkspaceIdentity(
         source.location !== input.host.location ||
         source.sshConnectionId !== input.host.sshConnectionId ||
         source.path === null ||
-        workspacePathIdentityKey(source.path) !== workspacePathIdentityKey(expectedSourcePath)
+        nativePathIdentityKey(source.path) !== nativePathIdentityKey(expectedSourcePath)
       ) {
         return identityConflict(input, sourceId);
       }
@@ -122,7 +123,7 @@ export function translateWorkspaceIdentity(
         });
       }
 
-      const changed = registry.untrack([sourceId], new Date().toISOString(), undefined, tx);
+      const changed = registry.untrack([sourceId], new Date().toISOString(), tx);
       if (changed !== 1) {
         throw new TranslationAborted({ type: 'source-workspace-missing', sourceId });
       }
@@ -151,18 +152,6 @@ export function translateWorkspaceIdentity(
     if (error instanceof TranslationAborted) return err(error.error);
     throw error;
   }
-}
-
-function identityConflict(
-  input: WorkspaceClaimInput,
-  conflictingId: string
-): Result<never, WorkspaceIdentityTranslationError> {
-  return err({
-    type: 'workspace-identity-conflict',
-    path: input.record.path,
-    incomingId: input.record.id,
-    conflictingId,
-  });
 }
 
 class TranslationAborted extends Error {

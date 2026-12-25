@@ -1,16 +1,16 @@
-import type { RuntimeBroker } from '@emdash/core/services/runtime-broker/api';
+import {
+  runtimeResolveErrorAsError,
+  type HostRuntimesClient,
+  type RuntimeBroker,
+  type RuntimeResolveError,
+} from '@emdash/core/services/runtime-broker/api';
 import { err, ok, type Result } from '@emdash/shared';
 import type { WorkspaceIdentity } from '@core/features/workspaces/api/node/workspace-identity-service';
-import {
-  throwWorkspacesRuntimeResolveError,
-  type WorkspacesHostRuntimesClient,
-  type WorkspacesRuntimeResolveError as RuntimeResolveError,
-} from '@core/features/workspaces/api/runtime-adapter';
 import { filesClientScope, type FilesClientScope } from '@core/services/runtime-broker/node/files';
 
 export type WorkspaceRuntimeAccess = Readonly<{
   identity: WorkspaceIdentity;
-  client: WorkspacesHostRuntimesClient;
+  client: HostRuntimesClient;
   files: FilesClientScope;
 }>;
 
@@ -24,7 +24,7 @@ export async function acquireWorkspaceRuntime(
   workspaceId: string
 ): Promise<WorkspaceRuntimeAccess | null> {
   const result = await tryAcquireWorkspaceRuntime(runtimes, workspaceIdentity, workspaceId);
-  if (!result.success) throwWorkspacesRuntimeResolveError(result.error);
+  if (!result.success) throw runtimeResolveErrorAsError(result.error);
   return result.data;
 }
 

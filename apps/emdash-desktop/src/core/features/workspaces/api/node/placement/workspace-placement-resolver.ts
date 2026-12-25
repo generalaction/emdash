@@ -12,6 +12,7 @@ import {
   type HostAbsolutePath,
   type PathProfile,
 } from '@emdash/core/primitives/path/api';
+import { deriveWorktreePoolPath } from '@emdash/core/runtimes/workspace-registry/api';
 import type {
   HostRuntimesClient,
   RuntimeResolveError,
@@ -29,7 +30,7 @@ import {
 import type { HostInvalidation } from '@core/services/hosts/api';
 import { hostSettingsDefaults } from '@core/services/runtime-broker/node/host-settings';
 import type { AppSettingsService } from '@core/services/settings/node';
-import { defaultRepositoriesRoot, deriveWorktreePoolPath } from './placement-defaults';
+import { defaultRepositoriesRoot } from './placement-defaults';
 
 export type WorkspacePlacementError = ProjectPlacementError;
 
@@ -104,7 +105,7 @@ export class WorkspacePlacementResolver {
     if (!rootResult.success) return rootResult;
     return ok(
       deriveWorktreePoolPath({
-        worktreesRoot: rootResult.data,
+        worktreeRoot: rootResult.data,
         repoPath: project.path,
       })
     );

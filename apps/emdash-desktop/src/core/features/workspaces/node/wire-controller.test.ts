@@ -2,12 +2,6 @@ import { ok } from '@emdash/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { createWorkspacesWireController } from './wire-controller';
 
-vi.mock('@core/services/app-db/node/schema', () => ({
-  tasks: {},
-  workspaces: {},
-  conversations: {},
-}));
-
 describe('createWorkspacesWireController', () => {
   const mutations = {
     cleanArtifacts: vi.fn(),
@@ -21,7 +15,6 @@ describe('createWorkspacesWireController', () => {
       })
     );
     const controller = createWorkspacesWireController({
-      db: {} as never,
       mutations,
       provisionTask,
       reprovisionWorkspace: vi.fn(),
@@ -31,7 +24,7 @@ describe('createWorkspacesWireController', () => {
       (
         controller.impl.provision as unknown as {
           run(
-            input: { workspaceId: string; taskId?: string },
+            input: { workspaceId: string; taskId: string },
             ctx: { progress: (progress: unknown) => void; signal: AbortSignal }
           ): Promise<unknown>;
         }
@@ -53,7 +46,6 @@ describe('createWorkspacesWireController', () => {
   it('routes reprovision variants through the reprovision dependency', async () => {
     const reprovisionWorkspace = vi.fn(async () => ok({}));
     const controller = createWorkspacesWireController({
-      db: {} as never,
       mutations,
       provisionTask: vi.fn(),
       reprovisionWorkspace: reprovisionWorkspace as never,
@@ -77,7 +69,6 @@ describe('createWorkspacesWireController', () => {
       },
     }));
     const controller = createWorkspacesWireController({
-      db: {} as never,
       mutations: { cleanArtifacts },
       provisionTask: vi.fn(),
       reprovisionWorkspace: vi.fn(),

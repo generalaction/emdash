@@ -1,16 +1,16 @@
-import { parseRepositoryRef } from '@emdash/core/primitives/repository/api';
 import type {
   GitRefsState,
   GitRemotesState,
   RepositorySelector,
 } from '@emdash/core/runtimes/git/api';
-import { branchNameOnRemote, gitContract, shortName } from '@emdash/core/runtimes/git/api';
+import { gitContract } from '@emdash/core/runtimes/git/api';
 import { createScope, type Scope } from '@emdash/shared/concurrency';
 import { log } from '@emdash/shared/logger';
 import { monotonicClock, type Clock } from '@emdash/shared/scheduling';
 import { observe, remote, type Snapshot } from '@emdash/wire/state';
 import type { RepoFactsSource } from '@core/features/projects/api/node/settings/effective-settings';
-import type { RepoFacts, RepoRemoteFacts } from '@core/primitives/project-settings/api';
+import { buildRepoFacts } from '@core/features/projects/api/repo-facts';
+import type { RepoFacts } from '@core/primitives/project-settings/api';
 import type { GitRuntimeClient } from '@core/services/runtime-broker/api/clients';
 
 /**
@@ -94,7 +94,11 @@ export function createRepoFactsCache(
     if (!remotesSnapshot || !refsSnapshot) return undefined;
     if (remotesSnapshot.status === 'error' || refsSnapshot.status === 'error') return null;
     if (remotesSnapshot.value === undefined || refsSnapshot.value === undefined) return undefined;
-    return buildRepoFacts(remotesSnapshot.value, refsSnapshot.value);
+    return buildRepoFacts({
+      remotes: remotesSnapshot.value.remotes,
+      branches: refsSnapshot.value.branches,
+      remoteHeads: refsSnapshot.value.remoteHeads,
+    });
   };
 
   return {
@@ -124,7 +128,6 @@ export function createRepoFactsCache(
           failedAt = undefined;
           return facts;
         }
-        if (disposed) return null;
         await new Promise<void>((resolve) => waiters.push(resolve));
       }
     },
@@ -135,30 +138,5 @@ export function createRepoFactsCache(
       scope = undefined;
       if (current) await current.dispose();
     },
-  };
-}
-
-export function buildRepoFacts(remotesState: GitRemotesState, refsState: GitRefsState): RepoFacts {
-  const branches = refsState.branches;
-  const remoteHeads = refsState.remoteHeads;
-  const remotes: RepoRemoteFacts[] = remotesState.remotes.map((remote) => ({
-    name: remote.name,
-    host: parseRepositoryRef(remote.url)?.host ?? null,
-    headBranch: (() => {
-      const head = remoteHeads.find((candidate) => candidate.remote === remote.name);
-      return head ? branchNameOnRemote(head.ref, remote) : null;
-    })(),
-    branches: branches.flatMap((branch) =>
-      branch.type === 'remote' && branch.remote.name === remote.name
-        ? [branchNameOnRemote(branch.ref, branch.remote)]
-        : []
-    ),
-  }));
-
-  return {
-    remotes,
-    localBranches: branches.flatMap((branch) =>
-      branch.type === 'local' ? [shortName(branch.ref)] : []
-    ),
   };
 }

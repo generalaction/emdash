@@ -4,6 +4,7 @@ import {
   type HostRef,
   type SerializedHostRef,
 } from '@emdash/core/primitives/host/api';
+import { nativePathIdentityKey } from '@emdash/core/primitives/path/api';
 import { err, ok, type Result } from '@emdash/shared';
 import { and, eq, isNull } from 'drizzle-orm';
 import { tombstoneConversationForRemoval } from '@core/features/conversations/api/node/operations/conversation-removal';
@@ -19,7 +20,6 @@ import {
   workspaceRegistryTable as workspaces,
 } from '@core/features/workspaces/api/node/registry';
 import { tombstoneWorkspaceRow } from '@core/features/workspaces/api/node/registry/workspace-tombstones';
-import { workspacePathIdentityKey } from '@core/features/workspaces/api/workspace-path-identity';
 import { isContractMismatch } from '@core/primitives/wire/api/contract-mismatch';
 import type { MutationAck, MutationError } from '@core/primitives/wire/api/mutations';
 import type { AppDb, DrizzleTx } from '@core/services/app-db/node/db';
@@ -268,12 +268,12 @@ export async function removeProjectWorkspace(
     return 'untracked';
   }
   const tombstone = () => {
-    const written = tombstoneWorkspaceRow(db, {
+    tombstoneWorkspaceRow(db, {
       workspace,
       options: { deleteBranch: false, deleteConversations: false },
       createdAt,
     });
-    if (written.success) reconcileSweepTriggers.poke(host);
+    reconcileSweepTriggers.poke(host);
     return 'tombstoned' as const;
   };
   const client = await runtimes.client(host);
@@ -354,7 +354,7 @@ function snapshotWorkspaceConversationIds(
   }
 ): string[] {
   if (!params.workspacePath) return [];
-  const pathKey = workspacePathIdentityKey(params.workspacePath);
+  const pathKey = nativePathIdentityKey(params.workspacePath);
   const rows = db.select().from(conversationRows).where(liveConversations()).all();
   return rows
     .filter((row) => {
@@ -362,7 +362,7 @@ function snapshotWorkspaceConversationIds(
         return (
           row.workspacePath !== null &&
           !(params.unlinkedOnly && row.taskId !== null) &&
-          workspacePathIdentityKey(row.workspacePath) === pathKey &&
+          nativePathIdentityKey(row.workspacePath) === pathKey &&
           formatHostRef(hostRefFromParts(row.location, row.sshConnectionId)) === params.hostRef
         );
       } catch {
@@ -390,7 +390,7 @@ function untrackWorkspaceInline(
       requireUnused: input.requireUnused,
     });
     if (failure) return;
-    registry.untrack([input.workspaceId], new Date(input.createdAt).toISOString(), undefined, tx);
+    registry.untrack([input.workspaceId], new Date(input.createdAt).toISOString(), tx);
   });
   return failure ? err(failure) : ok({});
 }

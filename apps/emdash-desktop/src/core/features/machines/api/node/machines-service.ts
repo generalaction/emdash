@@ -276,7 +276,7 @@ export class MachinesService implements Hookable<MachinesServiceHooks> {
     if (registryIds.length > 0) {
       const workspaceRegistry = createWorkspaceRegistry(this.deps.db);
       this.deps.db.transaction((tx) => {
-        workspaceRegistry.untrack(registryIds, new Date(this.now()).toISOString(), undefined, tx);
+        workspaceRegistry.untrack(registryIds, new Date(this.now()).toISOString(), tx);
         workspaceRegistry.purge(registryIds, tx);
       });
     }

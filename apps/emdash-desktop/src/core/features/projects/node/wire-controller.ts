@@ -8,7 +8,7 @@ import {
   type ProjectListData,
   type ProjectHostParams,
 } from '@core/features/projects/api';
-import { projectEvents } from '@core/features/projects/node';
+import { projectEvents } from '@core/features/projects/node/event-host';
 import { nativePathFromHost, resolveRelativePath } from '@core/primitives/desktop-runtime/api';
 import { projectHostRef } from '@core/primitives/projects/api';
 import { appDbPokes } from '@core/services/app-db/node/pokes';

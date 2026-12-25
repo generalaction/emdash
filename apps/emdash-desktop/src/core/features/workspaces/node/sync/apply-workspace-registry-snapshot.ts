@@ -1,3 +1,4 @@
+import { nativePathIdentityKey, stableNativePathDisplay } from '@emdash/core/primitives/path/api';
 import type { WorkspaceRecords } from '@emdash/core/runtimes/workspace-registry/api';
 import { isDeepEqual } from '@emdash/shared';
 import { and, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm';
@@ -11,10 +12,6 @@ import {
   type WorkspaceObservation,
   type WorkspaceRegistry,
 } from '@core/features/workspaces/api/node/registry';
-import {
-  stableWorkspacePathDisplay,
-  workspacePathIdentityKey,
-} from '@core/features/workspaces/api/workspace-path-identity';
 import type { AppDb, DrizzleTx } from '@core/services/app-db/node/db';
 import { appDbPokes } from '@core/services/app-db/node/pokes';
 import { type WorkspaceRow } from '@core/services/app-db/node/schema';
@@ -55,7 +52,7 @@ export class WorkspaceIdentityConflictError extends Error {
     return [
       this.host.location,
       this.host.sshConnectionId ?? 'local',
-      workspacePathIdentityKey(this.path),
+      nativePathIdentityKey(this.path),
       this.incomingId,
       this.conflictingId,
     ].join('\u0000');
@@ -122,7 +119,7 @@ function applyWorkspaceRegistrySnapshotTx(
       ),
       path:
         existing?.path !== undefined && existing.path !== null
-          ? stableWorkspacePathDisplay(existing.path, record.path)
+          ? stableNativePathDisplay(existing.path, record.path)
           : record.path,
     };
     if (existing === undefined) {
@@ -156,7 +153,7 @@ function applyWorkspaceRegistrySnapshotTx(
     // deletion completed (or the record never existed). The untrack is the purge;
     // annotation never keeps a row the user already deleted visible as missing.
     if (row.deletionTombstone !== null) {
-      registry.untrack([row.id], now, undefined, tx);
+      registry.untrack([row.id], now, tx);
       counts.purgedTombstones += 1;
       continue;
     }
@@ -173,7 +170,7 @@ function applyWorkspaceRegistrySnapshotTx(
       }
     } else {
       // Pure mirror entries follow the mirror.
-      registry.untrack([row.id], now, undefined, tx);
+      registry.untrack([row.id], now, tx);
       counts.untracked += 1;
     }
   }
@@ -198,8 +195,7 @@ function releaseMovedPaths(
   const movedIds = rows.flatMap((row) => {
     const incomingPath = incomingPathById.get(row.id);
     return incomingPath !== undefined &&
-      (row.path === null ||
-        workspacePathIdentityKey(incomingPath) !== workspacePathIdentityKey(row.path))
+      (row.path === null || nativePathIdentityKey(incomingPath) !== nativePathIdentityKey(row.path))
       ? [row.id]
       : [];
   });
@@ -293,7 +289,7 @@ function assertNoIdentityConflicts(
   const rowById = new Map(rows.map((row) => [row.id, row]));
   for (const row of rows) {
     if (row.path === null) continue;
-    const key = workspacePathIdentityKey(row.path);
+    const key = nativePathIdentityKey(row.path);
     let owners = ownersByPath.get(key);
     if (!owners) {
       owners = new Set();
@@ -306,12 +302,12 @@ function assertNoIdentityConflicts(
   for (const record of Object.values(records)) {
     const previous = rowById.get(record.id);
     if (previous?.path) {
-      ownersByPath.get(workspacePathIdentityKey(previous.path))?.delete(record.id);
+      ownersByPath.get(nativePathIdentityKey(previous.path))?.delete(record.id);
     }
   }
   const incomingOwnerByPath = new Map<string, string>();
   for (const record of Object.values(records)) {
-    const pathKey = workspacePathIdentityKey(record.path);
+    const pathKey = nativePathIdentityKey(record.path);
     const incomingConflict = incomingOwnerByPath.get(pathKey);
     if (incomingConflict !== undefined && incomingConflict !== record.id) {
       throw new WorkspaceIdentityConflictError(host, record.path, record.id, incomingConflict);
@@ -320,7 +316,7 @@ function assertNoIdentityConflicts(
     const inPlaceUnchanged =
       previous?.path !== null &&
       previous?.path !== undefined &&
-      stableWorkspacePathDisplay(previous.path, record.path) === previous.path;
+      stableNativePathDisplay(previous.path, record.path) === previous.path;
     if (!inPlaceUnchanged) {
       const existingOwners = ownersByPath.get(pathKey);
       if (existingOwners) {

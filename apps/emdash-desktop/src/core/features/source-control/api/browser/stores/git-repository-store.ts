@@ -16,13 +16,13 @@ import { systemClock, type Clock } from '@emdash/shared/scheduling';
 import { observe, pin, remote, type RemoteModel } from '@emdash/wire/state';
 import { computed, makeObservable, observable, reaction, runInAction } from 'mobx';
 import { getProjectsWireClient } from '@core/features/projects/api/browser/client';
-import { buildRendererRepoFacts } from '@core/features/projects/api/browser/effective-settings/renderer-repo-facts';
 import type { ProjectHostAccess } from '@core/features/projects/api/browser/stores/project-context';
 import type { ProjectSettingsStore } from '@core/features/projects/api/browser/stores/project-settings-store';
 import type {
   HostObservation,
   ProjectHostObservation,
 } from '@core/features/projects/api/host-observation';
+import { buildRepoFacts } from '@core/features/projects/api/repo-facts';
 import type { ProviderRepositoryResult } from '@core/features/repository/api';
 import { getRepositoryClient } from '@core/features/repository/api/client';
 import {
@@ -487,7 +487,7 @@ export class GitRepositoryStore {
 
   /** Repo facts from the synced live model alone (remote HEADs from refs). */
   private get liveModelRepoFacts(): RepoFacts {
-    return buildRendererRepoFacts({
+    return buildRepoFacts({
       remotes: this.remotes,
       branches: this.branches,
       remoteHeads: this.refs?.remoteHeads ?? [],

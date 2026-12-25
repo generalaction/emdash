@@ -1,4 +1,5 @@
 import type { HostRef } from '@emdash/core/primitives/host/api';
+import { nativePathIdentityKey } from '@emdash/core/primitives/path/api';
 import type { TaskService } from '@core/features/tasks/api/node/task-service';
 import {
   deleteWorkspacePathThroughRegistry,
@@ -6,7 +7,6 @@ import {
   type WorkspaceRemovalBroker,
 } from '@core/features/workspaces/api/node/operations/workspace-removal';
 import { createWorkspaceRegistry } from '@core/features/workspaces/api/node/registry';
-import { workspacePathIdentityKey } from '@core/features/workspaces/api/workspace-path-identity';
 import type {
   ProjectWorkspaceActionResult,
   ProjectWorkspaceActionSummary,
@@ -37,12 +37,12 @@ export async function deleteProjectWorkspaces(
   const project = await getProjectWorkspaceProject(dependencies.db, input.projectId);
   const rows = await listProjectWorkspaces(dependencies, input.projectId);
   const rowsByPath = new Map(
-    rows.rows.map((row) => [workspacePathIdentityKey(row.path), row] as const)
+    rows.rows.map((row) => [nativePathIdentityKey(row.path), row] as const)
   );
   const results: ProjectWorkspaceActionResult[] = [];
 
   for (const targetPath of input.paths) {
-    const row = rowsByPath.get(workspacePathIdentityKey(targetPath));
+    const row = rowsByPath.get(nativePathIdentityKey(targetPath));
     if (!row) {
       results.push({
         path: targetPath,

@@ -39,4 +39,5 @@ export {
   type StopScriptRunInput,
   type WaitScriptRunInput,
 } from '#runtimes/scripts/api/schemas';
+export { basePortFor, scriptTaskSlug } from '#runtimes/scripts/api/task-env';
 export { scriptsWorker } from './worker';

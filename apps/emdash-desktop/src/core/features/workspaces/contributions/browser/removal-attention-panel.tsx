@@ -2,7 +2,6 @@ import { Button, RelativeTime, Spinner, toast } from '@emdash/ui/react/primitive
 import { AlertTriangleIcon } from 'lucide-react';
 import { useState } from 'react';
 import { getWorkspaceRegistryWireClient } from '@core/features/workspaces/api/browser/client';
-import { cn } from '@core/primitives/styling/browser/cn';
 import {
   workspaceRemovalNeedsAttention,
   type ProjectWorkspaceRow,
@@ -23,13 +22,7 @@ function needsRemovalAttention(row: ProjectWorkspaceRow): row is AttentionRow {
  * with the Retry and Untrack-anyway affordances wired to the workspace registry verbs.
  * Renders nothing while every removal is converging on its own.
  */
-export function WorkspaceRemovalAttentionPanel({
-  rows,
-  className,
-}: {
-  rows: readonly ProjectWorkspaceRow[];
-  className?: string;
-}) {
+export function WorkspaceRemovalAttentionPanel({ rows }: { rows: readonly ProjectWorkspaceRow[] }) {
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const attentionRows = rows.filter(needsRemovalAttention);
   if (attentionRows.length === 0) return null;
@@ -57,7 +50,7 @@ export function WorkspaceRemovalAttentionPanel({
   };
 
   return (
-    <div className={cn('flex flex-col gap-2', className)}>
+    <div className="flex flex-col gap-2">
       {attentionRows.map((row) => (
         <div
           key={row.workspaceId}

@@ -22,12 +22,6 @@ export type ProjectSettingsResolvedTarget = ProjectSettingsWriteTargetOption & {
   configPath: string;
 };
 
-function stripTarget(target: ProjectSettingsWriteTargetOption): ProjectSettingsWriteTarget {
-  if (target.type === 'project') return { type: 'project' };
-  if (target.type === 'task') return { type: 'task', taskId: target.taskId };
-  return { type: 'workspace', workspaceId: target.workspaceId };
-}
-
 export function stripResolvedTarget(
   target: ProjectSettingsResolvedTarget
 ): ProjectSettingsWriteTargetOption {
@@ -141,7 +135,7 @@ export async function resolveProjectSettingsTarget(
   resolvedTargets: ProjectSettingsResolvedTarget[]
 ): Promise<ProjectSettingsResolvedTarget | null> {
   const target = resolvedTargets.find(
-    (candidate) => targetKey(stripTarget(candidate)) === targetKey(request.target)
+    (candidate) => targetKey(candidate) === targetKey(request.target)
   );
   if (target) return target;
 

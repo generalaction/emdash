@@ -141,7 +141,6 @@ export class TaskSessionLaunchContextResolver {
           taskPath: identity.path,
           projectPath: project.data.repoPath,
           defaultBranch: effective.defaultBranch.value?.branch ?? null,
-          portSeed: identity.path,
         }),
       },
     });

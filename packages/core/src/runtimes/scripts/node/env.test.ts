@@ -36,6 +36,24 @@ describe('buildScriptEnv', () => {
     expect(port).toBeLessThan(60_000);
   });
 
+  // The desktop's task sessions use the same two functions, and users' scripts rely on the values.
+  it.each([
+    ['/work/a', '58940'],
+    ['/home/me/emdash/worktrees/app/fix-login', '51290'],
+    ['C:\\Users\\me\\repo', '57150'],
+    ['/work/über', '53540'],
+  ])('keeps the port of %s', (workspacePath, port) => {
+    expect(buildScriptEnv(workspacePath, { workspaceId: 'ws' }).EMDASH_PORT).toBe(port);
+  });
+
+  it.each([
+    ['feature/My Branch', 'feature-my-branch'],
+    ['--Fix: the_thing!!--', 'fix-the-thing'],
+    ['Über 2', 'ber-2'],
+  ])('keeps the task name of %s', (branch, name) => {
+    expect(buildScriptEnv('/work/a', { workspaceId: 'ws', branch }).EMDASH_TASK_NAME).toBe(name);
+  });
+
   it('degenerate branch names still yield a non-empty task name', () => {
     const env = buildScriptEnv('/work/trees/x', { workspaceId: 'ws', branch: '///' });
     expect(env.EMDASH_TASK_NAME).toBe('task');
