@@ -95,9 +95,11 @@ export async function insertAutomation(db: AppDb, automation: Automation): Promi
   return mapAutomationRow(row);
 }
 
+/** Replaces the row if it still has `expectedRevision`; the new revision may skip ahead of it. */
 export async function replaceAutomation(
   db: AppDb,
-  automation: Automation
+  automation: Automation,
+  expectedRevision = automation.revision - 1
 ): Promise<Automation | null> {
   const [row] = await db
     .update(automations)
@@ -114,7 +116,7 @@ export async function replaceAutomation(
     .where(
       and(
         eq(automations.id, automation.id),
-        eq(automations.revision, automation.revision - 1),
+        eq(automations.revision, expectedRevision),
         isNull(automations.deletedAt)
       )
     )
