@@ -1,16 +1,27 @@
+import { spawnSync } from 'node:child_process';
 import {
   linkSync,
   mkdirSync,
   mkdtempSync,
   readlinkSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { isProductionUserDataDir, resolveDbResetTargets, runDbReset } from './db-reset.ts';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it, vi } from 'vitest';
+import { isProductionUserDataDir, main, resolveDbResetTargets, runDbReset } from './db-reset.ts';
+
+const platform = process.platform;
+
+function productionDir(home: string, name = 'emdash'): string {
+  if (platform === 'darwin') return path.join(home, 'Library', 'Application Support', name);
+  if (platform === 'win32') return path.join(home, 'AppData', 'Roaming', name);
+  return path.join(home, '.config', name);
+}
 
 describe('resolveDbResetTargets', () => {
   it('targets the EMDASH_DB_FILE family when the override is set', () => {
@@ -99,8 +110,10 @@ describe('resolveDbResetTargets', () => {
   });
 
   it('recognizes production profiles and allows an explicit force', () => {
-    const options = { dbFile: undefined, platform: 'linux' as const, home: '/home/dev' };
-    expect(isProductionUserDataDir(options, '/home/dev/.config/emdash')).toBe(true);
+    const home =
+      platform === 'win32' ? 'C:\\Users\\dev' : platform === 'darwin' ? '/Users/dev' : '/home/dev';
+    const options = { dbFile: undefined, platform, home };
+    expect(isProductionUserDataDir(options, productionDir(home))).toBe(true);
     expect(() => runDbReset({ ...options, isProduction: true })).toThrow('production profile');
   });
 
@@ -123,7 +136,7 @@ describe('resolveDbResetTargets', () => {
         expect(() =>
           runDbReset({
             dbFile: undefined,
-            platform: 'linux',
+            platform,
             home,
             userDataDir: dir,
           })
@@ -136,7 +149,7 @@ describe('resolveDbResetTargets', () => {
 
   it('rejects an EMDASH_USER_DATA_DIR alias to the production profile', () => {
     const home = mkdtempSync(path.join(os.tmpdir(), 'emdash-db-reset-'));
-    const production = path.join(home, '.config', 'emdash');
+    const production = productionDir(home);
     const alias = path.join(home, 'alias');
     mkdirSync(path.dirname(production), { recursive: true });
     mkdirSync(production);
@@ -144,7 +157,7 @@ describe('resolveDbResetTargets', () => {
     try {
       const options = {
         dbFile: undefined,
-        platform: 'linux' as const,
+        platform,
         home,
         xdgConfigHome: path.join(home, 'different-config'),
         userDataDir: alias,
@@ -162,7 +175,7 @@ describe('resolveDbResetTargets', () => {
   it('checks the OS account home even when HOME points elsewhere', () => {
     const userInfoHome = mkdtempSync(path.join(os.tmpdir(), 'emdash-db-reset-real-home-'));
     const overriddenHome = mkdtempSync(path.join(os.tmpdir(), 'emdash-db-reset-env-home-'));
-    const production = path.join(userInfoHome, '.config', 'Emdash');
+    const production = productionDir(userInfoHome, 'Emdash');
     const alias = path.join(overriddenHome, '.config', 'emdash-dev');
     mkdirSync(production, { recursive: true });
     mkdirSync(path.dirname(alias), { recursive: true });
@@ -171,7 +184,7 @@ describe('resolveDbResetTargets', () => {
       expect(() =>
         runDbReset({
           dbFile: undefined,
-          platform: 'linux',
+          platform,
           home: overriddenHome,
           userInfoHome,
           userDataDir: alias,
@@ -185,7 +198,7 @@ describe('resolveDbResetTargets', () => {
 
   it('rejects a database override whose file is hard-linked to production', () => {
     const home = mkdtempSync(path.join(os.tmpdir(), 'emdash-db-reset-link-'));
-    const production = path.join(home, '.config', 'emdash');
+    const production = productionDir(home);
     const overrideDir = path.join(home, 'scratch');
     const productionDb = path.join(production, 'emdash4.db');
     const overrideDb = path.join(overrideDir, 'copy.db');
@@ -194,7 +207,33 @@ describe('resolveDbResetTargets', () => {
     writeFileSync(productionDb, 'production');
     linkSync(productionDb, overrideDb);
     try {
-      expect(() => runDbReset({ dbFile: overrideDb, platform: 'linux', home })).toThrow(
+      expect(() => runDbReset({ dbFile: overrideDb, platform, home })).toThrow(
+        'production profile'
+      );
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('allows a database inside a clone whose directory is named emdash', () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), 'db-reset-clone-'));
+    const clone = path.join(home, 'emdash', 'checkout');
+    const database = path.join(clone, 'scratch.db');
+    mkdirSync(clone, { recursive: true });
+    writeFileSync(database, 'development');
+    try {
+      expect(() => runDbReset({ dbFile: database, platform, home })).not.toThrow();
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a profile directory named emdash', () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), 'db-reset-profile-'));
+    const profile = path.join(home, 'emdash');
+    mkdirSync(profile);
+    try {
+      expect(() => runDbReset({ dbFile: undefined, platform, home, userDataDir: profile })).toThrow(
         'production profile'
       );
     } finally {
@@ -204,16 +243,14 @@ describe('resolveDbResetTargets', () => {
 
   it('rejects an override pointing at the real target of a production database symlink', () => {
     const home = mkdtempSync(path.join(os.tmpdir(), 'emdash-db-reset-symlink-'));
-    const production = path.join(home, '.config', 'emdash');
+    const production = productionDir(home);
     const realDb = path.join(home, 'outside.db');
     const productionDb = path.join(production, 'emdash4.db');
     mkdirSync(production, { recursive: true });
     writeFileSync(realDb, 'production');
     symlinkSync(realDb, productionDb);
     try {
-      expect(() => runDbReset({ dbFile: realDb, platform: 'linux', home })).toThrow(
-        'production profile'
-      );
+      expect(() => runDbReset({ dbFile: realDb, platform, home })).toThrow('production profile');
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
@@ -221,7 +258,7 @@ describe('resolveDbResetTargets', () => {
 
   it('checks the default profile when a custom user data directory is selected', () => {
     const home = mkdtempSync(path.join(os.tmpdir(), 'emdash-db-reset-default-'));
-    const production = path.join(home, '.config', 'emdash');
+    const production = productionDir(home);
     const custom = path.join(home, 'custom', 'emdash-dev');
     mkdirSync(production, { recursive: true });
     mkdirSync(path.dirname(custom), { recursive: true });
@@ -230,7 +267,7 @@ describe('resolveDbResetTargets', () => {
       expect(() =>
         runDbReset({
           dbFile: undefined,
-          platform: 'linux',
+          platform,
           home,
           userInfoHome: home,
           userDataDir: custom,
@@ -241,16 +278,108 @@ describe('resolveDbResetTargets', () => {
     }
   });
 
+  it('checks linked production files in a custom user data directory', () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), 'emdash-db-reset-linked-dir-'));
+    const production = productionDir(home);
+    const custom = path.join(home, 'custom', 'emdash-dev');
+    const customDb = path.join(custom, 'emdash4.db');
+    const productionDb = path.join(production, 'emdash4.db');
+    mkdirSync(custom, { recursive: true });
+    mkdirSync(production, { recursive: true });
+    writeFileSync(customDb, 'production');
+    symlinkSync(customDb, productionDb);
+    try {
+      expect(() => runDbReset({ dbFile: undefined, platform, home, userDataDir: custom })).toThrow(
+        'production profile'
+      );
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('checks linked production conversations when EMDASH_DB_FILE uses its real path', () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), 'emdash-db-reset-linked-conversations-'));
+    const production = productionDir(home);
+    const realDb = path.join(home, 'outside-conversations.db');
+    const productionDb = path.join(production, 'conversations.db');
+    mkdirSync(production, { recursive: true });
+    writeFileSync(realDb, 'production');
+    symlinkSync(realDb, productionDb);
+    try {
+      expect(() => runDbReset({ dbFile: realDb, platform, home })).toThrow('production profile');
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses the CLI in one line without deleting anything', () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), 'emdash-db-reset-cli-refuse-'));
+    const profile = productionDir(home);
+    const database = path.join(profile, 'emdash4.db');
+    mkdirSync(profile, { recursive: true });
+    writeFileSync(database, 'production');
+    const env = { ...process.env, HOME: home, EMDASH_USER_DATA_DIR: profile };
+    delete env.EMDASH_DB_FILE;
+    try {
+      const scriptPath = fileURLToPath(new URL('./db-reset.ts', import.meta.url));
+      const result = spawnSync(process.execPath, ['--import', 'tsx', scriptPath], {
+        cwd: path.dirname(fileURLToPath(import.meta.url)),
+        env,
+        encoding: 'utf8',
+      });
+      expect(result.status).toBe(1);
+      expect(result.stderr.trim().split(/\r?\n/)).toHaveLength(1);
+      expect(result.stderr).toContain('db:reset: Refusing to reset the production profile');
+      expect(() => statSync(database)).not.toThrow();
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('deletes every existing target for an allowed reset', () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), 'emdash-db-reset-cli-allow-'));
+    const userDataDir = path.join(home, 'emdash-dev');
+    const database = path.join(userDataDir, 'emdash4.db');
+    const sidecar = `${database}-wal`;
+    mkdirSync(userDataDir, { recursive: true });
+    writeFileSync(database, 'development');
+    writeFileSync(sidecar, 'development');
+    try {
+      runDbReset({ dbFile: undefined, platform, home, userDataDir });
+      expect(() => statSync(database)).toThrow();
+      expect(() => statSync(sidecar)).toThrow();
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('prints one line when the account has no system user entry', () => {
+    const previousExitCode = process.exitCode;
+    const userInfo = vi.spyOn(os, 'userInfo').mockImplementation(() => {
+      throw new Error('no system user entry');
+    });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    process.exitCode = undefined;
+    try {
+      main();
+      expect(process.exitCode).toBe(1);
+      expect(error).toHaveBeenCalledOnce();
+      expect(String(error.mock.calls[0]?.[0])).toBe('db:reset: no system user entry');
+    } finally {
+      userInfo.mockRestore();
+      error.mockRestore();
+      process.exitCode = previousExitCode;
+    }
+  });
+
   it('allows --force to override a production-profile refusal', () => {
     const home = mkdtempSync(path.join(os.tmpdir(), 'emdash-db-reset-force-'));
-    const production = path.join(home, '.config', 'emdash');
+    const production = productionDir(home);
     const database = path.join(production, 'emdash4.db');
     mkdirSync(production, { recursive: true });
     writeFileSync(database, 'production');
     try {
-      expect(() =>
-        runDbReset({ dbFile: database, platform: 'linux', home, force: true })
-      ).not.toThrow();
+      expect(() => runDbReset({ dbFile: database, platform, home, force: true })).not.toThrow();
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
