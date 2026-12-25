@@ -26,7 +26,10 @@ export async function parseRemoteRef(
   return remotes.includes(remote) ? { remote, branch } : null;
 }
 
-export function branchNameForRef(baseRef: string | undefined, remotes: readonly string[]): string | undefined {
+export function branchNameForRef(
+  baseRef: string | undefined,
+  remotes: readonly string[]
+): string | undefined {
   if (!baseRef) return undefined;
   const separator = baseRef.indexOf('/');
   if (separator <= 0 || !remotes.includes(baseRef.slice(0, separator))) return baseRef;

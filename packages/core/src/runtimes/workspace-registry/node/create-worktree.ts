@@ -276,9 +276,7 @@ async function rollback(
       const target = await pathIdentity(execution.worktreePath);
       const registered = listed.find(
         (worktree) =>
-          !worktree.prunable &&
-          worktree.identity === target &&
-          worktree.branch === execution.branch
+          !worktree.prunable && worktree.identity === target && worktree.branch === execution.branch
       );
       if (registered) {
         await exec.exec(['worktree', 'remove', '--force', registered.path]);

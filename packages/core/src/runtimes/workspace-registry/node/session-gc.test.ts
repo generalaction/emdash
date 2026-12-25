@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { LOCAL_HOST_REF } from '#primitives/host/api';
 import { hostFileRef, parseNativeAbsolute } from '#primitives/path/api';
-import { killSessionsUnderPath, type WorkspaceSessionClients } from './session-gc';
+import type { WorkspaceSessionClients } from './session-cleanup';
+import { killSessionsUnderPath } from './session-gc';
 
 describe('WorkspaceSessionGc', () => {
   it('one failed kill does not stop the others', async () => {
@@ -17,7 +18,9 @@ describe('WorkspaceSessionGc', () => {
       acp: {
         sessions: {
           state: () => ({
-            snapshot: async () => ({ data: { acp: { conversationId: 'acp', cwd: '/workspace/repo' } } }),
+            snapshot: async () => ({
+              data: { acp: { conversationId: 'acp', cwd: '/workspace/repo' } },
+            }),
           }),
         },
         terminate,
@@ -25,7 +28,9 @@ describe('WorkspaceSessionGc', () => {
       tuiAgents: {
         sessions: {
           state: () => ({
-            snapshot: async () => ({ data: { tui: { conversationId: 'tui', cwd: '/workspace/repo' } } }),
+            snapshot: async () => ({
+              data: { tui: { conversationId: 'tui', cwd: '/workspace/repo' } },
+            }),
           }),
         },
         delete: deleteSession,
@@ -51,7 +56,10 @@ describe('WorkspaceSessionGc', () => {
 
     const result = await killSessionsUnderPath(clients, parsed.data);
 
-    expect(result).toMatchObject({ success: false, error: { message: expect.stringContaining('ACP') } });
+    expect(result).toMatchObject({
+      success: false,
+      error: { message: expect.stringContaining('ACP') },
+    });
     expect(terminate).toHaveBeenCalledTimes(1);
     expect(deleteSession).toHaveBeenCalledWith({ conversationId: 'tui' });
     expect(kill).toHaveBeenCalledWith({ key: expect.objectContaining({ id: 'terminal' }) });

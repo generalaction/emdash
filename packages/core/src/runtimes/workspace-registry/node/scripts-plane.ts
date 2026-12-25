@@ -323,21 +323,18 @@ export class ScriptRunsObserver {
       })
     );
     this.writes.set(key, write);
-    void write.then(
-      undefined,
-      () => {
-        if (this.writes.get(key) !== write) return;
-        this.writes.delete(key);
-        const current = this.seen.get(key);
-        if (
-          current?.runId === run.runId &&
-          current.provenance === run.provenance &&
-          current.status === run.status
-        ) {
-          this.seen.delete(key);
-        }
+    void write.then(undefined, () => {
+      if (this.writes.get(key) !== write) return;
+      this.writes.delete(key);
+      const current = this.seen.get(key);
+      if (
+        current?.runId === run.runId &&
+        current.provenance === run.provenance &&
+        current.status === run.status
+      ) {
+        this.seen.delete(key);
       }
-    );
+    });
     return write;
   }
 }

@@ -126,9 +126,7 @@ describe('executeCopyArtifacts', () => {
     expect(outcome.status).toBe('succeeded');
     if (outcome.status !== 'succeeded') return;
     expect(await fs.readFile(path.join(worktreePath, '.env'), 'utf8')).toBe('SECRET=1\n');
-    expect(outcome.warnings).toEqual([
-      expect.stringContaining('vendor/sub'),
-    ]);
+    expect(outcome.warnings).toEqual([expect.stringContaining('vendor/sub')]);
   });
 
   it('early git exit during check-ignore is a failed copy, not a crash', async () => {

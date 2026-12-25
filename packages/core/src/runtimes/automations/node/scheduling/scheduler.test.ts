@@ -449,14 +449,16 @@ describe('AutomationScheduler', () => {
   });
 
   it('failure while recording executor failure is logged, not unhandled', async () => {
-    const harness = await createHarness({ execute: async () => { throw new Error('executor'); } });
+    const harness = await createHarness({
+      execute: async () => {
+        throw new Error('executor');
+      },
+    });
     schedulers.push(harness.scheduler);
     handles.push(harness.handle);
-    const markFailed = vi.spyOn(harness.transitions, 'markFailed').mockImplementation(
-      () => {
-        throw new Error('recording failed');
-      }
-    );
+    const markFailed = vi.spyOn(harness.transitions, 'markFailed').mockImplementation(() => {
+      throw new Error('recording failed');
+    });
     const unhandled: unknown[] = [];
     const onUnhandled = (error: unknown) => unhandled.push(error);
     process.on('unhandledRejection', onUnhandled);

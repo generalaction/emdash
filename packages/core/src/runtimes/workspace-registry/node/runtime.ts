@@ -103,6 +103,7 @@ import {
   withheldTeamScripts,
   type ProjectConfigHostDefaults,
 } from './project-config';
+import { branchNameForRef, listRemoteNames } from './remote-names';
 import { listRepositoryWorktrees, observeWorkspaceGit } from './scan/observe-git';
 import { RegistryScanner, type RegistryScannerDeps, type ScanLanding } from './scan/scanner';
 import type { ScanRequest, ScanTarget } from './scan/scheduler';
@@ -120,7 +121,6 @@ import type { SessionCounter, SessionKiller } from './session-cleanup';
 import { executeUpdateWorktree, type UpdateWorktreeExecutionResult } from './update-worktree';
 import { WorkspaceUsageCache } from './usage-cache';
 import { removeWorkspaceArtifacts } from './workspace-artifacts';
-import { branchNameForRef, listRemoteNames } from './remote-names';
 
 export type WorkspaceRegistryRuntimeOptions = {
   handle: StoreHandle<WorkspaceRegistryDb>;
