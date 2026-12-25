@@ -431,6 +431,51 @@ describe('AcpChatStore prompt submission', () => {
     }
   );
 
+  it.each(['queued', 'finished'] as const)(
+    'does not restore a follow-up accepted after the history read (%s)',
+    async (state) => {
+      const text = 'and update the docs';
+      const live = unconfirmedFollowUp({
+        revalidate: vi.fn(async () => {}),
+        // The history read is over and missed it. Only the host's current state has it.
+        refreshState: vi.fn(async () => {
+          if (state === 'queued') {
+            const prompt = { id: live.promptId, text, createdAt: 0, updatedAt: 0 };
+            live.sessionState.set({ ...live.sessionState.current(), queuedPrompts: [prompt] });
+            return;
+          }
+          const message = {
+            kind: 'message' as const,
+            id: 'message',
+            seq: 0,
+            role: 'user' as const,
+            text,
+            promptId: live.promptId,
+          };
+          live.loadHistory.mockResolvedValue({
+            success: true,
+            data: availableHistory(
+              [{ id: 'turn', seq: 0, initiator: 'user', items: [message] }],
+              1
+            ),
+          });
+          live.sessionState.set({ ...idleState(), transcript: transcriptSnapshot(null, 1) });
+        }),
+      });
+      const store = await bootstrapWithSession(live.session);
+      try {
+        live.loadHistory.mockClear();
+        store.submitPrompt(text);
+        await vi.waitFor(() => expect(live.loadHistory).toHaveBeenCalled());
+        await vi.waitFor(() => expect(store.unconfirmedPromptIds).toEqual([]));
+        expect(store.draftText).toBe('');
+        expect(live.session.refreshState).toHaveBeenCalledOnce();
+      } finally {
+        store.dispose();
+      }
+    }
+  );
+
   it('does not call a follow-up lost while history is unavailable', async () => {
     const live = unconfirmedFollowUp({ revalidate: vi.fn(async () => {}) });
     const store = await bootstrapWithSession(live.session);
@@ -1678,6 +1723,7 @@ function fakeLiveSession(
     terminals: new FakeRemote([]),
     mcpServers: new FakeRemote([]),
     loadHistory,
+    refreshState: vi.fn(async () => {}),
     terminalOutput: vi.fn(),
     usable: true,
     sendPrompt: vi.fn(async () => ({ success: true, data: { queued: false } })),

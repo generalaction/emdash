@@ -840,9 +840,13 @@ export class AcpChatStore {
         this.loadError = null;
         this._bootstrapFailed = false;
         this._syncMessageCount();
-        if (applied) this._restoreLostPrompts();
       });
-      if (this._historyRefreshRequested || this.chatState.transcript.needsHistory)
+      // The refresh also settles prompts whose delivery is unknown.
+      if (
+        this._historyRefreshRequested ||
+        this.chatState.transcript.needsHistory ||
+        this.unconfirmedPromptIds.length > 0
+      )
         this._requestHistoryRefresh();
       void this._rehydrateDraftAttachmentPreviews();
     } catch (error) {
@@ -1257,8 +1261,7 @@ export class AcpChatStore {
         before = cursor;
       } while (!this._disposed);
       if (transcript.needsHistory) return false;
-      runInAction(() => this._restoreLostPrompts());
-      return true;
+      return await this._restoreLostPrompts(session, epoch);
     } catch (error) {
       if (this._disposed || this.session !== session || this._historyEpoch !== epoch) return true;
       log.warn('Failed to refresh ACP history', {
@@ -1325,13 +1328,27 @@ export class AcpChatStore {
   }
 
   /**
-   * Call with history just loaded. Prompts still unconfirmed after a reattach never arrived: they
-   * go back into the composer, after what is there. Any sooner, the user could send one twice.
+   * Call with history just loaded. Prompts still unconfirmed after a reattach go back into the
+   * composer, after what is there. The host may have accepted one since it answered the history
+   * read, so its state is read again first, with nothing awaited between that check and restoring.
+   * Returns false if history moved on meanwhile and must be loaded again.
    */
-  private _restoreLostPrompts(): void {
+  private async _restoreLostPrompts(session: AcpLiveSession, epoch: number): Promise<boolean> {
+    if (!this._unconfirmedPrompts.get().some((prompt) => prompt.reattached)) return true;
+    await session.refreshState();
+    if (this._disposed || this.session !== session || this._historyEpoch !== epoch) return true;
+    if (this._historyRefreshRequested || this.chatState.transcript.needsHistory) return false;
+    runInAction(() => {
+      this._syncMessageCount();
+      this._returnLostPrompts();
+    });
+    return true;
+  }
+
+  private _returnLostPrompts(): void {
     const unconfirmed = this._unconfirmedPrompts.get();
     const lost = unconfirmed.filter((prompt) => prompt.reattached);
-    if (this._disposed || lost.length === 0) return;
+    if (lost.length === 0) return;
     this._unconfirmedPrompts.set(unconfirmed.filter((prompt) => !prompt.reattached));
     const text = appendPrompts(this.draftText, lost);
     if (text !== this.draftText) this.composerModel.setText(text);
