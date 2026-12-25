@@ -13,7 +13,5 @@ it('renders the add-comment heading without literal quote marks', async () => {
     <CommentInput lineNumber={12} onSubmit={() => undefined} onCancel={() => undefined} />
   );
 
-  expect(page.locator('div.text-sm.leading-none.font-semibold').element().textContent).toBe(
-    'Add comment(Line 12)'
-  );
+  expect(page.getByText('Add comment').element().textContent).toBe('Add comment(Line 12)');
 });
