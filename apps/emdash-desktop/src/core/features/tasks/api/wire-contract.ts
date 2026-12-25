@@ -9,7 +9,6 @@ import {
 import z from 'zod';
 import type { LinkedIssue } from '@core/primitives/linked-issues/api';
 import {
-  taskLifecycleStatuses,
   type CreateTaskError,
   type CreateTaskParams,
   type CreateTaskSuccess,
@@ -68,11 +67,6 @@ export const tasksWireContract = defineContract({
         input: z.object({ taskId: z.string(), newName: z.string() }),
         data: z.custom<RenameTaskSuccess>(),
         error: z.custom<RenameTaskError>(),
-      }),
-      setStatus: mutation({
-        input: z.object({ taskId: z.string(), status: taskLifecycleStatuses }),
-        data: z.void(),
-        error: z.never(),
       }),
       setPinned: mutation({
         input: z.object({ taskId: z.string(), isPinned: z.boolean() }),

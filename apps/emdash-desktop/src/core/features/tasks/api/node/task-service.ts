@@ -71,7 +71,6 @@ import { renameTask } from '../../node/operations/renameTask';
 import { restoreTask } from '../../node/operations/restoreTask';
 import { setTaskPinned } from '../../node/operations/setTaskPinned';
 import { updateLinkedIssue } from '../../node/operations/updateLinkedIssue';
-import { updateTaskStatus } from '../../node/operations/updateTaskStatus';
 
 type ProvisionResult = ProvisionTaskResult & { sshConnectionId?: string };
 type ActivatedTask = SessionProvisionResult & {
@@ -652,13 +651,6 @@ export class TaskService implements Hookable<TaskLifecycleHooks> {
   }
 
   // Operations with no hook — thin pass-throughs
-  updateTaskStatus(
-    taskId: string,
-    status: Parameters<typeof updateTaskStatus>[2],
-    telemetry: Pick<TelemetryService, 'capture'>
-  ) {
-    return updateTaskStatus(this.dependencies.db, taskId, status, telemetry);
-  }
   setTaskPinned = (taskId: string, isPinned: boolean) =>
     setTaskPinned(this.dependencies.db, taskId, isPinned);
   getTasks = (projectId?: string) => getTasks(this.dependencies.db, projectId);

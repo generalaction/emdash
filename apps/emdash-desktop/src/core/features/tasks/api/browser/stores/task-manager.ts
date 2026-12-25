@@ -41,7 +41,6 @@ import type {
   DeleteTaskOptions,
   RenameTaskError,
   RenameTaskSuccess,
-  TaskLifecycleStatus,
   TaskListData,
   TaskListRow,
   TaskStatsData,
@@ -116,7 +115,6 @@ export class TaskManagerStore {
   private _taskListAttemptScope: Scope | null = null;
   private readonly _taskMutations: TaskStoreMutations = {
     rename: (task, name) => this._renameTask(task, name),
-    updateStatus: (task, status) => this._updateTaskStatus(task, status),
     setPinned: (task, isPinned) => this._setTaskPinned(task, isPinned),
     updateLinkedIssue: (task, issue) => this._updateLinkedIssue(task, issue),
     convertAutomationTask: (task) => this._convertAutomationTask(task),
@@ -607,24 +605,6 @@ export class TaskManagerStore {
     );
     if (!result.success) return err(result.error);
     return ok(result.data.data);
-  }
-
-  private async _updateTaskStatus(
-    task: RegisteredTaskData,
-    status: TaskLifecycleStatus
-  ): Promise<void> {
-    const changedAt = new Date().toISOString();
-    const result = await this._runTaskListMutation(
-      (member) => member.mutations.setStatus,
-      { taskId: task.id, status },
-      (draft) => {
-        const target = draft.tasks.find((candidate) => candidate.id === task.id);
-        if (!target) return;
-        target.status = status;
-        target.statusChangedAt = changedAt;
-      }
-    );
-    throwIfMutationFailed(result);
   }
 
   private async _setTaskPinned(task: RegisteredTaskData, isPinned: boolean): Promise<void> {

@@ -77,18 +77,6 @@ export function createTasksWireController(options: {
           );
           return result;
         },
-        async setStatus(context) {
-          await options.service.updateTaskStatus(
-            context.input.taskId,
-            context.input.status,
-            options.telemetry
-          );
-          await context.observed(
-            'list',
-            taskListFamily(context.key).refresh({ mutationIds: [context.mutationId] })
-          );
-          return ok<void>();
-        },
         async setPinned(context) {
           await options.service.setTaskPinned(context.input.taskId, context.input.isPinned);
           await context.observed(

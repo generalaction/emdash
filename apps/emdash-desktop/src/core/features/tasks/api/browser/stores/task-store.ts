@@ -23,7 +23,6 @@ import type {
   RenameTaskError,
   RenameTaskSuccess,
   Task,
-  TaskLifecycleStatus,
   WorkspaceLifecycleStepInfo,
   WorkspaceObservedPrFacts,
 } from '@core/primitives/tasks/api';
@@ -33,7 +32,6 @@ export type TaskStoreMutations = {
     task: RegisteredTaskData,
     name: string
   ): Promise<Result<RenameTaskSuccess, RenameTaskError>>;
-  updateStatus(task: RegisteredTaskData, status: TaskLifecycleStatus): Promise<void>;
   setPinned(task: RegisteredTaskData, isPinned: boolean): Promise<void>;
   updateLinkedIssue(task: RegisteredTaskData, issue?: LinkedIssue): Promise<void>;
   convertAutomationTask(task: RegisteredTaskData): Promise<void>;
@@ -235,17 +233,6 @@ export class TaskStore implements TaskState {
     }
   }
 
-  async updateStatus(status: TaskLifecycleStatus): Promise<void> {
-    const task = registeredTaskData(this);
-    if (!task) return;
-    try {
-      await this.mutations.updateStatus(task, status);
-    } catch (e) {
-      log.error(e);
-      throw e;
-    }
-  }
-
   async setPinned(isPinned: boolean): Promise<void> {
     const task = registeredTaskData(this);
     if (!task) return;
@@ -316,9 +303,6 @@ const unavailableProjectStores: ScopedStoreLookup = {
 
 const unavailableMutations: TaskStoreMutations = {
   rename: async (task) => err({ type: 'task-not-found', taskId: task.id }),
-  updateStatus: async () => {
-    throw new Error('Task mutations are unavailable');
-  },
   setPinned: async () => {
     throw new Error('Task mutations are unavailable');
   },
