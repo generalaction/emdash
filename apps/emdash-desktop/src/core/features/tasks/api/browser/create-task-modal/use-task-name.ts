@@ -17,7 +17,6 @@ export function useTaskName(opts?: {
   generatedName?: string;
   isPending?: boolean;
   resetKey?: unknown;
-  initialName?: string;
   preserveCapitalization?: boolean;
 }): TaskNameState {
   const { generatedName, isPending = false, resetKey, preserveCapitalization = false } = opts ?? {};
