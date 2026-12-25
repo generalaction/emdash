@@ -21,12 +21,5 @@ export {
   type StateStatus,
 } from './node';
 export { observe, type ObserveOptions } from './observe';
-export {
-  activeBatchMeta,
-  batch,
-  enqueueDirty,
-  enqueueNotification,
-  flushStateTurn,
-  type BatchMeta,
-} from './scheduler';
+export { enqueueDirty, enqueueNotification, flushStateTurn } from './scheduler';
 export { whenReady } from './when-ready';

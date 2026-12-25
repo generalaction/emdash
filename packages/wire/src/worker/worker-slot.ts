@@ -4,7 +4,7 @@ import type { Logger } from '@emdash/shared/logger';
 import { retrySchedule, runWithTimeout, systemClock, type Clock } from '@emdash/shared/scheduling';
 import type { ContractClient } from '../api/client';
 import { connect, type Connection } from '../api/connect';
-import type { Contract, ContractDefinitions } from '../api/define';
+import type { ContractDefinitions } from '../api/define';
 import { client as createClient } from '../rpc/client';
 import { WorkerLink } from './link';
 import { forwardWorkerLogs } from './logging';
@@ -97,10 +97,6 @@ export class WorkerSlot<Defs extends ContractDefinitions> implements WireWorker<
     return this.options.definition.name;
   }
 
-  get contract(): Contract<Defs> {
-    return this.options.definition.contract;
-  }
-
   get state(): WireWorkerState {
     return this.stateValue;
   }
@@ -151,11 +147,6 @@ export class WorkerSlot<Defs extends ContractDefinitions> implements WireWorker<
       this.rejectReadyWaiters(new Error(`Wire worker '${this.name}' stopped`));
       this.setState({ kind: 'idle' });
     });
-  }
-
-  async restart(_reason?: unknown): Promise<void> {
-    await this.stop();
-    await this.ready();
   }
 
   onStateChanged(cb: (state: WireWorkerState) => void): Unsubscribe {

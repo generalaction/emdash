@@ -67,22 +67,6 @@ describe('state family', () => {
     await members.dispose();
   });
 
-  it('retain keeps an unobserved member warm until released', async () => {
-    const clock = createManualClock();
-    const members = family((key: string) => ({ value: cell(key) }), { clock, lingerMs: 10 });
-
-    const release = members.retain('one');
-    const member = members.peekMember('one');
-    expect(member).toBeDefined();
-    await clock.advanceBy(100);
-    expect(members.peekMember('one')).toBe(member);
-
-    release();
-    await clock.advanceBy(10);
-    expect(members.peekMember('one')).toBeUndefined();
-    await members.dispose();
-  });
-
   it('keeps an observed keyed query alive across the linger window (README example)', async () => {
     const clock = createManualClock();
     let fetches = 0;

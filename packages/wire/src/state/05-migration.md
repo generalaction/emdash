@@ -85,7 +85,7 @@ Matches the incremental plan (each step shippable, tested, no consumer
 breakage):
 
 1. **Kernel** (`state/core/`): graph, turns, tracking, status/mutationId
-   folding, `cell`/`derived`/`family`/`observe`/`peek`/`batch`. Sync-only,
+   folding, `cell`/`derived`/`family`/`observe`/`peek`. Sync-only,
    exhaustively tested with fake clocks.
 2. **`query` + `pokeChannel`** (`state/`): port
    `ComputedLiveState` semantics as options; add settle with lane ordering and
@@ -93,7 +93,7 @@ breakage):
 3. **Bridges** (`state/bridge/`): `expose` (over `LiveStateSource` +
    `MutationResultCache`), `remote` (over `createLiveModelReplicaCache`). Contract
    tests: a round-trip expose→transport→remote harness. Alongside:
-   `optimistic` and `pin`/`prefetch` (kernel-level compositions used by the
+   `optimistic` and `pin` (kernel-level compositions used by the
    client side of the bridge).
 4. **First customer: git runtime** — mechanical `ComputedLiveState`→`query`
    port; existing git runtime tests as parity gate.
@@ -114,7 +114,7 @@ packages/wire/src/state/
   README.md, 01…05-*.md      — these docs
   core/
     node.ts                  — node representation, revisions, snapshots
-    scheduler.ts             — turn scheduling, batch()
+    scheduler.ts             — turn scheduling
     cell.ts  derived.ts  family.ts  observe.ts
     kernel.test.ts family.test.ts
   query.ts                   — query node (pokes, settle, lanes, timers)
@@ -122,7 +122,7 @@ packages/wire/src/state/
   poke.ts                    — pokeChannel
   optimistic.ts              — optimistic overlay (cell + derived + snapshot metadata)
   optimistic.test.ts
-  pin.ts                     — pin/prefetch demand helpers (observe + scope)
+  pin.ts                     — pin demand helper (observe + scope)
   pin.test.ts
   bridge/
     expose.ts                — reactive → LeasedLiveModelProvider

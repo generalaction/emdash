@@ -46,7 +46,7 @@ async function settleTransport(clock?: ManualClock): Promise<void> {
 function harness(options: { policy?: 'retry' | 'stale'; snapshotAt?: 'request' | 'answer' } = {}) {
   const clock = createManualClock();
   const source = new LiveStateSource<State>({ count: 0, log: [] }, 1);
-  const pending: Array<{ requestedAt: LiveSnapshot<State>; answer: () => void }> = [];
+  const pending: Array<{ answer: () => void }> = [];
   let connected = true;
   /** A layer behind the topic (a worker link) fails snapshots while frames keep flowing. */
   let snapshotsDown = false;
@@ -60,7 +60,6 @@ function harness(options: { policy?: 'retry' | 'stale'; snapshotAt?: 'request' |
       const requestedAt = source.snapshot();
       return new Promise<LiveSnapshot<State>>((resolve, reject) => {
         pending.push({
-          requestedAt,
           answer: () => {
             // A connection that dropped while the request was out fails it.
             if (!connected || snapshotsDown) reject(disconnected());
@@ -92,9 +91,6 @@ function harness(options: { policy?: 'retry' | 'stale'; snapshotAt?: 'request' |
     source,
     client,
     stream,
-    get connected() {
-      return connected;
-    },
     get refetches() {
       return refetches;
     },

@@ -1,5 +1,6 @@
+import { applyPatches } from 'immer';
 import { afterEach, describe, expect, it } from 'vitest';
-import { applyPatches, produceWithPatches, type Patch } from './immer-setup';
+import { produceWithPatches, type Patch } from './immer-setup';
 import {
   applyPatchesSafely,
   assertPatchShape,

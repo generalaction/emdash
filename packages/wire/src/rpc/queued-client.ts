@@ -49,11 +49,7 @@ export function queuedClient<Defs extends ContractDefinitions>(
     }
     return memo;
   };
-  return buildQueuedContractClient(
-    contract,
-    [],
-    getReady as () => Promise<unknown>
-  ) as ContractClient<Defs>;
+  return buildQueuedContractClient(contract, [], getReady) as ContractClient<Defs>;
 }
 
 type AnyClientEntry = Record<string, unknown>;

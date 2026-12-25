@@ -36,8 +36,6 @@ export type LineLogStoreOptions = {
 export type LineLogStore = {
   reset(data: LiveLogSnapshotData): void;
   append(chunk: string): void;
-  /** Compat accessor: flushes pending appends and joins lines with `\n`. */
-  text(): string;
   /** The retained lines. Live array reference — treat as immutable. */
   lines(): readonly string[];
   /** True when either the source snapshot or client eviction dropped output. */
@@ -148,10 +146,6 @@ export function createLineLogStore(options: LineLogStoreOptions = {}): LineLogSt
         flushScheduled = false;
         flushNow();
       });
-    },
-    text() {
-      flushNow();
-      return lines.join('\n');
     },
     lines() {
       return lines;

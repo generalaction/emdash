@@ -38,15 +38,6 @@ export class LiveLogClient {
     return this.materializer.writtenOffset;
   }
 
-  isReady(): boolean {
-    return this.follower.isReady();
-  }
-
-  /** True while a resync is needed or in flight, including after a give-up. */
-  get stale(): boolean {
-    return this.follower.stale;
-  }
-
   seed(snapshot: LiveSnapshot<LiveLogSnapshotData>): void {
     this.follower.seed(snapshot);
   }

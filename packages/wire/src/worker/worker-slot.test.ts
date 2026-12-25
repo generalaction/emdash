@@ -372,7 +372,7 @@ describe('WireWorkerHost and WorkerSlot', () => {
     });
 
     it('releases the ready deadline as soon as the worker exits before ready', async () => {
-      const { clock, spawner, host, outcome } = createDeadlineHost({ retryExits: false });
+      const { clock, spawner, host, worker, outcome } = createDeadlineHost({ retryExits: false });
       await waitUntilArmed(spawner);
 
       spawner.latest().emitExit({ code: 1, signal: null });
@@ -381,36 +381,11 @@ describe('WireWorkerHost and WorkerSlot', () => {
         'message',
         'Worker exited before ready (code 1)'
       );
+      expect(worker.state.kind).toBe('failed');
       await clock.runAll();
       expect(clock.now()).toBe(0);
       await host.dispose();
     });
-  });
-
-  it('fails startup when the retry schedule is exhausted', async () => {
-    const clock = createManualClock();
-    const spawner = new FakeWorkerProcessSpawner();
-    const scope = createScope({ label: 'root' });
-    const host = createWireWorkerHost({ scope, processSpawner: spawner, clock });
-    const worker = host.create(apiComponent, {
-      name: 'demo',
-      executable: 'worker',
-      dependencies: {},
-      config: {},
-      shutdownGraceMs: 0,
-      supervision: {
-        restart: 'on-failure',
-        schedule: retrySchedules.sequence([]),
-      },
-    });
-
-    const pending = worker.ready();
-    await flush();
-    spawner.latest().emitExit({ code: 1 });
-
-    await expect(pending).rejects.toThrow('Worker exited before ready');
-    expect(worker.state.kind).toBe('failed');
-    await host.dispose();
   });
 
   it('starts workers explicitly and reports structured runtime logs', async () => {

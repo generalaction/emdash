@@ -46,7 +46,6 @@ export type KeyedRetention<K, V> = {
 };
 
 type Entry<K, V> = RetainedEntry<K, V> & {
-  value: V;
   refCount: number;
   timer: TimerHandle | undefined;
 };

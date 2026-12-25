@@ -258,7 +258,7 @@ Use explicit `createController()` composition when the hop needs local behavior:
 const upstreamConnection = connect(upstreamTransport);
 const upstream = client(workspaceApi, upstreamConnection);
 
-const conversations = createLiveModelReplicaCache(workspaceApi.conversation, upstream.conversation, {
+const builds = createLiveJobReplicaCache(workspaceApi.build, upstream.build, {
   lingerMs: 10 * 60_000,
 });
 
@@ -270,7 +270,7 @@ const controller = createController(workspaceApi, {
   git: upstream.git,
 
   // Stateful interception/cache before serving downstream clients.
-  conversation: conversations,
+  build: builds,
 });
 ```
 

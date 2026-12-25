@@ -17,16 +17,16 @@ import { encodeTopic, splitTopic } from './topics';
 
 export type ValidatePolicy = 'none' | 'inputs' | 'full';
 
+// Bundlers statically replace `process.env.NODE_ENV` in browser builds; the
+// structural declaration keeps this file free of node ambient types.
+declare const process: { env: Record<string, string | undefined> };
+
 /**
  * The one environment-sensitive validation default: full validation (inputs +
  * outputs) everywhere except production, inputs-only in production. Applies
  * identically to bare controllers, component instances, component workers, and
  * tests.
  */
-// Bundlers statically replace `process.env.NODE_ENV` in browser builds; the
-// structural declaration keeps this file free of node ambient types.
-declare const process: { env: Record<string, string | undefined> };
-
 export function defaultValidatePolicy(
   env: Record<string, string | undefined> = process.env
 ): ValidatePolicy {

@@ -9,8 +9,8 @@ one of four shapes:
 - Stream directly: use a client `snapshot()`/`attach()` handle with no local store,
   for example PTY output written straight into xterm.
 - Forward: pass client handles or subtrees to `createController()` so a hop stays stateless.
-- Replica: wrap a client handle to hold local state, share upstream subscriptions, and
-  serve downstream clients.
+- Replica: wrap a client handle to hold local state and share upstream subscriptions. Log
+  and job replicas can also serve downstream clients.
 
 Every replica manager has the same lifecycle shape:
 
@@ -62,8 +62,8 @@ MobX consumers can pass stores per liveState through `stores`. Use
 that benefit from property-level MobX tracking.
 
 Mutation helpers return `{ result, settled }`. On success, the replica translates
-upstream cursors to local cursors before returning them to downstream clients, so
-both local UI and served clients settle against the same local state.
+upstream cursors to local cursors before returning them, so callers settle against
+the replica's local state.
 
 A cursor-translation timeout never fails a committed mutation. If the replica
 cannot observe the mutation's upstream cursor in time, the mutation still
@@ -142,13 +142,14 @@ serving is created only if `snapshot()` or `subscribe()` is requested.
 
 ## Serving Replicas
 
-Replicas can be passed directly into `createController()`:
+Log and job replicas can be passed directly into `createController()`. Model replicas
+cannot; forward the live model client handle instead:
 
 ```ts
 const upstream = client(api, connect(sshTransport));
 
 const controller = createController(api, {
-  conversation: createLiveModelReplicaCache(api.conversation, upstream.conversation),
+  conversation: upstream.conversation, // model replicas are not served
   ptyOutput: upstream.ptyOutput, // forward bytes without buffering
   build: createLiveJobReplicaCache(api.build, upstream.build),
 });
