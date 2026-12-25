@@ -336,28 +336,19 @@ export async function resolveTerminalShell({
   });
 }
 
-export async function resolveTerminalShellWithSystemFallback({
+async function resolveTerminalShellWithSystemFallback({
   intent,
-  platform = process.platform,
   env = process.env,
-  fileExists,
-  readDirNames: readDirs,
   onFallback,
 }: {
   intent: TerminalShellId;
-  platform?: NodeJS.Platform;
   env?: NodeJS.ProcessEnv;
-  fileExists?: FileExists;
-  readDirNames?: ReadDirNames;
   onFallback?: (error: ShellUnavailableError) => void;
 }): Promise<ResolvedShellProfile> {
   try {
     return await resolveTerminalShell({
       intent,
-      platform,
       env,
-      fileExists,
-      readDirNames: readDirs,
     });
   } catch (error) {
     if (intent === 'system' || !(error instanceof ShellUnavailableError)) {
@@ -366,10 +357,7 @@ export async function resolveTerminalShellWithSystemFallback({
     onFallback?.(error);
     return await resolveTerminalShell({
       intent: 'system',
-      platform,
       env,
-      fileExists,
-      readDirNames: readDirs,
     });
   }
 }
@@ -435,32 +423,22 @@ function sortShellAvailability(entries: TerminalShellAvailability[]): TerminalSh
  */
 export function createNodeTerminalShellResolver(
   options: {
-    platform?: NodeJS.Platform;
     env?: NodeJS.ProcessEnv;
-    fileExists?: FileExists;
-    readDirNames?: ReadDirNames;
   } = {}
 ): TerminalShellResolver {
-  const platform = options.platform ?? process.platform;
   const env = options.env ?? process.env;
   return {
     resolveWithSystemFallback: ({ intent, onFallback }) =>
       resolveTerminalShellWithSystemFallback({
         intent,
-        platform,
         env,
-        fileExists: options.fileExists,
-        readDirNames: options.readDirNames,
         onFallback: onFallback
           ? (error) => onFallback({ shell: error.shell, message: error.message })
           : undefined,
       }),
     getAvailability: () =>
       getLocalTerminalShellAvailability({
-        platform,
         env,
-        fileExists: options.fileExists,
-        readDirNames: options.readDirNames,
       }),
   };
 }

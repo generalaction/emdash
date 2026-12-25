@@ -8,7 +8,7 @@ import type {
   AgentAuthContext,
   IAgentAuthBehavior,
 } from '#services/agent-plugins/api/plugins/capabilities/auth';
-import type { CanonicalHookEvent } from '#services/agent-plugins/api/plugins/capabilities/hooks';
+import type { CanonicalHookEvent } from '#services/agent-plugins/api/plugins/capabilities/hooks-types';
 import type {
   AgentCommand,
   CommandContext,
