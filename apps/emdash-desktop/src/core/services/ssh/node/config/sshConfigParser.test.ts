@@ -39,7 +39,6 @@ Host plain
         identityAgent: expect.stringContaining('/.1password/agent.sock'),
         proxyCommand: 'cloudflared access ssh --hostname %h',
         forwardAgent: true,
-        forwardAgentValue: '$SSH_AUTH_SOCK',
       },
       {
         host: 'corp-dev-alt',
@@ -50,7 +49,6 @@ Host plain
         identityAgent: expect.stringContaining('/.1password/agent.sock'),
         proxyCommand: 'cloudflared access ssh --hostname %h',
         forwardAgent: true,
-        forwardAgentValue: '$SSH_AUTH_SOCK',
       },
       {
         host: 'plain',

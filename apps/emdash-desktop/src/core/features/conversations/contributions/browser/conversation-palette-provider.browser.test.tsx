@@ -102,7 +102,6 @@ describe('ConversationPaletteProviderRow', () => {
         taskId: 'task-1',
         title: 'claude (2)',
         subtitle: '',
-        score: 0,
       },
     };
     const Row = conversationPaletteProviderDef.render;

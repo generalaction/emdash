@@ -18,7 +18,6 @@ function conversation(id: string, title: string, overrides: Partial<SearchItem> 
     taskId: 'task-1',
     title,
     subtitle: '',
-    score: 0,
     ...overrides,
   };
 }

@@ -19,7 +19,6 @@ export const terminalRecordSchema = z.object({
   id: z.string(),
   projectId: z.string(),
   taskId: z.string(),
-  ssh: z.boolean().optional(),
   shellId: terminalShellIdSchema,
   name: z.string(),
 });

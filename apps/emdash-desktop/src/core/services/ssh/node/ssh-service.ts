@@ -111,7 +111,6 @@ export class SshService implements SshServiceContract {
       proxyJump: resolved.proxyJump,
       proxyCommand: resolved.proxyCommand,
       forwardAgent: resolved.forwardAgent,
-      forwardAgentValue: resolved.forwardAgentValue,
     };
   }
 

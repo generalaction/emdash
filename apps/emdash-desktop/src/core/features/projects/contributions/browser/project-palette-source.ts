@@ -43,7 +43,6 @@ export function getIdleProjectPaletteEntities(
       taskId: null,
       title: projectStore.name ?? projectContext.project.id,
       subtitle: '',
-      score: 0,
     });
     if (matches.length === IDLE_PROJECT_LIMIT) break;
   }

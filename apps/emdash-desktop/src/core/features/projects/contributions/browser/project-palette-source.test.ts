@@ -54,7 +54,6 @@ describe('project palette source', () => {
       taskId: null,
       title: 'Emdash',
       subtitle: '/repos/emdash',
-      score: 0,
     };
     const searchPaletteEntities = vi.fn(async () => [project]);
     const getClient = vi.fn(

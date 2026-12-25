@@ -15,14 +15,6 @@ export class SshConnectionsModel {
   publishEvent(event: SshConnectionEvent): void {
     this.runtime.set(
       produce(peek(this.runtime), (runtime) => {
-        if (event.type === 'health-changed') {
-          runtime[event.connectionId] = {
-            state: runtime[event.connectionId]?.state ?? 'disconnected',
-            health: event.health,
-          };
-          return;
-        }
-
         setState(runtime, event.connectionId, stateForEvent(event));
       })
     );
@@ -56,9 +48,7 @@ function setState(
   };
 }
 
-function stateForEvent(
-  event: Exclude<SshConnectionEvent, { type: 'health-changed' }>
-): ConnectionState {
+function stateForEvent(event: SshConnectionEvent): ConnectionState {
   switch (event.type) {
     case 'connected':
     case 'reconnected':

@@ -345,7 +345,7 @@ describe('SshConnectionManager', () => {
     connectPromise.catch(() => {});
     await new Promise((resolveImmediate) => setImmediate(resolveImmediate));
 
-    expect(manager.getAllConnectionStates()).toEqual({ 'ssh-1': 'connecting' });
+    expect(manager.getConnectionState('ssh-1')).toBe('connecting');
     await manager.disconnectAll();
     releaseResolver();
 
@@ -597,7 +597,7 @@ describe('SshConnectionManager', () => {
     }
   });
 
-  it('suppresses ephemeral events, snapshots, and automatic reconnects', async () => {
+  it('suppresses ephemeral events and automatic reconnects', async () => {
     vi.useFakeTimers();
     try {
       const { SshConnectionManager } = await import('./ssh-connection-manager');
@@ -636,9 +636,6 @@ describe('SshConnectionManager', () => {
       expect(manager.getProxy('temporary-check')).toBe(proxy);
       expect(manager.isConnected('temporary-check')).toBe(true);
       expect(manager.getConnectionState('temporary-check')).toBe('connected');
-      expect(manager.getConnectionIds()).toEqual([]);
-      expect(manager.getAllConnectionStates()).toEqual({});
-      expect(manager.getAllHealthStates()).toEqual({});
       expect(internalEvents).toEqual([]);
       expect(publishEvent).not.toHaveBeenCalled();
 

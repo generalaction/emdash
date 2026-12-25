@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import type net from 'node:net';
 import { waitWithSignal } from '@emdash/shared/scheduling';
 import ssh2, { type Client } from 'ssh2';
-import type { ConnectionState, SshConnectionEvent, SshHealthState } from '@core/primitives/ssh/api';
+import type { ConnectionState, SshConnectionEvent } from '@core/primitives/ssh/api';
 import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
 import type {
   SshConnectionManager as SshConnectionManagerContract,
@@ -115,21 +115,10 @@ export class SshConnectionManager extends EventEmitter implements SshConnectionM
   isConnected(id: string): boolean {
     return this.getProxy(id)?.isConnected ?? false;
   }
-  getConnectionIds(): string[] {
-    return [...this.connections].filter(([, entry]) => !entry.ephemeral).map(([id]) => id);
-  }
   getConnectionState(id: string): ConnectionState {
     const entry = this.connections.get(id);
     if (entry?.proxy.isConnected) return 'connected';
     return entry?.pending ? 'connecting' : 'disconnected';
-  }
-  getAllConnectionStates(): Record<string, ConnectionState> {
-    return Object.fromEntries(
-      this.getConnectionIds().map((id) => [id, this.getConnectionState(id)])
-    );
-  }
-  getAllHealthStates(): Record<string, SshHealthState> {
-    return {};
   }
 
   /** Retire a physical generation immediately while preserving its logical proxy. */

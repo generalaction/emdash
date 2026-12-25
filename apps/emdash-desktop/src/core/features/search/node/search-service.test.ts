@@ -232,7 +232,6 @@ describe('SearchService palette entity search', () => {
           taskId: null,
           title: 'Theme task',
           subtitle: 'THEME-123',
-          score: 0,
         },
       ]);
       await expect(
@@ -249,7 +248,6 @@ describe('SearchService palette entity search', () => {
           taskId: null,
           title: 'Theme task',
           subtitle: 'THEME-123',
-          score: 0,
         },
       ]);
       await expect(
@@ -266,7 +264,6 @@ describe('SearchService palette entity search', () => {
           taskId: null,
           title: 'Theme project',
           subtitle: '/repo/theme',
-          score: 0,
         },
       ]);
       await expect(
@@ -283,7 +280,6 @@ describe('SearchService palette entity search', () => {
           taskId: 'task-1',
           title: 'Theme chat',
           subtitle: '',
-          score: 0,
         },
       ]);
       await expect(

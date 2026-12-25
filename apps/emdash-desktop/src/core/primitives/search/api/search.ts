@@ -10,7 +10,6 @@ export interface SearchItem {
   taskId: string | null;
   title: string;
   subtitle: string;
-  score: number;
 }
 
 export interface PaletteEntitySearchQuery {

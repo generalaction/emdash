@@ -24,7 +24,6 @@ function task(
     taskId: null,
     title,
     subtitle: options.subtitle ?? '',
-    score: 0,
   };
 }
 

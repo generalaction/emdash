@@ -314,7 +314,7 @@ describe('SshService.testConnection', () => {
         })
       ).resolves.toMatchObject({ success: true });
       expect(getPassword).toHaveBeenCalledWith('ssh-1', expect.any(String));
-      expect(manager.getAllConnectionStates()).toEqual({ 'ssh-1': 'connected' });
+      expect(manager.getConnectionState('ssh-1')).toBe('connected');
       expect(fixture.updateSets).toEqual([]);
     } finally {
       await manager.disconnectAll();
@@ -353,7 +353,8 @@ describe('SshService.testConnection', () => {
     expect(cleanups).toEqual(['cleanup']);
     expect(dropConnection).toHaveBeenCalledWith('temporary-check');
     expect(capture).toHaveBeenCalledWith('ssh_connection_attempted', { success: true });
-    expect(manager.getAllConnectionStates()).toEqual({});
+    expect(manager.getProxy('temporary-check')).toBeUndefined();
+    expect(manager.getConnectionState('temporary-check')).toBe('disconnected');
   });
 
   it('defaults readyTimeout to 10 seconds and captures ssh2 debug output', async () => {

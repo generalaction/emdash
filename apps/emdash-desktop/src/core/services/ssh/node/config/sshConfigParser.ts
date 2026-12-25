@@ -239,9 +239,6 @@ export function parseSshConfigContent(content: string): SshConfigHost[] {
       const value = stripQuotes(forwardAgentMatch[1].trim());
       const normalizedValue = value.toLowerCase();
       currentConfig.forwardAgent = normalizedValue !== 'no';
-      if (currentConfig.forwardAgent) {
-        currentConfig.forwardAgentValue = normalizedValue === 'yes' ? undefined : value;
-      }
       continue;
     }
   }
