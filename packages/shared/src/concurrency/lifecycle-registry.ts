@@ -253,7 +253,7 @@ class LifecycleRegistryImpl<
     if (entry.stopPromise) return entry.stopPromise;
 
     const promise = this.enqueue(entry, async () => {
-      let value = valueFromState(entry.state);
+      const value = valueFromState(entry.state);
       if (value === undefined) {
         await this.removeEntry(entry, 'stop without value');
         return ok<void>();
