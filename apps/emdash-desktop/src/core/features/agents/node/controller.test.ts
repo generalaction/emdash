@@ -81,6 +81,19 @@ function createOperations() {
   });
 }
 
+it('probes all agents through the supplied host client', async () => {
+  const manager = {} as never;
+  const ensureAgentDependenciesProbed = vi.fn(async () => {});
+  const operations = createAgentOperations({
+    ensureAgentDependenciesProbed,
+    providerOverrideSettings: {} as never,
+  });
+
+  await operations.probeAll(manager);
+
+  expect(ensureAgentDependenciesProbed).toHaveBeenCalledExactlyOnceWith(manager);
+});
+
 describe('executable overrides', () => {
   it('probes through the supplied host client without persisting', async () => {
     const resolved = {
