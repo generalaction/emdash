@@ -3,6 +3,7 @@ import { compileWorktreePayload } from '@emdash/core/runtimes/workspace-registry
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { conversationEvents } from '@core/features/conversations/api/node/conversation-events';
 import { WorkspaceCreations } from '@core/features/workspaces/api/node/registry-verbs';
+import type { CreateTaskParams } from '@core/primitives/tasks/api';
 import type { TaskRow } from '@core/services/app-db/node/schema';
 import { createTask as createTaskOperation } from './createTask';
 
@@ -11,7 +12,6 @@ const mocks = vi.hoisted(() => ({
   getProject: vi.fn(),
   requireAttached: vi.fn(),
   select: vi.fn(),
-  hostIsReachable: vi.fn(),
   resolveWorktreeRoot: vi.fn(),
   findWorkspaceTombstoneConflict: vi.fn(),
   resolveProjectWorkspaceTarget: vi.fn(),
@@ -23,7 +23,6 @@ vi.mock('@core/features/workspaces/api/node/registry/workspace-tombstones', () =
 vi.mock('@core/features/workspaces/api/node/project-workspace-target', () => ({
   resolveProjectWorkspaceTarget: mocks.resolveProjectWorkspaceTarget,
 }));
-const hostIsReachable = mocks.hostIsReachable;
 const db = { transaction: mocks.transaction, select: mocks.select } as never;
 const projects = { requireAttached: mocks.requireAttached };
 const placement = { resolveWorktreeRoot: mocks.resolveWorktreeRoot };
@@ -63,13 +62,32 @@ const runtimes = {
 } as never;
 let creations: WorkspaceCreations;
 
-function createTask(
-  _db: typeof db,
-  _projects: typeof projects,
-  _hostIsReachable: typeof hostIsReachable,
-  params: Parameters<typeof createTaskOperation>[5]
-) {
+function createTask(params: CreateTaskParams) {
   return createTaskOperation(db, projects, placement, runtimes, creations, params);
+}
+
+type WorkspaceConfig = CreateTaskParams['workspaceConfig'];
+type CreateBranchGit = Extract<WorkspaceConfig['git'], { kind: 'create-branch' }>;
+
+/** Fills in only the ids, names and versions; everything a test depends on is passed in. */
+function taskParams(
+  git: WorkspaceConfig['git'],
+  workspace: WorkspaceConfig['workspace']
+): CreateTaskParams {
+  return {
+    id: 'task-1',
+    projectId: 'project-1',
+    taskConfig: { version: '1', name: 'Test Task' },
+    workspaceConfig: { version: '2', git, workspace },
+  };
+}
+
+function repositoryInstanceParams(workspaceId: string): CreateTaskParams {
+  return taskParams({ kind: 'none' }, { kind: 'repository-instance', workspaceId });
+}
+
+function newBranchWorktreeParams(git: Omit<CreateBranchGit, 'kind'>): CreateTaskParams {
+  return taskParams({ kind: 'create-branch', ...git }, { kind: 'new-worktree' });
 }
 
 /** Awaits the background worktree creation kicked off for the inserted workspace row. */
@@ -180,7 +198,6 @@ function makeProjectRemote() {
     host: hostRef('remote', 'conn-1'),
     workspaceRegistry,
     gitRepository: {
-      getBaseRemote: vi.fn(async () => 'origin'),
       getEffectiveRemotes: vi.fn(async () => ({ baseRemote: 'origin', pushRemote: 'fork' })),
     },
   });
@@ -197,7 +214,6 @@ describe('createTask', () => {
       host: hostRef('local', 'local'),
       workspaceRegistry,
       gitRepository: {
-        getBaseRemote: vi.fn(async () => 'origin'),
         getEffectiveRemotes: vi.fn(async () => ({ baseRemote: 'origin', pushRemote: 'fork' })),
       },
     });
@@ -215,7 +231,6 @@ describe('createTask', () => {
       success: true,
       data: { id: 'ws-repo-1', path: '/repo' },
     });
-    mocks.hostIsReachable.mockReturnValue(true);
     mocks.resolveWorktreeRoot.mockResolvedValue({ success: true, data: '/worktrees' });
     mocks.registryRows.length = 0;
     setupTransactionMock();
@@ -224,16 +239,7 @@ describe('createTask', () => {
 
   it('returns project-not-found when project does not exist', async () => {
     mocks.getProject.mockReturnValue(undefined);
-    const result = await createTask(db, projects, hostIsReachable, {
-      id: 'task-1',
-      projectId: 'project-1',
-      taskConfig: { version: '1', name: 'Test Task' },
-      workspaceConfig: {
-        version: '2',
-        git: { kind: 'none' },
-        workspace: { kind: 'repository-instance', workspaceId: 'ws-repo-1' },
-      },
-    });
+    const result = await createTask(repositoryInstanceParams('ws-repo-1'));
     expect(result).toEqual({ success: false, error: { type: 'project-not-found' } });
     expect(mocks.transaction).not.toHaveBeenCalled();
   });
@@ -246,16 +252,7 @@ describe('createTask', () => {
         message: 'This workspace is pending deletion on its host.',
       });
 
-      const result = await createTask(db, projects, hostIsReachable, {
-        id: 'task-1',
-        projectId: 'project-1',
-        taskConfig: { version: '1', name: 'Test Task' },
-        workspaceConfig: {
-          version: '2',
-          git: { kind: 'none' },
-          workspace: { kind: 'repository-instance', workspaceId: 'ws-repo-1' },
-        },
-      });
+      const result = await createTask(repositoryInstanceParams('ws-repo-1'));
 
       expect(result).toEqual({
         success: false,
@@ -280,20 +277,12 @@ describe('createTask', () => {
         message: 'A deletion is still pending for branch "feature/x".',
       });
 
-      const result = await createTask(db, projects, hostIsReachable, {
-        id: 'task-1',
-        projectId: 'project-1',
-        taskConfig: { version: '1', name: 'Test Task' },
-        workspaceConfig: {
-          version: '2',
-          git: {
-            kind: 'create-branch',
-            branchName: 'feature/x',
-            fromBranch: { type: 'local', branch: 'main' },
-          },
-          workspace: { kind: 'new-worktree' },
-        },
-      });
+      const result = await createTask(
+        newBranchWorktreeParams({
+          branchName: 'feature/x',
+          fromBranch: { type: 'local', branch: 'main' },
+        })
+      );
 
       expect(result.success).toBe(false);
       if (!result.success) expect(result.error.type).toBe('workspace-tombstone-pending');
@@ -318,20 +307,12 @@ describe('createTask', () => {
           target.path !== undefined ? conflict : undefined
       );
 
-      const result = await createTask(db, projects, hostIsReachable, {
-        id: 'task-1',
-        projectId: 'project-1',
-        taskConfig: { version: '1', name: 'Test Task' },
-        workspaceConfig: {
-          version: '2',
-          git: {
-            kind: 'create-branch',
-            branchName: 'feature/test',
-            fromBranch: { type: 'local', branch: 'main' },
-          },
-          workspace: { kind: 'new-worktree' },
-        },
-      });
+      const result = await createTask(
+        newBranchWorktreeParams({
+          branchName: 'feature/test',
+          fromBranch: { type: 'local', branch: 'main' },
+        })
+      );
 
       expect(result).toEqual({ success: false, error: conflict });
       expect(mocks.findWorkspaceTombstoneConflict).toHaveBeenCalledWith(db, {
@@ -359,20 +340,12 @@ describe('createTask', () => {
           target.path?.endsWith('-2') ? conflict : undefined
       );
 
-      const result = await createTask(db, projects, hostIsReachable, {
-        id: 'task-1',
-        projectId: 'project-1',
-        taskConfig: { version: '1', name: 'Test Task' },
-        workspaceConfig: {
-          version: '2',
-          git: {
-            kind: 'create-branch',
-            branchName: 'feature/test',
-            fromBranch: { type: 'local', branch: 'main' },
-          },
-          workspace: { kind: 'new-worktree' },
-        },
-      });
+      const result = await createTask(
+        newBranchWorktreeParams({
+          branchName: 'feature/test',
+          fromBranch: { type: 'local', branch: 'main' },
+        })
+      );
 
       expect(result).toEqual({ success: false, error: conflict });
       expect(workspaceRegistry.createWorktree).not.toHaveBeenCalled();
@@ -381,60 +354,23 @@ describe('createTask', () => {
   });
 
   it('executes all writes inside a single db.transaction call', async () => {
-    await createTask(db, projects, hostIsReachable, {
-      id: 'task-1',
-      projectId: 'project-1',
-      taskConfig: { version: '1', name: 'Test Task' },
-      workspaceConfig: {
-        version: '2',
-        git: { kind: 'none' },
-        workspace: { kind: 'repository-instance', workspaceId: 'ws-repo-1' },
-      },
-    });
+    await createTask(repositoryInstanceParams('ws-repo-1'));
     expect(mocks.transaction).toHaveBeenCalledTimes(1);
   });
 
   it('does not write taskBranch or sourceBranch to the tasks row', async () => {
     const { captured } = setupTransactionMock();
 
-    await createTask(db, projects, hostIsReachable, {
-      id: 'task-1',
-      projectId: 'project-1',
-      taskConfig: { version: '1', name: 'Test Task' },
-      workspaceConfig: {
-        version: '2',
-        git: {
-          kind: 'create-branch',
-          branchName: 'feature/x',
-          fromBranch: { type: 'local', branch: 'main' },
-        },
-        workspace: { kind: 'new-worktree' },
-      },
-    });
-
-    const taskInsert = captured[0] as Record<string, unknown>;
-    expect(taskInsert).not.toEqual(
-      expect.objectContaining({ taskBranch: expect.anything(), sourceBranch: expect.anything() })
+    await createTask(
+      newBranchWorktreeParams({
+        branchName: 'feature/x',
+        fromBranch: { type: 'local', branch: 'main' },
+      })
     );
-  });
-
-  it('includes workspaceId in the task row insert', async () => {
-    const { captured } = setupTransactionMock();
-
-    await createTask(db, projects, hostIsReachable, {
-      id: 'task-1',
-      projectId: 'project-1',
-      taskConfig: { version: '1', name: 'Test Task' },
-      workspaceConfig: {
-        version: '2',
-        git: { kind: 'none' },
-        workspace: { kind: 'repository-instance', workspaceId: 'ws-repo-1' },
-      },
-    });
 
     const taskInsert = captured[0] as Record<string, unknown>;
-    expect(taskInsert.workspaceId).toBeDefined();
-    expect(typeof taskInsert.workspaceId).toBe('string');
+    expect(taskInsert).not.toHaveProperty('taskBranch');
+    expect(taskInsert).not.toHaveProperty('sourceBranch');
   });
 
   describe('repository-instance workspace target', () => {
@@ -448,16 +384,7 @@ describe('createTask', () => {
         },
       });
 
-      const result = await createTask(db, projects, hostIsReachable, {
-        id: 'task-1',
-        projectId: 'project-1',
-        taskConfig: { version: '1', name: 'Test Task' },
-        workspaceConfig: {
-          version: '2',
-          git: { kind: 'none' },
-          workspace: { kind: 'repository-instance', workspaceId: 'ws-other' },
-        },
-      });
+      const result = await createTask(repositoryInstanceParams('ws-other'));
 
       expect(result).toEqual({
         success: false,
@@ -472,16 +399,7 @@ describe('createTask', () => {
 
     it('reuses the existing workspace ID from config', async () => {
       const { captured } = setupTransactionMock();
-      await createTask(db, projects, hostIsReachable, {
-        id: 'task-1',
-        projectId: 'project-1',
-        taskConfig: { version: '1', name: 'Test Task' },
-        workspaceConfig: {
-          version: '2',
-          git: { kind: 'none' },
-          workspace: { kind: 'repository-instance', workspaceId: 'ws-repo-1' },
-        },
-      });
+      await createTask(repositoryInstanceParams('ws-repo-1'));
 
       // Only the task row is inserted — no workspace insert.
       expect(captured).toHaveLength(1);
@@ -489,16 +407,7 @@ describe('createTask', () => {
     });
 
     it('does not call the registry verbs', async () => {
-      await createTask(db, projects, hostIsReachable, {
-        id: 'task-1',
-        projectId: 'project-1',
-        taskConfig: { version: '1', name: 'Test Task' },
-        workspaceConfig: {
-          version: '2',
-          git: { kind: 'none' },
-          workspace: { kind: 'repository-instance', workspaceId: 'ws-repo-1' },
-        },
-      });
+      await createTask(repositoryInstanceParams('ws-repo-1'));
 
       expect(workspaceRegistry.createWorkspace).not.toHaveBeenCalled();
       expect(workspaceRegistry.createWorktree).not.toHaveBeenCalled();
@@ -519,7 +428,7 @@ describe('createTask', () => {
         workspace: { kind: 'new-worktree' as const },
       };
 
-      await createTask(db, projects, hostIsReachable, {
+      await createTask({
         id: 'task-1',
         projectId: 'project-1',
         taskConfig: { version: '1', name: 'Test Task' },
@@ -557,20 +466,12 @@ describe('createTask', () => {
     it('does not request a push when pushBranch is not set', async () => {
       const { captured } = setupTransactionMock();
 
-      await createTask(db, projects, hostIsReachable, {
-        id: 'task-1',
-        projectId: 'project-1',
-        taskConfig: { version: '1', name: 'Test Task' },
-        workspaceConfig: {
-          version: '2',
-          git: {
-            kind: 'create-branch',
-            branchName: 'feature/no-push',
-            fromBranch: { type: 'local', branch: 'main' },
-          },
-          workspace: { kind: 'new-worktree' },
-        },
-      });
+      await createTask(
+        newBranchWorktreeParams({
+          branchName: 'feature/no-push',
+          fromBranch: { type: 'local', branch: 'main' },
+        })
+      );
 
       await settleCreation((captured[1] as Record<string, unknown>).id);
       const input = workspaceRegistry.createWorktree.mock.calls[0][0];
@@ -584,21 +485,13 @@ describe('createTask', () => {
         pushRemote: null,
       });
 
-      const result = await createTask(db, projects, hostIsReachable, {
-        id: 'task-1',
-        projectId: 'project-1',
-        taskConfig: { version: '1', name: 'Test Task' },
-        workspaceConfig: {
-          version: '2',
-          git: {
-            kind: 'create-branch',
-            branchName: 'feature/no-push-remote',
-            fromBranch: { type: 'local', branch: 'main' },
-            pushBranch: true,
-          },
-          workspace: { kind: 'new-worktree' },
-        },
-      });
+      const result = await createTask(
+        newBranchWorktreeParams({
+          branchName: 'feature/no-push-remote',
+          fromBranch: { type: 'local', branch: 'main' },
+          pushBranch: true,
+        })
+      );
 
       expect(result).toEqual({
         success: false,
@@ -614,20 +507,12 @@ describe('createTask', () => {
       projectConfig.preservePatterns = [];
       const { captured } = setupTransactionMock();
 
-      await createTask(db, projects, hostIsReachable, {
-        id: 'task-1',
-        projectId: 'project-1',
-        taskConfig: { version: '1', name: 'Test Task' },
-        workspaceConfig: {
-          version: '2',
-          git: {
-            kind: 'create-branch',
-            branchName: 'feature/no-artifacts',
-            fromBranch: { type: 'local', branch: 'main' },
-          },
-          workspace: { kind: 'new-worktree' },
-        },
-      });
+      await createTask(
+        newBranchWorktreeParams({
+          branchName: 'feature/no-artifacts',
+          fromBranch: { type: 'local', branch: 'main' },
+        })
+      );
 
       await settleCreation((captured[1] as Record<string, unknown>).id);
       expect(workspaceRegistry.createWorktree).toHaveBeenCalledWith(
@@ -638,24 +523,16 @@ describe('createTask', () => {
     it('compiles a remote fromBranch into a remote-qualified baseRef', async () => {
       const { captured } = setupTransactionMock();
 
-      await createTask(db, projects, hostIsReachable, {
-        id: 'task-1',
-        projectId: 'project-1',
-        taskConfig: { version: '1', name: 'Test Task' },
-        workspaceConfig: {
-          version: '2',
-          git: {
-            kind: 'create-branch',
-            branchName: 'feature/remote',
-            fromBranch: {
-              type: 'remote',
-              branch: 'main',
-              remote: { name: 'origin', url: 'git@example.com:repo.git' },
-            },
+      await createTask(
+        newBranchWorktreeParams({
+          branchName: 'feature/remote',
+          fromBranch: {
+            type: 'remote',
+            branch: 'main',
+            remote: { name: 'origin', url: 'git@example.com:repo.git' },
           },
-          workspace: { kind: 'new-worktree' },
-        },
-      });
+        })
+      );
 
       await settleCreation((captured[1] as Record<string, unknown>).id);
       expect(workspaceRegistry.createWorktree).toHaveBeenCalledWith(
@@ -667,20 +544,12 @@ describe('createTask', () => {
       makeProjectRemote();
       const { captured } = setupTransactionMock();
 
-      await createTask(db, projects, hostIsReachable, {
-        id: 'task-1',
-        projectId: 'project-1',
-        taskConfig: { version: '1', name: 'Test Task' },
-        workspaceConfig: {
-          version: '2',
-          git: {
-            kind: 'create-branch',
-            branchName: 'feature/ssh',
-            fromBranch: { type: 'local', branch: 'main' },
-          },
-          workspace: { kind: 'new-worktree' },
-        },
-      });
+      await createTask(
+        newBranchWorktreeParams({
+          branchName: 'feature/ssh',
+          fromBranch: { type: 'local', branch: 'main' },
+        })
+      );
 
       const wsInsert = captured[1] as Record<string, unknown>;
       expect(wsInsert.kind).toBe('worktree');
@@ -702,20 +571,12 @@ describe('createTask', () => {
       });
       const { captured } = setupTransactionMock();
 
-      const result = await createTask(db, projects, hostIsReachable, {
-        id: 'task-1',
-        projectId: 'project-1',
-        taskConfig: { version: '1', name: 'Test Task' },
-        workspaceConfig: {
-          version: '2',
-          git: {
-            kind: 'create-branch',
-            branchName: 'feature/ssh',
-            fromBranch: { type: 'local', branch: 'main' },
-          },
-          workspace: { kind: 'new-worktree' },
-        },
-      });
+      const result = await createTask(
+        newBranchWorktreeParams({
+          branchName: 'feature/ssh',
+          fromBranch: { type: 'local', branch: 'main' },
+        })
+      );
 
       expect(result.success).toBe(false);
       if (!result.success) {
@@ -725,7 +586,6 @@ describe('createTask', () => {
           message: 'This action requires live Project access.',
         });
       }
-      expect(mocks.hostIsReachable).not.toHaveBeenCalled();
       expect(captured).toHaveLength(0);
     });
 
@@ -733,20 +593,12 @@ describe('createTask', () => {
       mocks.registryRows.push({ id: 'existing', path: testWorktreePath });
       const { captured } = setupTransactionMock();
 
-      await createTask(db, projects, hostIsReachable, {
-        id: 'task-1',
-        projectId: 'project-1',
-        taskConfig: { version: '1', name: 'Test Task' },
-        workspaceConfig: {
-          version: '2',
-          git: {
-            kind: 'create-branch',
-            branchName: 'feature/test',
-            fromBranch: { type: 'local', branch: 'main' },
-          },
-          workspace: { kind: 'new-worktree' },
-        },
-      });
+      await createTask(
+        newBranchWorktreeParams({
+          branchName: 'feature/test',
+          fromBranch: { type: 'local', branch: 'main' },
+        })
+      );
 
       await settleCreation((captured[1] as Record<string, unknown>).id);
       expect(workspaceRegistry.createWorktree).toHaveBeenCalledWith(
@@ -768,16 +620,7 @@ describe('createTask', () => {
       });
       const { captured } = setupTransactionMock();
 
-      const result = await createTask(db, projects, hostIsReachable, {
-        id: 'task-1',
-        projectId: 'project-1',
-        taskConfig: { version: '1', name: 'Test Task' },
-        workspaceConfig: {
-          version: '2',
-          git: { kind: 'none' },
-          workspace: { kind: 'repository-instance', workspaceId: 'ws-repo-1' },
-        },
-      });
+      const result = await createTask(repositoryInstanceParams('ws-repo-1'));
 
       // One rule (spec §6.3): under host residency this path refuses like new-worktree.
       expect(result.success).toBe(false);
@@ -792,20 +635,12 @@ describe('createTask', () => {
         error: { type: 'stage-failed', stage: 'add-worktree', message: 'branch exists' },
       } as never);
 
-      const result = await createTask(db, projects, hostIsReachable, {
-        id: 'task-1',
-        projectId: 'project-1',
-        taskConfig: { version: '1', name: 'Test Task' },
-        workspaceConfig: {
-          version: '2',
-          git: {
-            kind: 'create-branch',
-            branchName: 'feature/test',
-            fromBranch: { type: 'local', branch: 'main' },
-          },
-          workspace: { kind: 'new-worktree' },
-        },
-      });
+      const result = await createTask(
+        newBranchWorktreeParams({
+          branchName: 'feature/test',
+          fromBranch: { type: 'local', branch: 'main' },
+        })
+      );
 
       // The verb failure is durable on the host record (ADR 0005); desktop rows stay
       // and provisioning surfaces the failure from the pending creation outcome.
@@ -847,7 +682,7 @@ describe('createTask', () => {
     it('compiles same-repo checkout-pr into fetch + upstream on the head branch', async () => {
       const { captured } = setupTransactionMock();
 
-      await createTask(db, projects, hostIsReachable, prParams({}));
+      await createTask(prParams({}));
 
       const wsInsert = captured[1] as Record<string, unknown>;
       await settleCreation(wsInsert.id);
@@ -873,9 +708,6 @@ describe('createTask', () => {
       const { captured } = setupTransactionMock();
 
       await createTask(
-        db,
-        projects,
-        hostIsReachable,
         prParams({ isFork: true, headRepositoryUrl: 'https://github.com/fork/repo' })
       );
 
@@ -898,9 +730,6 @@ describe('createTask', () => {
     it('provisions a GitLab fork MR with its target ref and canonical association', async () => {
       const { captured } = setupTransactionMock();
       await createTask(
-        db,
-        projects,
-        hostIsReachable,
         prParams({
           provider: 'gitlab',
           prUrl: 'https://gitlab.com/group/nested/repo/-/merge_requests/42',
@@ -933,7 +762,7 @@ describe('createTask', () => {
         pushRemote: null,
       });
 
-      const result = await createTask(db, projects, hostIsReachable, prParams({}));
+      const result = await createTask(prParams({}));
 
       expect(result).toEqual({
         success: false,
@@ -948,12 +777,7 @@ describe('createTask', () => {
     it('compiles pr-new-branch into the task branch with no gitSetup upstream and a push', async () => {
       const { captured } = setupTransactionMock();
 
-      await createTask(
-        db,
-        projects,
-        hostIsReachable,
-        prParams({ taskBranch: 'task/42', pushBranch: true })
-      );
+      await createTask(prParams({ taskBranch: 'task/42', pushBranch: true }));
 
       const wsInsert = captured[1] as Record<string, unknown>;
       await settleCreation(wsInsert.id);
@@ -1000,7 +824,7 @@ describe('createTask', () => {
     it('registers the record on the host before the desktop commit, path frozen and prompt in config', async () => {
       const { captured } = setupTransactionMock();
 
-      const result = await createTask(db, projects, hostIsReachable, worktreeParams);
+      const result = await createTask(worktreeParams);
       expect(result.success).toBe(true);
 
       expect(hostConversations.create).toHaveBeenCalledTimes(1);
@@ -1032,7 +856,7 @@ describe('createTask', () => {
       const created = vi.fn();
       const off = conversationEvents.on('conversation:created', created);
       try {
-        const result = await createTask(db, projects, hostIsReachable, worktreeParams);
+        const result = await createTask(worktreeParams);
         expect(result.success).toBe(true);
       } finally {
         off();
@@ -1055,7 +879,7 @@ describe('createTask', () => {
         error: { type: 'immutable-field-mismatch', message: 'id reuse' },
       } as never);
 
-      const result = await createTask(db, projects, hostIsReachable, worktreeParams);
+      const result = await createTask(worktreeParams);
 
       expect(result).toEqual({
         success: false,
@@ -1071,9 +895,7 @@ describe('createTask', () => {
         throw new Error('constraint violated');
       });
 
-      await expect(createTask(db, projects, hostIsReachable, worktreeParams)).rejects.toThrow(
-        'constraint violated'
-      );
+      await expect(createTask(worktreeParams)).rejects.toThrow('constraint violated');
       expect(hostConversations.delete).toHaveBeenCalledWith({ conversationId: 'conv-1' });
       expect(workspaceRegistry.createWorktree).not.toHaveBeenCalled();
     });
@@ -1082,7 +904,7 @@ describe('createTask', () => {
       const { captured } = setupTransactionMock();
       mocks.registryRows.push({ id: 'ws-repo-1', path: '/repo' });
 
-      const result = await createTask(db, projects, hostIsReachable, {
+      const result = await createTask({
         ...worktreeParams,
         taskConfig: {
           ...worktreeParams.taskConfig,
