@@ -20,6 +20,7 @@ import {
   wireErrorToWorkspaceError,
 } from '@core/features/tasks/api/browser/stores/task-manager';
 import { createUnprovisionedTask } from '@core/features/tasks/api/browser/stores/task-store';
+import { makeTask } from '@core/features/tasks/api/browser/testing';
 import type {
   CreateTaskParams,
   Task,
@@ -104,24 +105,6 @@ vi.mock('@core/features/projects/api/browser/stores/project-selectors', () => ({
 vi.mock('@emdash/ui/react/primitives', () => ({
   toast: Object.assign(vi.fn(), { error: vi.fn() }),
 }));
-
-function makeTask(overrides: Partial<Task> = {}): Task {
-  return {
-    id: 'task-1',
-    projectId: 'project-1',
-    name: 'Task 1',
-    status: 'todo',
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-    statusChangedAt: '2026-01-01T00:00:00.000Z',
-    isPinned: false,
-    prs: [],
-    conversations: {},
-    workspaceId: 'workspace-1',
-    type: 'task',
-    ...overrides,
-  };
-}
 
 function makeTaskManager(): TaskManagerStore {
   const host = {

@@ -1,5 +1,6 @@
 import { hostRef, LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
 import { openFixture } from '@tooling/utils/db';
+import { makeRuntimes, unreachableRuntimes } from '@tooling/utils/workspace-removal-runtimes';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createConversationRegistry } from '@core/features/conversations/api/node/registry';
@@ -95,35 +96,6 @@ describe('deleteTask', () => {
       observedStatus: 'present',
     });
     registry.annotate(id, { taskId: 'task-1', projectId: 'project-1' });
-  }
-
-  function makeRuntimes() {
-    const registry = {
-      deleteWorktree: vi.fn(async (_input: { workspaceId: string; deleteBranch: boolean }) => ({
-        success: true as const,
-        data: undefined,
-      })),
-      deleteWorkspace: vi.fn(async (_input: { workspaceId: string }) => ({
-        success: true as const,
-        data: undefined,
-      })),
-    };
-    const runtimes = {
-      client: vi.fn(async () => ({
-        success: true as const,
-        data: { workspaceRegistry: registry },
-      })),
-    };
-    return { registry, runtimes };
-  }
-
-  function unreachableRuntimes() {
-    return {
-      client: vi.fn(async () => ({
-        success: false as const,
-        error: { type: 'host-unreachable' as const, message: 'ssh down' },
-      })),
-    };
   }
 
   function makeDependencies(runtimes: TaskDeletionDependencies['runtimes']) {
