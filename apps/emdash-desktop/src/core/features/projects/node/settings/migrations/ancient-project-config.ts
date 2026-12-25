@@ -19,6 +19,7 @@ import {
   legacyProjectConfigSchema,
   type LegacyBaseProjectSettings,
 } from './legacy-stored-project-settings';
+import { isStoredProjectSettingsReadable } from './stored-settings';
 
 export type AncientProjectConfigMigrationArgs = {
   projectId: string;
@@ -158,7 +159,11 @@ export async function migrateAncientProjectConfig({
         }
       );
     }
-    if (!latest.legacyConfigMigratedAt) {
+    // An unreadable row stays as it is, and stays unmigrated, until a save replaces it.
+    if (
+      !latest.legacyConfigMigratedAt &&
+      isStoredProjectSettingsReadable(latest.baseProjectSettingsJson)
+    ) {
       const latestBase = readJson(
         latest.baseProjectSettingsJson,
         legacyBaseProjectSettingsSchema,

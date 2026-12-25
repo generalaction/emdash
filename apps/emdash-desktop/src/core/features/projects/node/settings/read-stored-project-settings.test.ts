@@ -38,4 +38,11 @@ describe('readStoredProjectSettings', () => {
       integrationAccounts: { github: { kind: 'none' } },
     });
   });
+
+  it.each(['{bad', '[]', '{"baseRemote":42}'])(
+    'falls back to empty settings for a corrupt row: %s',
+    (row) => {
+      expect(readStoredProjectSettings(row)).toEqual({});
+    }
+  );
 });

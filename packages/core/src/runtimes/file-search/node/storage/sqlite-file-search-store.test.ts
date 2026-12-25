@@ -292,6 +292,22 @@ describe('SqliteFileSearchStore', () => {
       ],
     });
   });
+
+  it('deleting a subtree keeps a sibling differing by case', () => {
+    const store = createStore();
+    const root = store.upsertRoot({ rootKey: 'root-key', rootPath: '/workspace' }).root;
+    publish(store, root.id, [
+      { path: relative('foo/a.ts'), kind: 'file' },
+      { path: relative('Foo/b.ts'), kind: 'file' },
+    ]);
+
+    store.applyPublishedPatches(root.id, [{ kind: 'delete-subtree', path: relative('foo') }]);
+
+    expect(store.searchPaths('root-key', '', ['file'], 20)).toEqual({
+      kind: 'ready',
+      hits: [{ path: 'Foo/b.ts', kind: 'file' }],
+    });
+  });
 });
 
 function createStore(): SqliteFileSearchStore {
