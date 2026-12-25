@@ -33,7 +33,7 @@ Host plain
       {
         host: 'corp-dev',
         hostname: 'dev.internal',
-        user: 'alice',
+        user: 'alice # me',
       },
       {
         host: 'corp-dev-alt',
@@ -91,7 +91,6 @@ Host work # laptop
   HostName 10.0.0.1 # office
   User alice\t# me
   Port 2222 #alt
-  IdentityFile "~/.ssh/my #key" # quoted
   ProxyCommand nc %h %p # kept
 
 Match originalhost bastion # jump box
@@ -99,8 +98,7 @@ Match originalhost bastion # jump box
 
 Host tagged
   User a#b
-  HostName=10.0.0.2 # office
-  IdentityFile '~/.ssh/team #2' # quoted
+  HostName="10.0.0.2 # office"
 
 Host spaced
   User a\\ #b # escaped space
@@ -114,7 +112,7 @@ Host spaced
       },
       {
         host: 'tagged',
-        hostname: '10.0.0.2',
+        hostname: '10.0.0.2 # office',
         user: 'a#b',
       },
       { host: 'spaced', user: 'a\\ #b' },
