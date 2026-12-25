@@ -64,7 +64,7 @@ describe('workspace-server installer command', () => {
     });
 
     await expect(import('node:fs/promises').then(({ readFile }) => readFile(path.join(root, 'wget-ran'), 'utf8'))).resolves.toBe(
-      '1.2.3'
+      'wget-ran:1.2.3'
     );
   });
 
