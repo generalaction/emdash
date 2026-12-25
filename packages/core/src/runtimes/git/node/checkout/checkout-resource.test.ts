@@ -76,6 +76,7 @@ function makeResource(commandName: 'push' | 'publish' | 'stage' | 'unstage') {
     execute: (run: () => Promise<unknown>) => run(),
     invalidate: repositoryInvalidate,
   };
+  const fileContents = { invalidate: vi.fn() };
   const resource = Object.create(CheckoutResource.prototype) as CheckoutResource;
   Object.assign(resource as unknown as Record<string, unknown>, {
     commands,
@@ -83,6 +84,7 @@ function makeResource(commandName: 'push' | 'publish' | 'stage' | 'unstage') {
     disposed: false,
     identity: { checkoutRoot: '/workspace' },
     states: { head: { refresh: headRefresh }, status: { refresh: statusRefresh } },
+    fileContents,
     onError,
     invalidate,
   });
