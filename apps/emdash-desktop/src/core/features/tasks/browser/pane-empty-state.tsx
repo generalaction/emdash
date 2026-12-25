@@ -1,5 +1,6 @@
 import { FileSearch, MessageSquare } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { conversationTabKind } from '@core/features/conversations/api/browser/conversation-tab-kind';
 import { useTaskViewContext } from '@core/features/tasks/contributions/browser/task-view-context';
 import { useWorkspaceId } from '@core/features/workbench/api/browser/task-composition-context';
 import { useOpenModal } from '@core/manifests/browser/modal-api';
@@ -22,11 +23,7 @@ export function PaneEmptyState() {
         const outcome = await openCreateConversationModal({ projectId, taskId });
         if (!outcome.success) return;
         const { conversationId, type } = outcome.data;
-        if (type === 'acp') {
-          pane.open('acp-chat', { conversationId, preview: false });
-        } else {
-          pane.open('conversation', { conversationId, preview: false });
-        }
+        pane.open(conversationTabKind(type), { conversationId, preview: false });
       })();
     },
     () => {
