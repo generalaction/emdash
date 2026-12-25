@@ -3,7 +3,6 @@ export { PromptEditorModel } from './prompt-editor/prompt-editor-model';
 export type {
   ChatComposerProps,
   ComposerAttachment,
-  ComposerAgentOption,
   ComposerCollaborationModeOption,
   ComposerModelOption,
   ComposerEffortOption,
@@ -104,11 +103,7 @@ export {
   type AgentStatusKind,
   type AgentStatusProps,
 } from './agent-status/agent-status';
-export {
-  BrailleSpinner,
-  type BrailleSpinnerProps,
-  type BrailleSpinnerVariant,
-} from './agent-status/braille-spinner';
+export { BrailleSpinner, type BrailleSpinnerProps } from './agent-status/braille-spinner';
 export {
   MachineStatus,
   type MachineStatusKind,

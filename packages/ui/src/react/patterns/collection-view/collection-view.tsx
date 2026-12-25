@@ -19,8 +19,6 @@ export interface CollectionViewColumn<T> {
   width: string;
   /** Renders this column's cell for an item. */
   cell: (item: T, index: number) => React.ReactNode;
-  /** Optional cross-axis alignment for this cell. */
-  align?: 'start' | 'center' | 'end';
 }
 
 /**
@@ -145,7 +143,7 @@ function RowContent({ item, index, columns, renderRow, template, density }: RowC
         style={{ '--collection-view-template': template } as React.CSSProperties}
       >
         {columns.map((column) => (
-          <div key={column.id} className={styles.bodyCell[density]} data-align={column.align}>
+          <div key={column.id} className={styles.bodyCell[density]}>
             {column.cell(item, index)}
           </div>
         ))}

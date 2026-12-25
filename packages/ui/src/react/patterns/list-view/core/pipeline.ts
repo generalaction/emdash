@@ -2,7 +2,7 @@ import type { ListViewSpec, FilterModel } from './types';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
-export interface AsyncPipelineInputs<F extends FilterModel, K extends string> {
+export interface PipelineInputs<F extends FilterModel, K extends string> {
   query: string;
   filterModel: F | undefined;
   sortKey: K | undefined;
@@ -45,7 +45,7 @@ export function groupItems<T>(
 export function runSyncPipeline<T>(
   spec: ListViewSpec<T>,
   rawItems: T[],
-  inputs: AsyncPipelineInputs<FilterModel, string>
+  inputs: PipelineInputs<FilterModel, string>
 ): T[] {
   let items = rawItems;
 
@@ -66,56 +66,7 @@ export function runSyncPipeline<T>(
   }
 
   // Sync sort
-  if (spec.sort && !spec.sort.remote && inputs.sortKey) {
-    const cmp = spec.sort.keys[inputs.sortKey]?.compare;
-    if (cmp) {
-      items = [...items].sort(cmp);
-      if (inputs.sortDir === 'desc') items = items.slice().reverse();
-    }
-  }
-
-  return items;
-}
-
-// ── Async pipeline ────────────────────────────────────────────────────────────
-
-/**
- * Runs async stages in sequence: search → filter → sort.
- * Each stage that is `async` fires its server call; sync stages apply locally.
- * The pipeline is aborted if `signal` is already aborted between stages.
- */
-export async function runAsyncPipeline<T, F extends FilterModel, K extends string>(
-  spec: ListViewSpec<T>,
-  rawItems: T[],
-  inputs: AsyncPipelineInputs<F, K>,
-  signal: AbortSignal
-): Promise<T[]> {
-  let items: T[] = rawItems;
-
-  // Search stage
-  if (spec.search?.kind === 'async' && inputs.query.trim()) {
-    items = await spec.search.search(inputs.query, signal);
-    if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
-  } else if (spec.search?.kind === 'sync' && inputs.query.trim()) {
-    const { predicate } = spec.search;
-    items = items.filter((item) => predicate(item, inputs.query));
-  }
-
-  // Filter stage
-  if (spec.filter?.kind === 'async' && inputs.filterModel) {
-    items = await spec.filter.apply(inputs.filterModel, signal);
-    if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
-  } else if (spec.filter?.kind === 'sync' && inputs.filterModel) {
-    const { apply } = spec.filter;
-    const model = inputs.filterModel;
-    items = items.filter((item) => apply(item, model));
-  }
-
-  // Sort stage
-  if (spec.sort?.remote && inputs.sortKey) {
-    items = await spec.sort.remote(inputs.sortKey, inputs.sortDir, signal);
-    if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
-  } else if (spec.sort && inputs.sortKey) {
+  if (spec.sort && inputs.sortKey) {
     const cmp = spec.sort.keys[inputs.sortKey]?.compare;
     if (cmp) {
       items = [...items].sort(cmp);

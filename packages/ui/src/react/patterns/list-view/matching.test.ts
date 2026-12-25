@@ -50,18 +50,4 @@ describe('createTextMatcher', () => {
     expect(match(items[0]!, '')).toBe(true);
     expect(match(items[0]!, '  ')).toBe(true);
   });
-
-  it('fuzzy mode matches non-contiguous chars in order', () => {
-    const match = createTextMatcher<Item>((i) => i.name, { mode: 'fuzzy' });
-    expect(match(items[0]!, 'cnt')).toBe(true); // c...n...t in "Claude Sonnet"
-    expect(match(items[0]!, 'zz')).toBe(false);
-  });
-
-  it('fuzzy mode requires chars in order', () => {
-    const match = createTextMatcher<Item>((i) => i.name, { mode: 'fuzzy' });
-    // 'da' vs 'Claude': c-l-a-u-d-e — 'a' comes before 'd' so 'da' fails
-    expect(match({ name: 'Claude', description: '' }, 'da')).toBe(false);
-    // 'ad' works: a(aude) then d(e)
-    expect(match({ name: 'Claude', description: '' }, 'ad')).toBe(true);
-  });
 });

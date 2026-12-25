@@ -194,49 +194,6 @@ function WithDetailHoverCardStory() {
           <span className={cx(sx({ flex: '1', fontSize: 'sm' }), 'truncate')}>{item.name}</span>
         )}
         renderItemDetail={(item) => <ModelDetailCard item={item} />}
-        detailSide="right"
-        detailAlign="start"
-      />
-    </Box>
-  );
-}
-
-function DetailCardAboveStory() {
-  const [value, setValue] = useState<string>('gpt-4o');
-  return (
-    <Box display="flex" flexDirection="column" alignItems="center" gap="4">
-      <p className={cx(sx({ fontSize: 'xs' }))} style={{ color: 'var(--em-foreground-muted)' }}>
-        Hover a row — detail card appears above the popover (for bottom-anchored selectors like the
-        composer toolbar).
-      </p>
-      <ComboboxPopover<ModelItem>
-        items={MODELS}
-        value={value}
-        onValueChange={setValue}
-        itemToKey={(m) => m.id}
-        itemToLabel={(m) => m.name}
-        searchPlaceholder="Search models…"
-        renderTrigger={(selected) => (
-          <span className={cx(sx({ fontSize: 'xs' }))}>{selected?.name ?? 'Pick a model'}</span>
-        )}
-        renderItem={(item) => (
-          <Box display="flex" alignItems="center" gap="2">
-            <Bot
-              className={cx(s.size35, sx({ flexShrink: 0 }))}
-              style={{ color: 'var(--em-foreground-muted)' }}
-            />
-            <span className={cx(sx({ flex: '1', fontSize: 'sm' }), 'truncate')}>{item.name}</span>
-            <span
-              className={cx(sx({ fontSize: 'xs' }))}
-              style={{ color: 'var(--em-foreground-muted)' }}
-            >
-              {item.provider}
-            </span>
-          </Box>
-        )}
-        renderItemDetail={(item) => <ModelDetailCard item={item} />}
-        detailSide="top"
-        detailAlign="start"
       />
     </Box>
   );
@@ -345,11 +302,6 @@ export const Basic: Story = {
 export const WithDetailHoverCard: Story = {
   name: 'With detail hover card',
   render: () => <WithDetailHoverCardStory />,
-};
-
-export const DetailCardAbove: Story = {
-  name: 'Detail card above (detailSide=top)',
-  render: () => <DetailCardAboveStory />,
 };
 
 export const WithFooter: Story = {

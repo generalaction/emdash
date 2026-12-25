@@ -1,5 +1,5 @@
 import { AgentStatus, ListPopoverCard } from '@emdash/ui/react/components';
-import { createListView, defineSelection, ListView } from '@emdash/ui/react/patterns';
+import { createListView, ListView } from '@emdash/ui/react/patterns';
 import {
   Button,
   Checkbox,
@@ -68,7 +68,7 @@ function createConversationListView(conversations: ConversationManagerStore) {
         conversations.isSessionActive(conversation.data.id) ? 'Active' : 'Inactive',
       order: ['Active', 'Inactive'],
     },
-    selection: defineSelection({ kind: 'multi' }),
+    selection: { kind: 'multi' },
   });
 }
 

@@ -492,16 +492,8 @@ function MockGitChanges() {
         onToggleExpand={(node, expanded) => {
           setExpandedPaths((current) => togglePath(current, node.path, expanded));
         }}
-        onSelect={(node) => {
-          if (node && changeByPath.has(node.path)) setActivePath(node.path);
-        }}
         onOpenFile={(node) => {
           if (changeByPath.has(node.path)) setActivePath(node.path);
-        }}
-        onRowHover={(node) => {
-          if (changeByPath.has(node.path)) {
-            console.info(`Prefetch ${node.path}`);
-          }
         }}
         renderDecoration={(node) => {
           const change = changeByPath.get(node.path);

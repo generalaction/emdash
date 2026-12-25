@@ -7,7 +7,6 @@
  * multiple requests are queued, so the user knows more are coming.
  */
 
-import { cx } from '@styles/utilities/cx';
 import { ShieldAlertIcon } from 'lucide-react';
 import * as React from 'react';
 import { SplitButton, type SplitButtonOption } from '@/react/primitives/split-button';
@@ -35,7 +34,6 @@ export interface PermissionBandProps {
   queueCount?: number;
   /** Called with the chosen optionId. Rejection is represented by reject_* options. */
   onResolve: (optionId: string) => void;
-  className?: string;
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -50,12 +48,7 @@ function defaultSelectedId(options: ComposerPermissionOption[]): string | undefi
 
 // ── PermissionBand ────────────────────────────────────────────────────────────
 
-export function PermissionBand({
-  request,
-  queueCount = 1,
-  onResolve,
-  className,
-}: PermissionBandProps) {
+export function PermissionBand({ request, queueCount = 1, onResolve }: PermissionBandProps) {
   const splitOptions: SplitButtonOption[] = request.options.map((o) => ({
     id: o.optionId,
     label: o.name,
@@ -74,7 +67,7 @@ export function PermissionBand({
   }, [request.requestId]);
 
   return (
-    <div className={cx(styles.band, className)}>
+    <div className={styles.band}>
       <ShieldAlertIcon className={styles.bandIcon} aria-hidden />
 
       <span className={styles.bandLabel}>

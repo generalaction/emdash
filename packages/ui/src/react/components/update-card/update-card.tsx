@@ -13,7 +13,6 @@ export type UpdateStatus =
   | {
       type: 'update-download-available';
       version: string;
-      size: number;
       onDownload: () => Promise<void>;
     }
   | { type: 'update-downloading'; version: string; progress?: number }

@@ -11,7 +11,6 @@ const props: UpdateCardProps = {
   status: {
     type: 'update-download-available',
     version: '1.2.6',
-    size: 0,
     onDownload: async () => {},
   },
 };
@@ -50,7 +49,7 @@ describe('UpdateCard', () => {
     const view = render(
       <UpdateCard
         {...props}
-        status={{ type: 'update-download-available', version: '1.2.6', size: 0, onDownload }}
+        status={{ type: 'update-download-available', version: '1.2.6', onDownload }}
       />
     );
     fireEvent.click(view.getByRole('button', { name: 'Download' }));

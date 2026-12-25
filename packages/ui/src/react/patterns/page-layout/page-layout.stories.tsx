@@ -13,6 +13,13 @@ const meta: Meta = {
 export default meta;
 type Story = StoryObj;
 
+const frameStyle: React.CSSProperties = {
+  height: '40rem',
+  display: 'flex',
+  flexDirection: 'column',
+  backgroundColor: 'var(--em-background)',
+};
+
 // ── Placeholder helpers ───────────────────────────────────────────────────────
 
 function Card({ title, rows = 3 }: { title: string; rows?: number }) {
@@ -146,14 +153,7 @@ function SettingsDemo({ responsive = false }: { responsive?: boolean }) {
   const [tab, setTab] = React.useState('general');
 
   return (
-    <div
-      style={{
-        height: '40rem',
-        display: 'flex',
-        flexDirection: 'column',
-        backgroundColor: 'var(--em-background)',
-      }}
-    >
+    <div style={frameStyle}>
       <PageLayout
         responsiveSidebar={responsive}
         sidebar={
@@ -305,14 +305,7 @@ function SectionedSidebarDemo() {
   const [tab, setTab] = React.useState('general');
 
   return (
-    <div
-      style={{
-        height: '40rem',
-        display: 'flex',
-        flexDirection: 'column',
-        backgroundColor: 'var(--em-background)',
-      }}
-    >
+    <div style={frameStyle}>
       <PageLayout
         sidebar={
           <PageLayout.SidebarMenu
@@ -371,14 +364,7 @@ function SidebarWithFooterDemo() {
   const [query, setQuery] = React.useState('');
 
   return (
-    <div
-      style={{
-        height: '40rem',
-        display: 'flex',
-        flexDirection: 'column',
-        backgroundColor: 'var(--em-background)',
-      }}
-    >
+    <div style={frameStyle}>
       <PageLayout
         sidebar={
           <PageLayout.SidebarMenu

@@ -1,7 +1,7 @@
 import { Tooltip } from '@react/primitives/tooltip';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { AgentStatus, type AgentStatusKind } from './agent-status';
-import { BrailleSpinner, type BrailleSpinnerVariant } from './braille-spinner';
+import { BrailleSpinner } from './braille-spinner';
 
 const STATUSES: Array<{ label: string; status: AgentStatusKind }> = [
   { label: 'Working', status: 'working' },
@@ -141,33 +141,11 @@ export const Sizes: Story = {
   ),
 };
 
-export const SpinnerVariants: Story = {
-  name: 'Braille spinner variants',
+export const Spinner: Story = {
+  name: 'Braille spinner',
   render: () => (
-    <div style={{ display: 'flex', alignItems: 'center', gap: '2.5rem' }}>
-      {(['dots', 'wave'] satisfies BrailleSpinnerVariant[]).map((variant) => (
-        <div
-          key={variant}
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            gap: '0.75rem',
-            fontSize: 'var(--em-text-lg)',
-          }}
-        >
-          <BrailleSpinner variant={variant} />
-          <span
-            style={{
-              fontFamily: 'var(--em-font-mono)',
-              fontSize: 'var(--em-text-xs)',
-              color: 'var(--em-foreground-muted)',
-            }}
-          >
-            {variant}
-          </span>
-        </div>
-      ))}
-    </div>
+    <span style={{ fontSize: 'var(--em-text-lg)' }}>
+      <BrailleSpinner />
+    </span>
   ),
 };

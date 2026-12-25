@@ -34,6 +34,22 @@ const RED_1PX =
 const BLUE_1PX =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 
+/** Reads a dropped image into an attachment; a failed read keeps a fallback tile. */
+function readImageAttachment(file: File): Promise<ComposerAttachment> {
+  return new Promise((resolve) => {
+    const base = {
+      id: crypto.randomUUID(),
+      name: file.name,
+      kind: 'image' as const,
+      mimeType: file.type,
+    };
+    const reader = new FileReader();
+    reader.onload = () => resolve({ ...base, previewUrl: String(reader.result) });
+    reader.onerror = () => resolve(base);
+    reader.readAsDataURL(file);
+  });
+}
+
 const MOCK_FILES: MentionItem[] = [
   {
     id: 'src/components/chat-composer.tsx',
@@ -373,6 +389,11 @@ function LiveChatPanel({
               onModelChange={setSelectedModel}
               attachments={attachments}
               onAttachmentsChange={setAttachments}
+              onImageFilesDropped={(files) => {
+                void Promise.all(files.map(readImageAttachment)).then((added) =>
+                  setAttachments((current) => [...current, ...added])
+                );
+              }}
               onFilesDropped={handleFilesDropped}
               editorApiRef={editorApiRef}
               notice={notice}

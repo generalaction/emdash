@@ -2,20 +2,6 @@ import { style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import type { RecipeVariants } from '@vanilla-extract/recipes';
 
-// ── Drag-region helpers ───────────────────────────────────────────────────────
-
-// Electron's -webkit-app-region is not a standard CSS property; cast to sneak
-// it past vanilla-extract's type checker.
-type CSSExtra = { [key: string]: string };
-
-export const dragRegion = style({
-  ...({ WebkitAppRegion: 'drag' } as CSSExtra),
-});
-
-export const noDragRegion = style({
-  ...({ WebkitAppRegion: 'no-drag' } as CSSExtra),
-});
-
 // ── Root outer / scroll container ─────────────────────────────────────────────
 
 export const outer = style({
@@ -87,14 +73,8 @@ export const content = recipe({
   },
   variants: {
     maxWidth: {
-      sm: { maxWidth: '24rem' },
-      md: { maxWidth: '28rem' },
-      lg: { maxWidth: '32rem' },
-      xl: { maxWidth: '36rem' },
-      '2xl': { maxWidth: '42rem' },
       '3xl': { maxWidth: '48rem' },
       '4xl': { maxWidth: '56rem' },
-      full: { maxWidth: '100%' },
     },
   },
   defaultVariants: {

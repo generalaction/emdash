@@ -33,7 +33,7 @@ export const TaskSidebarTrailingSlot = observer(function TaskSidebarTrailingSlot
         <Tooltip.Root>
           <Tooltip.Trigger>
             <span className="flex size-6 items-center justify-center">
-              <BrailleSpinner variant="wave" />
+              <BrailleSpinner />
             </span>
           </Tooltip.Trigger>
           <Tooltip.Content>Creating task workspace...</Tooltip.Content>

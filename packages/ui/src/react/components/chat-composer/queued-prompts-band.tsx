@@ -22,7 +22,6 @@ export interface QueuedPromptsBandProps {
   onReorder: (ids: string[]) => void;
   onSendNow: (id: string) => void;
   connectToBandBelow?: boolean;
-  className?: string;
 }
 
 export function QueuedPromptsBand({
@@ -37,7 +36,6 @@ export function QueuedPromptsBand({
   onReorder,
   onSendNow,
   connectToBandBelow = false,
-  className,
 }: QueuedPromptsBandProps) {
   const [draggingId, setDraggingId] = React.useState<string | null>(null);
   const [dragOverId, setDragOverId] = React.useState<string | null>(null);
@@ -86,7 +84,7 @@ export function QueuedPromptsBand({
   if (rows.length === 0) return null;
 
   return (
-    <div className={cx(styles.band, connectToBandBelow && styles.bandConnectedBelow, className)}>
+    <div className={cx(styles.band, connectToBandBelow && styles.bandConnectedBelow)}>
       {prompts.length > 0 && (
         <div className={styles.header}>
           <span>

@@ -262,11 +262,12 @@ it.each(['/foo', '@nomatch', '@file'])(
             onDeleteQueuedPrompt={vi.fn()}
             onSendQueuedPromptNow={vi.fn()}
             onSubmit={vi.fn()}
-            queryMentions={async (q) =>
-              q === 'file'
-                ? [{ kind: 'file', id: 'file.ts', label: 'file.ts', name: 'file.ts' }]
-                : []
-            }
+            mentionProvider={{
+              search: async (q) =>
+                q === 'file'
+                  ? [{ kind: 'file', id: 'file.ts', label: 'file.ts', name: 'file.ts' }]
+                  : [],
+            }}
           />
         )
       );

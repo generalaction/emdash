@@ -632,15 +632,27 @@ export const AutomationsFreeform: Story = {
 // `EmptyState` slot content must pass `bare` — the card paints its own
 // surface, so the component's panel background would patch over it.
 
+const LOADING_SOURCE: ExternalListSource<TaskFixture> = {
+  kind: 'external',
+  items: () => [],
+  status: () => 'loading',
+};
+
+const ERROR_SOURCE: ExternalListSource<TaskFixture> = {
+  kind: 'external',
+  items: () => [],
+  status: () => 'error',
+  error: () => new Error('Sync failed'),
+};
+
 const loadingView = createListView({
   getItemId: (t: TaskFixture) => t.id,
-  // Never resolves — keeps the view in its loading state for the story.
-  source: { kind: 'async', load: () => new Promise<TaskFixture[]>(() => {}) },
+  source: LOADING_SOURCE,
 });
 
 const errorView = createListView({
   getItemId: (t: TaskFixture) => t.id,
-  source: { kind: 'async', load: () => Promise.reject(new Error('Sync failed')) },
+  source: ERROR_SOURCE,
 });
 
 function StateCard({ label, children }: { label: string; children: React.ReactNode }) {
@@ -702,12 +714,12 @@ export const States: Story = {
 
 const defaultLoadingView = createListView({
   getItemId: (t: TaskFixture) => t.id,
-  source: { kind: 'async', load: () => new Promise<TaskFixture[]>(() => {}) },
+  source: LOADING_SOURCE,
 });
 
 const defaultErrorView = createListView({
   getItemId: (t: TaskFixture) => t.id,
-  source: { kind: 'async', load: () => Promise.reject(new Error('Sync failed')) },
+  source: ERROR_SOURCE,
 });
 
 export const DefaultSlots: Story = {

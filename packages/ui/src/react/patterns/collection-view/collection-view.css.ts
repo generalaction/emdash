@@ -116,14 +116,7 @@ const bodyCellBase = style({
   '@layer': {
     recipes: {
       minWidth: 0,
-      selectors: {
-        "&[data-align='start']": {
-          alignSelf: 'start',
-        },
-        "&[data-align='end']": {
-          alignSelf: 'end',
-        },
-      },
+      selectors: {},
     },
   },
 });

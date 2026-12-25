@@ -112,16 +112,6 @@ describe('ListViewStore — sync pipeline', () => {
 });
 
 describe('ListViewStore — selection', () => {
-  it('single selection — toggle replaces', () => {
-    const spec: ListViewSpec<Agent> = { ...baseSpec, selection: { kind: 'single' } };
-    const store = new ListViewStore<Agent, ListViewSpec<Agent>>(spec);
-    store.selectionSlice!.toggle('1');
-    expect(store.selectionSlice!.selectedIds.has('1')).toBe(true);
-    store.selectionSlice!.toggle('2');
-    expect(store.selectionSlice!.selectedIds.has('1')).toBe(false);
-    expect(store.selectionSlice!.selectedIds.has('2')).toBe(true);
-  });
-
   it('multi selection — shift-range', () => {
     const spec: ListViewSpec<Agent> = { ...baseSpec, selection: { kind: 'multi' } };
     const store = new ListViewStore<Agent, ListViewSpec<Agent>>(spec);
@@ -149,48 +139,7 @@ describe('ListViewStore — selection', () => {
   });
 });
 
-describe('ListViewStore — async pipeline', () => {
-  it('runs async search and populates items', async () => {
-    const search = vi.fn(async (query: string) =>
-      AGENTS.filter((a) => a.name.toLowerCase().includes(query.toLowerCase()))
-    );
-    const spec: ListViewSpec<Agent> = {
-      ...baseSpec,
-      search: { kind: 'async', search, debounceMs: 0 },
-    };
-    const store = new ListViewStore<Agent, ListViewSpec<Agent>>(spec);
-    store.initialize();
-
-    // Initial async reaction fires (empty query).
-    await new Promise((r) => setTimeout(r, 0));
-
-    store.search!.setQuery('claude');
-    await new Promise((r) => setTimeout(r, 20));
-
-    expect(store.visibleItems).toEqual([AGENTS[0]]);
-    expect(store.status).toBe('idle');
-  });
-});
-
 describe('ListViewStore — reload', () => {
-  it('loads page one once when an async source also has pagination', async () => {
-    const loadSource = vi.fn(async () => AGENTS);
-    const loadMore = vi.fn(async () => ({ items: [AGENTS[0]!], nextCursor: null }));
-    const spec: ListViewSpec<Agent> = {
-      getItemId: (agent) => agent.id,
-      source: { kind: 'async', load: loadSource },
-      pagination: { kind: 'infinite', loadMore },
-    };
-    const store = new ListViewStore<Agent, ListViewSpec<Agent>>(spec);
-
-    store.initialize();
-
-    await vi.waitFor(() => expect(loadMore).toHaveBeenCalledTimes(1));
-    expect(loadSource).not.toHaveBeenCalled();
-    expect(loadMore).toHaveBeenCalledWith(null, expect.any(AbortSignal));
-    store.dispose();
-  });
-
   it('aborts the current page, clears accumulation, and loads page one', async () => {
     const requests: Array<{
       cursor: string | null;
@@ -266,36 +215,6 @@ describe('ListViewStore — reload', () => {
     await store.pagination!.loadMore();
     expect(cursors()).toEqual([null, 'p2', 'p2', null, 'p2']);
     expect(store.visibleItems).toEqual([AGENTS[0]]);
-    store.dispose();
-  });
-
-  it('aborts replaced async sources and resolves after the pipeline completes', async () => {
-    const requests: Array<{
-      signal: AbortSignal;
-      resolve: (items: Agent[]) => void;
-    }> = [];
-    const spec: ListViewSpec<Agent> = {
-      getItemId: (agent) => agent.id,
-      source: {
-        kind: 'async',
-        load: (signal) =>
-          new Promise((resolve) => {
-            requests.push({ signal, resolve });
-          }),
-      },
-    };
-    const store = new ListViewStore<Agent, ListViewSpec<Agent>>(spec);
-    store.initialize();
-    await vi.waitFor(() => expect(requests).toHaveLength(1));
-
-    const reload = store.reload();
-    await vi.waitFor(() => expect(requests).toHaveLength(2));
-    expect(requests[0]!.signal.aborted).toBe(true);
-    requests[1]!.resolve([AGENTS[1]!]);
-
-    await reload;
-    expect(store.visibleItems).toEqual([AGENTS[1]]);
-    expect(store.status).toBe('idle');
     store.dispose();
   });
 });

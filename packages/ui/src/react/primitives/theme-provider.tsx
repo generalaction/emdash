@@ -32,8 +32,8 @@
  *
  * SSR NOTE
  * --------
- * documentElement mode is guarded with typeof document checks and is safe
- * to render on the server (no class will be applied server-side).
+ * documentElement mode sets the class in a layout effect, which React does not
+ * run on the server, so server rendering is safe (no class is applied there).
  *
  * SINGLE-PROVIDER ASSUMPTION
  * --------------------------
@@ -102,9 +102,9 @@ export function useTheme(): ThemeContextValue {
 }
 
 /**
- * Non-throwing variant of {@link useTheme} for components that accept a prop
- * fallback when rendered outside a ThemeProvider (e.g. Toaster). Returns null
- * when no provider is mounted.
+ * Non-throwing variant of {@link useTheme} for components that may render
+ * outside a ThemeProvider (e.g. Toaster). Returns null when no provider is
+ * mounted.
  */
 export function useThemeOptional(): ThemeContextValue | null {
   return useContext(ThemeContext);
@@ -140,7 +140,7 @@ export interface ThemeProviderProps {
    * automatically. Children are rendered as-is; className/style props are
    * forwarded to the optional wrapper element rendered when either is present.
    *
-   * "wrapper" — applies the class to the wrapper element (controlled by `as`).
+   * "wrapper" — applies the class to a wrapper div.
    * Portals that render outside the wrapper do not get the class.
    *
    * "none" — context-only mode. No theme class is written to the DOM at all.
@@ -149,8 +149,6 @@ export interface ThemeProviderProps {
    * embedding @emdash/ui components inside an app that manages themes itself).
    */
   target?: 'documentElement' | 'wrapper' | 'none';
-  /** Element type for the wrapper (only used when target="wrapper" or className/style are supplied). Defaults to 'div'. */
-  as?: React.ElementType;
   className?: string;
   style?: React.CSSProperties;
   children?: React.ReactNode;
@@ -170,7 +168,6 @@ export function ThemeProvider({
   defaultTheme,
   defaultDensity,
   target = 'documentElement',
-  as: As = 'div',
   className,
   style,
   children,
@@ -222,7 +219,6 @@ export function ThemeProvider({
   // Apply theme class to <html> in documentElement mode.
   useLayoutEffect(() => {
     if (target !== 'documentElement') return;
-    if (typeof document === 'undefined') return;
     const root = document.documentElement;
     root.classList.remove(...ALL_THEME_CLASSES, ...ALL_DENSITY_CLASSES);
     root.classList.add(themeClass, densityClass);
@@ -253,9 +249,9 @@ export function ThemeProvider({
     if (className !== undefined || style !== undefined) {
       return (
         <ThemeContext.Provider value={ctx}>
-          <As className={className} style={style}>
+          <div className={className} style={style}>
             {children}
-          </As>
+          </div>
         </ThemeContext.Provider>
       );
     }
@@ -265,9 +261,9 @@ export function ThemeProvider({
   // wrapper mode: apply the theme class to the wrapper element.
   return (
     <ThemeContext.Provider value={ctx}>
-      <As className={cx(themeClass, densityClass, className)} style={style}>
+      <div className={cx(themeClass, densityClass, className)} style={style}>
         {children}
-      </As>
+      </div>
     </ThemeContext.Provider>
   );
 }

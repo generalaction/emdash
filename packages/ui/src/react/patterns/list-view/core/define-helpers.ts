@@ -1,4 +1,4 @@
-import type { FilterModel, FilterSpec, SelectionSpec, SortSpec } from './types';
+import type { FilterModel, FilterSpec, SortSpec } from './types';
 
 /**
  * Identity helper for filter specs — preserves literal type inference when the
@@ -30,8 +30,3 @@ export const defineFilter = <T, const F extends FilterModel>(
  * ```
  */
 export const defineSort = <T, const K extends string>(spec: SortSpec<T, K>): SortSpec<T, K> => spec;
-
-/**
- * Identity helper for selection specs.
- */
-export const defineSelection = (spec: SelectionSpec): SelectionSpec => spec;

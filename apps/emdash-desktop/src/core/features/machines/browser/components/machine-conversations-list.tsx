@@ -64,7 +64,6 @@ const CONVERSATION_COLUMNS: CollectionViewColumn<MachineConversationItem>[] = [
   {
     id: 'status',
     width: 'max-content',
-    align: 'center',
     cell: (item) => <ConversationStatusCell item={item} />,
   },
 ];
@@ -182,7 +181,6 @@ export function MachineConversationsList({
     {
       id: 'actions',
       width: '2.5rem',
-      align: 'center',
       cell: (item) => (
         <ConversationActionsCell
           item={item}
