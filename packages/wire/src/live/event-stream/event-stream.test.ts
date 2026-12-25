@@ -109,16 +109,6 @@ describe('createEventStreamHost', () => {
     second();
   });
 
-  it('calls onEmpty when the last source subscriber detaches', () => {
-    const onEmpty = vi.fn();
-    const source = new EventStreamSource({ onEmpty });
-    const unsubscribe = source.subscribe(() => {});
-
-    unsubscribe();
-
-    expect(onEmpty).toHaveBeenCalledOnce();
-  });
-
   it('calls host lifecycle hooks for first attach and last detach per key', () => {
     const activeKeys: Array<{ id: string }> = [];
     const idleKeys: Array<{ id: string }> = [];

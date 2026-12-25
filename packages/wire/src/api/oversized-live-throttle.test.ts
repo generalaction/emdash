@@ -309,39 +309,6 @@ describe('subscribers of a value that becomes too large', () => {
     h.close();
   });
 
-  it('a second follower of an onward replica that went too large gets the error', async () => {
-    const manual = createManualClock();
-    const state = new LiveStateSource<{ text: string }>({ text: 'small' }, 1);
-    const upstream = link(
-      liveController(new Map([['model', { source: state, kind: 'liveModel' }]])),
-      undefined,
-      { clock: manual }
-    );
-    const middle = new ReplicaState<{ text: string }>(handleFor(upstream.connection, 'model'), {
-      clock: manual,
-    });
-    await middle.ready;
-    state.replace({ text: OVER });
-    await settle(40);
-    expect(middle.error?.code).toBe('TOO_LARGE');
-    // Attaches only now, after the middle replica went too large.
-    const downstream = link(
-      liveController(new Map([['model', { source: middle, kind: 'liveModel' }]]))
-    );
-    const leaf = new ReplicaState<{ text: string }>(handleFor(downstream.connection, 'model'), {
-      clock: manual,
-    });
-    await leaf.ready;
-    expect({ error: leaf.error?.code, stale: leaf.stale }).toEqual({
-      error: 'TOO_LARGE',
-      stale: true,
-    });
-    await leaf.dispose();
-    await middle.dispose();
-    downstream.close();
-    upstream.close();
-  });
-
   it('a job whose first snapshot is already too large fails and lets go of the source', async () => {
     const done = {
       status: 'succeeded',

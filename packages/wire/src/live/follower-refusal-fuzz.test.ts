@@ -320,18 +320,15 @@ describe('live follower: a peer that keeps sending unappliable updates', () => {
     // Default policy: waits of 0.25, 1, 2.5, then 5 s. One immediate refetch, the ramp, then at
     // most one per 5 s, plus slack for a refetch already out when the minute ends.
     const bound = 1 + 3 + Math.ceil(60_000 / 5_000) + 2;
-    const worst: number[] = [];
     let floods = 0;
     for (let seed = 1; seed <= 2_000; seed += 1) {
       const result = await run(seed, seed % 2 === 0 ? 'immediately' : 'randomly');
       const { refetches, h } = result;
       floods += result.floods;
-      worst.push(refetches);
       expect(refetches, `seed ${seed}`).toBeLessThanOrEqual(bound);
       expect(prototypeTouched(), `seed ${seed}`).toBe(false);
       expect(h.violation, `seed ${seed}`).toBeUndefined();
     }
-    expect(Math.max(...worst)).toBeLessThanOrEqual(bound);
     // The flood path was exercised.
     expect(floods).toBeGreaterThan(100);
   }, 600_000);

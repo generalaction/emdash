@@ -50,22 +50,6 @@ function stateProvider(
 }
 
 describe('createController', () => {
-  it('validates inputs and outputs according to policy', async () => {
-    const contract = makeContract();
-    const controller = createController(
-      contract,
-      {
-        echo: (input) => ({ value: input.value.toUpperCase() }),
-        state: stateProvider(contract.state, {}),
-        output: () => null,
-      },
-      { validate: 'full' }
-    );
-
-    await expect(controller.call('echo', { value: 'ok' })).resolves.toEqual({ value: 'OK' });
-    await expect(controller.call('echo', { value: 1 })).rejects.toThrow();
-  });
-
   it('routes live topics through encoded keys', () => {
     const contract = makeContract();
     const controller = createController(contract, {

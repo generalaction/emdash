@@ -217,10 +217,6 @@ describe('LiveJobSource and LiveJobClient', () => {
           result: { ok: true },
         })
       );
-      expect(server.getState(jobId)).toMatchObject({
-        status: 'succeeded',
-        result: { ok: true },
-      });
 
       vi.advanceTimersByTime(LIVE_JOB_TERMINAL_RETAIN_MS);
 

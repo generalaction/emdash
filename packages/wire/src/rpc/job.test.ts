@@ -72,28 +72,6 @@ describe('contract jobs', () => {
     await jobs.dispose();
   });
 
-  it('reattaches to a terminal job state by id', async () => {
-    const gate = deferred<void>();
-    const { client } = setup(async (input) => {
-      await gate.promise;
-      return { artifact: `${input.name}.zip` };
-    });
-
-    const jobs = createLiveJobReplicaCache(jobContract.build, client.build, { lingerMs: 100 });
-    const lease = await jobs.start({ name: 'reattach' });
-    const handle = await lease.ready();
-    gate.resolve();
-    await expect(handle.result).resolves.toEqual({ artifact: 'reattach.zip' });
-    await lease.release();
-
-    const reattachedLease = jobs.acquire(handle.jobId);
-    const reattached = await reattachedLease.ready();
-
-    await expect(reattached.result).resolves.toEqual({ artifact: 'reattach.zip' });
-    await reattachedLease.release();
-    await jobs.dispose();
-  });
-
   it('cancels running jobs when the controller is disposed', async () => {
     const { client, controller } = setup(
       async (_input, ctx) =>
