@@ -1,10 +1,9 @@
 import type { GitChange } from '@emdash/core/runtimes/git/api';
 import { EmptyState } from '@emdash/ui/react/components';
-import { Button, toast } from '@emdash/ui/react/primitives';
+import { Button } from '@emdash/ui/react/primitives';
 import { Minus } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import { gitCheckoutStoreToken } from '@core/features/source-control/contributions/browser/workspace-store-tokens';
-import { formatErrorType } from '@core/features/tasks/api/browser/utils';
 import {
   useTaskComposition,
   useWorkspace,
@@ -17,6 +16,7 @@ import { ChangesListOrTree } from './components/changes-list-or-tree';
 import { ChangesViewModeToggle } from './components/changes-view-mode-toggle';
 import { CommitCard } from './components/commit-card';
 import { SectionHeader } from './components/section-header';
+import { runGitAction } from './git-action';
 import { useChangesViewMode } from './hooks/use-changes-view-mode';
 import { usePrefetchDiffModels } from './hooks/use-prefetch-diff-models';
 
@@ -97,21 +97,15 @@ export const StagedSectionBody = observer(function StagedSectionBody() {
 
   const handleUnstageSelection = () => {
     const paths = [...changesView.stagedSelection];
-    void git.unstageFiles(paths).then((result) => {
-      if (!result.success) {
-        toast.error(`Failed to unstage changes: ${formatErrorType(result.error)} `);
-        return;
+    void (async () => {
+      if (await runGitAction(() => git.unstageFiles(paths), 'Failed to unstage changes')) {
+        changesView.removeStagedSelection(paths);
       }
-      changesView.removeStagedSelection(paths);
-    });
+    })();
   };
 
   const handleUnstageAll = () => {
-    void git.unstageAllFiles().then((result) => {
-      if (!result.success) {
-        toast.error(`Failed to unstage changes: ${formatErrorType(result.error)} `);
-      }
-    });
+    void runGitAction(() => git.unstageAllFiles(), 'Failed to unstage changes');
   };
 
   return (
@@ -123,7 +117,7 @@ export const StagedSectionBody = observer(function StagedSectionBody() {
         />
       )}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        {hasChanges && changesView.stagedSelection.size > 0 && (
+        {hasChanges && (
           <ActionCard
             selectedCount={changesView.stagedSelection.size}
             selectionActions={
