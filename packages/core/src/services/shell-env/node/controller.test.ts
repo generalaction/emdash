@@ -28,7 +28,7 @@ describe('createUserShellEnvController', () => {
     const wire = createTestWire(
       userShellEnvContract,
       createUserShellEnvController(async () => {
-        await refresh;
+        await refresh.promise;
         return { PATH: '/tools/new', USER_VALUE: 'after-refresh' };
       })
     );

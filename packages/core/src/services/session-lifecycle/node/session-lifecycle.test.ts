@@ -521,7 +521,7 @@ describe('createSessionLifecycle', () => {
         async markSuspended(conversationId, cause) {
           // Read-modify-write with a hole in the middle, like the KV store.
           const existing = stored.get(conversationId);
-          await suspendGate;
+          await suspendGate.promise;
           if (existing) {
             stored.set(conversationId, {
               ...existing,
@@ -696,7 +696,7 @@ describe('createSessionLifecycle', () => {
               name: 'slow',
               run: async () => {
                 runs += 1;
-                await gate;
+                await gate.promise;
               },
             },
           ],

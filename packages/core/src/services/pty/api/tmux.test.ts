@@ -293,9 +293,7 @@ describe('listTmuxSessionActivity', () => {
       ])
     );
   });
-});
 
-describe('listTmuxSessionActivity', () => {
   it('runs one tmux list-sessions command', async () => {
     const exec = vi.fn(async () => ({ stdout: 'name\t42\t\n', stderr: '' }));
     const ctx = stubExecContext(exec);
