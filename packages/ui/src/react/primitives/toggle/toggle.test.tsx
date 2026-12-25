@@ -1,11 +1,11 @@
 /**
  * @vitest-environment jsdom
  */
-import { controlVariants } from '@styles/recipes/control.css';
 import { cleanup, render, screen } from '@testing-library/react';
 import { createRef } from 'react';
 import { afterEach, expect, it } from 'vitest';
 import { ToggleGroup } from './index';
+import { controlVariants } from '@styles/recipes/control.css';
 
 afterEach(cleanup);
 
