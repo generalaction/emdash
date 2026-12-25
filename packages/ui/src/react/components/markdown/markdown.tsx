@@ -111,11 +111,27 @@ function ResolvedImage({
 
 // ── Code blocks ───────────────────────────────────────────────────────────────
 
-function getCodeBlock(children: React.ReactNode, className?: string) {
-  const language = /language-(\w+)/.exec(className || '')?.[1] ?? '';
-  const isBlock = className?.includes('language-') ?? false;
-  const code = String(children).replace(/\n$/, '');
-  return { code, isBlock, language };
+type CodeProps = { children?: React.ReactNode; className?: string } & ExtraProps;
+
+/**
+ * The code of a fenced block. A fence is a `pre` holding only a `code`; its language class is
+ * optional, so the `pre` is what tells it from inline code. Returns null for any other `pre`,
+ * which embedded HTML can produce.
+ */
+function getFence(children: React.ReactNode) {
+  const nodes = React.Children.toArray(children);
+  const child = nodes[0];
+  if (nodes.length !== 1 || !React.isValidElement<CodeProps>(child)) return null;
+  if (child.props.node?.tagName !== 'code') return null;
+
+  const content = React.Children.toArray(child.props.children);
+  const isText = content.every((node) => typeof node === 'string');
+  return {
+    children: child.props.children,
+    /** Null when embedded HTML put elements inside the code. */
+    code: isText ? content.join('').replace(/\n$/, '') : null,
+    language: /language-(\w+)/.exec(child.props.className ?? '')?.[1] ?? '',
+  };
 }
 
 /** Shiki-highlighted block code; renders plain text while the grammar loads. */
@@ -139,25 +155,9 @@ function HighlightedCode({ code, language }: { code: string; language: string })
   );
 }
 
-function renderMermaidCodeBlock(
-  children: React.ReactNode,
-  className: string | undefined,
-  compact?: boolean
-) {
-  const { code, isBlock, language } = getCodeBlock(children, className);
-  if (!isBlock || language !== 'mermaid') return null;
-  return <MermaidBlock source={code} compact={compact} />;
-}
-
-function isOnlyMermaidBlockChild(children: React.ReactNode): boolean {
-  const child = Array.isArray(children) ? children[0] : children;
-  return React.isValidElement(child) && child.type === MermaidBlock;
-}
-
 // ── Component maps ────────────────────────────────────────────────────────────
 
 type WithChildren = { children?: React.ReactNode };
-type WithChildrenAndClass = { children?: React.ReactNode; className?: string };
 type AnchorProps = { href?: string; children?: React.ReactNode };
 type ImgProps = React.ComponentPropsWithoutRef<'img'> & ExtraProps;
 
@@ -188,22 +188,25 @@ function useFullComponents(
       ul: ({ children }: WithChildren) => <ul className={styles.unorderedListFull}>{children}</ul>,
       ol: ({ children }: WithChildren) => <ol className={styles.orderedListFull}>{children}</ol>,
       li: ({ children }: WithChildren) => <li className={styles.listItem}>{children}</li>,
-      code: ({ children, className }: WithChildrenAndClass) => {
-        const mermaidBlock = renderMermaidCodeBlock(children, className);
-        if (mermaidBlock) return mermaidBlock;
-
-        const { code, isBlock, language } = getCodeBlock(children, className);
-        if (isBlock) {
-          return <HighlightedCode code={code} language={language} />;
+      code: ({ children }: WithChildren) => (
+        <code className={styles.inlineCodeFull}>{children}</code>
+      ),
+      pre: ({ children }: WithChildren) => {
+        const fence = getFence(children);
+        if (!fence) return <pre className={styles.preFull}>{children}</pre>;
+        if (fence.code !== null && fence.language === 'mermaid') {
+          return <MermaidBlock source={fence.code} />;
         }
-        return <code className={styles.inlineCodeFull}>{children}</code>;
+        return (
+          <pre className={styles.preFull}>
+            {fence.code === null ? (
+              <code className={styles.codeBlockFull}>{fence.children}</code>
+            ) : (
+              <HighlightedCode code={fence.code} language={fence.language} />
+            )}
+          </pre>
+        );
       },
-      pre: ({ children }: WithChildren) =>
-        isOnlyMermaidBlockChild(children) ? (
-          <>{children}</>
-        ) : (
-          <pre className={styles.preFull}>{children}</pre>
-        ),
       a: ({ href, children }: AnchorProps) => (
         <a
           href={href}
@@ -287,22 +290,21 @@ function useCompactComponents(onOpenLink?: MarkdownProps['onOpenLink']): Compone
       ),
       ol: ({ children }: WithChildren) => <ol className={styles.orderedListCompact}>{children}</ol>,
       li: ({ children }: WithChildren) => <li className={styles.listItem}>{children}</li>,
-      code: ({ children, className }: WithChildrenAndClass) => {
-        const mermaidBlock = renderMermaidCodeBlock(children, className, true);
-        if (mermaidBlock) return mermaidBlock;
-
-        const { isBlock } = getCodeBlock(children, className);
-        if (isBlock) {
-          return <code className={styles.codeBlockCompact}>{children}</code>;
+      code: ({ children }: WithChildren) => (
+        <code className={styles.inlineCodeCompact}>{children}</code>
+      ),
+      pre: ({ children }: WithChildren) => {
+        const fence = getFence(children);
+        if (!fence) return <pre className={styles.preCompact}>{children}</pre>;
+        if (fence.code !== null && fence.language === 'mermaid') {
+          return <MermaidBlock source={fence.code} compact />;
         }
-        return <code className={styles.inlineCodeCompact}>{children}</code>;
+        return (
+          <pre className={styles.preCompact}>
+            <code className={styles.codeBlockCompact}>{fence.children}</code>
+          </pre>
+        );
       },
-      pre: ({ children }: WithChildren) =>
-        isOnlyMermaidBlockChild(children) ? (
-          <>{children}</>
-        ) : (
-          <pre className={styles.preCompact}>{children}</pre>
-        ),
       blockquote: ({ children }: WithChildren) => (
         <blockquote className={styles.blockquoteCompact}>{children}</blockquote>
       ),
