@@ -15,7 +15,6 @@ export type RetryOptions = {
   onRetry?: (event: {
     error: unknown;
     attempt: number;
-    retryIndex: number;
     delayMs: number;
   }) => void;
 };
@@ -38,11 +37,10 @@ export async function retry<T>(
       if (options.signal?.aborted) throw abortReason(options.signal);
       if (!options.shouldRetry(error, { attempt, signal: options.signal })) throw error;
 
-      const retryIndex = attempt;
-      const delayMs = options.schedule.delayFor(retryIndex);
+      const delayMs = options.schedule.delayFor(attempt);
       if (delayMs === undefined) throw error;
 
-      options.onRetry?.({ error, attempt, retryIndex, delayMs });
+      options.onRetry?.({ error, attempt, delayMs });
       await clock.sleep(delayMs, { signal: options.signal });
       attempt += 1;
     }

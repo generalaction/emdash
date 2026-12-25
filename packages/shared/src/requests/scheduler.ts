@@ -1,9 +1,4 @@
-import {
-  createConcurrencyLimiter,
-  createMailbox,
-  type Disposable,
-  type Scope,
-} from '../concurrency';
+import { createMailbox, type Disposable, type Scope } from '../concurrency';
 import { abortableWait, abortReason, throwIfAborted } from '../scheduling';
 import type { RateGate } from './rate-gate';
 
@@ -69,7 +64,6 @@ export function createRequestScheduler(options: CreateRequestSchedulerOptions): 
   }
 
   const scope = options.scope.child(options.label ?? 'request-scheduler');
-  const limiter = createConcurrencyLimiter(options.maxConcurrency);
   const gate = options.gate ?? unlimitedRateGate;
   const wake = scope.use(createMailbox<number>({ capacity: 1, overflow: 'drop-newest' }));
   const heap: HeapItem[] = [];
@@ -88,7 +82,6 @@ export function createRequestScheduler(options: CreateRequestSchedulerOptions): 
       if (entry.state === 'queued') settle(entry, false, reason);
     }
     heap.length = 0;
-    pending = 0;
     await Promise.allSettled([...activePromises]);
   });
 
@@ -198,11 +191,7 @@ export function createRequestScheduler(options: CreateRequestSchedulerOptions): 
     for (;;) {
       const item = popHeap(heap);
       if (!item) return undefined;
-      if (
-        item.entry.state !== 'queued' ||
-        item.version !== item.entry.heapVersion ||
-        item.entry.controller.signal.aborted
-      ) {
+      if (item.entry.state !== 'queued' || item.version !== item.entry.heapVersion) {
         continue;
       }
       return item.entry;
@@ -212,7 +201,7 @@ export function createRequestScheduler(options: CreateRequestSchedulerOptions): 
   async function execute(entry: RequestEntry): Promise<void> {
     const signal = AbortSignal.any([scope.signal, entry.controller.signal]);
     try {
-      const value = await limiter.run(signal, async () => await entry.run(signal));
+      const value = await entry.run(signal);
       settle(entry, true, value);
     } catch (error) {
       settle(entry, false, error);
