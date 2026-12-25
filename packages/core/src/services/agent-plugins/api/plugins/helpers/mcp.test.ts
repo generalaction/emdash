@@ -646,6 +646,26 @@ describe('codexMcpAdapter', () => {
     expect(await fs.read('.codex/config.toml.bak')).toBe(backup);
   });
 
+  it('does not consume a backup slot for a comment-free config', async () => {
+    const fs = createMemoryFs({ '.codex/config.toml': 'model = "gpt-5"\n' });
+    await adapter.writeServers(fs, [{ name: 'new', command: 'node' }]);
+    expect(await fs.read('.codex/config.toml.bak')).toBeNull();
+
+    await fs.write('.codex/config.toml', '# added later\nmodel = "gpt-5"\n');
+    await adapter.writeServers(fs, [{ name: 'newer', command: 'node' }]);
+    expect(await fs.read('.codex/config.toml.bak')).toContain('# added later');
+  });
+
+  it('uses a numbered backup when an unrelated .bak already exists', async () => {
+    const fs = createMemoryFs({
+      '.codex/config.toml': '# preserve this\nmodel = "gpt-5"\n',
+      '.codex/config.toml.bak': 'unrelated backup\n',
+    });
+    await adapter.writeServers(fs, [{ name: 'new', command: 'node' }]);
+    expect(await fs.read('.codex/config.toml.bak')).toBe('unrelated backup\n');
+    expect(await fs.read('.codex/config.toml.bak.1')).toContain('# preserve this');
+  });
+
   it('maps HTTP headers to Codex http_headers on write', async () => {
     const fs = createMemoryFs({
       '.codex/config.toml': 'model = "gpt-5"\n',

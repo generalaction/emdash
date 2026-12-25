@@ -70,4 +70,22 @@ describe('local plugin fs config writes', () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it('replaces a dangling backup link without writing outside the root', async () => {
+    if (process.platform === 'win32') return;
+    const root = mkdtempSync(join(tmpdir(), 'plugin-fs-backup-link-'));
+    const outside = mkdtempSync(join(tmpdir(), 'plugin-fs-backup-outside-'));
+    try {
+      const fs = createLocalPluginFs(root);
+      await fs.write('config.toml', '# keep\nvalue = 1\n');
+      const outsideTarget = join(outside, 'escaped');
+      await symlink(outsideTarget, join(root, 'config.toml.bak'));
+      await fs.copy?.('config.toml', 'config.toml.bak');
+      expect(await fs.read('config.toml.bak')).toContain('# keep');
+      await expect(promises.access(outsideTarget)).rejects.toThrow();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
 });

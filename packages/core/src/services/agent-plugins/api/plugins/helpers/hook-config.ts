@@ -54,11 +54,31 @@ export async function writeTomlConfig(
 /** Keep one recovery copy before smol-toml rewrites a user config and drops comments. */
 export async function backupTomlConfig(fs: PluginFs, path: string): Promise<void> {
   const content = await fs.read(path);
-  if (content === null || (await fs.exists(`${path}.bak`))) return;
+  if (content === null || !hasTomlComment(content)) return;
+  let backupPath = `${path}.bak`;
+  for (let index = 0; await fs.exists(backupPath); index += 1) {
+    backupPath = `${path}.bak.${index + 1}`;
+  }
   const copy = (fs as PluginFs & { copy?: (source: string, destination: string) => Promise<void> })
     .copy;
-  if (copy) await copy(path, `${path}.bak`);
-  else await fs.write(`${path}.bak`, content);
+  if (copy) await copy(path, backupPath);
+  else await fs.write(backupPath, content);
+}
+
+function hasTomlComment(content: string): boolean {
+  for (const line of content.split(/\r?\n/u)) {
+    let basic = false;
+    let literal = false;
+    let escaped = false;
+    for (const character of line) {
+      if (character === '"' && !literal && !escaped) basic = !basic;
+      else if (character === "'" && !basic) literal = !literal;
+      else if (character === '#' && !basic && !literal) return true;
+      escaped = character === '\\' && !escaped;
+      if (character !== '\\') escaped = false;
+    }
+  }
+  return false;
 }
 
 function isConfigObject(value: unknown): value is Record<string, unknown> {
