@@ -185,58 +185,19 @@ globalStyle('.surface-emphasis', {
 // Button / Toggle / Tab inside a status box hovers/selects with the correct tint.
 // The emphasis vars clamp to the selected state (no additional elevation step).
 
-globalStyle('.surface-destructive', {
-  vars: {
-    [vars.surface]: vars.surfaceDestructive,
-    [vars.surfaceHover]: vars.surfaceDestructiveHover,
-    [vars.surfaceSelected]: vars.surfaceDestructiveSelected,
-    [vars.surfaceEmphasis]: vars.surfaceDestructiveSelected,
-    [vars.surfaceEmphasisHover]: vars.surfaceDestructiveSelected,
-    [vars.surfaceEmphasisSelected]: vars.surfaceDestructiveSelected,
-    [vars.surfaceBorder]: vars.surfaceDestructiveBorder,
-    [vars.surfaceForeground]: vars.surfaceDestructiveForeground,
-    [vars.surfaceInput]: colorMix(vars.surface, 94, vars.foreground),
-  },
-});
-
-globalStyle('.surface-warning', {
-  vars: {
-    [vars.surface]: vars.surfaceWarning,
-    [vars.surfaceHover]: vars.surfaceWarningHover,
-    [vars.surfaceSelected]: vars.surfaceWarningSelected,
-    [vars.surfaceEmphasis]: vars.surfaceWarningSelected,
-    [vars.surfaceEmphasisHover]: vars.surfaceWarningSelected,
-    [vars.surfaceEmphasisSelected]: vars.surfaceWarningSelected,
-    [vars.surfaceBorder]: vars.surfaceWarningBorder,
-    [vars.surfaceForeground]: vars.surfaceWarningForeground,
-    [vars.surfaceInput]: colorMix(vars.surface, 94, vars.foreground),
-  },
-});
-
-globalStyle('.surface-info', {
-  vars: {
-    [vars.surface]: vars.surfaceInfo,
-    [vars.surfaceHover]: vars.surfaceInfoHover,
-    [vars.surfaceSelected]: vars.surfaceInfoSelected,
-    [vars.surfaceEmphasis]: vars.surfaceInfoSelected,
-    [vars.surfaceEmphasisHover]: vars.surfaceInfoSelected,
-    [vars.surfaceEmphasisSelected]: vars.surfaceInfoSelected,
-    [vars.surfaceBorder]: vars.surfaceInfoBorder,
-    [vars.surfaceForeground]: vars.surfaceInfoForeground,
-    [vars.surfaceInput]: colorMix(vars.surface, 94, vars.foreground),
-  },
-});
-
-globalStyle('.surface-success', {
-  vars: {
-    [vars.surface]: vars.surfaceSuccess,
-    [vars.surfaceHover]: vars.surfaceSuccessHover,
-    [vars.surfaceSelected]: vars.surfaceSuccessSelected,
-    [vars.surfaceEmphasis]: vars.surfaceSuccessSelected,
-    [vars.surfaceEmphasisHover]: vars.surfaceSuccessSelected,
-    [vars.surfaceEmphasisSelected]: vars.surfaceSuccessSelected,
-    [vars.surfaceBorder]: vars.surfaceSuccessBorder,
-    [vars.surfaceForeground]: vars.surfaceSuccessForeground,
-    [vars.surfaceInput]: colorMix(vars.surface, 94, vars.foreground),
-  },
-});
+for (const status of SURFACE_STATUSES) {
+  const tint = (sub: string) => vv[toCamel(`surface-${status}${sub}`)];
+  globalStyle(`.surface-${status}`, {
+    vars: {
+      [vars.surface]: tint(''),
+      [vars.surfaceHover]: tint('-hover'),
+      [vars.surfaceSelected]: tint('-selected'),
+      [vars.surfaceEmphasis]: tint('-selected'),
+      [vars.surfaceEmphasisHover]: tint('-selected'),
+      [vars.surfaceEmphasisSelected]: tint('-selected'),
+      [vars.surfaceBorder]: tint('-border'),
+      [vars.surfaceForeground]: tint('-foreground'),
+      [vars.surfaceInput]: colorMix(vars.surface, 94, vars.foreground),
+    },
+  });
+}
