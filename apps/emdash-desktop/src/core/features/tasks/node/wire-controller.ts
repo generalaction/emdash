@@ -44,6 +44,8 @@ export function createTasksWireController(options: {
       }),
     { name: 'task-list' }
   );
+  const refreshedList = (context: { key: { projectId: string }; mutationId: string }) =>
+    taskListFamily(context.key).refresh({ mutationIds: [context.mutationId] });
   const taskStatsFamily = family(
     ({ projectId }: { projectId: string }, scope) =>
       query<TaskStatsData>({
@@ -70,18 +72,12 @@ export function createTasksWireController(options: {
             context.input.newName
           );
           if (!result.success) return result;
-          await context.observed(
-            'list',
-            taskListFamily(context.key).refresh({ mutationIds: [context.mutationId] })
-          );
+          await context.observed('list', refreshedList(context));
           return result;
         },
         async setPinned(context) {
           await options.service.setTaskPinned(context.input.taskId, context.input.isPinned);
-          await context.observed(
-            'list',
-            taskListFamily(context.key).refresh({ mutationIds: [context.mutationId] })
-          );
+          await context.observed('list', refreshedList(context));
           return ok<void>();
         },
         async setLinkedIssue(context) {
@@ -90,18 +86,12 @@ export function createTasksWireController(options: {
             context.input.issue,
             options.telemetry
           );
-          await context.observed(
-            'list',
-            taskListFamily(context.key).refresh({ mutationIds: [context.mutationId] })
-          );
+          await context.observed('list', refreshedList(context));
           return ok<void>();
         },
         async convertAutomation(context) {
           const task = await options.service.convertAutomationTask(context.input.taskId);
-          await context.observed(
-            'list',
-            taskListFamily(context.key).refresh({ mutationIds: [context.mutationId] })
-          );
+          await context.observed('list', refreshedList(context));
           return ok(task);
         },
         async archive(context) {
@@ -110,18 +100,12 @@ export function createTasksWireController(options: {
             context.input.taskId,
             options.telemetry
           );
-          await context.observed(
-            'list',
-            taskListFamily(context.key).refresh({ mutationIds: [context.mutationId] })
-          );
+          await context.observed('list', refreshedList(context));
           return ok<void>();
         },
         async restore(context) {
           await options.service.restoreTask(context.input.taskId);
-          await context.observed(
-            'list',
-            taskListFamily(context.key).refresh({ mutationIds: [context.mutationId] })
-          );
+          await context.observed('list', refreshedList(context));
           return ok<void>();
         },
       },
