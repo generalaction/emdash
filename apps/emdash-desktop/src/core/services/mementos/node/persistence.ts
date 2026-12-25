@@ -62,9 +62,7 @@ export interface DeleteOrphansResult {
 }
 
 export class MementoPersistenceService {
-  constructor(
-    private readonly handle: StoreHandle<SqliteConnection> = mementosSqliteStore.open(':memory:')
-  ) {}
+  constructor(private readonly handle: StoreHandle<SqliteConnection>) {}
 
   static open(databasePath: string): MementoPersistenceService {
     return new MementoPersistenceService(mementosSqliteStore.open(databasePath));

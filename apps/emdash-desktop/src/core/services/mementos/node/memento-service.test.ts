@@ -143,6 +143,26 @@ describe('MementoService', () => {
 
     await Promise.all(leases.map((lease) => lease.release()));
   });
+
+  it('uses the injected clock when sweeping persisted rows', async () => {
+    const base = Date.now();
+    const handle = await mementosSqliteStore.openTemp();
+    const persistence = new MementoPersistenceService(handle);
+    persistence.upsert(
+      { mementoId: 'tasks.drawer', kind: 'task', key: 'task-1' },
+      { version: '1', data: '{}', updatedAt: base - 5_000 }
+    );
+    service = new MementoService({
+      persistence,
+      scope: createScope({ label: 'memento-service-sweep-test' }),
+      now: () => base - 10_000,
+    });
+
+    expect(service.sweep([{ mementoId: 'tasks.drawer', maxAge: 1_000, maxEntries: 10 }])).toBe(0);
+    expect(
+      persistence.getRow({ mementoId: 'tasks.drawer', kind: 'task', key: 'task-1' })
+    ).not.toBeNull();
+  });
 });
 
 async function snapshotData(states: readonly LiveSource[]): Promise<unknown[]> {

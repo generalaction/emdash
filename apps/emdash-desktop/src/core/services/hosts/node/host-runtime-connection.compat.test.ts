@@ -23,6 +23,27 @@ const currentPeer = defineContract({
     createWorktree: workspaceWireContract.workspaceRegistry.createWorktree,
   }),
 });
+const connectionOptions = {
+  clock: systemClock,
+  openTimeoutMs: 2000,
+  initializeTimeoutMs: 2000,
+  healthTimeoutMs: 2000,
+  onDisconnect() {},
+  onRequestTimeout() {},
+};
+
+function initializeAs(version: string, appVersion = 'test') {
+  return ({ protocolVersion }: { protocolVersion: string }) => {
+    const result = negotiateProtocol(protocolVersion, version);
+    if (!result.compatible) throw new Error('incompatible major');
+    return ok({
+      ...result,
+      protocolVersion: version,
+      server: { appVersion, daemonId: 'test', startedAt: 0 },
+    });
+  };
+}
+
 const legacyPeer = defineContract({
   initialize: workspaceWireContract.initialize,
   acp: defineContract({
@@ -45,23 +66,10 @@ it('gates guarded queue operations on the negotiated physical channel; Stop stil
   let version = '13.4.0';
   const connection = new HostRuntimeConnection({
     scope,
-    clock: systemClock,
-    openTimeoutMs: 2000,
-    initializeTimeoutMs: 2000,
-    healthTimeoutMs: 2000,
-    onDisconnect() {},
-    onRequestTimeout() {},
+    ...connectionOptions,
     open: async () => {
       const { left, right } = memoryTransportPair();
-      const initialize = ({ protocolVersion }: { protocolVersion: string }) => {
-        const result = negotiateProtocol(protocolVersion, version);
-        if (!result.compatible) throw new Error('incompatible major');
-        return ok({
-          ...result,
-          protocolVersion: version,
-          server: { appVersion: 'test', daemonId: 'test', startedAt: 0 },
-        });
-      };
+      const initialize = initializeAs(version);
       scope.add(
         serve(
           right,
@@ -125,12 +133,7 @@ it('fails closed for untrusted worktrees on 13.5 and strips the marker for trust
   });
   const connection = new HostRuntimeConnection({
     scope,
-    clock: systemClock,
-    openTimeoutMs: 2000,
-    initializeTimeoutMs: 2000,
-    healthTimeoutMs: 2000,
-    onDisconnect() {},
-    onRequestTimeout() {},
+    ...connectionOptions,
     open: async () => {
       const { left, right } = memoryTransportPair();
       scope.add(
@@ -143,15 +146,7 @@ it('fails closed for untrusted worktrees on 13.5 and strips the marker for trust
         serve(
           right,
           createController(contract, {
-            initialize: ({ protocolVersion }) => {
-              const result = negotiateProtocol(protocolVersion, '13.5.0');
-              if (!result.compatible) throw new Error('incompatible major');
-              return ok({
-                ...result,
-                protocolVersion: '13.5.0',
-                server: { appVersion: 'test', daemonId: 'test', startedAt: 0 },
-              });
-            },
+            initialize: initializeAs('13.5.0'),
             workspaceRegistry: {
               createWorktree: () =>
                 err({ type: 'repository-not-found' as const, repositoryId: 'repo' }),
@@ -203,12 +198,7 @@ it('sends the exact legacy rename on earlier channels and restores attribution a
   let version = '13.6.0';
   const connection = new HostRuntimeConnection({
     scope,
-    clock: systemClock,
-    openTimeoutMs: 2000,
-    initializeTimeoutMs: 2000,
-    healthTimeoutMs: 2000,
-    onDisconnect() {},
-    onRequestTimeout() {},
+    ...connectionOptions,
     open: async () => {
       const { left, right } = memoryTransportPair();
       // Inspect the actual call before an old schema could silently strip an unknown key.
@@ -222,19 +212,7 @@ it('sends the exact legacy rename on earlier channels and restores attribution a
         serve(
           right,
           createController(contract, {
-            initialize: ({ protocolVersion }) => {
-              const result = negotiateProtocol(protocolVersion, version);
-              if (!result.compatible) throw new Error('incompatible major');
-              return ok({
-                ...result,
-                protocolVersion: version,
-                server: {
-                  appVersion: version === '13.4.0' ? '0.1.23' : 'test',
-                  daemonId: 'test',
-                  startedAt: 0,
-                },
-              });
-            },
+            initialize: initializeAs(version, version === '13.4.0' ? '0.1.23' : 'test'),
             conversations: {
               rename: ({ conversationId }) =>
                 err({ type: 'conversation-not-found' as const, conversationId, message: 'gone' }),
@@ -293,12 +271,7 @@ it('refuses calls that would run team commands on 13.6 and leaves everything els
   const notFound = { type: 'workspace-not-found' as const, workspaceId: 'w' };
   const connection = new HostRuntimeConnection({
     scope,
-    clock: systemClock,
-    openTimeoutMs: 2000,
-    initializeTimeoutMs: 2000,
-    healthTimeoutMs: 2000,
-    onDisconnect() {},
-    onRequestTimeout() {},
+    ...connectionOptions,
     open: async () => {
       const { left, right } = memoryTransportPair();
       scope.add(
@@ -312,15 +285,7 @@ it('refuses calls that would run team commands on 13.6 and leaves everything els
         serve(
           right,
           createController(contract, {
-            initialize: ({ protocolVersion }) => {
-              const result = negotiateProtocol(protocolVersion, version);
-              if (!result.compatible) throw new Error('incompatible major');
-              return ok({
-                ...result,
-                protocolVersion: version,
-                server: { appVersion: 'test', daemonId: 'test', startedAt: 0 },
-              });
-            },
+            initialize: initializeAs(version),
             workspaceRegistry: {
               getProjectConfig: () => {
                 if (resolved === null) throw new Error('config read failed');

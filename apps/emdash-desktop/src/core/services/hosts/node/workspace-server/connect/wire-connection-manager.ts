@@ -1,5 +1,4 @@
 import {
-  PROTOCOL_VERSION,
   workspaceWireContract,
   type WireInitializeResult,
 } from '@emdash/core/workspace-server';
@@ -65,7 +64,7 @@ async function dialOnce(
         const candidate = await waitWithSignal(openPromise, timeoutSignal);
         transport = candidate;
         return await waitWithSignal(
-          initializeWorkspaceServerTransport(candidate, PROTOCOL_VERSION, managerOptions.client),
+          initializeWorkspaceServerTransport(candidate, managerOptions.client),
           timeoutSignal
         );
       },

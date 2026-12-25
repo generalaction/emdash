@@ -200,7 +200,7 @@ describe('RemoteHostWorkspaceServer', () => {
     await fixture.dispose();
   });
 
-  it('publishes an older fallback version without offering a downgrade', async () => {
+  it('does not offer a downgrade when the latest version is older', async () => {
     const fixture = createFixture();
     fixture.installer.installedVersion.mockResolvedValue('1.2.4-canary.42');
     fixture.installer.availableVersion.mockResolvedValue('1.2.3');

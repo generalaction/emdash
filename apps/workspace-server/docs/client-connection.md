@@ -8,7 +8,6 @@ Only macOS and Linux remotes are in scope for this design.
 ```mermaid
 flowchart LR
   subgraph desktop [Desktop Main Process]
-    source["ResourceCache per target"]
     reconnecting[reconnectingTransport]
     local[Local Unix socket connector]
     sshManager[SshConnectionManager]
@@ -20,7 +19,6 @@ flowchart LR
     controller[workspaceWireContract controller]
     runtimes["required core runtime subprocesses"]
   end
-  source --> reconnecting
   reconnecting --> local
   local --> socket
   reconnecting --> sshManager
@@ -48,77 +46,10 @@ connection.
 
 ## Desktop Utility Shape
 
-The desktop should expose a resource cache keyed by the full SSH workspace-server
-target. The socket path remains part of the target so custom daemon sockets on the
-same host are not conflated.
-
-```ts
-type WorkspaceServerTarget =
-  { kind: 'ssh'; sshConnectionId: string; socketPath: string };
-
-const workspaces = createResourceCache({
-  idleTtlMs: 30_000,
-  async create(target: WorkspaceServerTarget, scope) {
-    let negotiated: WireInitializeResult | undefined;
-    const transport = reconnectingTransport(
-      () =>
-        openInitializedWorkspaceTransport(target, (value) => {
-          negotiated = value;
-        }),
-      {
-        shouldRetry: (error) => !(error instanceof WorkspaceProtocolError),
-      }
-    );
-    scope.add(() => transport.close());
-
-    const connection = connect(transport);
-    scope.add(() => connection.dispose());
-    const workspace = client(workspaceWireContract, connection);
-    await transport.ready();
-    return { client: workspace, connection, negotiated: () => negotiated };
-  },
-});
-
-async function openInitializedWorkspaceTransport(
-  target: WorkspaceServerTarget,
-  onInitialized: (value: WireInitializeResult) => void
-): Promise<WireTransport> {
-  const stream = await openWorkspaceServerStream(target);
-  const candidate = ownedStreamTransport(stream);
-  const handshakeConnection = connect(candidate);
-  const handshakeClient = client(workspaceWireContract, handshakeConnection);
-
-  try {
-    const initialized = await handshakeClient.initialize({
-      protocolVersion: PROTOCOL_VERSION,
-      client: { id: clientId, appVersion },
-    });
-    if (!initialized.success) throw new WorkspaceProtocolError(initialized.error);
-    onInitialized(initialized.data);
-    return candidate;
-  } catch (error) {
-    candidate.close?.();
-    throw error;
-  } finally {
-    handshakeConnection.dispose();
-  }
-}
-```
-
-`openWorkspaceServerStream()` obtains the stable proxy from `SshConnectionManager`,
-ensures the daemon exists, and opens a streamlocal channel to the socket path.
-
-`ownedStreamTransport()` wraps `streamTransport(stream, stream)` and destroys the
-underlying socket/channel from `close()`. `streamTransport()` itself only releases
-its parsing listeners because it does not own the streams passed to it.
-
-`ensureWorkspaceDaemon()` is a future desktop bootstrap step. It should call the
-server-side lifecycle CLI to probe the socket, start the daemon if absent, and
-leave version upgrades to the wire update flow. After the daemon exists, each
-`connectOnce` uses the current ssh2 client exposed by `SshClientProxy` to open an
-`openssh_forwardOutStreamLocal` channel and adapts it with
-`streamTransport(channel, channel)`. A convenience method may be added to the proxy
-when the SSH connector is implemented.
+The desktop keeps one reconnectable workspace-server transport per active host target.
+The SSH connection manager owns credential resolution and exposes the current proxy. Each
+connection attempt opens the configured Unix socket through that proxy, performs the
+wire handshake, then returns the initialized stream to the reconnecting transport.
 
 ## Handshake and Readiness Invariants
 

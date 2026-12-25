@@ -8,6 +8,7 @@ import type { SshConnectionRow } from '@core/services/app-db/node/schema';
 import {
   createSshConnectConfigResolver,
   resolveSshConnectConfig,
+  type ResolvedSshConfig,
   type SshConnectDeps,
 } from './resolve-ssh-connect-config';
 
@@ -35,7 +36,7 @@ describe('testing edited credentials', () => {
           { kind: 'transient', config, previous: config },
           deps({
             getPassword,
-            resolveSshConfig: async () => ({
+            resolveSshConfig: async () => resolvedConfig({
               hostname: config.host,
               user: config.username,
               port: config.port,
@@ -73,12 +74,35 @@ describe('testing edited credentials', () => {
   });
 });
 
+function resolvedConfig(overrides: Partial<ResolvedSshConfig> = {}): ResolvedSshConfig {
+  return {
+    hostname: 'dev.internal',
+    user: 'alice',
+    port: 22,
+    identityFile: [],
+    identityAgentDisabled: false,
+    identitiesOnly: false,
+    forwardAgent: false,
+    ...overrides,
+  };
+}
+
+const sign: BaseAgent['sign'] = (
+  _pubKey,
+  _data,
+  callbackOrOptions?: SignCallback | object,
+  callback?: SignCallback
+) => {
+  const cb = typeof callbackOrOptions === 'function' ? callbackOrOptions : callback;
+  cb?.(undefined, Buffer.from('signature'));
+};
+
 function deps(overrides: Partial<SshConnectDeps> = {}): SshConnectDeps {
   return {
     readFile: async () => 'PRIVATE KEY',
     getPassword: async () => secret('stored-password'),
     getPassphrase: async () => null,
-    resolveSshConfig: async () => ({
+    resolveSshConfig: async () => resolvedConfig({
       hostname: 'resolved.internal',
       user: 'resolved-user',
       port: 2201,
@@ -104,15 +128,7 @@ function deps(overrides: Partial<SshConnectDeps> = {}): SshConnectDeps {
     createAgent: () =>
       ({
         getIdentities: (callback) => callback(undefined, []),
-        sign: (
-          _pubKey,
-          _data,
-          callbackOrOptions?: SignCallback | object,
-          callback?: SignCallback
-        ) => {
-          const cb = typeof callbackOrOptions === 'function' ? callbackOrOptions : callback;
-          cb?.(undefined, Buffer.from('signature'));
-        },
+        sign,
         getStream: (callback) => callback(undefined, new PassThrough()),
       }) satisfies BaseAgent,
     env: { SSH_AUTH_SOCK: '/tmp/default-agent.sock' },
@@ -187,7 +203,7 @@ describe('resolveSshConnectConfig', () => {
             readFiles.push(path);
             return 'OVERRIDE KEY';
           },
-          resolveSshConfig: async () => ({
+          resolveSshConfig: async () => resolvedConfig({
             hostname: 'resolved.internal',
             user: 'alice',
             port: 2222,
@@ -220,7 +236,7 @@ describe('resolveSshConnectConfig', () => {
         }),
       },
       deps({
-        resolveSshConfig: async () => ({
+        resolveSshConfig: async () => resolvedConfig({
           hostname: 'dev.internal',
           user: 'deploy',
           port: 2222,
@@ -306,7 +322,7 @@ describe('resolveSshConnectConfig', () => {
           config: baseConfig({ sshConfigAlias: 'corp-dev', authType: 'agent' }),
         },
         deps({
-          resolveSshConfig: async () => ({
+          resolveSshConfig: async () => resolvedConfig({
             hostname: 'dev.internal',
             user: 'alice',
             port: 22,
@@ -330,7 +346,7 @@ describe('resolveSshConnectConfig', () => {
         },
         deps({
           env: { SSH_AUTH_SOCK: '/tmp/default-agent.sock' },
-          resolveSshConfig: async () => ({
+          resolveSshConfig: async () => resolvedConfig({
             hostname: 'dev.internal',
             user: 'alice',
             port: 22,
@@ -368,18 +384,10 @@ describe('resolveSshConnectConfig', () => {
           ({
             getIdentities: (callback) =>
               callback(undefined, [{ pubKey: { pubKey: allowedKey } }, deniedKey]),
-            sign: (
-              _pubKey,
-              _data,
-              callbackOrOptions?: SignCallback | object,
-              callback?: SignCallback
-            ) => {
-              const cb = typeof callbackOrOptions === 'function' ? callbackOrOptions : callback;
-              cb?.(undefined, Buffer.from('signature'));
-            },
+            sign,
             getStream: (callback) => callback(undefined, new PassThrough()),
           }) satisfies BaseAgent,
-        resolveSshConfig: async () => ({
+        resolveSshConfig: async () => resolvedConfig({
           hostname: 'dev.internal',
           user: 'alice',
           port: 22,
@@ -435,7 +443,7 @@ describe('resolveSshConnectConfig', () => {
       deps({
         readFile: async () =>
           'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILI4wa2zRZoB26D015dsafYmu3jDCI7rh26bFXZrUiAp test-key',
-        resolveSshConfig: async () => ({
+        resolveSshConfig: async () => resolvedConfig({
           hostname: 'dev.internal',
           user: 'alice',
           port: 22,
@@ -467,17 +475,9 @@ describe('resolveSshConnectConfig', () => {
         createAgent: () =>
           ({
             getIdentities: (callback) => callback(undefined, [parseFixturePublicKey()]),
-            sign: (
-              _pubKey,
-              _data,
-              callbackOrOptions?: SignCallback | object,
-              callback?: SignCallback
-            ) => {
-              const cb = typeof callbackOrOptions === 'function' ? callbackOrOptions : callback;
-              cb?.(undefined, Buffer.from('signature'));
-            },
+            sign,
           }) satisfies BaseAgent,
-        resolveSshConfig: async () => ({
+        resolveSshConfig: async () => resolvedConfig({
           hostname: 'dev.internal',
           user: 'alice',
           port: 22,
@@ -508,7 +508,7 @@ describe('resolveSshConnectConfig', () => {
           readFile: async () => {
             throw new Error('missing key');
           },
-          resolveSshConfig: async () => ({
+          resolveSshConfig: async () => resolvedConfig({
             hostname: 'dev.internal',
             user: 'alice',
             port: 22,
@@ -541,7 +541,7 @@ describe('resolveSshConnectConfig', () => {
         },
         deps({
           env: { SSH_AUTH_SOCK: '/tmp/default-agent.sock' },
-          resolveSshConfig: async () => ({
+          resolveSshConfig: async () => resolvedConfig({
             hostname: 'dev.internal',
             user: 'alice',
             port: 22,
@@ -579,7 +579,7 @@ describe('resolveSshConnectConfig', () => {
           config: baseConfig({ authType: 'key', privateKeyPath: undefined }),
         },
         deps({
-          resolveSshConfig: async () => ({
+          resolveSshConfig: async () => resolvedConfig({
             ...(await deps().resolveSshConfig('x')),
             identityFile: [],
           }),
@@ -737,7 +737,7 @@ describe('resolveSshConnectConfig', () => {
         },
         deps({
           env: { WORK_AGENT: '/tmp/work-agent.sock', SSH_AUTH_SOCK: '/tmp/default-agent.sock' },
-          resolveSshConfig: async () => ({
+          resolveSshConfig: async () => resolvedConfig({
             hostname: 'dev.internal',
             user: 'alice',
             port: 22,
@@ -768,7 +768,7 @@ describe('resolveSshConnectConfig', () => {
           config: baseConfig({ sshConfigAlias: 'corp-dev', authType: 'agent' }),
         },
         deps({
-          resolveSshConfig: async () => ({
+          resolveSshConfig: async () => resolvedConfig({
             hostname: 'dev.internal',
             user: 'alice',
             port: 22,
@@ -796,7 +796,7 @@ describe('resolveSshConnectConfig', () => {
         deps({
           readFile: async () =>
             'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILI4wa2zRZoB26D015dsafYmu3jDCI7rh26bFXZrUiAp test-key',
-          resolveSshConfig: async () => ({
+          resolveSshConfig: async () => resolvedConfig({
             hostname: 'dev.internal',
             user: 'alice',
             port: 22,
@@ -841,7 +841,7 @@ describe('resolveSshConnectConfig', () => {
         },
         deps({
           knownHosts: { read, append: async () => {} },
-          resolveSshConfig: async () => ({
+          resolveSshConfig: async () => resolvedConfig({
             hostname: 'resolved.internal',
             user: 'resolved-user',
             port: 2201,
@@ -1003,7 +1003,7 @@ describe('resolveSshConnectConfig', () => {
         config: baseConfig({ sshConfigAlias: 'corp-dev', authType: 'agent' }),
       },
       deps({
-        resolveSshConfig: async () => ({
+        resolveSshConfig: async () => resolvedConfig({
           hostname: 'dev.internal',
           user: 'deploy',
           port: 22,
@@ -1033,7 +1033,7 @@ describe('resolveSshConnectConfig', () => {
         config: baseConfig({ sshConfigAlias: 'corp-dev', authType: 'agent' }),
       },
       deps({
-        resolveSshConfig: async () => ({
+        resolveSshConfig: async () => resolvedConfig({
           hostname: 'dev.internal',
           user: 'deploy',
           port: 22,
@@ -1071,7 +1071,7 @@ describe('resolveSshConnectConfig', () => {
           return 'KEY DATA';
         },
         getPassphrase: async (id) => secret(`passphrase-for-${id}`),
-        resolveSshConfig: async () => ({
+        resolveSshConfig: async () => resolvedConfig({
           hostname: 'dev.internal',
           user: 'deploy',
           port: 2222,
@@ -1112,7 +1112,7 @@ describe('resolveSshConnectConfig', () => {
           readFiles.push(path);
           return 'ALIAS KEY';
         },
-        resolveSshConfig: async () => ({
+        resolveSshConfig: async () => resolvedConfig({
           hostname: 'dev.internal',
           user: 'deploy',
           port: 2222,

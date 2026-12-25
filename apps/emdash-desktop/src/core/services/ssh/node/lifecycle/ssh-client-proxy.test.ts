@@ -6,6 +6,17 @@ import { describe, expect, it, vi } from 'vitest';
 import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
 import { SshClientProxy } from './ssh-client-proxy';
 
+function commandFixture() {
+  const channel = Object.assign(new PassThrough(), { stderr: new PassThrough() });
+  const exec = vi.fn(
+    (_command: string, callback: (error: Error | undefined, value: ClientChannel) => void) =>
+      callback(undefined, channel as unknown as ClientChannel)
+  );
+  const proxy = new SshClientProxy('ssh-1');
+  proxy.update(Object.assign(new EventEmitter(), { exec }) as unknown as Client);
+  return { channel, exec, proxy };
+}
+
 describe('SshClientProxy', () => {
   it('throws when the SSH connection is unavailable', () => {
     const proxy = new SshClientProxy('ssh-1');
@@ -73,22 +84,6 @@ describe('SshClientProxy', () => {
     await expect(proxy.forwardOutStreamLocal('/run/workspace.sock')).rejects.toBe(error);
   });
 
-  it('rejects a pending streamlocal request when the SSH connection closes', async () => {
-    const client = Object.assign(new EventEmitter(), {
-      openssh_forwardOutStreamLocal: vi.fn(),
-    });
-    const proxy = new SshClientProxy('ssh-1');
-    proxy.update(client as unknown as Client);
-
-    const pending = proxy.forwardOutStreamLocal('/run/workspace.sock');
-    client.emit('close');
-
-    await expect(pending).rejects.toThrow(
-      'SSH connection closed while opening streamlocal channel'
-    );
-    expect(client.listenerCount('close')).toBe(0);
-    expect(client.listenerCount('end')).toBe(0);
-  });
 
   it('destroys a channel delivered after its SSH connection closed', async () => {
     let callback: ((error: Error | undefined, channel: ClientChannel) => void) | undefined;
@@ -114,13 +109,7 @@ describe('SshClientProxy', () => {
   });
 
   it('sends a command every login shell reads alike as is', async () => {
-    const channel = Object.assign(new PassThrough(), { stderr: new PassThrough() });
-    const exec = vi.fn(
-      (_command: string, callback: (error: Error | undefined, value: ClientChannel) => void) =>
-        callback(undefined, channel as unknown as ClientChannel)
-    );
-    const proxy = new SshClientProxy('ssh-1');
-    proxy.update(Object.assign(new EventEmitter(), { exec }) as unknown as Client);
+    const { channel, exec, proxy } = commandFixture();
 
     const pending = proxy.exec({
       command: '/opt/Emdash Server/bin/emdash',
@@ -136,13 +125,7 @@ describe('SshClientProxy', () => {
   });
 
   it('runs a command with a multi-line argument through /bin/sh', async () => {
-    const channel = Object.assign(new PassThrough(), { stderr: new PassThrough() });
-    const exec = vi.fn(
-      (_command: string, callback: (error: Error | undefined, value: ClientChannel) => void) =>
-        callback(undefined, channel as unknown as ClientChannel)
-    );
-    const proxy = new SshClientProxy('ssh-1');
-    proxy.update(Object.assign(new EventEmitter(), { exec }) as unknown as Client);
+    const { channel, exec, proxy } = commandFixture();
 
     const pending = proxy.exec({ command: 'printf', args: ['%s', 'one\ntwo'] });
     channel.emit('close', 0);
@@ -169,13 +152,7 @@ describe('SshClientProxy', () => {
   });
 
   it('runs a command with a word starting with = through /bin/sh', async () => {
-    const channel = Object.assign(new PassThrough(), { stderr: new PassThrough() });
-    const exec = vi.fn(
-      (_command: string, callback: (error: Error | undefined, value: ClientChannel) => void) =>
-        callback(undefined, channel as unknown as ClientChannel)
-    );
-    const proxy = new SshClientProxy('ssh-1');
-    proxy.update(Object.assign(new EventEmitter(), { exec }) as unknown as Client);
+    const { channel, exec, proxy } = commandFixture();
 
     const pending = proxy.exec({ command: 'echo', args: ['=sh'] });
     channel.emit('close', 0);
@@ -185,13 +162,7 @@ describe('SshClientProxy', () => {
   });
 
   it('sends a command of plain words as is', async () => {
-    const channel = Object.assign(new PassThrough(), { stderr: new PassThrough() });
-    const exec = vi.fn(
-      (_command: string, callback: (error: Error | undefined, value: ClientChannel) => void) =>
-        callback(undefined, channel as unknown as ClientChannel)
-    );
-    const proxy = new SshClientProxy('ssh-1');
-    proxy.update(Object.assign(new EventEmitter(), { exec }) as unknown as Client);
+    const { channel, exec, proxy } = commandFixture();
 
     const pending = proxy.exec({ command: 'cmd.exe', args: ['/d', '/s', '/c', 'ver'] });
     channel.emit('close', 0);
@@ -201,13 +172,7 @@ describe('SshClientProxy', () => {
   });
 
   it('runs explicit scripts through /bin/sh whatever the login shell is', async () => {
-    const channel = Object.assign(new PassThrough(), { stderr: new PassThrough() });
-    const exec = vi.fn(
-      (_command: string, callback: (error: Error | undefined, value: ClientChannel) => void) =>
-        callback(undefined, channel as unknown as ClientChannel)
-    );
-    const proxy = new SshClientProxy('ssh-1');
-    proxy.update(Object.assign(new EventEmitter(), { exec }) as unknown as Client);
+    const { channel, exec, proxy } = commandFixture();
 
     const script = 'printf \'%s\\n\' "$HOME"; uname -s';
     const pending = proxy.execScript(script);

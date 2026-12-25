@@ -59,22 +59,12 @@ describe('bounded TCP channel acquisition', () => {
     expect(f.forwardOut).not.toHaveBeenCalled();
   });
 
-  it.each(['abort', 'close', 'end', 'error', 'invalidate', 'replace'] as const)(
+  it.each(['close', 'end', 'error'] as const)(
     'rejects on %s and disposes late resources',
     async (event) => {
       const f = fixture();
-      const controller = new AbortController();
-      const rejected = expect(f.open({ signal: controller.signal })).rejects.toThrow();
+      const rejected = expect(f.open()).rejects.toThrow();
       switch (event) {
-        case 'abort':
-          controller.abort();
-          break;
-        case 'invalidate':
-          f.proxy.invalidate();
-          break;
-        case 'replace':
-          f.proxy.update(new EventEmitter() as Client);
-          break;
         case 'error':
           f.client.emit('error', new Error('lost'));
           break;

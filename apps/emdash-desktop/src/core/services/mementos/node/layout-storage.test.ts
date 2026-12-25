@@ -78,8 +78,6 @@ describe('createLayoutStorage', () => {
 
     storage.setItem(SIDEBAR_KEY, SIDEBAR_LAYOUT);
     const beforeEcho = storage.getItem(SIDEBAR_KEY);
-    expect(storage.getItem(SIDEBAR_KEY)).toBe(beforeEcho);
-
     await setup.client.flush();
 
     expect(storage.getItem(SIDEBAR_KEY)).toBe(beforeEcho);
