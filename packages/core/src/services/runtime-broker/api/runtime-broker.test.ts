@@ -135,9 +135,12 @@ describe('RuntimeBroker', () => {
     const host = hostRef('remote', 'remote-1');
     const firstDetach = vi.fn();
     const secondAttach = vi.fn(async () => vi.fn());
-    let rebound: (() => void) | undefined;
+    function rebound(): void {
+      current = { client: {} as HostRuntimesClient, connection: secondConnection };
+      void broker.client(host);
+    }
     const firstConnection = connection(async () => {
-      queueMicrotask(() => rebound?.());
+      queueMicrotask(rebound);
       return firstDetach;
     });
     const secondConnection = connection(secondAttach);
@@ -148,10 +151,6 @@ describe('RuntimeBroker', () => {
     if (!retained.success) throw new Error('Expected the first Host runtime');
     const handle = retained.data.files.listing.state({} as never, 'listing');
 
-    rebound = () => {
-      current = { client: {} as HostRuntimesClient, connection: secondConnection };
-      void broker.client(host);
-    };
     await handle.attach(vi.fn());
 
     await vi.waitFor(() => expect(secondAttach).toHaveBeenCalledOnce());
