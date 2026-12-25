@@ -121,6 +121,7 @@ export async function getIssue(
         fetchChildren: async (blockId, maxBlocks = Number.POSITIVE_INFINITY) => {
           const children: Array<BlockObjectResponse | PartialBlockObjectResponse> = [];
           let childCursor: string | null | undefined;
+          const readLimit = Number.isFinite(maxBlocks) ? maxBlocks + 1 : maxBlocks;
 
           do {
             const response = await client.blocks.children.list({
@@ -128,8 +129,8 @@ export async function getIssue(
               page_size: NOTION_PAGE_SIZE,
               ...(childCursor ? { start_cursor: childCursor } : {}),
             });
-            children.push(...response.results.slice(0, maxBlocks - children.length));
-            if (children.length >= maxBlocks) break;
+            children.push(...response.results.slice(0, readLimit - children.length));
+            if (children.length >= readLimit) break;
             childCursor = response.has_more ? response.next_cursor : null;
           } while (childCursor);
 
