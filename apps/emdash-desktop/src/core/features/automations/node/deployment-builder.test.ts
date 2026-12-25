@@ -195,6 +195,17 @@ describe('buildAutomationDeployment', () => {
       data: { workspace: { baseRemote: 'origin' } },
     });
   });
+  it('worktree pool failure keeps its message', async () => {
+    mocks.resolveWorktreePool.mockResolvedValue({
+      success: false,
+      error: { message: 'The worktree directory is not writable.' },
+    });
+    const result = await buildAutomationDeployment(dependencies, automationFixture());
+    expect(result).toEqual({
+      success: false,
+      error: { type: 'runtime-unavailable', message: 'The worktree directory is not writable.' },
+    });
+  });
   it('refuses worktree automations when the repository has no remotes', async () => {
     mocks.getRepoFacts.mockResolvedValue({ remotes: [], localBranches: ['main'] });
     const result = await buildAutomationDeployment(dependencies, automationFixture());

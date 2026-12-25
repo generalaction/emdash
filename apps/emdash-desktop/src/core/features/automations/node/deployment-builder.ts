@@ -203,7 +203,10 @@ async function buildAutomationDeploymentOnce(
 function runtimeUnavailable(error: unknown): AutomationDefinitionError {
   return {
     type: 'runtime-unavailable',
-    message: error instanceof Error ? error.message : String(error),
+    message:
+      typeof error === 'object' && error !== null && 'message' in error
+        ? String(error.message)
+        : String(error),
   };
 }
 
