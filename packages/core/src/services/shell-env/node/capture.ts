@@ -91,9 +91,21 @@ export async function captureShellEnv(
     const timeout = setTimeout(() => {
       failureMessage = `Timed out after ${timeoutMs}ms`;
       finish({ success: false, error: { type: 'capture-failed', shell, message: failureMessage } });
+      const shellExited =
+        (child.exitCode !== null && child.exitCode !== undefined) ||
+        (child.signalCode !== null && child.signalCode !== undefined);
+      const stdoutOpen = child.stdout !== null && !child.stdout.readableEnded;
+      const stderrOpen = child.stderr !== null && !child.stderr.readableEnded;
+      if (!shellExited || stdoutOpen || stderrOpen) {
+        // A descendant that calls setsid(2) can still escape this process group.
+        try {
+          if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL');
+        } catch {
+          // The process group can disappear between the timeout and the signal.
+        }
+      }
       child.stdout?.destroy();
       child.stderr?.destroy();
-      void terminator.terminate('SIGKILL');
     }, timeoutMs);
 
     child.stdout?.setEncoding('utf8');

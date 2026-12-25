@@ -69,7 +69,9 @@ function hasTomlComment(content: string): boolean {
   let mode: 'none' | 'basic' | 'literal' | 'multiline-basic' | 'multiline-literal' = 'none';
   for (let index = 0; index < content.length; index += 1) {
     if (mode === 'multiline-basic') {
-      if (content.startsWith('"""', index)) {
+      if (content[index] === '\\') {
+        index += 1;
+      } else if (content.startsWith('"""', index)) {
         mode = 'none';
         index += 2;
       }
