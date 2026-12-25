@@ -15,10 +15,6 @@ type FormatOptions = {
   includeIntro?: boolean;
 };
 
-export function getDraftCommentTargetPath(target: DraftCommentTarget): string {
-  return target.path;
-}
-
 export function getDraftCommentTargetKey(target: DraftCommentTarget): string {
   switch (target.kind) {
     case 'working-tree':

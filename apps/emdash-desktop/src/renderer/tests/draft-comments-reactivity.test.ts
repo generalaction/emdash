@@ -14,14 +14,14 @@ describe('DraftCommentsStore reactivity', () => {
   });
 
   it('exposes observable map state', () => {
-    const store = new DraftCommentsStore('task-1');
+    const store = new DraftCommentsStore();
     expect(isObservableMap((store as unknown as { commentsById: unknown }).commentsById)).toBe(
       true
     );
   });
 
   it('reacts to add/delete from autorun consumers', () => {
-    const store = new DraftCommentsStore('task-1');
+    const store = new DraftCommentsStore();
     const seen: number[] = [];
     const dispose = autorun(() => {
       seen.push(store.count);

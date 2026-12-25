@@ -3,7 +3,7 @@ import {
   encodeResourceUri,
   type HostFileRef,
 } from '@emdash/core/primitives/path/api';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { encodeFacetUri } from '@core/features/editor/api/browser/facet-binder/facet-uri';
 import type { Facet } from '@core/features/editor/api/browser/open-file-store/facet-handle';
 import {
@@ -52,14 +52,8 @@ export function useDiffFacets({
 }: DiffFacetsArgs): DiffFacetSides {
   const [sides, setSides] = useState<DiffFacetSides>(EMPTY_SIDES);
 
-  const fileRef = useMemo(
-    () => workspaceDiffFileRef(workspacePath, sshConnectionId, filePath),
-    [workspacePath, sshConnectionId, filePath]
-  );
-  const specs = useMemo(
-    () => diffSideSpecs({ group, originalRef, modifiedRef }),
-    [group, originalRef, modifiedRef]
-  );
+  const fileRef = workspaceDiffFileRef(workspacePath, sshConnectionId, filePath);
+  const specs = diffSideSpecs({ group, originalRef, modifiedRef });
 
   // Identity keys: re-acquire only when the resolved file or a side's facet
   // actually changes, not when the (observable) ref objects are replaced by
@@ -85,7 +79,7 @@ export function useDiffFacets({
       originalLease.release();
       modifiedLease.release();
     };
-    // Keyed by stable identity strings; fileRef/specs are memoized from them.
+    // Keyed by stable encoded identity strings so leases only change with the diff inputs.
     // oxlint-disable-next-line react/exhaustive-deps
   }, [refKey, originalKey, modifiedKey]);
 

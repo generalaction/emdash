@@ -707,7 +707,7 @@ it('attaches diff comments only through the mention menu and preserves unsent dr
   installChatUiRuntime(chatUi);
   const context = chatUi.createChatContext({ mentionProvider: chatMentionProvider });
   fixture.context = context;
-  const drafts = new DraftCommentsStore('task-1');
+  const drafts = new DraftCommentsStore();
   fixture.draftComments = drafts;
   const target = { kind: 'working-tree', group: 'disk', path: 'src/app.ts' } as const;
   const firstId = drafts.addComment({ target, lineNumber: 2, content: 'Rename this variable' })!;

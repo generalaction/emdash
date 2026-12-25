@@ -31,7 +31,7 @@ describe('DraftCommentsStore', () => {
   });
 
   it('deleteSent removes sent comments but keeps ones edited since', () => {
-    const store = new DraftCommentsStore('task-1');
+    const store = new DraftCommentsStore();
     const keptId = store.addComment({
       target: diskTarget,
       lineNumber: 1,
@@ -47,7 +47,7 @@ describe('DraftCommentsStore', () => {
   });
 
   it('filters comments by exact target, not file path', () => {
-    const store = new DraftCommentsStore('task-1');
+    const store = new DraftCommentsStore();
 
     store.addComment({
       target: diskTarget,

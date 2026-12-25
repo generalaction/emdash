@@ -33,7 +33,7 @@ function byCreatedAtThenLine(a: DraftComment, b: DraftComment): number {
 export class DraftCommentsStore {
   readonly commentsById = new Map<string, DraftComment>();
 
-  constructor(readonly taskId: string) {
+  constructor() {
     makeAutoObservable(this, { getCommentsForTarget: false }, { autoBind: true });
   }
 
