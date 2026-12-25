@@ -148,7 +148,10 @@ export class TuiConversationProvider implements ConversationProvider {
     // Runtime leases are held by renderer output bindings; no provider-owned PTY to detach.
   }
 
-  /** Another live conversation of the provider in the folder this one runs in. */
+  /**
+   * Another live conversation of the provider in the folder this one runs in. Conversations of
+   * archived tasks count too: their session can still be the latest one in the folder.
+   */
   private async hasSiblingInFolder({ id, providerId }: Conversation): Promise<boolean> {
     const onThisHost =
       this.host.type === 'remote'
@@ -164,7 +167,8 @@ export class TuiConversationProvider implements ConversationProvider {
           liveConversations(),
           or(
             and(eq(conversations.cwd, this.taskPath), onThisHost),
-            // Rows from before folders were recorded: the task's conversations share its folder.
+            // Rows without a recorded folder: a task's conversations share its folder and host. The
+            // row's own host is not checked, as v1.2.0 to v1.2.6 imported remote ones as local.
             and(isNull(conversations.cwd), eq(conversations.taskId, this.taskId))
           )
         )

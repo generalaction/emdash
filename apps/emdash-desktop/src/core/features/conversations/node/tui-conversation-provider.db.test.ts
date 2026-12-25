@@ -41,7 +41,11 @@ describe('resuming beside another conversation', () => {
   function register(
     id: string,
     provider: string,
-    { taskId = 't', cwd = '/workspace', sshConnectionId = null as string | null } = {}
+    {
+      taskId = 't',
+      cwd = '/workspace',
+      sshConnectionId = null,
+    }: { taskId?: string; cwd?: string | null; sshConnectionId?: string | null } = {}
   ): void {
     createConversationRegistry(fixture.db).register({
       id,
@@ -148,19 +152,42 @@ describe('resuming beside another conversation', () => {
     expect(calls()).toEqual(alone);
   });
 
-  it.each([
-    { name: 'another task in the same folder', taskId: 't2' },
-    { name: 'a remote host', sshConnectionId: 'ssh-1' },
-    { name: 'a row without a recorded folder', cwd: null as never },
-  ])('counts a sibling from $name', async ({ name: _name, ...sibling }) => {
-    register('mine', 'opencode', { sshConnectionId: sibling.sshConnectionId });
-    register('sibling', 'opencode', sibling);
-    await resumeMine(
-      'opencode',
-      undefined,
-      sibling.sshConnectionId ? hostRef('remote', sibling.sshConnectionId) : LOCAL_HOST_REF
-    );
-    expect(startSession).toHaveBeenCalledWith(expect.objectContaining({ sessionId: null }));
-    expect(resume).not.toHaveBeenCalled();
+  describe('counts as a sibling', () => {
+    async function expectFreshStart(host: HostRef) {
+      await resumeMine('opencode', undefined, host);
+      expect(startSession).toHaveBeenCalledWith(expect.objectContaining({ sessionId: null }));
+      expect(resume).not.toHaveBeenCalled();
+    }
+
+    it.each([
+      { name: 'local', host: LOCAL_HOST_REF, sshConnectionId: null },
+      { name: 'remote', host: hostRef('remote', 'ssh-1'), sshConnectionId: 'ssh-1' },
+    ])('one of another task in the same folder and host ($name)', async (test) => {
+      register('mine', 'opencode', { sshConnectionId: test.sshConnectionId });
+      register('sibling', 'opencode', { taskId: 't2', sshConnectionId: test.sshConnectionId });
+      await expectFreshStart(test.host);
+    });
+
+    it('one of an archived task, whose session can still be the latest', async () => {
+      fixture.sqlite.exec(`UPDATE tasks SET archived_at = '2026-01-01' WHERE id = 't2'`);
+      register('mine', 'opencode');
+      register('sibling', 'opencode', { taskId: 't2' });
+      await expectFreshStart(LOCAL_HOST_REF);
+    });
+
+    // v1.2.0 to v1.2.6 imported every conversation as local and without a folder.
+    it('one of the same remote task whose row has neither folder nor host', async () => {
+      register('mine', 'opencode', { sshConnectionId: 'ssh-1' });
+      register('sibling', 'opencode', { cwd: null });
+      await expectFreshStart(hostRef('remote', 'ssh-1'));
+    });
+  });
+
+  it('does not count a row without a folder from another task', async () => {
+    register('mine', 'opencode');
+    register('other-task', 'opencode', { taskId: 't2', cwd: null });
+    await resumeMine('opencode');
+    expect(resume).toHaveBeenCalledOnce();
+    expect(startSession).not.toHaveBeenCalled();
   });
 });
