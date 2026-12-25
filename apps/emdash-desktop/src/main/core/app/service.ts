@@ -513,7 +513,11 @@ class AppService implements Disposable {
     let lastError: unknown = null;
     for (const attempt of attempts) {
       try {
-        await execFileCommand(attempt.file, attempt.args);
+        if (process.platform === 'darwin' && attempt.file === 'open') {
+          await execFileCommand(attempt.file, attempt.args);
+        } else {
+          await spawnDetachedCommand(attempt.file, attempt.args);
+        }
         return;
       } catch (error) {
         lastError = error;
@@ -589,6 +593,11 @@ class AppService implements Disposable {
       // sequences in it a special meaning.
       .map((cmd) => cmd.replace('{{path}}', () => quoted(target)))
       .join(' || ');
+
+    if (process.platform === 'linux') {
+      await runLinuxOpenCommand(command, target, label);
+      return;
+    }
 
     await new Promise<void>((resolve, reject) => {
       exec(command, { cwd: target, env: buildExternalToolEnv() }, (err) => {
@@ -1169,6 +1178,42 @@ async function runWindowsOpenCommand(
         if (code === 0) resolveLaunch();
         else reject(new Error(`${label} could not be started (exit code ${code}).`));
       });
+    });
+  });
+}
+
+function runLinuxOpenCommand(command: string, target: string, label: string): Promise<void> {
+  return new Promise((resolveLaunch, reject) => {
+    const child = spawn(command, {
+      cwd: target,
+      env: buildExternalToolEnv(),
+      detached: true,
+      shell: true,
+      stdio: 'ignore',
+    });
+    let settled = false;
+    const finish = (callback: () => void) => {
+      if (settled) return;
+      settled = true;
+      callback();
+    };
+    const earlyExit = setTimeout(() => {
+      finish(() => {
+        child.unref();
+        resolveLaunch();
+      });
+    }, WINDOWS_EARLY_EXIT_MS);
+    child.once('error', (error) => {
+      clearTimeout(earlyExit);
+      finish(() => reject(error));
+    });
+    child.once('exit', (code) => {
+      clearTimeout(earlyExit);
+      if (code === 0) {
+        finish(resolveLaunch);
+      } else {
+        finish(() => reject(new Error(`${label} could not be started (exit code ${code}).`)));
+      }
     });
   });
 }

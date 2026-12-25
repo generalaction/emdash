@@ -34,6 +34,13 @@ interface RecoveryUpdateEvents {
 
 let recoveryWindow: BrowserWindow | undefined;
 
+export function focusRecoveryWindow(): void {
+  if (recoveryWindow && !recoveryWindow.isDestroyed()) {
+    recoveryWindow.show();
+    recoveryWindow.focus();
+  }
+}
+
 export async function showRecoveryWindow(options: RecoveryWindowOptions): Promise<BrowserWindow> {
   if (recoveryWindow && !recoveryWindow.isDestroyed()) {
     recoveryWindow.show();
