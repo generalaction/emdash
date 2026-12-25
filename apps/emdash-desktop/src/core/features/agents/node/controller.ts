@@ -140,11 +140,6 @@ export function createAgentOperations(dependencies: {
 
     // ── Settings ─────────────────────────────────────────────────────────────────
 
-    getDefaultSettings: async (id: string): Promise<ProviderCustomConfig> => {
-      const meta = await providerOverrideSettings.getItemWithMeta(id);
-      return meta.defaults;
-    },
-
     getSettings: async (id: string) => {
       return providerOverrideSettings.getItemWithMeta(id);
     },

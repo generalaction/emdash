@@ -2,6 +2,7 @@ import { sshConnectionIdOf, type HostRef } from '@emdash/core/primitives/host/ap
 import { agentEnvFingerprint } from '@emdash/core/services/agent-plugins/api/plugins';
 import type { AgentProviderId } from '@emdash/plugins/agents/types';
 import { err, ok, type Result } from '@emdash/shared';
+import { KeyedMutex } from '@emdash/shared/concurrency';
 import type { Logger } from '@emdash/shared/logger';
 import type { LiveModelProvider, LiveSource } from '@emdash/wire/rpc';
 import { createController, type CallMeta, type Controller } from '@emdash/wire/rpc';
@@ -34,6 +35,10 @@ export function createAgentsWireController(options: CreateAgentsWireControllerOp
   const envOf = (providerId: string) => readProviderEnv(settings, providerId);
   const warn = (what: string) => (error: unknown) =>
     logger.warn(`agents: ${what} after a settings change failed`, { error: errorKind(error) });
+  // The settings of all agents are one stored record that each save reads and writes back, so saves
+  // are stored one at a time, in call order. The host refreshes that follow are not part of this:
+  // a stalled host must not keep the next save from being stored.
+  const settingsStore = new KeyedMutex();
   // Queued, and each refresh reads Settings when it runs: an older one cannot land last.
   let mcpRefresh = Promise.resolve();
   const refreshMcpList = (client: HostRuntimesClient['agentConfig']) =>
@@ -89,15 +94,16 @@ export function createAgentsWireController(options: CreateAgentsWireControllerOp
       },
       toError: toAgentOperationError,
     },
-    getDefaultSettings: ({ host, id }) =>
-      withHostRuntime(options.runtimes, host, () => agentOperations.getDefaultSettings(id)),
     getSettings: ({ host, id }) =>
       withHostRuntime(options.runtimes, host, () => agentOperations.getSettings(id)),
     updateSettings: ({ host, id, config }) =>
       withHostRuntime(options.runtimes, host, async (runtime) => {
-        const before = await envOf(id);
-        await agentOperations.updateSettings(id, config);
-        if (agentEnvFingerprint(before) === agentEnvFingerprint(await envOf(id))) return;
+        const envChanged = await settingsStore.runExclusive('providerConfigs', async () => {
+          const before = await envOf(id);
+          await agentOperations.updateSettings(id, config);
+          return agentEnvFingerprint(before) !== agentEnvFingerprint(await envOf(id));
+        });
+        if (!envChanged) return;
         // Invalidate only: saving must never run the agent CLI (half-typed values, its own files).
         await runtime.agentConfig
           .invalidateAuthStatus({ providerId: id })

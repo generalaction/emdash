@@ -1,4 +1,4 @@
-import { columnMapForLine } from './terminal-cell-columns';
+import { cellColumnsForLine, type CellColumns } from './terminal-cell-columns';
 
 export interface TerminalSearchBufferLineLike {
   isWrapped?: boolean;
@@ -23,6 +23,8 @@ interface PhysicalLineSegment {
   row: number;
   startIndex: number;
   line: TerminalSearchBufferLineLike;
+  /** Read from the cells once, for the first match on the row. */
+  columns?: CellColumns;
 }
 
 interface LogicalLine {
@@ -67,21 +69,17 @@ function resolveMatch(
   const segment = segments[first];
   if (!segment) return { row: 0, col: 0, length };
 
-  const columnFor = columnMapForLine(segment.line);
-  const col = columnFor(startIndex - segment.startIndex) - 1;
-  let end: number;
-  if (first === last) {
-    // One past the match: the column the next character starts at.
-    end = columnFor(startIndex + length - segment.startIndex) - 1;
-  } else {
-    end = 0;
-    for (const { line } of segments.slice(first, last)) {
-      end += line.length ?? line.translateToString(false).length;
-    }
-    const lastSegment = segments[last]!;
-    end += columnMapForLine(lastSegment.line)(startIndex + length - lastSegment.startIndex) - 1;
+  const lastSegment = segments[last]!;
+  const col = columnsOf(segment).start(startIndex - segment.startIndex) - 1;
+  let end = columnsOf(lastSegment).end(startIndex + length - 1 - lastSegment.startIndex) - 1;
+  for (const { line } of segments.slice(first, last)) {
+    end += line.length ?? line.translateToString(false).length;
   }
   return { row: segment.row, col, length: end - col };
+}
+
+function columnsOf(segment: PhysicalLineSegment): CellColumns {
+  return (segment.columns ??= cellColumnsForLine(segment.line));
 }
 
 function segmentIndexAt(segments: PhysicalLineSegment[], index: number): number {
