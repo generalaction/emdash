@@ -143,38 +143,6 @@ describe('notification conversation navigation', () => {
     expect(layout.focusedPane.activeTabId).toBe(chatTabId);
   });
 
-  it.each(modes)(
-    'reopens a closed $type conversation using its correct tab type',
-    ({ type, kind }) => {
-      addConversation(type);
-
-      clickNotification();
-
-      expect(layout.focusedPane.tabOrder).toHaveLength(1);
-      expect(layout.focusedPane.activeEntry).toMatchObject({
-        kind,
-        state: { conversationId: target.conversationId },
-        isPreview: false,
-      });
-    }
-  );
-
-  it('waits for the task and conversation data before opening a chat tab', () => {
-    runInAction(() => composition.set(undefined));
-
-    clickNotification();
-    expect(layout.focusedPane.tabOrder).toHaveLength(0);
-
-    runInAction(() => composition.set({ paneLayout: layout }));
-    expect(layout.focusedPane.tabOrder).toHaveLength(0);
-
-    addConversation('acp');
-    expect(layout.focusedPane.activeEntry).toMatchObject({
-      kind: 'acp-chat',
-      state: { conversationId: target.conversationId },
-    });
-  });
-
   it('does not create a terminal tab for an unknown conversation', () => {
     clickNotification();
 

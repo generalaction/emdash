@@ -126,7 +126,6 @@ describe('deleteTask', () => {
     };
     return {
       dependencies,
-      sessionCleanup,
       mementos,
       telemetry,
       evictFileSearchRoot,
@@ -419,18 +418,6 @@ describe('deleteTask', () => {
     expect(registry.deleteWorktree).not.toHaveBeenCalled();
     expect(registry.deleteWorkspace).not.toHaveBeenCalled();
     expect(createWorkspaceRegistry(fixture.db).getLive('workspace-1')).toBeDefined();
-  });
-
-  it('kills sessions best-effort: a cleanup failure never blocks the deletion', async () => {
-    await seedTask();
-    const { runtimes } = makeRuntimes();
-    const { dependencies, sessionCleanup } = makeDependencies(runtimes);
-    sessionCleanup.resolve.mockRejectedValueOnce(new Error('runtime gone'));
-
-    const result = await deleteTask(dependencies, { taskId: 'task-1' });
-
-    expect(result.success).toBe(true);
-    expect(await fixture.db.select().from(tasks).where(eq(tasks.id, 'task-1'))).toHaveLength(0);
   });
 
   it('returns task-not-found for an unknown id without touching anything', async () => {

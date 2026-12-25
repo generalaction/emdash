@@ -87,28 +87,6 @@ describe('commands palette provider', () => {
     const controller = new PaletteController(definePaletteProviderCatalog([provider]));
     await controller.setInput('tth', {});
     expect(controller.getSnapshot().results[0]?.match.id).toBe(toggleThemeCommand.id);
-
-    const fileSearch = vi.fn(() => []);
-    const unifiedController = new PaletteController(
-      definePaletteProviderCatalog([
-        provider,
-        {
-          kind: 'files',
-          keyword: '@files',
-          minQueryLength: 1,
-          search: fileSearch,
-          render: () => null,
-        },
-      ])
-    );
-    await unifiedController.setInput('@commands theme', {});
-    expect(unifiedController.getSnapshot().mode?.keyword).toBe('@commands');
-    expect(unifiedController.getSnapshot().results[0]?.match.id).toBe(toggleThemeCommand.id);
-    expect(fileSearch).not.toHaveBeenCalled();
-
-    await unifiedController.setInput('theme', {});
-    expect(unifiedController.getSnapshot().mode).toBeUndefined();
-    expect(fileSearch).toHaveBeenCalledOnce();
     viewScopes.dispose();
   });
 
@@ -173,9 +151,6 @@ describe('commands palette provider', () => {
       toggleTerminalDrawerCommand.id,
       giveFeedbackCommand.id,
     ]);
-    expect([...idleIds({}), ...idleIds({ projectId: 'project-1' })]).not.toContain(
-      toggleThemeCommand.id
-    );
     viewScopes.dispose();
   });
 

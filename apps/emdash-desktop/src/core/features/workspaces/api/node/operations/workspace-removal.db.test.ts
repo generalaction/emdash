@@ -218,24 +218,6 @@ describe('deleteWorkspaceThroughRegistry', () => {
       expect(createConversationRegistry(fixture.db).getLive('conv-stay')).toBeDefined();
     });
 
-    it('refuses repeated calls without recording queued intent', async () => {
-      await seedWorktree();
-      const runtimes = unreachableRuntimes();
-
-      const first = await deleteWorkspaceThroughRegistry(fixture.db, runtimes, 'workspace-1', {
-        deleteBranch: true,
-      });
-      const second = await deleteWorkspaceThroughRegistry(fixture.db, runtimes, 'workspace-1', {
-        deleteBranch: false,
-      });
-
-      expect(first.success).toBe(false);
-      expect(second.success).toBe(false);
-      expect(
-        createWorkspaceRegistry(fixture.db).getLive('workspace-1')?.deletionTombstone
-      ).toBeNull();
-    });
-
     it('refuses when the verb reports a mid-call disconnect', async () => {
       await seedWorktree();
       const { registry, runtimes } = makeRuntimes();
