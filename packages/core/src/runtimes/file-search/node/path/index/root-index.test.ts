@@ -202,9 +202,10 @@ describe('RootIndex', () => {
     });
     cleanups.push(() => scope.dispose());
 
+    await reaches(index.watcherHealthChanges, scope, (health) => health === 'live');
     await expect(index.reconcile()).rejects.toBe(failure);
     watcher.emit([{ kind: 'create', path: path.join(rootPath, 'created.ts') }]);
-    await reaches(index.statusChanges, scope, (status) => status.kind === 'ready');
+    await eventually(() => expect(index.status).toEqual({ kind: 'ready' }));
 
     expect(scanner.fullScans).toBe(2);
   });
