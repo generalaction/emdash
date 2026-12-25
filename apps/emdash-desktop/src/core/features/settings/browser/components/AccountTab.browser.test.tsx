@@ -37,12 +37,32 @@ afterEach(async () => {
 });
 
 async function renderTab() {
+  const queryClient = new QueryClient();
   await render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={queryClient}>
       <AccountTab />
     </QueryClientProvider>
   );
+  return queryClient;
 }
+
+it('offers a retry next to the known account when a later session read fails', async () => {
+  mocks.getSession.mockResolvedValue({ user, isSignedIn: true, hasAccount: true });
+  const queryClient = await renderTab();
+  await expect.element(page.getByText('ada')).toBeVisible();
+
+  mocks.getSession.mockRejectedValue(new Error('database locked'));
+  void queryClient.invalidateQueries();
+
+  const retry = page.getByRole('button', { name: 'Try again' });
+  await expect.element(retry, { timeout: 5_000 }).toBeVisible();
+  await expect.element(page.getByText('ada')).toBeVisible();
+
+  mocks.getSession.mockResolvedValue({ user, isSignedIn: true, hasAccount: true });
+  await retry.click();
+  await expect.element(retry).not.toBeInTheDocument();
+  await expect.element(page.getByText('ada')).toBeVisible();
+});
 
 it('offers a retry instead of account creation when the session cannot be read', async () => {
   mocks.getSession.mockRejectedValue(new Error('database locked'));
