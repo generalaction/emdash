@@ -121,8 +121,8 @@ export function createTasksWireController(options: {
     impl: {
       createTask: (input) => options.service.createTask(input),
       getDeletePreflight: ({ taskIds }) => options.service.getDeletePreflight(taskIds),
-      deleteTasks: ({ projectId, taskIds, options }) =>
-        options.service.deleteTasks(projectId, taskIds, options),
+      deleteTasks: ({ projectId, taskIds, options: deleteOptions }) =>
+        options.service.deleteTasks(projectId, taskIds, deleteOptions),
       generateTaskName: (input) => generateTaskName(input),
       taskList: taskListProvider,
       taskStats: taskStatsProvider,
