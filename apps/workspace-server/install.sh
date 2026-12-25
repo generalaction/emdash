@@ -273,7 +273,7 @@ while :; do
   if [ "$attempt" -ge 120 ]; then
     fail 42 "timed out waiting for install lock"
   fi
-  sleep 0.25
+  sleep 0.05
 done
 
 printf '%s\n' "$$" > "$lock_pid_file"
