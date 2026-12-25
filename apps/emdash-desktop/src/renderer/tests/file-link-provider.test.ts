@@ -8,14 +8,44 @@ import {
 } from '@core/features/terminals/api/browser/pty/file-link-provider';
 import { findFileLinks } from '@core/features/terminals/browser/pty/file-link-detection';
 
+/** A row of cells like xterm's: wide characters take two, and the row is padded to the width. */
 class MockBufferLine {
-  constructor(
-    private readonly text: string,
-    readonly isWrapped = false
-  ) {}
+  readonly length: number;
+  private readonly cells: Array<{ chars: string; width: number }>;
 
-  translateToString(): string {
-    return this.text;
+  constructor(
+    text: string,
+    readonly isWrapped = false,
+    cols = 80
+  ) {
+    this.cells = Array.from(text).flatMap((chars) =>
+      /\p{Script=Han}/u.test(chars)
+        ? [
+            { chars, width: 2 },
+            { chars: '', width: 0 },
+          ]
+        : [{ chars, width: 1 }]
+    );
+    while (this.cells.length < cols) this.cells.push({ chars: '', width: 1 });
+    this.length = this.cells.length;
+  }
+
+  getCell(index: number) {
+    const cell = this.cells[index];
+    return cell && { getChars: () => cell.chars, getWidth: () => cell.width };
+  }
+
+  translateToString(trimRight = false): string {
+    let end = this.cells.length;
+    while (trimRight && end > 0 && this.cells[end - 1]?.chars === '') {
+      if (this.cells[end - 1]?.width === 0) break;
+      end -= 1;
+    }
+    return this.cells
+      .slice(0, end)
+      .filter((cell) => cell.width > 0)
+      .map((cell) => cell.chars || ' ')
+      .join('');
   }
 }
 
@@ -50,7 +80,9 @@ describe('file link provider', () => {
   it('detects one path split by adjacent hard line breaks', () => {
     const buffer = makeBuffer([
       new MockBufferLine(
-        '  Local agents do not use the terminal shell resolver at all. In src/main/core/'
+        '  Local agents do not use the terminal shell resolver at all. In src/main/core/',
+        false,
+        79
       ),
       new MockBufferLine(
         '  conversations/impl/local-conversation.ts:140, agent sessions call resolveLocalPtySpawn'
@@ -75,6 +107,27 @@ describe('file link provider', () => {
     };
     expect(findFileLinks(buffer, 1)).toEqual([expectedFirstLineLink]);
     expect(findFileLinks(buffer, 2)).toEqual([expectedSecondLineLink]);
+  });
+
+  it.each([
+    { rows: ['src/a.ts', 'src/b.ts'], links: ['src/a.ts', 'src/b.ts'] },
+    { rows: ['src/', 'lib.ts'], links: [undefined, undefined] },
+  ])('does not join one-path-per-line output: $rows', ({ rows, links }) => {
+    const buffer = makeBuffer(rows.map((row) => new MockBufferLine(row)));
+
+    expect(rows.map((_, index) => findFileLinks(buffer, index + 1)[0]?.text)).toEqual(links);
+  });
+
+  it('path after CJK text maps to cell columns', () => {
+    const buffer = makeBuffer([new MockBufferLine('中文 src/a.ts')]);
+
+    expect(findFileLinks(buffer, 1)).toEqual([
+      {
+        range: { start: { x: 6, y: 1 }, end: { x: 13, y: 1 } },
+        text: 'src/a.ts',
+        isExternal: false,
+      },
+    ]);
   });
 
   it('does not join unrelated hard line breaks', () => {

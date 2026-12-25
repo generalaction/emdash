@@ -182,9 +182,16 @@ async function createTerminal(
     .returning();
 
   const terminal = mapTerminalRowToTerminal(row);
-  const hydrated = await startRuntimeTerminal(options, terminal, input.initialSize);
+  const removeRow = () => options.db.delete(terminals).where(eq(terminals.id, input.id)).execute();
+  let hydrated: Awaited<ReturnType<typeof startRuntimeTerminal>>;
+  try {
+    hydrated = await startRuntimeTerminal(options, terminal, input.initialSize);
+  } catch (error) {
+    await removeRow();
+    throw error;
+  }
   if (!hydrated.success) {
-    await options.db.delete(terminals).where(eq(terminals.id, input.id)).execute();
+    await removeRow();
     return hydrated;
   }
 
