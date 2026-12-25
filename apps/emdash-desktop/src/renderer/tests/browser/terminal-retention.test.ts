@@ -1,8 +1,8 @@
-import { waitUntil } from '../../../../tooling/utils/wait-until';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // Imported statically so loading the terminal module graph happens while the file is
 // collected, not inside a test where it counts against the per-test timeout.
 import { disposeAllPtys, FrontendPty } from '@core/features/terminals/api/browser/pty/pty';
+import { waitUntil } from '../../../../tooling/utils/wait-until';
 
 function noopConnector() {
   return {

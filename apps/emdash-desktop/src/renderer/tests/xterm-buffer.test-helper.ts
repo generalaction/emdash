@@ -13,7 +13,8 @@ export class MockBufferLine {
     readonly isWrapped = false,
     cellsOrColumns?: MockCell[] | number
   ) {
-    const cells = typeof cellsOrColumns === 'number' ? padCells(text, cellsOrColumns) : cellsOrColumns;
+    const cells =
+      typeof cellsOrColumns === 'number' ? padCells(text, cellsOrColumns) : cellsOrColumns;
     this.cells = cells;
     this.length = cells?.length ?? text.length;
     if (cells) {
@@ -29,7 +30,11 @@ export class MockBufferLine {
     if (!this.cells) return this.text;
     let end = this.cells.length;
     while (trimRight && end > 0 && this.cells[end - 1]?.chars === '') end -= 1;
-    return this.cells.slice(0, end).filter((cell) => cell.width > 0).map((cell) => cell.chars || ' ').join('');
+    return this.cells
+      .slice(0, end)
+      .filter((cell) => cell.width > 0)
+      .map((cell) => cell.chars || ' ')
+      .join('');
   }
 }
 
@@ -40,7 +45,14 @@ function padCells(text: string, columns: number): MockCell[] {
 }
 
 export function cellsFor(text: string): MockCell[] {
-  return Array.from(text).flatMap((chars) => /\p{Script=Han}/u.test(chars) ? [{ chars, width: 2 }, { chars: '', width: 0 }] : [{ chars, width: 1 }]);
+  return Array.from(text).flatMap((chars) =>
+    /\p{Script=Han}/u.test(chars)
+      ? [
+          { chars, width: 2 },
+          { chars: '', width: 0 },
+        ]
+      : [{ chars, width: 1 }]
+  );
 }
 
 export function makeBuffer(lines: MockBufferLine[]) {

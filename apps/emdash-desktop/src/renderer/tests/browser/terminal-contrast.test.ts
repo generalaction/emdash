@@ -1,4 +1,3 @@
-import { waitUntil } from '../../../../tooling/utils/wait-until';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // Imported statically so loading these module graphs happens while the file is collected,
 // not inside a test where it counts against the per-test timeout.
@@ -9,6 +8,7 @@ import {
   SHARED_TERMINAL_OPTIONS,
   TERMINAL_MINIMUM_CONTRAST_RATIO,
 } from '@core/features/terminals/api/browser/pty/pty';
+import { waitUntil } from '../../../../tooling/utils/wait-until';
 
 const DARK_BG = '#101010';
 // xterm's default ANSI black, which the app theme leaves unchanged.

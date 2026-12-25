@@ -1,11 +1,11 @@
 import type { HostFileRef } from '@emdash/core/primitives/path/api';
 import { client, connect, type WireMessage, type WireTransport } from '@emdash/wire/rpc';
-import { waitUntil } from '../../../../../../tooling/utils/wait-until';
 import * as monaco from 'monaco-editor';
 import editorWorker from 'monaco-editor/editor/editor.worker?worker';
 import tsWorker from 'monaco-editor/language/typescript/ts.worker?worker';
 import { expect, it } from 'vitest';
 import { commands } from 'vitest/browser';
+import { waitUntil } from '../../../../../../tooling/utils/wait-until';
 import { encodeFacetUri } from '../../api/browser/facet-binder/facet-uri';
 import { editorContract } from '../../api/contract';
 import { configureMonacoLanguages } from '../monaco/monaco-config';
