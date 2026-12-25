@@ -1533,6 +1533,59 @@ describe('OpenFileStore', () => {
       await waitFor(() => h.backups.get(encodeResourceUri(from))?.content === 'aaa edited');
       await waitFor(() => h.backups.get(encodeResourceUri(to))?.content === 'bbb mine');
     });
+
+    describe('backs up the text that stays at the old path before the rename resolves', () => {
+      const kept = { content: 'aaa edited', baseEtag: 'a1' };
+
+      /** Both files open, with the renamed one edited and the backup delay not yet passed. */
+      async function editedAndOpen(h: Harness) {
+        const moved = await openReady(h, '/repo/a.ts', 'aaa', 'a1');
+        const target = await openReady(h, '/repo/b.ts', 'bbb', 'b1');
+        bufferHandle(moved.entry).setText('aaa edited');
+        return { moved, target };
+      }
+
+      it('when both files were edited just before it', async () => {
+        const h = start();
+        const { target } = await editedAndOpen(h);
+        bufferHandle(target.entry).setText('bbb mine');
+        expect(h.backups.size).toBe(0);
+
+        expect(await h.store.rekey(from, to)).toBe('kept-old-path');
+
+        expect(h.backups.get(encodeResourceUri(from))).toEqual(kept);
+      });
+
+      it('when the open file is first edited during it', async () => {
+        const h = start();
+        const { target } = await editedAndOpen(h);
+        const pending = deferred<void>();
+        h.beforeSaveBuffer.mockImplementationOnce(() => pending.promise);
+
+        const renaming = h.store.rekey(from, to);
+        await waitFor(() => h.saveBufferCalls.length === 1);
+        bufferHandle(target.entry).setText('bbb mine');
+        pending.resolve();
+        expect(await renaming).toBe('kept-old-path');
+
+        expect(h.backups.get(encodeResourceUri(from))).toEqual(kept);
+      });
+
+      it('and keeps a refused backup pending', async () => {
+        const h = start();
+        const { target } = await editedAndOpen(h);
+        bufferHandle(target.entry).setText('bbb mine');
+        h.beforeSaveBuffer.mockRejectedValueOnce(new Error('database is locked'));
+
+        expect(await h.store.rekey(from, to)).toBe('kept-old-path');
+        expect(h.saveBufferCalls.map((call) => call.uri)).toEqual([encodeResourceUri(from)]);
+        expect(h.backups.size).toBe(0);
+
+        h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+        await waitFor(() => h.backups.has(encodeResourceUri(from)));
+        expect(h.backups.get(encodeResourceUri(from))).toEqual(kept);
+      });
+    });
   });
 
   describe('a late backup never replaces what the user did meanwhile', () => {

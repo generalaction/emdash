@@ -493,8 +493,8 @@ export class OpenFileStore {
    * handles and wire subscriptions restart under the new identity.
    *
    * A path holds one buffer and one backup. When both files have unsaved text
-   * the entry therefore stays at its old path, with its backup, and this
-   * resolves to 'kept-old-path': its tabs must not be retargeted.
+   * the entry therefore stays at its old path, backed up there at once, and
+   * this resolves to 'kept-old-path': its tabs must not be retargeted.
    */
   async rekey(from: HostFileRef, to: HostFileRef): Promise<'kept-old-path' | undefined> {
     const oldKey = resourceKeyFromFileRef(from);
@@ -511,7 +511,10 @@ export class OpenFileStore {
       entry.dirty ? (bufferSlot?.handle?.getText() ?? entry.pendingBufferSeed) : undefined;
     const backedUpText = unsavedText();
     const targetIsUnsaved = () => newKey !== oldKey && this.entries.get(newKey)?.dirty === true;
-    if (backedUpText !== undefined && targetIsUnsaved()) return 'kept-old-path';
+    if (backedUpText !== undefined && targetIsUnsaved()) {
+      await this.writeBackupNow(entry);
+      return 'kept-old-path';
+    }
 
     // A rename always completes in the editor; a backup the store refuses stays pending.
     let backupRefused = false;
@@ -536,7 +539,7 @@ export class OpenFileStore {
     const editedMeanwhile = dirtyText !== backedUpText;
     if (dirtyText !== undefined && targetIsUnsaved()) {
       // The open file was edited during the awaits above, which cleared this entry's backup.
-      this.scheduleBackup(entry);
+      await this.writeBackupNow(entry);
       return 'kept-old-path';
     }
 
@@ -1056,15 +1059,20 @@ export class OpenFileStore {
     try {
       if (!(await (await getEditorClient()).retryFailedClears())) return { written, refused: true };
       for (const entry of [...this.entries.values()].filter((e) => e.autosaveTimer)) {
-        entry.autosaveTimer?.dispose();
-        entry.autosaveTimer = null;
-        if (!(await this.writeBackup(entry))) return { written, refused: true };
+        if (!(await this.writeBackupNow(entry))) return { written, refused: true };
         written += 1;
       }
       return { written, refused: false };
     } catch {
       return { written, refused: true };
     }
+  }
+
+  /** Writes the backup without waiting for its delay; one the store refuses stays pending. */
+  private writeBackupNow(entry: OpenFileEntryImpl): Promise<boolean> {
+    entry.autosaveTimer?.dispose();
+    entry.autosaveTimer = null;
+    return this.writeBackup(entry);
   }
 
   private async writeBackup(entry: OpenFileEntryImpl): Promise<boolean> {
