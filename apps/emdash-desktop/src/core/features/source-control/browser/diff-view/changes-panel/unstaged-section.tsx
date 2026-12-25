@@ -11,7 +11,7 @@ import {
 import { useOpenModal } from '@core/manifests/browser/modal-api';
 import { HEAD_REF } from '@core/primitives/git/api';
 import { commitRef } from '@core/primitives/git/api';
-import { activeDiffEntry } from '../pane-selectors';
+import { activeDiffResource } from '../pane-selectors';
 import { ActionCard } from './components/action-card';
 import { ChangesListOrTree } from './components/changes-list-or-tree';
 import { ChangesViewModeToggle } from './components/changes-view-mode-toggle';
@@ -56,7 +56,7 @@ export const UnstagedSectionBody = observer(function UnstagedSectionBody() {
   const hasChanges = changes.length > 0;
   const hasStagedChanges = git.stagedFileChanges.length > 0;
 
-  const _activeDiff = activeDiffEntry(taskView.activePane);
+  const _activeDiff = activeDiffResource(taskView.activePane);
   const activePath = _activeDiff?.diffGroup === 'disk' ? _activeDiff.path : undefined;
 
   const prefetch = usePrefetchDiffModels('disk', HEAD_REF);
