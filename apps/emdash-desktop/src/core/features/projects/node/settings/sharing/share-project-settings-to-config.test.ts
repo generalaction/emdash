@@ -1,14 +1,14 @@
-import type { WritePrecondition } from '@emdash/core/runtimes/files/api';
 import { err, ok } from '@emdash/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { nativePathFromHost } from '@core/primitives/desktop-runtime/api';
 import type { ShareableProjectSettings } from '@core/primitives/project-settings/api';
-import { filesClientScope, type FilesClientScope } from '@core/services/runtime-broker/node/files';
+import type { FilesClientScope } from '@core/services/runtime-broker/node/files';
 import {
   getProjectSettingsWriteTargets,
   resolveAllProjectSettingsTargets,
 } from './project-settings-target-resolver';
 import { shareProjectSettingsToConfig } from './share-project-settings-to-config';
+import { createFs, repoPath } from './testing';
 
 const mocks = vi.hoisted(() => ({
   select: vi.fn(),
@@ -30,102 +30,7 @@ vi.mock('@emdash/shared/logger', () => {
   return { log };
 });
 
-const repoPath = '/repo';
 const configPath = `${repoPath}/.emdash.json`;
-
-const etagOf = (content: string) => `etag:${content}`;
-
-function createMemoryFileSystem(initialFiles: Record<string, string> = {}) {
-  const files = new Map(
-    Object.entries(initialFiles).map(([filePath, content]) => [
-      filePath.startsWith('/') ? filePath : `${repoPath}/${filePath}`,
-      content,
-    ])
-  );
-  const exists = vi.fn(async (filePath: string) => ok({ exists: files.has(filePath) }));
-  const readText = vi.fn(async (filePath: string) => {
-    const content = files.get(filePath);
-    if (content === undefined) {
-      return err({
-        type: 'not-found' as const,
-        path: filePath,
-      });
-    }
-    return ok({
-      content,
-      truncated: false,
-      totalSize: Buffer.byteLength(content),
-      etag: etagOf(content),
-    });
-  });
-  const writeText = vi.fn(async (filePath: string, content: string) => {
-    files.set(filePath, content);
-    return ok({ bytesWritten: Buffer.byteLength(content) });
-  });
-  const clientReadText = vi.fn(({ path }: { path: Parameters<typeof nativePathFromHost>[0] }) =>
-    readText(nativePathFromHost(path))
-  );
-  const writeFile = vi.fn(
-    async ({
-      path,
-      content,
-      precondition,
-    }: {
-      path: Parameters<typeof nativePathFromHost>[0];
-      content: string;
-      precondition: WritePrecondition;
-    }) => {
-      const filePath = nativePathFromHost(path);
-      const current = files.get(filePath);
-      if (current === undefined) return err({ type: 'not-found' as const, path: filePath });
-      if (precondition.kind === 'etag' && precondition.etag !== etagOf(current)) {
-        return err({
-          type: 'etag-mismatch' as const,
-          path: filePath,
-          expected: precondition.etag,
-          actual: etagOf(current),
-        });
-      }
-      await writeText(filePath, content);
-      return ok(undefined);
-    }
-  );
-  const upload = vi.fn(
-    async (
-      { path, overwrite }: { path: Parameters<typeof nativePathFromHost>[0]; overwrite?: boolean },
-      file: { source: AsyncIterable<Uint8Array> }
-    ) => {
-      const filePath = nativePathFromHost(path);
-      const chunks: Uint8Array[] = [];
-      for await (const chunk of file.source) chunks.push(chunk);
-      if (files.has(filePath) && !overwrite) {
-        return err({ type: 'already-exists' as const, path: filePath });
-      }
-      return writeText(filePath, Buffer.concat(chunks).toString('utf8'));
-    }
-  );
-  const scope = filesClientScope(
-    {
-      fs: {
-        exists: ({ path }: { path: Parameters<typeof nativePathFromHost>[0] }) =>
-          exists(nativePathFromHost(path)),
-        readText: clientReadText,
-        // Like a real host: writing needs an existing file, uploading without overwrite a missing one.
-        upload,
-        writeFile,
-      },
-    } as never,
-    repoPath
-  );
-  return Object.assign(scope, {
-    exists,
-    readText,
-    writeText,
-    content(filePath: string) {
-      return files.get(filePath) ?? files.get(`${repoPath}/${filePath}`);
-    },
-  });
-}
 
 function joinPath(...parts: string[]): string {
   return parts.join('/').replace(/\/+/g, '/');
@@ -158,7 +63,7 @@ describe('shareProjectSettingsToConfig', () => {
   });
 
   it('writes selected shareable project settings to .emdash.json', async () => {
-    const fileSystem = createMemoryFileSystem();
+    const fileSystem = createFs({});
     const write = fileSystem.writeText;
     const localSettings = {
       preservePatterns: ['.env', '.env.local'],
@@ -199,7 +104,7 @@ describe('shareProjectSettingsToConfig', () => {
   });
 
   it('writes supplied personal settings and returns exactly the written fields', async () => {
-    const fileSystem = createMemoryFileSystem();
+    const fileSystem = createFs({});
     const result = await shareProjectSettingsToConfig(
       projectTarget(fileSystem),
       ['preservePatterns', 'scripts.prepare', 'scripts.run'],
@@ -224,7 +129,7 @@ describe('shareProjectSettingsToConfig', () => {
   });
 
   it('preserves existing config fields when sharing a later script field to the same target', async () => {
-    const fileSystem = createMemoryFileSystem();
+    const fileSystem = createFs({});
     let shareableSettings: ShareableProjectSettings = {
       preservePatterns: ['.env', '.env.local'],
     };
@@ -250,7 +155,7 @@ describe('shareProjectSettingsToConfig', () => {
   });
 
   it('only returns fields that were actually written to .emdash.json', async () => {
-    const fileSystem = createMemoryFileSystem({
+    const fileSystem = createFs({
       '.emdash.json': JSON.stringify({ preservePatterns: ['.env'] }),
     });
     const write = fileSystem.writeText;
@@ -272,7 +177,7 @@ describe('shareProjectSettingsToConfig', () => {
   });
 
   it('reports commands that were already in the file separately from the shared ones', async () => {
-    const fileSystem = createMemoryFileSystem({
+    const fileSystem = createFs({
       '.emdash.json': JSON.stringify({
         shellSetup: 'source theirs',
         scripts: { prepare: 'theirs', run: 'old' },
@@ -296,7 +201,7 @@ describe('shareProjectSettingsToConfig', () => {
     ['upload', {}],
     ['writeFile', { '.emdash.json': '{}' }],
   ] as const)('returns an error when %s is unsuccessful', async (method, initialFiles) => {
-    const fileSystem = createMemoryFileSystem(initialFiles);
+    const fileSystem = createFs(initialFiles);
     vi.mocked(fileSystem.client.fs[method]).mockResolvedValue(
       err({ type: 'io' as const, path: '.emdash.json', message: 'permission denied' })
     );
@@ -317,7 +222,7 @@ describe('shareProjectSettingsToConfig', () => {
   });
 
   it('returns the read/parse failure when existing .emdash.json cannot be parsed', async () => {
-    const fileSystem = createMemoryFileSystem({ '.emdash.json': '{ invalid json' });
+    const fileSystem = createFs({ '.emdash.json': '{ invalid json' });
     const result = await shareProjectSettingsToConfig(
       projectTarget(fileSystem),
       ['preservePatterns'],
@@ -337,7 +242,7 @@ describe('shareProjectSettingsToConfig', () => {
   });
 
   it('does not overwrite an existing .emdash.json when the read is truncated', async () => {
-    const fileSystem = createMemoryFileSystem({ '.emdash.json': '{"shellSetup":' });
+    const fileSystem = createFs({ '.emdash.json': '{"shellSetup":' });
     vi.mocked(fileSystem.client.fs.readText).mockResolvedValue(
       ok({
         content: '{"shellSetup":',
@@ -364,7 +269,7 @@ describe('shareProjectSettingsToConfig', () => {
 
   it('shares to a task worktree found through git', async () => {
     const findTaskWorktree = vi.fn().mockResolvedValue('/external/worktrees/task-one');
-    const projectFs = createMemoryFileSystem();
+    const projectFs = createFs({});
     const project = projectFixture(projectFs, {
       findTaskWorktree,
     });
@@ -430,7 +335,7 @@ describe('shareProjectSettingsToConfig', () => {
   });
 
   it('excludes task targets that use the project root working directory', async () => {
-    const projectRootFs = createMemoryFileSystem({
+    const projectRootFs = createFs({
       '.emdash.json': JSON.stringify({ scripts: { run: 'root run' } }),
       '/home/dev/emdash/worktrees/repo/task-two/.emdash.json': JSON.stringify({
         scripts: { run: 'worktree run' },
@@ -515,7 +420,7 @@ describe('shareProjectSettingsToConfig', () => {
 
   it('skips task target resolution when the project row no longer exists', async () => {
     const findTaskWorktree = vi.fn();
-    const projectFs = createMemoryFileSystem();
+    const projectFs = createFs({});
     const project = projectFixture(projectFs, {
       findTaskWorktree,
     });
