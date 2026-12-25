@@ -56,9 +56,7 @@ const baseSegment: fc.Arbitrary<Segment> = fc.oneof(
   fc
     .tuple(math, fc.constantFrom('\\[' as const, '$$' as const))
     .map(([m, open]) => ({ kind: 'display' as const, math: m, open })),
-  codeText
-    .filter((text) => !text.includes('\n'))
-    .map((text) => ({ kind: 'codeSpan' as const, text }))
+  codeText.map((text) => ({ kind: 'codeSpan' as const, text }))
 );
 
 const fence = (markers: string[]) =>

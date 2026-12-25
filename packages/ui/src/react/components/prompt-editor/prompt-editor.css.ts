@@ -2,8 +2,6 @@ import { style } from '@vanilla-extract/css';
 import { truncate } from '@styles/utilities/layout.css';
 import { vars } from '@theme/core/contract/contract.css';
 import { tokenVars } from '@theme/tokens.css';
-// Colocated chip-class styles — global selectors for TipTap-serialized HTML.
-import './chip-classes.css';
 
 export const editorWrapper = style({
   position: 'relative',

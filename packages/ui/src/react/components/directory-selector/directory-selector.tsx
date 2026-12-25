@@ -438,8 +438,7 @@ export function splitDirectorySelectorPath(
     const root = isUnc ? raw.splice(0, 2).join('\\') : (raw.shift() ?? '');
     const rootPath = isUnc ? `\\\\${root}` : /^[A-Za-z]:$/u.test(root) ? `${root}\\` : root;
     const parts = root ? [{ label: isUnc ? rootPath : root, path: rootPath }] : [];
-    const rest = raw;
-    for (const segment of rest) {
+    for (const segment of raw) {
       const previous = parts.at(-1)?.path ?? rootPath;
       parts.push({ label: segment, path: joinPath(previous, segment, '\\') });
     }
@@ -450,7 +449,7 @@ export function splitDirectorySelectorPath(
   const rootLabel = path.startsWith('/') ? '/' : segments.shift();
   if (!rootLabel) return [];
 
-  const parts = [{ label: rootLabel, path: rootLabel === '/' ? '/' : rootLabel }];
+  const parts = [{ label: rootLabel, path: rootLabel }];
   for (const segment of segments) {
     const previous = parts.at(-1)!.path;
     parts.push({

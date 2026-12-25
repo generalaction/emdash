@@ -2,9 +2,8 @@ import { globalStyle, style } from '@vanilla-extract/css';
 import { vars } from '@theme/core/contract/contract.css';
 import { tokenVars } from '@theme/tokens.css';
 
-// Element styles for the two Markdown variants, ported from the legacy
-// Tailwind component maps onto @emdash/ui tokens. The full variant reads like
-// a document; the compact variant is denser for previews and comment bodies.
+// Element styles for the two Markdown variants. The full variant reads like a
+// document; the compact variant is denser for previews and comment bodies.
 
 const mutedTint = (percent: number) =>
   `color-mix(in srgb, ${vars.background2} ${percent}%, transparent)`;
