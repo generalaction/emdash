@@ -1,7 +1,3 @@
-export type BatchMeta = {
-  mutationIds?: readonly string[];
-};
-
 type Flushable = {
   __stateInstrumentation?: TurnInstrumentation;
   __flush(): void;
@@ -13,27 +9,8 @@ type TurnInstrumentation = {
 
 let scheduled = false;
 let flushing = false;
-let batchDepth = 0;
-let currentBatchMeta: BatchMeta | undefined;
 const dirty = new Set<Flushable>();
 const notifications = new Set<Flushable>();
-
-export function batch<T>(work: () => T, meta: BatchMeta = {}): T {
-  const previous = currentBatchMeta;
-  batchDepth += 1;
-  currentBatchMeta = mergeMeta(previous, meta);
-  try {
-    return work();
-  } finally {
-    batchDepth -= 1;
-    currentBatchMeta = previous;
-    if (batchDepth === 0) scheduleFlush();
-  }
-}
-
-export function activeBatchMeta(): BatchMeta | undefined {
-  return currentBatchMeta;
-}
 
 export function enqueueDirty(node: Flushable): void {
   dirty.add(node);
@@ -74,16 +51,9 @@ export function flushStateTurn(): void {
 }
 
 function scheduleFlush(): void {
-  if (batchDepth > 0 || scheduled) return;
+  if (scheduled) return;
   scheduled = true;
   queueMicrotask(flushStateTurn);
-}
-
-function mergeMeta(left: BatchMeta | undefined, right: BatchMeta): BatchMeta | undefined {
-  const ids = new Set<string>();
-  for (const id of left?.mutationIds ?? []) ids.add(id);
-  for (const id of right.mutationIds ?? []) ids.add(id);
-  return ids.size > 0 ? { mutationIds: [...ids] } : left;
 }
 
 function collectInstrumentation(set: Set<TurnInstrumentation>, node: Flushable): void {

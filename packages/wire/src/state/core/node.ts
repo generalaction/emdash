@@ -1,6 +1,6 @@
 import type { Unsubscribe } from '@emdash/shared';
 import { nodeConstructed, notifyObservedChange } from './observed-registry';
-import { activeBatchMeta, enqueueNotification } from './scheduler';
+import { enqueueNotification } from './scheduler';
 
 export type StateStatus = 'live' | 'stale' | 'loading' | 'error';
 
@@ -138,7 +138,7 @@ export abstract class StateNode<T> {
   }
 
   protected commit(nextValue: T, options: CommitOptions = {}): Revision {
-    const mutationIds = mergeMutationIds(activeBatchMeta()?.mutationIds, options.mutationIds);
+    const mutationIds = mergeMutationIds(options.mutationIds);
     const nextStatus = options.status ?? this.snapshotValue.status;
     const nextError = options.error;
     const nextGeneration = options.generation ?? this.snapshotValue.generation;

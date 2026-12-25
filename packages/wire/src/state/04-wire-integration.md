@@ -172,10 +172,8 @@ package). Two rules define it:
    but the atom's `onBecomeObserved`/`onBecomeUnobserved` do **not** drive
    kernel demand. Retention comes from `pin`s owned by view-scope lifetimes
    (view-scope instantiation pins the models the view needs, before render;
-   disposal releases them; `prefetch` warms on navigation intent). This keeps
-   expensive fetches off the render path and gives pending state one owner —
-   the boundary's `PinSet.status` — instead of scattered per-component
-   spinners. Rationale in
+   disposal releases them). This keeps expensive fetches off the render path.
+   Rationale in
    [01-concepts.md §6](./01-concepts.md#demand-is-a-policy-not-a-rendering-accident).
 2. **Reconcile for granularity.** Because the replica applies Immer patches,
    consecutive snapshots are structurally shared; a generic reconciler feeds
