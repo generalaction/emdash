@@ -103,7 +103,10 @@ describe('computeStatusState with unrepresentable paths', () => {
     expect(state.kind).toBe('ok');
     if (state.kind !== 'ok') return;
     expect(Object.keys(state.entries)).toEqual(['ok.txt']);
-    expect(state.entries['ok.txt']).toMatchObject({ path: 'ok.txt', index: 'renamed' });
+    expect((state.entries as Record<string, unknown>)['ok.txt']).toMatchObject({
+      path: 'ok.txt',
+      index: 'renamed',
+    });
     expect(warn).toHaveBeenCalledOnce();
     expect(warn).toHaveBeenCalledWith(
       'Git status skipped an unrepresentable path',
