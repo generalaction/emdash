@@ -51,7 +51,7 @@ describe('workspace-server installer command', () => {
         '  if [ "$1" = "-qO" ]; then shift; output=$1; fi\n' +
         '  shift\n' +
         'done\n' +
-        'printf \'printf "wget-ran:%s" "$4" > "$TMPDIR/wget-ran"\\n\' > "$output"\n',
+        'printf \'printf "wget-ran:%%s" "$4" > "$TMPDIR/wget-ran"\\n\' > "$output"\n',
       { mode: 0o755 }
     );
     await writeFile(path.join(bin, 'rm'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
