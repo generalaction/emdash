@@ -297,14 +297,19 @@ export class PaneStore<R extends TabRegistry = TabRegistry> implements TabHost {
    * preview retarget.
    *
    * `initialState` is the already-computed state from the layout store.
-   * `isPreview` comes from the caller's `preview` flag.
+   * `isPreview` comes from the caller's `preview` flag. Returns the id of the opened or
+   * focused tab.
    */
-  openWithState(kind: string, initialState: unknown, opts?: { isPreview?: boolean }): void {
+  openWithState(
+    kind: string,
+    initialState: unknown,
+    opts?: { isPreview?: boolean }
+  ): string | undefined {
     const isPreview = opts?.isPreview ?? false;
 
     if (!this.registry.has(kind)) {
       console.warn(`[PaneStore] Unknown tab kind: ${kind}`);
-      return;
+      return undefined;
     }
     const def = this.registry.get(kind);
 
@@ -315,7 +320,7 @@ export class PaneStore<R extends TabRegistry = TabRegistry> implements TabHost {
       if (existing) {
         if (!isPreview) existing.isPreview = false;
         this.setActiveTab(existing.tabId);
-        return;
+        return existing.tabId;
       }
     }
 
@@ -325,7 +330,7 @@ export class PaneStore<R extends TabRegistry = TabRegistry> implements TabHost {
       if (previewEntry) {
         this.retargetEntry(previewEntry.tabId, { state: initialState, isPreview: true });
         this.setActiveTab(previewEntry.tabId);
-        return;
+        return previewEntry.tabId;
       }
     }
 
@@ -333,6 +338,7 @@ export class PaneStore<R extends TabRegistry = TabRegistry> implements TabHost {
     const tabId = crypto.randomUUID();
     const entry = new TabEntryImpl(kind, tabId, isPreview, initialState);
     this._attachEntryAndInitialize(entry, { activate: true });
+    return tabId;
   }
 
   /**

@@ -1,5 +1,5 @@
 import { deferred } from '@emdash/shared/testing';
-import { makeAutoObservable, runInAction } from 'mobx';
+import { comparer, makeAutoObservable, reaction, runInAction } from 'mobx';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { browserSessionStore } from '@core/features/browser/api/browser/browser-session-store';
 import type * as MementosBrowser from '@core/primitives/mementos/browser';
@@ -122,7 +122,14 @@ vi.mock('@core/primitives/mementos/browser', async (importOriginal) => {
             },
             reset: async () => {},
             flush: async () => {},
-            autoPersist: () => () => {},
+            autoPersist: (read: () => unknown) =>
+              reaction(
+                read,
+                (next) => {
+                  value = next;
+                },
+                { equals: comparer.structural }
+              ),
             dispose: async () => {},
           };
         },
@@ -297,6 +304,43 @@ describe('TaskComposition pane hydration', () => {
     expect(composition.paneLayout.focusedPane.activeEntry?.state).toMatchObject({
       session: { currentUrl: 'https://b.test/' },
     });
+    composition.dispose();
+  });
+
+  it('keeps the same browser session for a tab opened before the restore', async () => {
+    mocks.layoutSnapshot = savedBrowserLayout();
+    const createSession = vi.spyOn(browserSessionStore, 'createSession');
+    const { composition, taskStore } = createComposition('unprovisioned');
+    composition.paneLayout.open('browser', { initialUrl: 'https://a.test' });
+    const opened = composition.paneLayout.focusedPane.activeEntry;
+
+    startWorkspace(taskStore);
+    await vi.waitFor(() =>
+      expect(browserUrls(composition)).toEqual(['https://saved.test/', 'https://a.test/'])
+    );
+
+    expect(composition.paneLayout.focusedPane.activeEntry).toBe(opened);
+    expect(createSession).toHaveBeenCalledOnce();
+    expect(browserSessionStore.activeSessions).toHaveLength(2);
+    createSession.mockRestore();
+    composition.dispose();
+    expect(browserSessionStore.activeSessions).toHaveLength(0);
+  });
+
+  it('restores the saved layout once after a first load that failed', async () => {
+    mocks.layoutSnapshot = savedBrowserLayout();
+    mocks.conversationLoad = Promise.reject(new Error('conversations unavailable'));
+    mocks.workspaceAvailable = true;
+    const { composition, taskStore } = createComposition('provisioned');
+    await vi.waitFor(() => expect(composition.diffView).not.toBeNull());
+    composition.paneLayout.open('browser', { initialUrl: 'https://a.test' });
+    expect(browserUrls(composition)).toEqual(['https://a.test/']);
+
+    mocks.conversationLoad = undefined;
+    startWorkspace(taskStore);
+    await vi.waitFor(() =>
+      expect(browserUrls(composition)).toEqual(['https://saved.test/', 'https://a.test/'])
+    );
     composition.dispose();
   });
 
