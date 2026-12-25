@@ -1,10 +1,10 @@
 import { Select as SelectPrimitive } from '@base-ui/react/select';
 import { cx } from '@styles/utilities/cx';
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from 'lucide-react';
+import { TriggerButton } from '../trigger-button';
 // Relative type import: the dts emitter rewrites `@styles/*` type imports to a
 // dangling relative path, silently degrading the variant prop types.
-import type { ControlVariantProps } from '../../../styles/recipes/control';
-import { TriggerButton } from '../trigger-button';
+import type { ControlVariantProps } from '../../../styles/recipes/control.css';
 import * as styles from './select.css';
 
 const SelectRoot = SelectPrimitive.Root;

@@ -1,11 +1,11 @@
 import { Tabs as TabsPrimitive } from '@base-ui/react/tabs';
-import { controlVariants } from '@styles/recipes/control';
 import { cx } from '@styles/utilities/cx';
 import * as React from 'react';
 // Relative type import: the dts emitter rewrites `@styles/*` type imports to a
 // dangling relative path, silently degrading the variant prop types.
-import type { ControlVariantProps } from '../../../styles/recipes/control';
+import type { ControlVariantProps } from '../../../styles/recipes/control.css';
 import * as styles from './tabs.css';
+import { controlVariants } from '@styles/recipes/control.css';
 
 // ── Root ──────────────────────────────────────────────────────────────────────
 

@@ -11,20 +11,20 @@
  */
 
 import { DropdownMenu } from '@react/primitives/dropdown-menu';
-import { controlVariants } from '@styles/recipes/control';
 import { cx } from '@styles/utilities/cx';
 import { ChevronDownIcon } from 'lucide-react';
 import * as React from 'react';
-// Relative type import: the dts emitter rewrites `@styles/*` type imports to a
-// dangling relative path, silently degrading the variant prop types.
-import type { ControlVariantProps } from '../../../styles/recipes/control';
 import {
   Button,
   resolveButtonControlVariant,
   type ButtonProps,
   type ButtonVariant,
 } from '../button';
+// Relative type import: the dts emitter rewrites `@styles/*` type imports to a
+// dangling relative path, silently degrading the variant prop types.
+import type { ControlVariantProps } from '../../../styles/recipes/control.css';
 import * as styles from './split-button.css';
+import { controlVariants } from '@styles/recipes/control.css';
 
 export type SplitButtonOptionTone = 'neutral' | 'accept' | 'reject';
 

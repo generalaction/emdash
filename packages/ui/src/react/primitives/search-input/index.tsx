@@ -1,10 +1,10 @@
 import { cx } from '@styles/utilities/cx';
 import { SearchIcon, XIcon } from 'lucide-react';
 import * as React from 'react';
+import { Input } from '../input';
 // Relative type import: the dts emitter rewrites `@styles/*` type imports to a
 // dangling relative path, silently degrading the variant prop types.
-import type { InputVariantProps } from '../../../styles/recipes/input';
-import { Input } from '../input';
+import type { InputVariantProps } from '../../../styles/recipes/input.css';
 import * as styles from './search-input.css';
 
 export interface SearchInputProps extends Omit<React.ComponentProps<'input'>, 'size' | 'type'> {
