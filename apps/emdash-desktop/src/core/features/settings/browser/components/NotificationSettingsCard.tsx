@@ -1,4 +1,4 @@
-import { SettingsCard } from '@emdash/ui/react/patterns';
+import { SettingsCard, SettingsRow } from '@emdash/ui/react/patterns';
 import { Button, Select, SeparatedList, Switch, Tooltip } from '@emdash/ui/react/primitives';
 import { FolderOpen, Play } from 'lucide-react';
 import React from 'react';
@@ -8,7 +8,6 @@ import { getHostClient } from '@core/primitives/desktop-host/browser/host-client
 import { basenameFromAnyPath } from '@core/primitives/path-name/api';
 import { cn } from '@core/primitives/styling/browser/cn';
 import { ResetToDefaultButton } from './ResetToDefaultButton';
-import { SettingRow } from './SettingRow';
 
 function PreviewSoundButton({
   path,
@@ -66,8 +65,8 @@ const NotificationSettingsCard: React.FC = () => {
   return (
     <SettingsCard>
       <SeparatedList gap="0.75rem">
-        <SettingRow
-          title="Notifications"
+        <SettingsRow
+          label="Notifications"
           description="Get notified when agents need your attention."
           control={
             <>
@@ -92,8 +91,8 @@ const NotificationSettingsCard: React.FC = () => {
           )}
         >
           <SeparatedList gap="0.75rem">
-            <SettingRow
-              title="Sound"
+            <SettingsRow
+              label="Sound"
               description="Play audio cues for agent events."
               control={
                 <>
@@ -113,8 +112,8 @@ const NotificationSettingsCard: React.FC = () => {
               }
             />
 
-            <SettingRow
-              title="Custom sound"
+            <SettingsRow
+              label="Custom sound"
               description="Use an audio file instead of the built-in cue."
               control={
                 <>
@@ -161,8 +160,8 @@ const NotificationSettingsCard: React.FC = () => {
               }
             />
 
-            <SettingRow
-              title="Sound timing"
+            <SettingsRow
+              label="Sound timing"
               description="When to play sounds."
               control={
                 <>
@@ -190,8 +189,8 @@ const NotificationSettingsCard: React.FC = () => {
               }
             />
 
-            <SettingRow
-              title="OS notifications"
+            <SettingsRow
+              label="OS notifications"
               description="Show system banners when agents need attention or finish (while Emdash is unfocused)."
               control={
                 <>

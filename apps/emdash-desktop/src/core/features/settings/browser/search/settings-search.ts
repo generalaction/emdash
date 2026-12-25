@@ -3,7 +3,7 @@ import { settingsPageContributions } from '@core/manifests/browser/settings-page
 import { detectPlatformContext } from '@core/primitives/keybindings/api';
 
 export type SettingsSearchEntry = {
-  /** Stable kebab-case id; for SettingRow-backed settings it equals slugifySettingLabel(label). */
+  /** Stable kebab-case id; for SettingsRow-backed settings it equals slugifySettingLabel(label). */
   id: string;
   /** The visible label of the setting in the UI. */
   label: string;

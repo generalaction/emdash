@@ -152,8 +152,8 @@ describe('SETTINGS_SEARCH_INDEX integrity', () => {
     expect(matchedTabsForQuery('cookies')).toEqual(['browser']);
   });
 
-  it('resolves SettingRow auto-derived ids: slugified labels match entry ids for row-backed settings', () => {
-    // These entries correspond to SettingRow titles rendered as plain strings,
+  it('keeps SettingsRow entry ids stable: slugified labels match entry ids for row-backed settings', () => {
+    // These entries correspond to SettingsRow labels rendered as plain strings,
     // so their id must equal slugifySettingLabel(label) for stable search targets.
     const rowBackedIds = [
       'privacy-telemetry',

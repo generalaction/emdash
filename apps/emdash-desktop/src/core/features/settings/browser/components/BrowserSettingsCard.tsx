@@ -1,4 +1,4 @@
-import { SettingsCard, SettingsSection } from '@emdash/ui/react/patterns';
+import { SettingsCard, SettingsRow, SettingsSection } from '@emdash/ui/react/patterns';
 import {
   Button,
   DropdownMenu,
@@ -26,7 +26,6 @@ import {
   type BrowsingDataKind,
 } from '@core/primitives/browser/api';
 import { cn } from '@core/primitives/styling/browser/cn';
-import { SettingRow } from './SettingRow';
 
 export function BrowserSettingsCard() {
   const {
@@ -138,8 +137,8 @@ export function BrowserSettingsCard() {
     <div className="flex flex-col gap-8">
       <SettingsCard>
         <SeparatedList gap="1rem">
-          <SettingRow
-            title="Default browser profile"
+          <SettingsRow
+            label="Default browser profile"
             description="New browser tabs open with this profile. You can switch an individual tab's profile from its toolbar menu."
             control={
               <Select.Root
@@ -164,8 +163,8 @@ export function BrowserSettingsCard() {
             }
           />
 
-          <SettingRow
-            title="Disable CORS for localhost"
+          <SettingsRow
+            label="Disable CORS for localhost"
             description="Allows pages opened from localhost in Emdash browser tabs to call APIs that do not send matching CORS headers."
             control={
               <Switch
