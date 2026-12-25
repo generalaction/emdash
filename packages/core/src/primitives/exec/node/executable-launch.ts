@@ -1,11 +1,7 @@
 import { statSync } from 'node:fs';
 import path from 'node:path';
 import { getWindowsEnvValue } from '#primitives/agent-env/api';
-import {
-  formatCommandLine,
-  formatWindowsBatchCommandLine,
-  type NativeInvocation,
-} from '#primitives/exec/api';
+import { formatWindowsBatchCommandLine, type NativeInvocation } from '#primitives/exec/api';
 
 export type ExecutableLaunchDiagnostic = {
   type: 'command-not-found';
