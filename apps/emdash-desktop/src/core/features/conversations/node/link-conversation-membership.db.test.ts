@@ -466,6 +466,17 @@ describe('device-local task membership over Wire', () => {
     }
   );
 
+  it.each([b, { ...a, projectId: 'q' }])(
+    'ignores a delete request for a chat that is not in $projectId/$taskId',
+    async (other) => {
+      seed(a);
+      await wire.client.deleteConversation({ ...other, conversationId: 'chat' });
+      expect(deleteHostRecord).not.toHaveBeenCalled();
+      expect(events).toEqual([]);
+      expect(createConversationRegistry(fixture.db).getLive('chat')).toMatchObject(a);
+    }
+  );
+
   it('does not even write on a same-owner retry', async () => {
     seed(a);
     const from = await openTask(a);
