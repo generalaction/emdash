@@ -1,3 +1,4 @@
+import { hostRef } from '@emdash/core/primitives/host/api';
 /**
  * PR #3607 (Greptile, round 3): the ownership guard must only decide which workspaces are
  * removed, not which sessions are stopped. Project A is deleted while project B (the same
@@ -13,6 +14,7 @@ import {
   deleteProject,
   type ProjectDeletionDependencies,
 } from '@core/features/projects/node/operations/deleteProject';
+import { killTaskSessions } from '@core/features/tasks/api/node/task-session-cleanup';
 import type { MementosRuntimeClient } from '@core/services/runtime-broker/api/clients';
 import {
   killLifecycleAcpSessions,
@@ -160,5 +162,45 @@ describe('deleteProject ends the deleted project’s sessions in workspaces it k
         )
         .all()
     ).toEqual([{ id: 'root' }, { id: 'wt-1' }]);
+  });
+
+  it('lets deletion continue when an SSH host is offline', async () => {
+    const sessions: SessionCleanupDependencies = {
+      getAcpRuntimeClient: async () => {
+        throw new Error('SSH host is offline');
+      },
+      getTuiAgentsRuntimeClient: async () => {
+        throw new Error('should not resolve another remote client');
+      },
+      getTerminalsRuntimeClient: async () => {
+        throw new Error('should not resolve another remote client');
+      },
+      getProjectTerminals: () => undefined,
+    };
+    const targets = {
+      acpConversationIds: ['conversation-1'],
+      tuiConversationIds: [],
+      terminalSessionIds: [],
+      tmuxSessionIdentities: [],
+    };
+
+    await expect(
+      killTaskSessions(
+        {
+          db: fixture.db,
+          sessionCleanup: {
+            resolve: async () => targets,
+            killAcp: (db, scope, nextTargets) =>
+              killLifecycleAcpSessions(sessions, db, scope, nextTargets),
+            killTerminals: async () => {
+              throw new Error('should not run after the host lookup fails');
+            },
+          },
+        },
+        { id: 'task-1', projectId: 'project-1' },
+        hostRef('remote', 'conn1'),
+        '/workspace/task'
+      )
+    ).resolves.toBeUndefined();
   });
 });
