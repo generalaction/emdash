@@ -15,6 +15,7 @@ import { Mention as TipTapMention } from '@tiptap/extension-mention';
 import { PluginKey } from '@tiptap/pm/state';
 import { ReactNodeViewRenderer } from '@tiptap/react';
 import type { SuggestionOptions } from '@tiptap/suggestion';
+import { serializeNode } from '../serialize';
 import { SlashCommandPill } from '../slash-command-pill';
 import type { CommandItem } from '../types';
 
@@ -44,9 +45,7 @@ export function buildSlashCommandExtension(
       return ReactNodeViewRenderer(SlashCommandPill, { as: 'span' });
     },
   }).configure({
-    renderText({ node }) {
-      return `/${(node.attrs.name as string | null) ?? (node.attrs.id as string | null) ?? ''}`;
-    },
+    renderText: ({ node }) => serializeNode(node),
     renderHTML({ node }) {
       return [
         'span',
@@ -56,7 +55,7 @@ export function buildSlashCommandExtension(
           'data-name': node.attrs.name as string,
           class: 'slash-command-chip',
         },
-        `/${(node.attrs.name as string | null) ?? (node.attrs.id as string | null) ?? ''}`,
+        serializeNode(node),
       ];
     },
     suggestion: {

@@ -51,10 +51,6 @@ export interface ComboboxPopoverProps<T> {
   contentStyle?: React.CSSProperties;
   contentWidth?: 'trigger' | 'content' | 'content-at-least-trigger';
   onOpenChange?: (open: boolean) => void;
-  /** Side for the detail hover card relative to the list popup. Defaults to 'right'. */
-  detailSide?: 'top' | 'bottom' | 'left' | 'right';
-  /** Align for the detail hover card. Defaults to 'start'. */
-  detailAlign?: 'start' | 'center' | 'end';
   /**
    * Optional footer rendered inside the popup but OUTSIDE the filtered item
    * collection. A separator is inserted automatically above the footer.
@@ -91,8 +87,6 @@ export function ComboboxPopover<T>({
   contentStyle,
   contentWidth = 'trigger',
   onOpenChange,
-  detailSide = 'right',
-  detailAlign = 'start',
   appearance = 'control',
 }: ComboboxPopoverProps<T>) {
   const [open, setOpen] = React.useState(false);
@@ -118,7 +112,6 @@ export function ComboboxPopover<T>({
   }
 
   function handleOpenChange(next: boolean, eventDetails: ComboboxRootChangeEventDetails) {
-    if (disabled) return;
     // Interactions inside the hover card OR inside any other nested interactive
     // layer (e.g. a footer submenu rendered in its own portal) must not close
     // the combobox list — cancel the dismissal.
@@ -195,13 +188,7 @@ export function ComboboxPopover<T>({
       </Combobox.Content>
 
       {renderItemDetail && activeDetailItem && (
-        <HoverCard
-          anchor={anchorEl}
-          ownPopup={anchorEl ?? undefined}
-          controller={hoverCard}
-          side={detailSide}
-          align={detailAlign}
-        >
+        <HoverCard anchor={anchorEl} controller={hoverCard}>
           {renderItemDetail(activeDetailItem)}
         </HoverCard>
       )}

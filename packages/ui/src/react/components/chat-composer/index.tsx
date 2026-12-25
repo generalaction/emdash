@@ -11,8 +11,7 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Combobox } from '@/react/primitives/combobox/combobox';
+import React, { useEffect, useRef, useState } from 'react';
 import { DropdownMenu } from '@/react/primitives/dropdown-menu';
 import { Popover } from '@/react/primitives/popover';
 import { Select } from '@/react/primitives/select';
@@ -109,28 +108,6 @@ export interface ComposerAttachment {
   mimeType?: string;
 }
 
-/**
- * Read a dropped image file into a `ComposerAttachment` with a `data:` URL
- * preview. On read failure the attachment is still created (without
- * `previewUrl`) so the host shows a fallback tile rather than dropping it.
- */
-function readImageAttachment(file: File): Promise<ComposerAttachment> {
-  return new Promise((resolve) => {
-    const reader = new FileReader();
-    reader.onload = () =>
-      resolve({
-        id: crypto.randomUUID(),
-        name: file.name,
-        kind: 'image',
-        previewUrl: typeof reader.result === 'string' ? reader.result : undefined,
-        mimeType: file.type,
-      });
-    reader.onerror = () =>
-      resolve({ id: crypto.randomUUID(), name: file.name, kind: 'image', mimeType: file.type });
-    reader.readAsDataURL(file);
-  });
-}
-
 // ── Model option types ────────────────────────────────────────────────────────
 
 /** Minimal model descriptor the composer needs to render the model selector. */
@@ -173,24 +150,6 @@ export interface ComposerMcpServer {
   startupError?: string;
 }
 
-// ── Agent option types ────────────────────────────────────────────────────────
-
-/** Minimal agent descriptor the composer needs to render the agent selector. */
-export interface ComposerAgentOption {
-  id: string;
-  name: string;
-  /**
-   * Host-rendered icon — the app's AgentIcon is theme/registry aware, which
-   * this package can't reach. Shown in the trigger and each list row.
-   */
-  icon?: React.ReactNode;
-  description?: string;
-  /** e.g. not installed — shown but not selectable. */
-  disabled?: boolean;
-  /** Optional grouping header, e.g. "Installed" / "Not installed". */
-  groupLabel?: string;
-}
-
 // ── Props ─────────────────────────────────────────────────────────────────────
 
 export type ComposerQueuedPromptEdit = {
@@ -205,19 +164,8 @@ export interface ChatComposerProps {
   canSubmit?: boolean;
   /** Hide the submit/stop control for draft-only composer surfaces. */
   showSubmitButton?: boolean;
-  /** Host-owned serialized editor value. Omit to keep the editor internally managed. */
-  value?: string;
   /** Override the idle editor placeholder. Disabled/working placeholders still take precedence. */
   placeholder?: string;
-
-  agentOptions?: ComposerAgentOption[] | null;
-  selectedAgent?: string;
-  onAgentChange?: (agentId: string) => void;
-  /**
-   * True once the session has history (any prompt sent). ACP cannot switch
-   * agents mid-conversation, so the trigger becomes a disabled icon button.
-   */
-  agentLocked?: boolean;
 
   /** Additional host-owned provider configuration controls. */
   configurationControls?: React.ReactNode;
@@ -241,8 +189,6 @@ export interface ChatComposerProps {
   onSubmit: (text: string) => void;
   /** Called whenever the editor serialized plain text changes. */
   onInputChange?: (text: string) => void;
-  /** Called after a mention node is inserted. Raw insertText entries do not trigger this. */
-  onMentionInsert?: (item: MentionItem) => void;
   /**
    * Called instead of onSubmit when the user attempts to send while the
    * session is actively working (isWorking === true). Lets the host queue,
@@ -255,16 +201,13 @@ export interface ChatComposerProps {
   /** Context-window usage data for the toolbar donut indicator. Hidden when null/undefined. */
   contextUsage?: ContextUsage | null;
 
-  /**
-   * Host-controlled attachment list. By default the composer creates image
-   * attachments itself from drag-drop and forwards them via `onAttachmentsChange`.
-   * Hosts can override image handling with `onImageFilesDropped`.
-   */
+  /** Host-controlled attachment list. */
   attachments?: ComposerAttachment[];
+  /** Called with the remaining attachments when the user removes one. */
   onAttachmentsChange?: (next: ComposerAttachment[]) => void;
   /**
-   * Called with pasted or dropped image files before the default data-url attachment path.
-   * When supplied, the host owns uploading and adding preview attachments.
+   * Called with pasted or dropped image files. The host owns uploading and adding
+   * preview attachments.
    */
   onImageFilesDropped?: (files: File[]) => void;
   /**
@@ -279,7 +222,7 @@ export interface ChatComposerProps {
    * the host access to `insertMention` (and focus/clear/getText).
    */
   editorApiRef?: React.Ref<PromptEditorRef>;
-  /** Conversation-owned editing model. Mutually exclusive with value. The owner clears on submit. */
+  /** Conversation-owned editing model. The owner clears on submit. */
   model?: PromptEditorModel;
 
   /**
@@ -288,20 +231,12 @@ export interface ChatComposerProps {
    */
   onViewImage?: (att: ComposerAttachment) => void;
 
-  /**
-   * Preferred: typed provider for @ mention suggestions.
-   * When both `mentionProvider` and `queryMentions` are provided,
-   * `mentionProvider` takes precedence.
-   */
+  /** Typed provider for @ mention suggestions. */
   mentionProvider?: ContextMentionProvider;
   /** Optional host renderer for inline mention pill icons. */
   renderMentionIcon?: RenderMentionIcon;
-  /** Legacy: async callback returning @ mention suggestions for the given query. */
-  queryMentions?: (query: string) => Promise<MentionItem[]>;
   /** Async callback returning / command suggestions for the given query. */
   queryCommands?: (query: string) => Promise<CommandItem[]>;
-  /** Called when a / command with behavior='execute' is selected. */
-  onCommand?: (item: CommandItem) => void;
   /** Session-state notice shown flush above the input (e.g. ACP stop reasons). */
   notice?: ComposerNotice | null;
   /**
@@ -435,126 +370,6 @@ function NoticeBand({ notice }: { notice: ComposerNotice }) {
   );
 }
 
-// ── Agent selector ────────────────────────────────────────────────────────────
-
-interface AgentGroup {
-  label: string;
-  items: ComposerAgentOption[];
-}
-
-function buildAgentGroups(options: ComposerAgentOption[]): AgentGroup[] {
-  const grouped = new Map<string, ComposerAgentOption[]>();
-  for (const opt of options) {
-    const label = opt.groupLabel ?? '';
-    const existing = grouped.get(label);
-    if (existing) {
-      existing.push(opt);
-    } else {
-      grouped.set(label, [opt]);
-    }
-  }
-  return Array.from(grouped.entries()).map(([label, items]) => ({ label, items }));
-}
-
-interface ComposerAgentSelectorProps {
-  options: ComposerAgentOption[];
-  selectedId?: string;
-  onSelect: (agentId: string) => void;
-  locked: boolean;
-  disabled: boolean;
-}
-
-function ComposerAgentSelector({
-  options,
-  selectedId,
-  onSelect,
-  locked,
-  disabled,
-}: ComposerAgentSelectorProps) {
-  const [open, setOpen] = useState(false);
-  const selected = selectedId ? (options.find((o) => o.id === selectedId) ?? null) : null;
-  const groups = useMemo(() => buildAgentGroups(options), [options]);
-  const isDisabled = disabled || locked;
-
-  const triggerLabel = selected
-    ? locked
-      ? `${selected.name} — agents can't be switched after a conversation starts`
-      : selected.name
-    : 'Select agent';
-
-  // When locked or session closed, show a static disabled icon button.
-  if (isDisabled) {
-    return (
-      <Button
-        variant="ghost"
-        size="xs"
-        icon
-        disabled
-        aria-label={triggerLabel}
-        title={triggerLabel}
-      >
-        {selected?.icon ?? <span style={{ width: '0.875rem', height: '0.875rem' }} />}
-      </Button>
-    );
-  }
-
-  return (
-    <Combobox.Root
-      items={groups}
-      value={selected ?? null}
-      onValueChange={(item: ComposerAgentOption | null) => {
-        if (!item || item.disabled) return;
-        onSelect(item.id);
-        setOpen(false);
-      }}
-      open={open}
-      onOpenChange={(next) => setOpen(next)}
-      isItemEqualToValue={(a: ComposerAgentOption, b: ComposerAgentOption) => a.id === b.id}
-      filter={(item: ComposerAgentOption, query: string) =>
-        item.name.toLowerCase().includes(query.toLowerCase())
-      }
-      autoHighlight
-    >
-      <Combobox.Trigger
-        aria-label={triggerLabel}
-        title={triggerLabel}
-        className={styles.agentTrigger}
-      >
-        {selected?.icon ?? <span className={styles.agentIconPlaceholder} />}
-      </Combobox.Trigger>
-      {/* Portaled out of the composer root — must carry the theme-bridge scope. */}
-      <Combobox.Content className={composerThemeScope} style={{ minWidth: '11.25rem' }}>
-        <Combobox.Input showTrigger={false} placeholder="Search agents…" />
-        <Combobox.List>
-          {(group: AgentGroup) => (
-            <Combobox.Group key={group.label} items={group.items}>
-              {group.label && <Combobox.Label>{group.label}</Combobox.Label>}
-              <Combobox.Collection>
-                {(item: ComposerAgentOption) => (
-                  <Combobox.Item key={item.id} value={item} disabled={item.disabled}>
-                    {item.icon && <span style={{ flexShrink: 0 }}>{item.icon}</span>}
-                    <span
-                      style={{
-                        minWidth: 0,
-                        flex: '1 1 0%',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      {item.name}
-                    </span>
-                  </Combobox.Item>
-                )}
-              </Combobox.Collection>
-            </Combobox.Group>
-          )}
-        </Combobox.List>
-      </Combobox.Content>
-    </Combobox.Root>
-  );
-}
-
 interface ComposerModeItem {
   id: string;
   name: string;
@@ -661,12 +476,7 @@ export function ChatComposer({
   isWorking = false,
   canSubmit = true,
   showSubmitButton = true,
-  value,
   placeholder,
-  agentOptions,
-  selectedAgent,
-  onAgentChange,
-  agentLocked = false,
   configurationControls,
   modelOptions,
   selectedModel,
@@ -683,7 +493,6 @@ export function ChatComposer({
   mcpServers = [],
   onSubmit,
   onInputChange,
-  onMentionInsert,
   onSubmitWhileWorking,
   onStop,
   onAttach,
@@ -696,9 +505,7 @@ export function ChatComposer({
   model,
   mentionProvider,
   renderMentionIcon,
-  queryMentions,
   queryCommands,
-  onCommand,
   onViewImage,
   notice,
   permissionRequest,
@@ -782,21 +589,6 @@ export function ChatComposer({
     if (notice) setRetainedNotice(notice);
   }, [notice]);
 
-  // Revoke object URLs for image attachments on unmount to avoid leaks.
-  // Track the latest attachments in a ref so the unmount cleanup revokes the
-  // current set rather than a stale, mount-time snapshot.
-  const attachmentsRef = useRef(attachments);
-  attachmentsRef.current = attachments;
-  useEffect(() => {
-    return () => {
-      attachmentsRef.current.forEach((att) => {
-        if (att.kind === 'image' && att.previewUrl) {
-          URL.revokeObjectURL(att.previewUrl);
-        }
-      });
-    };
-  }, []);
-
   const handleSubmit = (text: string) => {
     // Allow image-only sends: a message with attachments but no text is valid.
     const hasImages = attachments.some((a) => a.kind === 'image');
@@ -823,14 +615,7 @@ export function ChatComposer({
     if (imageFiles.length === 0) return;
 
     if (!e.clipboardData.types.some((type) => type.startsWith('text/'))) e.preventDefault();
-    if (onImageFilesDropped) {
-      onImageFilesDropped(imageFiles);
-    } else if (onAttachmentsChange) {
-      const base = attachments;
-      void Promise.all(imageFiles.map(readImageAttachment)).then((newAttachments) => {
-        onAttachmentsChange([...base, ...newAttachments]);
-      });
-    }
+    onImageFilesDropped?.(imageFiles);
   };
 
   // ── Drag-and-drop ───────────────────────────────────────────────────────────
@@ -853,14 +638,7 @@ export function ChatComposer({
     if (disabled || editingPrompt || files.length === 0) return;
 
     const imageFiles = files.filter((f) => f.type.startsWith('image/'));
-    if (imageFiles.length > 0 && onImageFilesDropped) {
-      onImageFilesDropped(imageFiles);
-    } else if (imageFiles.length > 0 && onAttachmentsChange) {
-      const base = attachments;
-      void Promise.all(imageFiles.map(readImageAttachment)).then((newAttachments) => {
-        onAttachmentsChange([...base, ...newAttachments]);
-      });
-    }
+    if (imageFiles.length > 0) onImageFilesDropped?.(imageFiles);
 
     onFilesDropped?.(files);
   };
@@ -868,10 +646,6 @@ export function ChatComposer({
   // ── Attachment removal ──────────────────────────────────────────────────────
 
   const removeAttachment = (id: string) => {
-    const att = attachments.find((a) => a.id === id);
-    if (att?.kind === 'image' && att.previewUrl) {
-      URL.revokeObjectURL(att.previewUrl);
-    }
     onAttachmentsChange?.(attachments.filter((a) => a.id !== id));
   };
 
@@ -886,15 +660,6 @@ export function ChatComposer({
   const modelItems: ModelItem[] = modelOptions
     ? Object.entries(modelOptions).map(([id, opt]) => ({ id, ...opt }))
     : [];
-  const selectedAgentItem =
-    selectedAgent && agentOptions
-      ? (agentOptions.find((a) => a.id === selectedAgent) ?? null)
-      : null;
-  const selectedAgentTitle = selectedAgentItem
-    ? agentLocked
-      ? `${selectedAgentItem.name} — agents can't be switched after a conversation starts`
-      : selectedAgentItem.name
-    : undefined;
 
   // ── Effort items ─────────────────────────────────────────────────────────────
 
@@ -921,9 +686,8 @@ export function ChatComposer({
   const collaborationModeItems: ComposerModeItem[] = collaborationModeOptions
     ? Object.entries(collaborationModeOptions).map(([id, opt]) => ({ id, ...opt }))
     : [];
-  const collaborationModeIsFirst = modelItems.length === 0 && !agentOptions?.length;
-  const permissionModeIsFirst =
-    collaborationModeItems.length === 0 && modelItems.length === 0 && !agentOptions?.length;
+  const collaborationModeIsFirst = modelItems.length === 0;
+  const permissionModeIsFirst = collaborationModeItems.length === 0 && modelItems.length === 0;
 
   const canShowQueuedPrompts =
     (queuedPrompts.length > 0 || !!editingPrompt) &&
@@ -1044,7 +808,6 @@ export function ChatComposer({
                 }
               }
             }}
-            value={value}
             placeholder={resolvedPlaceholder}
             disabled={disabled || !!editingPrompt}
             onChange={(text) => {
@@ -1053,12 +816,9 @@ export function ChatComposer({
             }}
             onSubmit={shouldHandleSubmitAttempt ? handleSubmit : undefined}
             clearOnSubmit={model ? false : undefined}
-            onMentionInsert={onMentionInsert}
             mentionProvider={mentionProvider}
             renderMentionIcon={renderMentionIcon}
-            queryMentions={queryMentions}
             queryCommands={queryCommands}
-            onCommand={onCommand}
             popupClassName={composerThemeScope}
           />
         </div>
@@ -1081,9 +841,7 @@ export function ChatComposer({
             allowEmptySubmit={editingPrompt.hasAttachments}
             renderMentionIcon={renderMentionIcon}
             queryMentions={async (query) => {
-              const items = await (mentionProvider
-                ? mentionProvider.search(query)
-                : queryMentions?.(query));
+              const items = await mentionProvider?.search(query);
               return items?.filter((item) => item.kind === 'file') ?? [];
             }}
             popupClassName={composerThemeScope}
@@ -1091,15 +849,6 @@ export function ChatComposer({
         )}
         <div className={styles.toolbar}>
           <div className={styles.toolbarLeft}>
-            {agentOptions && agentOptions.length > 0 && modelItems.length === 0 && (
-              <ComposerAgentSelector
-                options={agentOptions}
-                selectedId={selectedAgent}
-                onSelect={(id) => onAgentChange?.(id)}
-                locked={agentLocked}
-                disabled={disabled}
-              />
-            )}
             {modelItems.length > 0 && (
               <ComboboxPopover<ModelItem>
                 items={modelItems}
@@ -1111,7 +860,6 @@ export function ChatComposer({
                 searchPlaceholder="Search models…"
                 contentClassName={composerThemeScope}
                 contentStyle={{ minWidth: '12.5rem' }}
-                triggerTitle={() => selectedAgentTitle}
                 renderTrigger={(selected) => (
                   <span
                     style={{
@@ -1124,11 +872,6 @@ export function ChatComposer({
                       lineHeight: 1,
                     }}
                   >
-                    {selectedAgentItem?.icon && (
-                      <span style={{ display: 'inline-flex', flexShrink: 0 }}>
-                        {selectedAgentItem.icon}
-                      </span>
-                    )}
                     <span
                       style={{
                         minWidth: 0,
@@ -1162,8 +905,6 @@ export function ChatComposer({
                   </span>
                 )}
                 renderItemDetail={(item) => <ModelDetailCard item={item} />}
-                detailSide="right"
-                detailAlign="start"
                 renderFooter={
                   effortItems.length > 0
                     ? () => (

@@ -187,18 +187,15 @@ export function useHoverCard(): HoverCardController {
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export interface HoverCardProps {
-  /** Popover anchor — the element the card is positioned relative to. */
+  /**
+   * The parent list's popup element. The card is positioned relative to it, and events
+   * inside it are not attributed to the card, so the list keeps its own dismissal events.
+   */
   anchor: HTMLElement | null;
-  /** The parent list's own popup element, used to exclude it from
-   * `isEventInsideInteractiveLayer` checks so the card doesn't eat the list's
-   * own dismissal events. */
-  ownPopup?: HTMLElement | null;
   controller: HoverCardController;
   children: React.ReactNode;
   side?: 'top' | 'bottom' | 'left' | 'right';
   align?: 'start' | 'center' | 'end';
-  sideOffset?: number;
-  className?: string;
 }
 
 /**
@@ -212,25 +209,22 @@ export interface HoverCardProps {
  */
 export function HoverCard({
   anchor,
-  ownPopup,
   controller,
   children,
   side = 'right',
   align = 'start',
-  sideOffset = 8,
-  className,
 }: HoverCardProps) {
   const { open, popupHoverProps, handleOpenChange } = controller;
 
   const onOpenChange = useCallback(
     (next: boolean, eventDetails: PopoverRootChangeEventDetails) => {
-      if (!next && isEventInsideInteractiveLayer(eventDetails.event, ownPopup ?? null)) {
+      if (!next && isEventInsideInteractiveLayer(eventDetails.event, anchor)) {
         eventDetails.cancel();
         return;
       }
       handleOpenChange(next);
     },
-    [ownPopup, handleOpenChange]
+    [anchor, handleOpenChange]
   );
 
   if (!anchor) return null;
@@ -242,8 +236,8 @@ export function HoverCard({
         anchor={anchor}
         side={side}
         align={align}
-        sideOffset={sideOffset}
-        className={className ?? hoverCardDefault}
+        sideOffset={8}
+        className={hoverCardDefault}
         // Hovering must not move the keyboard out of the list's search box.
         initialFocus={false}
         finalFocus={false}

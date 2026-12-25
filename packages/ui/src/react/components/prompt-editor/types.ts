@@ -38,8 +38,6 @@ export interface MentionItem {
   icon?: ReactNode;
   /** Optional secondary description shown in the popup row. */
   description?: string;
-  /** When provided, selecting this item inserts raw text instead of a mention node. */
-  insertText?: string;
   /** Host-controlled resolving state for mention pills. Not included in plain-text serialization. */
   pending?: boolean;
 }
@@ -142,8 +140,6 @@ export interface PromptEditorProps {
   allowEmptySubmit?: boolean;
   /** Called when the user submits with the configured shortcut. */
   onSubmit?: (text: string) => void;
-  /** Called after a mention node is inserted. Raw insertText entries do not trigger this. */
-  onMentionInsert?: (item: MentionItem) => void;
   /**
    * Controlled mention metadata used to restore serialized @labels as rich inline nodes.
    * Entries absent from the serialized value are ignored.
