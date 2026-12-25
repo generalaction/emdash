@@ -364,9 +364,7 @@ describe('resolveLocalPtySpawn', () => {
     };
     const fileExists = (candidate: string) => {
       const normalized = candidate.toLowerCase();
-      return (
-        normalized === 'c:\\workspace\\direct.cmd' || normalized === 'c:\\tools\\claude.cmd'
-      );
+      return normalized === 'c:\\workspace\\direct.cmd' || normalized === 'c:\\tools\\claude.cmd';
     };
     for (const [command, expected] of [
       [relative, 'C:\\workspace\\direct.cmd'],
