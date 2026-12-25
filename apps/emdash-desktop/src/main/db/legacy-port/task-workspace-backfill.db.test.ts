@@ -213,4 +213,29 @@ describe('ensureImportedTaskWorkspaces', () => {
       .where(eq(workspaces.id, task.workspaceId!));
     expect(workspace).toMatchObject({ kind: 'repository', location: 'local' });
   });
+
+  it('does not abort when a task worktree path is already owned by another workspace', async () => {
+    await fixture.db.insert(tasks).values({
+      id: 'task-conflicting-path',
+      projectId: 'project-local',
+      name: 'Conflicting path task',
+      status: 'in_progress',
+      taskBranch: 'feature/conflict',
+    });
+
+    expect(() =>
+      ensureImportedTaskWorkspaces(fixture.db, new Map([['task-conflicting-path', '/repo/local']]))
+    ).not.toThrow();
+
+    const [task] = await fixture.db
+      .select({ workspaceId: tasks.workspaceId })
+      .from(tasks)
+      .where(eq(tasks.id, 'task-conflicting-path'));
+    const [workspace] = await fixture.db
+      .select({ path: workspaces.path })
+      .from(workspaces)
+      .where(eq(workspaces.id, task.workspaceId!));
+
+    expect(workspace.path).toBeNull();
+  });
 });
