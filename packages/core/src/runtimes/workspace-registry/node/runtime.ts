@@ -120,6 +120,7 @@ import type { SessionCounter, SessionKiller } from './session-cleanup';
 import { executeUpdateWorktree, type UpdateWorktreeExecutionResult } from './update-worktree';
 import { WorkspaceUsageCache } from './usage-cache';
 import { removeWorkspaceArtifacts } from './workspace-artifacts';
+import { branchNameForRef, listRemoteNames } from './remote-names';
 
 export type WorkspaceRegistryRuntimeOptions = {
   handle: StoreHandle<WorkspaceRegistryDb>;
@@ -1664,9 +1665,16 @@ export class WorkspaceRegistryRuntime {
     const branch = record.git?.branch ?? record.creation?.branch;
     // 'origin/main' → 'main': EMDASH_DEFAULT_BRANCH is a branch name, not a ref.
     const baseRef = record.creation?.baseRef;
-    const defaultBranch = baseRef?.includes('/')
-      ? baseRef.slice(baseRef.indexOf('/') + 1)
-      : baseRef;
+    let defaultBranch = baseRef;
+    if (baseRef && repositoryPath) {
+      try {
+        const remotes = await listRemoteNames(this.gitContext.exec(repositoryPath));
+        defaultBranch = branchNameForRef(baseRef, remotes);
+      } catch {
+        // Script facts are observational. Keep the local ref intact if Git's
+        // remote list is temporarily unavailable.
+      }
+    }
     return {
       workspaceId: record.id,
       ...(repositoryPath !== null ? { repositoryPath } : {}),

@@ -225,6 +225,23 @@ describe('leftover refusals', () => {
     expect(await refusal(leftover)).toBe(`git still has its admin entry ${adminEntry}`);
   });
 
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'an unreadable admin entry refuses removal',
+    async () => {
+      const leftover = await makeLeftover(repo, path.join(root, 'wt'));
+      const adminParent = path.join(repo, '.git', 'worktrees');
+      await fs.chmod(adminParent, 0o000);
+      try {
+        const result = await executeDeleteWorktree(execution(leftover));
+        expect(result).toMatchObject({ status: 'failed' });
+        expect(result.status === 'failed' && result.message).toContain('could not be checked');
+        expect(await exists(leftover)).toBe(true);
+      } finally {
+        await fs.chmod(adminParent, 0o755);
+      }
+    }
+  );
+
   it('a worktree git lists that it is, contains or sits inside, also of other repositories', async () => {
     // Listed itself: a live worktree whose .git file was pointed at a missing entry.
     const live = path.join(root, 'live');
@@ -314,6 +331,23 @@ describe('leftover refusals', () => {
       await fs.chmod(locked, 0o755);
     }
   });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'a filesystem error during path validation is a classified failure',
+    async () => {
+      const locked = path.join(root, 'locked');
+      await fs.mkdir(locked);
+      await fs.chmod(locked, 0o000);
+      try {
+        const result = await executeDeleteWorktree(
+          execution(path.join(locked, 'worktree'), { worktreePath: path.join(locked, 'worktree') })
+        );
+        expect(result).toMatchObject({ status: 'failed', class: 'transient' });
+      } finally {
+        await fs.chmod(locked, 0o755);
+      }
+    }
+  );
 
   // Needs mount privileges, e.g. `unshare -rm pnpm exec vitest run <this file>`; skipped otherwise.
   it.skipIf(!canMount())('a mount point below it', async () => {

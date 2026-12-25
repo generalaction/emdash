@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { promises as fs } from 'node:fs';
+import { chmod, promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -161,6 +161,27 @@ describe('executeCreateWorktree resolve-base', () => {
     });
 
     expect(result).toMatchObject({ status: 'failed', stage: 'resolve-base' });
+  });
+
+  it('failed post-checkout hook leaves no branch or worktree', async () => {
+    const repoPath = await makeRepo(root, 'hook-repo');
+    const hook = path.join(repoPath, '.git', 'hooks', 'post-checkout');
+    await fs.writeFile(hook, '#!/bin/sh\nexit 1\n');
+    await chmod(hook, 0o755);
+    const worktreePath = path.join(root, 'hook-wt');
+
+    const result = await executeCreateWorktree({
+      git: gitContext,
+      repositoryPath: repoPath,
+      worktreePath,
+      branch: 'feature/hook-failure',
+      baseRef: 'main',
+      onStage: () => undefined,
+    });
+
+    expect(result).toMatchObject({ status: 'failed', stage: 'add-worktree' });
+    expect(git(repoPath, 'branch', '--list', 'feature/hook-failure')).toBe('');
+    await expect(fs.lstat(worktreePath)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 });
 

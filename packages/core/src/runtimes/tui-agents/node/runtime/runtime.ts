@@ -1279,7 +1279,11 @@ export class TuiAgentsRuntime {
 
   private syncSessionState(state: TuiSessionState): void {
     const activity = this.lifecycle.activity(state.conversationId);
-    const next: TuiSessionState = { ...state };
+    const config = this.configs.get(state.conversationId);
+    const next: TuiSessionState = {
+      ...state,
+      ...(config?.input.tmux ? { tmux: true } : {}),
+    };
     if (activity.lastInputAt !== null) {
       next.lastInputAt = activity.lastInputAt;
     }

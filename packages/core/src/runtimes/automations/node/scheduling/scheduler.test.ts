@@ -79,7 +79,7 @@ async function createHarness(options: {
       return { id: `run-${identity}`, generatedName: `automation-${identity}` };
     },
   });
-  return { changed, clock, deploymentStore, execute, handle, runStore, scheduler };
+  return { changed, clock, deploymentStore, execute, handle, runStore, scheduler, transitions };
 }
 const schedulers: AutomationScheduler[] = [];
 const handles: TempStoreHandle<AutomationsDb>[] = [];
@@ -429,5 +429,44 @@ describe('AutomationScheduler', () => {
     expect(cancelled).toMatchObject({ id: run.id, status: 'cancelled' });
     const repeat = harness.scheduler.cancelRun(run.id);
     expect(repeat).toMatchObject({ id: run.id, status: 'cancelled' });
+  });
+
+  it('cancelled scheduled run is not recreated by reconcile', async () => {
+    const harness = await createHarness({});
+    schedulers.push(harness.scheduler);
+    handles.push(harness.handle);
+    harness.scheduler.start();
+    const scheduled = harness.runStore.getScheduledRun('auto-1');
+    expect(scheduled).not.toBeNull();
+    if (!scheduled) return;
+
+    harness.scheduler.cancelRun(scheduled.id);
+    harness.scheduler.reconcile();
+
+    const replacement = harness.runStore.getScheduledRun('auto-1');
+    expect(replacement).not.toBeNull();
+    expect(replacement?.scheduledAt).toBeGreaterThan(scheduled.scheduledAt!);
+  });
+
+  it('failure while recording executor failure is logged, not unhandled', async () => {
+    const harness = await createHarness({ execute: async () => { throw new Error('executor'); } });
+    schedulers.push(harness.scheduler);
+    handles.push(harness.handle);
+    const markFailed = vi.spyOn(harness.transitions, 'markFailed').mockImplementation(
+      () => {
+        throw new Error('recording failed');
+      }
+    );
+    const unhandled: unknown[] = [];
+    const onUnhandled = (error: unknown) => unhandled.push(error);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      harness.scheduler.runNow(deployment());
+      await harness.scheduler.idle();
+      expect(markFailed).toHaveBeenCalled();
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
   });
 });

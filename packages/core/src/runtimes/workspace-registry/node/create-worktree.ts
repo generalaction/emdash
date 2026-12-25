@@ -6,7 +6,7 @@ import type { BoundExec } from '#services/exec/api';
 import { isLeadingDashRef, LEADING_DASH_REF_MESSAGE, type WorkspaceGitSetup } from '../api/schemas';
 import type { RegistryGitContext } from './git-context';
 import { retryTransientLock } from './git-schedule';
-import { listRemoteNames } from './remote-names';
+import { parseRemoteRef } from './remote-names';
 import { toWorktreeListEntry, type WorktreeListEntry } from './scan/observe-git';
 import { validateWorktreePath } from './worktree-path-safety';
 
@@ -54,9 +54,18 @@ export async function executeCreateWorktree(
   let existing = false;
   let createdWorktree = false;
   let createdBranch = false;
+  let pathExistedBefore = false;
+  let branchExistedBefore = false;
+  let branchOidForRollback: string | null = null;
 
   const fail = async (stage: string, error: unknown): Promise<CreateWorktreeExecutionResult> => {
-    await rollback(exec, execution, { createdWorktree, createdBranch });
+    await rollback(exec, execution, {
+      createdWorktree,
+      createdBranch,
+      pathExistedBefore,
+      branchExistedBefore,
+      branchOidForRollback,
+    });
     return {
       status: 'failed',
       stage,
@@ -78,6 +87,7 @@ export async function executeCreateWorktree(
     if (!safe.success) {
       return { status: 'failed', stage: 'inspect', message: safe.error.message };
     }
+    pathExistedBefore = await pathExistsStrict(execution.worktreePath);
     const target = await pathIdentity(execution.worktreePath);
     const worktrees = await listWorktrees(exec);
     await pruneBlockingRegistrations(exec, worktrees, target, execution.branch);
@@ -109,6 +119,7 @@ export async function executeCreateWorktree(
     // the fetch is skipped entirely and the branch reused. The destination is always
     // host-constructed from the verb's own branch, with a plain (never force) refspec.
     const fetchBranch = execution.gitSetup?.fetchBranch;
+    branchExistedBefore = await branchExists(exec, execution.branch);
     if (fetchBranch && !(await branchExists(exec, execution.branch))) {
       execution.onStage('fetch-branch');
       try {
@@ -124,6 +135,7 @@ export async function executeCreateWorktree(
         ]);
         // The fetched branch belongs to this attempt: rollback deletes it on failure.
         createdBranch = true;
+        branchOidForRollback = await localBranchOid(exec, execution.branch);
       } catch (error) {
         return await fail('fetch-branch', error);
       }
@@ -163,6 +175,9 @@ export async function executeCreateWorktree(
 
     execution.onStage('add-worktree');
     try {
+      if (!branchExistedBefore && branchOidForRollback === null && execution.baseRef !== null) {
+        branchOidForRollback = await refOid(exec, execution.baseRef);
+      }
       // Concurrent adds against one repository are safe (conflict matrix); a transient
       // ref/index lock collision retries with short backoff instead of serializing.
       // Stop option parsing so the path and ref stay positional arguments.
@@ -243,37 +258,73 @@ export async function executeCreateWorktree(
   return { status: 'succeeded', finalPath, createdWorktree, createdBranch };
 }
 
-/**
- * Interprets a base ref of the shape `<remote>/<branch>` against the repository's
- * actual remotes. Returns null for refs that are not remote-shaped (plain local
- * branches, SHAs, tags) — those cannot be freshened by a targeted fetch.
- */
-async function parseRemoteRef(
-  exec: BoundExec,
-  baseRef: string
-): Promise<{ remote: string; branch: string } | null> {
-  const separator = baseRef.indexOf('/');
-  if (separator <= 0 || separator === baseRef.length - 1) return null;
-  const remote = baseRef.slice(0, separator);
-  const branch = baseRef.slice(separator + 1);
-  const remotes = await listRemoteNames(exec);
-  return remotes.includes(remote) ? { remote, branch } : null;
-}
-
 async function rollback(
   exec: BoundExec,
   execution: CreateWorktreeExecution,
-  created: { createdWorktree: boolean; createdBranch: boolean }
+  created: {
+    createdWorktree: boolean;
+    createdBranch: boolean;
+    pathExistedBefore: boolean;
+    branchExistedBefore: boolean;
+    branchOidForRollback: string | null;
+  }
 ): Promise<void> {
+  let listed: RegisteredWorktree[] | null = null;
   try {
-    if (created.createdWorktree) {
-      await exec.exec(['worktree', 'remove', '--force', execution.worktreePath]);
+    if (!created.pathExistedBefore) {
+      listed = await listWorktrees(exec);
+      const target = await pathIdentity(execution.worktreePath);
+      const registered = listed.find(
+        (worktree) =>
+          !worktree.prunable &&
+          worktree.identity === target &&
+          worktree.branch === execution.branch
+      );
+      if (registered) {
+        await exec.exec(['worktree', 'remove', '--force', registered.path]);
+        listed = null;
+      }
     }
-    if (created.createdBranch) {
-      await exec.exec(['branch', '-D', '--', execution.branch]);
+    if (
+      !created.branchExistedBefore &&
+      created.branchOidForRollback !== null &&
+      (listed ?? (await listWorktrees(exec))).every(
+        (worktree) => worktree.branch !== execution.branch
+      )
+    ) {
+      await exec.exec([
+        'update-ref',
+        '-d',
+        `refs/heads/${execution.branch}`,
+        created.branchOidForRollback,
+      ]);
     }
   } catch {
     // Best-effort only: leftover debris is surfaced by adoption, never hidden.
+  }
+}
+
+async function pathExistsStrict(target: string): Promise<boolean> {
+  try {
+    await fs.lstat(target);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return false;
+    throw error;
+  }
+}
+
+async function localBranchOid(exec: BoundExec, branch: string): Promise<string | null> {
+  return refOid(exec, `refs/heads/${branch}`);
+}
+
+async function refOid(exec: BoundExec, ref: string): Promise<string | null> {
+  try {
+    const result = await exec.exec(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+    return result.stdout.trim() || null;
+  } catch {
+    return null;
   }
 }
 

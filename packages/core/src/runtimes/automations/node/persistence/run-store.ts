@@ -262,6 +262,21 @@ export class AutomationRunStore {
     return row ? parseRunPayload(row.payload) : null;
   }
 
+  getLatestCronScheduledAt(automationId: AutomationId): number | null {
+    const rows = this.handle.db
+      .select({ payload: automationRuns.payload })
+      .from(automationRuns)
+      .where(eq(automationRuns.automationId, automationId))
+      .all();
+    let latest: number | null = null;
+    for (const { payload } of rows) {
+      const run = parseRunPayload(payload);
+      if (run.triggerKind !== 'cron' || run.scheduledAt === null) continue;
+      if (latest === null || run.scheduledAt > latest) latest = run.scheduledAt;
+    }
+    return latest;
+  }
+
   getNextScheduledRun(automationId: AutomationId): AutomationRun | null {
     const row = this.handle.db
       .select({ payload: automationRuns.payload })

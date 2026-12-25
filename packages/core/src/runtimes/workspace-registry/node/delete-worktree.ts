@@ -61,11 +61,20 @@ export async function executeDeleteWorktree(
     repository: execution.repositoryPath,
   });
 
-  const safe = await validateWorktreePath({
-    repoPath: execution.repositoryPath,
-    targetPath: execution.worktreePath,
-    mutation: 'remove',
-  });
+  let safe: Awaited<ReturnType<typeof validateWorktreePath>>;
+  try {
+    safe = await validateWorktreePath({
+      repoPath: execution.repositoryPath,
+      targetPath: execution.worktreePath,
+      mutation: 'remove',
+    });
+  } catch (error) {
+    return {
+      status: 'failed',
+      class: 'transient',
+      message: error instanceof Error ? error.message : String(error),
+    };
+  }
   // A removal that failed part-way leaves a directory git no longer knows (see
   // `leftoverRemovalRefusal`); only a worktree the registry created may be finished that way.
   if (!safe.success && !execution.createdByRegistry) {
@@ -294,7 +303,9 @@ async function pathExists(target: string): Promise<boolean> {
   try {
     await fs.lstat(target);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return false;
+    throw error;
   }
 }

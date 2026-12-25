@@ -81,6 +81,31 @@ describe('ConfigModel', () => {
     expect(reads).toBe(1);
   });
 
+  it('refresh after a change does not join an older read', async () => {
+    let content = 1;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reads = 0;
+    const model = new ConfigModel<{ n: number }>({
+      read: async () => {
+        reads += 1;
+        if (reads === 1) await gate;
+        return { n: content };
+      },
+    });
+
+    const first = model.refresh('a', 'a');
+    content = 2;
+    const second = model.refresh('a', 'a');
+    release();
+
+    await expect(first).resolves.toEqual({ n: 1 });
+    await expect(second).resolves.toEqual({ n: 2 });
+    expect(model.get('a')).toEqual({ n: 2 });
+  });
+
   it('fires onChanged only when the entry actually changed', async () => {
     const contents = new Map<string, number>([['a', 1]]);
     const events: Array<{

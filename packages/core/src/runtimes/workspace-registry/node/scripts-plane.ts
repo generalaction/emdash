@@ -225,11 +225,19 @@ export class ScriptRunsObserver {
     await model.states.current.refresh();
     const runs = snapshot(model.states.current).value ?? {};
     this.apply(workspacePath, identity, runs);
-    await Promise.all(
+    const settled = await Promise.allSettled(
       [...this.writes]
         .filter(([key]) => key.startsWith(`${identity}\u0000`))
         .map(([, write]) => write)
     );
+    for (const result of settled) {
+      if (result.status === 'rejected') {
+        this.logger.warn?.(`refreshing observed script runs failed`, {
+          workspacePath,
+          error: result.reason,
+        });
+      }
+    }
     return runs;
   }
 
@@ -303,7 +311,7 @@ export class ScriptRunsObserver {
       return this.writes.get(key) ?? Promise.resolve();
     }
     this.seen.set(key, { runId: run.runId, provenance: run.provenance, status: run.status });
-    const write = Promise.resolve(
+    const write = Promise.resolve().then(() =>
       this.onRun({
         workspacePath,
         script: run.script,
@@ -315,6 +323,21 @@ export class ScriptRunsObserver {
       })
     );
     this.writes.set(key, write);
+    void write.then(
+      undefined,
+      () => {
+        if (this.writes.get(key) !== write) return;
+        this.writes.delete(key);
+        const current = this.seen.get(key);
+        if (
+          current?.runId === run.runId &&
+          current.provenance === run.provenance &&
+          current.status === run.status
+        ) {
+          this.seen.delete(key);
+        }
+      }
+    );
     return write;
   }
 }

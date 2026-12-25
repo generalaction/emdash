@@ -32,9 +32,11 @@ export function createSessionCounter(clients: WorkspaceSessionClients): SessionC
       if (!session.suspended && cwdUnder(root, session.cwd)) count += 1;
     }
     for (const session of Object.values(tuiSnapshot.data)) {
+      if (session.status === 'exited' && !session.tmux) continue;
       if (cwdUnder(root, session.cwd)) count += 1;
     }
     for (const session of Object.values(terminalSnapshot.data)) {
+      if (session.status === 'exited' && !session.tmux) continue;
       if (containsAbsolute(root, session.key.workspace.path)) count += 1;
     }
     return count;

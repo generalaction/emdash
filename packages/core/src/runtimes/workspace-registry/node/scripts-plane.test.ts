@@ -155,6 +155,24 @@ describe('ScriptRunsObserver', () => {
     expect(seen[0]?.status).toBe('succeeded');
   });
 
+  it('a failed run write is retried and does not poison refresh', async () => {
+    observer.dispose();
+    let attempts = 0;
+    observer = new ScriptRunsObserver({
+      client: wire.client,
+      onRun: async () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error('temporary write failure');
+      },
+    });
+    const observed = run({ runId: 'r1', status: 'succeeded', finishedAt: 2 });
+
+    await expect(observer.settle('/ws/a', observed)).rejects.toThrow('temporary write failure');
+    await expect(observer.settle('/ws/a', observed)).resolves.toBeUndefined();
+    await expect(observer.refresh('/ws/a')).resolves.toEqual({});
+    expect(attempts).toBe(2);
+  });
+
   it('a settled run vanishing from the model is not a cancellation', async () => {
     observer.sync(new Set(['/ws/a']));
     states({ workspacePath: '/ws/a' }).update(() => ({

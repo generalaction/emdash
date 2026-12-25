@@ -1,4 +1,4 @@
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { lstat, readdir, readFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { listGitWorktrees, shortBranchName, type GitWorktreeListEntry } from '#primitives/git/api';
 import type { BoundExec } from '#services/exec/api';
@@ -315,8 +315,17 @@ async function readTrackedDiffStats(
       maxBuffer: STATUS_MAX_BUFFER,
     }));
   } catch {
-    // Unborn HEAD: no tracked baseline; untracked counting carries the additions.
-    return { added: 0, deleted: 0 };
+    // An unborn repository has no tracked baseline. Other failures leave the
+    // tracked component unavailable so callers do not report false zeroes.
+    try {
+      await exec.exec(['rev-parse', '--verify', '-q', 'HEAD'], {
+        timeoutMs: EXEC_TIMEOUT_MS,
+        maxBuffer: STATUS_MAX_BUFFER,
+      });
+    } catch {
+      return { added: 0, deleted: 0 };
+    }
+    return null;
   }
   let added = 0;
   let deleted = 0;
@@ -356,7 +365,12 @@ async function countUntrackedLines(
   let bytesRead = 0;
   for (const relativePath of untracked) {
     try {
-      const info = await stat(join(workspacePath, relativePath));
+      const info = await lstat(join(workspacePath, relativePath));
+      if (info.isSymbolicLink()) {
+        cache?.set(relativePath, { size: info.size, mtimeMs: info.mtimeMs, lines: 1 });
+        added += 1;
+        continue;
+      }
       if (!info.isFile()) continue;
 
       const hit = cache?.get(relativePath);
