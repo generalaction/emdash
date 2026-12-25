@@ -27,9 +27,8 @@ const externalDeps = [
   '@tanstack/react-store',
 ].map(externalizeDep);
 
-// @vitejs/plugin-react is intentionally omitted from the lib build.
-// Vite's esbuild handles React JSX natively via tsconfig "jsx": "react-jsx".
-// The plugin is only needed for Storybook (HMR / React Refresh).
+// @vitejs/plugin-react is intentionally omitted from the lib build: Vite transforms JSX itself
+// (tsconfig "jsx": "react-jsx").
 
 export default defineConfig({
   resolve: {
