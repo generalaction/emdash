@@ -36,7 +36,6 @@ export interface SettingsKeybindingGroup {
 
 export interface MenuKeybindingSnapshotEntry {
   readonly commandId: string;
-  readonly title: string;
   readonly accelerator: string | null;
 }
 
@@ -97,7 +96,6 @@ export class KeybindingService {
         const chord = this.chordFor(command.id);
         return Object.freeze({
           commandId: command.id,
-          title: command.title,
           accelerator: chord ? toElectronAccelerator(chord) : null,
         });
       })

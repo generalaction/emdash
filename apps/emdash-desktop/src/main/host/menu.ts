@@ -15,7 +15,6 @@ import { telemetryService } from '@main/lib/telemetry';
 
 export interface MenuKeybindingSnapshotEntry {
   readonly commandId: string;
-  readonly title: string;
   readonly accelerator: string | null;
 }
 
@@ -28,7 +27,6 @@ let currentKeybindings: readonly MenuKeybindingSnapshotEntry[] = MENU_ITEMS.map(
     : null;
   return {
     commandId: command.id,
-    title: command.title,
     accelerator: chord ? toElectronAccelerator(chord) : null,
   };
 });

@@ -119,7 +119,6 @@ export const desktopHostContract = defineContract({
     input: z.array(
       z.object({
         commandId: z.string(),
-        title: z.string(),
         accelerator: z.string().nullable(),
       })
     ),
@@ -173,8 +172,6 @@ export const desktopHostContract = defineContract({
   toggleMaximizeWindow: procedure({ input: z.void(), output: z.custom<ActionResult>() }),
   closeWindow: procedure({ input: z.void(), output: z.custom<ActionResult>() }),
   isWindowMaximized: procedure({ input: z.void(), output: z.boolean() }),
-  getAppVersion: procedure({ input: z.void(), output: z.string() }),
-  getElectronVersion: procedure({ input: z.void(), output: z.string() }),
   getPlatform: procedure({ input: z.void(), output: z.custom<NodePlatform>() }),
   getPlatformDisplayName: procedure({ input: z.void(), output: z.string() }),
   getDiagnosticLogAttachment: procedure({

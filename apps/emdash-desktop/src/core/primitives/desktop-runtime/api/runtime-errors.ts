@@ -1,6 +1,5 @@
-import { hostRef, type HostRef } from '@emdash/core/primitives/host/api';
+import { hostRef } from '@emdash/core/primitives/host/api';
 import {
-  runtimeHostNotConfigured,
   runtimeHostUnavailable,
   type RuntimeResolveError,
 } from '@emdash/core/primitives/runtime-resolution/api';
@@ -21,11 +20,4 @@ export function remoteRuntimeUnavailable(
     hostRef('remote', connectionId),
     CAPABILITY_UNAVAILABLE_MESSAGES[capability]
   );
-}
-
-export function runtimeCapabilityNotConfigured(
-  host: HostRef,
-  capability: DesktopRuntimeCapability
-): RuntimeResolveError {
-  return runtimeHostNotConfigured(host, CAPABILITY_UNAVAILABLE_MESSAGES[capability]);
 }
