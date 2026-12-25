@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { resolveLocalPtySpawn } from '#services/pty/api';
-import { planExecutableLaunch, toChildProcessLaunch } from './executable-launch';
+import { planExecutableLaunch, toChildProcessLaunch } from '#primitives/exec/api';
 
 const scratch = process.platform === 'win32' ? mkdtempSync(join(tmpdir(), 'emdash-cmd-')) : '';
 afterAll(() => {
