@@ -22,6 +22,10 @@ export function SignInStep({ onComplete }: { onComplete: () => void }) {
       if (skippedSignInRef.current) {
         return;
       }
+      if (result.providerTokenWarning) {
+        setError(`GitHub was not connected: ${result.providerTokenWarning}`);
+        return;
+      }
       onComplete();
     } catch (err) {
       if (skippedSignInRef.current) return;
@@ -33,6 +37,13 @@ export function SignInStep({ onComplete }: { onComplete: () => void }) {
     skippedSignInRef.current = true;
     onComplete();
   };
+
+  const errorMessage = error ? (
+    <div className="bg-destructive/10 text-destructive flex items-start gap-1.5 rounded-md px-2.5 py-2 text-xs">
+      <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" />
+      <span>{error}</span>
+    </div>
+  ) : null;
 
   if (sessionLoading) {
     return (
@@ -68,6 +79,7 @@ export function SignInStep({ onComplete }: { onComplete: () => void }) {
             )}
           </div>
         </div>
+        {errorMessage}
         <Button variant="primary" size="lg" onClick={onComplete}>
           Continue
         </Button>
@@ -96,12 +108,7 @@ export function SignInStep({ onComplete }: { onComplete: () => void }) {
           <LogIn className="h-4 w-4" />
           {signInMutation.isPending ? 'Signing in…' : 'Sign in with GitHub'}
         </Button>
-        {error && (
-          <div className="bg-destructive/10 text-destructive flex items-start gap-1.5 rounded-md px-2.5 py-2 text-xs">
-            <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
+        {errorMessage}
         <Button size="lg" variant="secondary" onClick={handleSkip}>
           Skip for now
         </Button>

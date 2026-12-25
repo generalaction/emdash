@@ -154,6 +154,8 @@ export const AutomationRow = observer(function AutomationRow({
                 </span>
               );
             })()
+          ) : latestRunQuery.error ? (
+            <span className="text-sm text-foreground-error">Could not load runs</span>
           ) : (
             <span className="text-sm text-foreground-passive">No runs</span>
           )}

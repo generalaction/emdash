@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   collectTerminalSearchMatches,
   getNextTerminalSearchIndex,
@@ -72,6 +72,27 @@ describe('terminal-search', () => {
     expect(collectTerminalSearchMatches(makeCellBuffer(['中ab'], 4), 'ab')).toEqual([
       { row: 0, col: 2, length: 2 },
     ]);
+  });
+
+  it('selects the whole cell when a match ends inside a combined character', () => {
+    const cells = ['x', 'e\u0301', 'y'];
+    const line = {
+      length: cells.length,
+      getCell: (index: number) =>
+        cells[index] ? { getChars: () => cells[index]!, getWidth: () => 1 } : undefined,
+      translateToString: () => cells.join(''),
+    };
+    expect(collectTerminalSearchMatches({ length: 1, getLine: () => line }, 'e')).toEqual([
+      { row: 0, col: 1, length: 1 },
+    ]);
+  });
+
+  it('reads the cells of a row once per search', () => {
+    const buffer = makeCellBuffer(['aaaaaaaa'], 8);
+    const line = buffer.getLine(0) as unknown as { getCell(index: number): unknown };
+    const getCell = vi.spyOn(line, 'getCell');
+    expect(collectTerminalSearchMatches(buffer, 'a')).toHaveLength(8);
+    expect(getCell).toHaveBeenCalledTimes(8);
   });
 
   it('measures a match that wraps onto the next row in cells', () => {
