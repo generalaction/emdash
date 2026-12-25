@@ -167,4 +167,21 @@ describe('TaskComposition initial conversation tab', () => {
     expect(harness.tabOrder).toEqual(['restored', 'opened-during-load']);
     expect(harness.activeTab).toBe('opened-during-load');
   });
+
+  it('releases a queued tab when conversation loading fails', async () => {
+    let rejectLoad!: (error: Error) => void;
+    const harness = createHarness({
+      conversations: [['initial', { isInitialConversation: true, data: { type: 'acp' } }]],
+      load: new Promise<void>((_resolve, reject) => (rejectLoad = reject)),
+    });
+
+    const seeded = harness.seed();
+    await drainMicrotasks();
+    harness.open('browser', { conversationId: 'opened-before-failure' });
+    rejectLoad(new Error('conversation list unavailable'));
+
+    await expect(seeded).rejects.toThrow('conversation list unavailable');
+    expect(harness.openedTabIds).toEqual(['opened-before-failure']);
+    expect(harness.activeTab).toBe('opened-before-failure');
+  });
 });

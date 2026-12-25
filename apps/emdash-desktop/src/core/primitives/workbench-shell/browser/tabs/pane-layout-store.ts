@@ -391,12 +391,6 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
       : (snapshot.groups[0]?.groupId ?? this.activePaneId);
   }
 
-  /**
-   * Restores the persisted snapshot from the memento, resolving true when a
-   * stored layout was applied. Awaiting the memento's `ready` makes restore
-   * ordering a store guarantee: a hydrate() racing a slow memento hydration
-   * waits for the stored value instead of silently skipping the restore.
-   */
   prepareHydration(): void {
     if (!this._disposed) this._hydrating = true;
   }
@@ -411,6 +405,12 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
     this._replayPendingOpens();
   }
 
+  /**
+   * Restores the persisted snapshot from the memento, resolving true when a
+   * stored layout was applied. Awaiting the memento's `ready` makes restore
+   * ordering a store guarantee: a hydrate() racing a slow memento hydration
+   * waits for the stored value instead of silently skipping the restore.
+   */
   async hydrate(): Promise<boolean> {
     if (this._hydrationPromise) return this._hydrationPromise;
     this.prepareHydration();
