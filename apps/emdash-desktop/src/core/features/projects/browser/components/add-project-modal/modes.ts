@@ -94,10 +94,7 @@ export function useCloneMode(defaultPath: string) {
 }
 
 export function extractRepoName(url: string): string {
-  try {
-    const parts = url.replace(/\.git$/, '').split('/');
-    return parts[parts.length - 1] ?? '';
-  } catch {
-    return '';
-  }
+  // `:` also separates the path of an scp-style remote such as `git@host:repo.git`.
+  const lastSegment = url.split(/[/:]/).filter(Boolean).at(-1) ?? '';
+  return lastSegment.replace(/\.git$/, '');
 }
