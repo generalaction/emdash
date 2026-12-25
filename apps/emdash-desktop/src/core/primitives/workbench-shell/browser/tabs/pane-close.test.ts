@@ -124,7 +124,7 @@ describe('reopen closed tab', () => {
   }
 
   function pathsOf(pane: PaneStore): string[] {
-    return pane.entriesOfKind<TabEntry<{ path: string }>>('file').map((entry) => entry.state.path);
+    return pane.tabOrder.map((id) => (pane.entries.get(id)!.state as { path: string }).path);
   }
 
   function initCount(init: ReturnType<typeof fileRegistry>['init'], path: string): number {
