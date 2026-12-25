@@ -103,7 +103,8 @@ describe('ACP initial queue persistence', () => {
       await expect(starting).resolves.toMatchObject({ success: false });
       await vi.waitFor(() =>
         expect(peek(runtime.sessionLiveModels(input.conversationId)!.states.state)).toMatchObject({
-          kind: 'suspended',
+          lifecycle: 'closed',
+          suspended: true,
           returnedPrompts: [
             expect.objectContaining({ text: 'first' }),
             expect.objectContaining({ text: 'second' }),
@@ -165,7 +166,8 @@ describe('ACP initial queue persistence', () => {
       await expect(stopping).resolves.toMatchObject({ success: true });
       await vi.waitFor(() =>
         expect(peek(runtime.sessionLiveModels(input.conversationId)!.states.state)).toMatchObject({
-          kind: 'suspended',
+          lifecycle: 'closed',
+          suspended: true,
           returnedPrompts: [
             expect.objectContaining({ text: 'first' }),
             expect.objectContaining({ text: 'second' }),
