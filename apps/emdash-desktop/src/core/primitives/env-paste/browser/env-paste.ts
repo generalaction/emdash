@@ -35,21 +35,18 @@ export function replaceEnvEntryWithPaste<T extends EnvPasteEntry>(
 }
 
 function stripInlineComment(value: string): string {
-  let quote: string | undefined;
+  const first = value[0];
+  let quote: string | undefined =
+    first === '"' || first === "'" || first === '`' ? first : undefined;
 
-  for (let i = 0; i < value.length; i++) {
+  for (let i = quote ? 1 : 0; i < value.length; i++) {
     const char = value[i];
     if (quote) {
       if (char === quote) quote = undefined;
       continue;
     }
 
-    if (char === '"' || char === "'" || char === '`') {
-      quote = char;
-      continue;
-    }
-
-    if (char === '#' && i > 0 && /\s/.test(value[i - 1])) {
+    if (char === '#' && (i === 0 || /\s/.test(value[i - 1]!))) {
       return value.slice(0, i);
     }
   }
