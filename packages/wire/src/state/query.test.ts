@@ -5,12 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { snapshot } from './core';
 import { pokeChannel } from './poke';
 import { query } from './query';
-import {
-  createRecordingLane,
-  recordSnapshots,
-  settleAsync,
-  type RecordedSnapshots,
-} from './testing';
+import { recordSnapshots, settleAsync, type RecordedSnapshots } from './testing';
 
 describe('state query', () => {
   let scope: Scope;
@@ -243,19 +238,6 @@ describe('state query', () => {
     await clock.advanceBy(20);
     expect(fetchCount).toBe(2);
     await recorded.dispose();
-  });
-
-  it('runs refresh work through the configured lane', async () => {
-    const lane = createRecordingLane();
-    const model = query({
-      fetch: async () => 1,
-      lane,
-      scope,
-    });
-
-    await model.refresh();
-
-    expect(lane.runs).toEqual([1]);
   });
 
   it('delivers mutation ids from a refresh superseded by a settle', async () => {

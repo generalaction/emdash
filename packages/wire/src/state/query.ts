@@ -12,10 +12,6 @@ import {
 } from './core';
 import type { PokeSubscription } from './poke';
 
-export type QueryLane = {
-  run<T>(work: () => Promise<T> | T): Promise<T>;
-};
-
 export type QueryOptions<T> = {
   fetch: (context: { signal: AbortSignal }) => Promise<T>;
   pokes?: readonly PokeSubscription[];
@@ -23,7 +19,6 @@ export type QueryOptions<T> = {
   initial?: T;
   debounceMs?: number;
   revalidateEveryMs?: number;
-  lane?: QueryLane;
   name?: string;
   onError?: (error: unknown) => void;
   clock?: Clock;
@@ -165,9 +160,7 @@ class QueryNode<T> extends StateNode<T | undefined> implements Query<T> {
       const controller = new AbortController();
       this.controller = controller;
       try {
-        const fresh = await this.withLane(() =>
-          this.queryOptions.fetch({ signal: controller.signal })
-        );
+        const fresh = await this.queryOptions.fetch({ signal: controller.signal });
         this.assertActive();
         if (this.settleVersion !== startedAtSettleVersion) {
           // Superseded: the fetched value is discarded, but its mutation ids
@@ -263,10 +256,6 @@ class QueryNode<T> extends StateNode<T | undefined> implements Query<T> {
   private clearDebounce(): void {
     this.debounceTimer?.dispose();
     this.debounceTimer = undefined;
-  }
-
-  private withLane<R>(work: () => Promise<R>): Promise<R> {
-    return this.queryOptions.lane ? this.queryOptions.lane.run(work) : work();
   }
 
   private assertActive(): void {

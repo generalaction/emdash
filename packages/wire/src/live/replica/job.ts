@@ -1,5 +1,4 @@
 import type { PendingLease, Unsubscribe } from '@emdash/shared';
-import { stableStringify } from '@emdash/shared/util';
 import type { z } from 'zod';
 import type { LiveSnapshot, LiveSource, LiveUpdate } from '../../api/channel';
 import type { LiveJobClientHandle } from '../../api/client';
@@ -13,7 +12,7 @@ import type {
 import type { WireInstrumentation } from '../../api/instrumentation';
 import { WireError } from '../../api/protocol';
 import { resyncRetry } from '../follower';
-import { LiveJobCancelledError, LiveJobClient, LiveJobFailedError } from '../job';
+import { LiveJobClient } from '../job';
 import { liveJobStateSchema } from '../protocol';
 import type { LiveJobState } from '../protocol';
 import { LiveStateSource } from '../state';
@@ -200,7 +199,6 @@ export function createLiveJobReplicaCache<Def extends LiveJobEndpointDef>(
   options: LiveJobReplicaCacheOptions<Def> = {}
 ): LiveJobReplicaCache<Def> {
   const source = createReplicaResourceCache<string, ReplicaJob<Def>>({
-    key: stableStringify,
     lingerMs: options.lingerMs,
     async create(jobId, scope) {
       const { store, ...replicaOptions } = options;
@@ -243,8 +241,6 @@ export function isLiveJobReplicaCache(value: unknown): value is LiveJobReplicaCa
     (value as { kind?: unknown }).kind === 'liveJobReplicaCache'
   );
 }
-
-export { LiveJobCancelledError, LiveJobFailedError };
 
 export function createPlainJobStore<T>(): JobStore<T> {
   let ready = false;

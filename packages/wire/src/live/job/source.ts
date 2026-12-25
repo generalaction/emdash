@@ -19,23 +19,11 @@ export type LiveJobHandler<I, P, R, E> = (
   ctx: LiveJobContext<P>
 ) => Promise<Result<R, E>> | Result<R, E>;
 
-export type LiveJobListEntry = {
-  jobId: string;
-  status: LiveJobState<unknown, unknown, unknown>['status'];
-  startedAt: number;
-  finishedAt?: number;
-};
-
 export type LiveJobSourceOptions<E = unknown> = {
-  scope?: Scope;
-  generation?: number;
   terminalRetainMs?: number;
   idFactory?: () => string;
   clock?: Clock | (() => number);
   toError?: (err: unknown) => E;
-  onRunStarted?: (entry: LiveJobListEntry) => void;
-  onRunChanged?: (entry: LiveJobListEntry) => void;
-  onRunEvicted?: (jobId: string) => void;
 };
 
 type LiveJobRun<P, R, E> = {
@@ -57,9 +45,8 @@ type LiveJobRun<P, R, E> = {
  * the configured eviction delay expires.
  */
 export class LiveJobSource<I, P, R, E> {
-  private readonly scope: Scope;
+  private readonly scope = createScope({ label: 'live-job' });
   private readonly runs = new Map<string, LiveJobRun<P, R, E>>();
-  private readonly generation: number | undefined;
   private readonly terminalRetainMs: number;
   private readonly idFactory: () => string;
   private readonly clock: Clock;
@@ -69,10 +56,6 @@ export class LiveJobSource<I, P, R, E> {
     private readonly handler: LiveJobHandler<I, P, R, E>,
     private readonly options: LiveJobSourceOptions<E> = {}
   ) {
-    this.scope = options.scope
-      ? options.scope.child('live-job')
-      : createScope({ label: 'live-job' });
-    this.generation = options.generation;
     this.terminalRetainMs = Math.max(0, options.terminalRetainMs ?? LIVE_JOB_TERMINAL_RETAIN_MS);
     this.idFactory = options.idFactory ?? (() => crypto.randomUUID());
     this.clock = normalizeClock(options.clock);
@@ -93,7 +76,7 @@ export class LiveJobSource<I, P, R, E> {
         progress: [],
         progressCount: 0,
       },
-      this.generation ?? now
+      now
     );
     const run: LiveJobRun<P, R, E> = {
       scope: jobScope,
@@ -104,7 +87,6 @@ export class LiveJobSource<I, P, R, E> {
     run.execution = jobScope.run('execute', (signal) => this.execute(jobId, input, run, signal));
 
     this.runs.set(jobId, run);
-    this.options.onRunStarted?.(this.toListEntry(jobId, run));
 
     return { jobId };
   }
@@ -216,14 +198,12 @@ export class LiveJobSource<I, P, R, E> {
 
   private scheduleEviction(jobId: string, run: LiveJobRun<P, R, E>): void {
     if (this.runs.get(jobId) !== run) return;
-    this.options.onRunChanged?.(this.toListEntry(jobId, run));
     run.evictionTimer?.dispose();
     run.evictionTimer = this.clock.schedule(
       this.terminalRetainMs,
       () => {
         if (this.runs.get(jobId) !== run) return;
         this.runs.delete(jobId);
-        this.options.onRunEvicted?.(jobId);
         void run.scope.dispose(new Error(`Live job '${jobId}' evicted`));
       },
       { unref: true }
@@ -236,16 +216,6 @@ export class LiveJobSource<I, P, R, E> {
 
   private isRunning(run: LiveJobRun<P, R, E>): boolean {
     return run.model.snapshot().data.status === 'running';
-  }
-
-  private toListEntry(jobId: string, run: LiveJobRun<P, R, E>): LiveJobListEntry {
-    const state = run.model.snapshot().data;
-    return {
-      jobId,
-      status: state.status,
-      startedAt: state.startedAt,
-      finishedAt: state.status === 'running' ? undefined : state.finishedAt,
-    };
   }
 }
 

@@ -1,5 +1,4 @@
 import { createEmitter, type PendingLease, type Unsubscribe } from '@emdash/shared';
-import { stableStringify } from '@emdash/shared/util';
 import type { LiveLogSnapshotData, LiveSnapshot, LiveSource, LiveUpdate } from '../../api/channel';
 import type { LiveLogClientHandle } from '../../api/client';
 import type { LiveLogEndpointDef, LiveLogKey } from '../../api/define';
@@ -142,7 +141,6 @@ export function createLiveLogReplicaCache<Def extends LiveLogEndpointDef>(
   options: LiveLogReplicaCacheOptions = {}
 ): LiveLogReplicaCache<Def> {
   const source = createReplicaResourceCache<LiveLogKey<Def>, ReplicaLog>({
-    key: stableStringify,
     lingerMs: options.lingerMs,
     async create(key, scope) {
       const { store, ...replicaOptions } = options;

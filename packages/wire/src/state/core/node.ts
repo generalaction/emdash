@@ -27,7 +27,6 @@ export type Readable<T> = {
 };
 
 export type StateInstrumentation = {
-  turnFlushed?: () => void;
   nodePublished?: (name: string | undefined) => void;
   nodeRecomputed?: (name: string | undefined) => void;
   observerError?: (error: unknown, name: string | undefined) => void;
@@ -79,10 +78,6 @@ export abstract class StateNode<T> {
       revision: 0,
     };
     nodeConstructed(this as unknown as StateNode<unknown>);
-  }
-
-  get __stateInstrumentation(): StateInstrumentation | undefined {
-    return this.options.instrumentation;
   }
 
   peek(): T {
@@ -198,7 +193,6 @@ export abstract class StateNode<T> {
     if (this.notificationQueued) return;
     this.notificationQueued = true;
     enqueueNotification({
-      __stateInstrumentation: this.options.instrumentation,
       __flush: () => {
         this.notificationQueued = false;
         const snapshot = this.currentSnapshot();

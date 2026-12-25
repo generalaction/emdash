@@ -47,4 +47,4 @@ export {
 } from './optimistic';
 export { pin } from './pin';
 export { pokeChannel, type PokeChannel, type PokeSubscription } from './poke';
-export { query, type Query, type QueryLane, type QueryOptions } from './query';
+export { query, type Query, type QueryOptions } from './query';

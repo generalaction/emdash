@@ -1,26 +1,17 @@
-import { createScope, type Scope } from '@emdash/shared/concurrency';
+import { createScope } from '@emdash/shared/concurrency';
 import { observe, flushStateTurn, type Readable, type Snapshot } from './core';
-import type { QueryLane } from './query';
 
 export type RecordedSnapshots<T> = {
   readonly snapshots: Snapshot<T>[];
-  readonly scope: Scope;
   dispose(): Promise<void>;
 };
 
-export function recordSnapshots<T>(
-  node: Readable<T>,
-  options: { immediate?: boolean } = {}
-): RecordedSnapshots<T> {
+export function recordSnapshots<T>(node: Readable<T>): RecordedSnapshots<T> {
   const scope = createScope();
   const snapshots: Snapshot<T>[] = [];
-  observe(node, (current) => snapshots.push(current), {
-    scope,
-    immediate: options.immediate,
-  });
+  observe(node, (current) => snapshots.push(current), { scope });
   return {
     snapshots,
-    scope,
     dispose: () => scope.dispose(),
   };
 }
@@ -30,15 +21,4 @@ export async function settleAsync(turns = 4): Promise<void> {
     await Promise.resolve();
     flushStateTurn();
   }
-}
-
-export function createRecordingLane(): QueryLane & { readonly runs: number[] } {
-  const runs: number[] = [];
-  return {
-    runs,
-    async run<T>(work: () => Promise<T> | T): Promise<T> {
-      runs.push(runs.length + 1);
-      return await work();
-    },
-  };
 }

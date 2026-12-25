@@ -1,5 +1,4 @@
 import type { PendingLease } from '@emdash/shared';
-import { stableStringify } from '@emdash/shared/util';
 import type { LiveMutationResult } from '../../api/channel';
 import type {
   MutationCallOptions,
@@ -36,7 +35,6 @@ export function createLiveModelReplicaCache<Group extends LiveModelDef>(
   options: LiveModelReplicaCacheOptions<Group> = {}
 ): LiveModelReplicaCache<Group> {
   const source = createReplicaResourceCache<LiveModelKey<Group>, ReplicaInstance<Group>>({
-    key: stableStringify,
     lingerMs: options.lingerMs,
     async create(key, scope) {
       const instance = buildReplicaInstance(contract, key, {

@@ -21,7 +21,7 @@ import { query, type Query } from './query';
  *    `mutationIds` of some committed snapshot by quiescence, across superseded, coalesced and
  *    failed fetches.
  *
- * Not covered: revalidation timers (`revalidateEveryMs`), lanes and custom equality. A query whose
+ * Not covered: revalidation timers (`revalidateEveryMs`) and custom equality. A query whose
  * revalidation timer never re-arms passes.
  *
  * Guards:

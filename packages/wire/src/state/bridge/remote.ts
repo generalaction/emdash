@@ -47,7 +47,7 @@ export function remote<Group extends LiveModelDef>(
   const replica = createLiveModelReplicaCache(contract, client, options);
   scope.add(() => replica.dispose());
 
-  const members: RemoteModel<Group> = family(
+  return family(
     (key: LiveModelKey<Group>, scope) => {
       const stateCells: Record<string, Cell<unknown>> = {};
       const remoteStates: Record<string, RemoteState<unknown>> = {};
@@ -156,13 +156,6 @@ export function remote<Group extends LiveModelDef>(
       name: `remote:${contract.id}`,
     }
   );
-
-  const disposeMembers = members.dispose;
-  members.dispose = async () => {
-    await disposeMembers();
-    await replica.dispose();
-  };
-  return members;
 }
 
 type Attachment<Group extends LiveModelDef> = {

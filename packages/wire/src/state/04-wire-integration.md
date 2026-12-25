@@ -74,8 +74,8 @@ type ExposedMutationContext<Def, Name> = Readonly<{
 
 A mutation handler:
 
-1. Performs the external write (through the same `lane` the affected queries
-   use, when the source needs serialization).
+1. Performs the external write (through the same lane the affected queries'
+   fetches use, when the source needs serialization).
 2. Applies the result — `q.settle(reducer, { mutationIds: [ctx.mutationId] })`
    when the outcome is known (file tree), or `channel.poke()` +
    `q.refresh({ mutationIds: [ctx.mutationId] })` when it must be re-read

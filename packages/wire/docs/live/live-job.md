@@ -40,15 +40,12 @@ const { jobId } = jobs.start({ target: 'desktop' });
 
 Options:
 
-- `generation`: optional fixed generation for every job state model.
 - `terminalRetainMs`: how long terminal state remains attachable. Default:
   `LIVE_JOB_TERMINAL_RETAIN_MS` (5 minutes).
 - `idFactory`: custom job id factory, useful for deterministic tests.
 - `clock`: custom timestamp source, useful for deterministic tests.
 - `toError`: optional fallback for unexpected thrown errors. Domain failures
   should be returned as `err(error)` from the handler.
-- `onRunStarted`, `onRunChanged`, and `onRunEvicted`: optional hooks for callers
-  that want to maintain their own job listing.
 
 Handlers receive `LiveJobContext`:
 

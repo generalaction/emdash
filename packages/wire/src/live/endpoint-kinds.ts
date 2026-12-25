@@ -349,13 +349,7 @@ function createLiveJob(
   impl: JobImpl<LiveJobEndpointDef>
 ): LiveJobSource<unknown, unknown, unknown, unknown> {
   return new LiveJobSource<unknown, unknown, unknown, unknown>(
-    async (input, ctx) => {
-      return await impl.run(input, {
-        jobId: ctx.jobId,
-        signal: ctx.signal,
-        progress: (progress) => ctx.progress(progress),
-      });
-    },
+    (input, ctx) => impl.run(input, ctx),
     {
       toError: impl.toError,
     }
