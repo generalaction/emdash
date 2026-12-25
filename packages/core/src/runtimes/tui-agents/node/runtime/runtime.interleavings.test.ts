@@ -23,7 +23,8 @@ import { TuiAgentsRuntime } from './runtime';
 const SEEDS = Number(process.env.TUI_INTERLEAVING_SEEDS ?? 3000);
 const STEPS = 32;
 const KEYS = ['k1', 'k2'] as const;
-type Key = (typeof KEYS)[number];
+const VARIED_KEYS = ['k1', 'k2', 'k3'] as const;
+type Key = (typeof VARIED_KEYS)[number];
 type OpKind = 'start' | 'resume' | 'delete' | 'kill' | 'deactivate' | 'idle' | 'stop' | 'resize';
 /** Idle threshold given to the runtime; idle sweeps run at random points. */
 const IDLE_MS = 1_000;
@@ -597,7 +598,6 @@ describe('TuiAgentsRuntime randomized interleavings', () => {
         kind: OpKind;
         nonce?: string;
         done: boolean;
-        result?: { success: boolean; data?: { outcome?: string } };
       }> = [];
       const spawned: Array<{
         proc: FakePtyProcess;
@@ -698,15 +698,6 @@ describe('TuiAgentsRuntime randomized interleavings', () => {
         logger: noopLogger,
       });
 
-      const _internals = runtime as unknown as {
-        sessions: Map<string, { pty: { getPid(): number | undefined } | null } | undefined>;
-        registry: { get(key: string): { getPid(): number | undefined } | undefined };
-        gitCredentialChannels: { held: Map<string, string> };
-        promptSpills: Map<string, unknown>;
-        configs: Map<string, unknown>;
-        generations: Map<string, number>;
-      };
-
       const list = () =>
         peek(runtime.sessionsLiveModel.get(undefined)!.states.list) as Record<
           string,
@@ -789,7 +780,7 @@ describe('TuiAgentsRuntime randomized interleavings', () => {
             ];
             issue(
               kinds[Math.floor(random() * kinds.length)]!,
-              KEYS[Math.floor(random() * KEYS.length)]!
+              VARIED_KEYS[Math.floor(random() * VARIED_KEYS.length)]!
             );
             await settleAll();
           } else if (r < 0.78) {
@@ -826,9 +817,9 @@ describe('TuiAgentsRuntime randomized interleavings', () => {
         }
 
         await quiesce();
-        for (const key of KEYS) issue('delete', key);
+        for (const key of VARIED_KEYS) issue('delete', key);
         await quiesce();
-        for (const key of KEYS) expect(list()[key]).toBeUndefined();
+        for (const key of VARIED_KEYS) expect(list()[key]).toBeUndefined();
         await runtime.dispose();
         await quiesce();
 

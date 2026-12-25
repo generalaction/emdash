@@ -1,6 +1,7 @@
 import { err, ok } from '@emdash/shared';
+import { deferred } from '@emdash/shared/testing';
 import { peek } from '@emdash/wire/state';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { TuiAgentStartInput } from '../../api';
 import { createRuntime, pointedContents } from '../testing/runtime';
 import type { TuiAgentsRuntime } from './runtime';
@@ -95,6 +96,67 @@ describe('TuiAgentsRuntime launch steps that fail', () => {
     expect(result).toMatchObject({ success: false, error: { type: 'spawn-failed' } });
     expect(spawner.specs).toEqual([]);
     await runtime.dispose();
+  });
+});
+
+describe('TuiAgentsRuntime launch contract', () => {
+  it('does not set resume state for a plain start', async () => {
+    const { runtime } = createRuntime();
+
+    await expect(runtime.startSession(input('linux', 'hello'))).resolves.toEqual(
+      ok({ outcome: 'started' })
+    );
+    expect(
+      peek(runtime.sessionsLiveModel.get(undefined)!.states.list)['conversation-1']?.resume
+    ).toBe(null);
+    await runtime.dispose();
+  });
+
+  it('returns the start and resume outcomes from their respective launch methods', async () => {
+    const { runtime } = createRuntime();
+
+    await expect(runtime.startSession(input('linux', 'hello'))).resolves.toEqual(
+      ok({ outcome: 'started' })
+    );
+    await runtime.stopSession('conversation-1');
+    await expect(
+      runtime.resumeSession({ ...input('linux', 'hello'), sessionId: 'provider-session' })
+    ).resolves.toEqual(ok({ outcome: 'resumed' }));
+    await runtime.dispose();
+  });
+
+  it('checks the provider before queueing a launch', async () => {
+    const enteredBuild = deferred<void>();
+    const releaseBuild = deferred<void>();
+    let builds = 0;
+    const { runtime, agentHost } = createRuntime({
+      build: async () => {
+        builds += 1;
+        if (builds === 1) {
+          enteredBuild.resolve();
+          await releaseBuild.promise;
+        }
+        return ok({ command: 'agent', args: ['run'], env: {} });
+      },
+    });
+
+    const first = runtime.startSession(input('linux', 'first'));
+    await enteredBuild.promise;
+    try {
+      vi.mocked(agentHost.resolveTuiProvider).mockReturnValue(null);
+      vi.mocked(agentHost.get).mockReturnValue(undefined);
+
+      await expect(
+        runtime.startSession({ ...input('linux', 'second'), providerId: 'missing' })
+      ).resolves.toMatchObject({
+        success: false,
+        error: { type: 'unknown-provider', providerId: 'missing' },
+      });
+    } finally {
+      releaseBuild.resolve();
+      await Promise.allSettled([first]);
+      await runtime.dispose();
+    }
   });
 });
 
