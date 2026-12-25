@@ -1,6 +1,8 @@
 import {
   assertFitsOneArgument,
   formatCommandLine,
+  formatWindowsBatchCommandLine,
+  formatWindowsCmdSetupCommandLine,
   formatPosixTrampoline,
   UnquotableShellArgumentError,
   type CommandSpec,
@@ -178,18 +180,42 @@ function windowsShellLineSpawn({
   env,
   shellProfile,
   warnings,
+  batchFile = false,
 }: {
   commandLine: string;
   cwd: string;
   env: NodeJS.ProcessEnv;
   shellProfile: PtySpawnIntent['shellProfile'];
   warnings: LocalPtySpawnWarning[];
+  batchFile?: boolean;
 }): ResolvedPlatformSpawn {
+  const invocation =
+    batchFile && (shellProfile?.family ?? 'windows-cmd') === 'windows-cmd'
+      ? {
+          kind: 'windows-command-line' as const,
+          executable: shellProfile?.executable ?? resolveCmdExecutable(env),
+          rawArguments: `/e:ON /v:OFF /d /c ${wrapCmdExeCommandLine(commandLine)}`,
+        }
+      : planShellLaunch({ platform: 'win32', commandLine, env, shellProfile });
   return {
-    invocation: planShellLaunch({ platform: 'win32', commandLine, env, shellProfile }),
+    invocation,
     cwd,
     warnings,
   };
+}
+
+function assertBalancedWindowsCmdSetup(setup: string): void {
+  let quoted = false;
+  for (let index = 0; index < setup.length; index += 1) {
+    if (setup[index] !== '"') continue;
+    let carets = 0;
+    for (let cursor = index - 1; cursor >= 0 && setup[cursor] === '^'; cursor -= 1) carets += 1;
+    if (!quoted && carets % 2 === 1) continue;
+    quoted = !quoted;
+  }
+  if (quoted) {
+    throw new Error('Windows cmd shell setup has unbalanced quotes');
+  }
 }
 
 function resolveWindowsSpawn(
@@ -253,6 +279,7 @@ function resolveWindowsSpawn(
   const { command, args } = intent.command;
   if (intent.shellSetup) {
     const family = intent.shellProfile?.family ?? 'windows-cmd';
+    if (family === 'windows-cmd') assertBalancedWindowsCmdSetup(intent.shellSetup);
     const planned = planExecutableLaunch({
       platform: 'win32',
       command,
@@ -263,22 +290,34 @@ function resolveWindowsSpawn(
       fileExists,
     });
     const plannedCommandLine =
-      planned.diagnostics.length === 0
-        ? planned.invocation.kind === 'argv'
-          ? formatCommandLine(
-              { command: planned.invocation.executable, args: [...planned.invocation.argv] },
-              family
-            )
-          : family === 'windows-cmd'
-            ? planned.invocation.rawArguments.replace(/^\/d \/s \/c /i, '')
-            : formatCommandLine({ command: planned.resolvedExecutable ?? command, args }, family)
-        : formatCommandLine({ command, args }, family);
+      family === 'windows-cmd'
+        ? planned.diagnostics.length > 0
+          ? formatWindowsBatchCommandLine({ command, args })
+          : planned.invocation.kind === 'argv'
+            ? formatWindowsCmdSetupCommandLine({
+                command: planned.invocation.executable,
+                args: [...planned.invocation.argv],
+              })
+            : formatWindowsBatchCommandLine({
+                command: planned.resolvedExecutable ?? command,
+                args,
+              })
+        : planned.diagnostics.length > 0
+          ? formatCommandLine({ command, args }, family)
+          : planned.invocation.kind === 'argv'
+            ? formatCommandLine(
+                { command: planned.invocation.executable, args: [...planned.invocation.argv] },
+                family
+              )
+            : formatCommandLine({ command: planned.resolvedExecutable ?? command, args }, family);
+    const batchFile = family === 'windows-cmd';
     return windowsShellLineSpawn({
       commandLine: combineShellSetup(intent.shellSetup, plannedCommandLine, family),
       cwd: intent.cwd,
       env: resolvedEnv,
       shellProfile: intent.shellProfile,
       warnings,
+      batchFile,
     });
   }
   if (intent.shellProfile?.family === 'wsl') {

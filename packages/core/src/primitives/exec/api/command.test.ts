@@ -1,5 +1,44 @@
 import { describe, expect, it } from 'vitest';
-import { formatCommandLine, quoteArg } from './command';
+import {
+  formatCommandLine,
+  formatWindowsBatchCommandLine,
+  quoteArg,
+  UnquotableShellArgumentError,
+} from './command';
+
+function expandCmdPercent(text: string, variables: Record<string, string>): string {
+  let result = '';
+  for (let index = 0; index < text.length;) {
+    if (text[index] !== '%') {
+      result += text[index++];
+      continue;
+    }
+    const end = text.indexOf('%', index + 1);
+    if (end === -1) {
+      result += text[index++];
+      continue;
+    }
+    const expression = text.slice(index + 1, end);
+    const match = /^(\w+)(?::~(-?\d*),(-?\d*)|([^=]+)=([^=]*))?$/.exec(expression);
+    if (!match || !(match[1] in variables)) {
+      result += '%';
+      index += 1;
+      continue;
+    }
+    const value = variables[match[1]];
+    if (match[2] !== undefined) {
+      const start = Number(match[2] || 0);
+      const length = match[3] !== undefined ? Number(match[3] || 0) : undefined;
+      result += value.slice(start, length === undefined ? undefined : start + length);
+    } else if (match[4]) {
+      result += value.replaceAll(match[4], match[5] ?? '');
+    } else {
+      result += value;
+    }
+    index = end + 1;
+  }
+  return result;
+}
 
 describe('quoteArg', () => {
   it('quotes POSIX shell arguments', () => {
@@ -33,9 +72,66 @@ describe('quoteArg', () => {
   });
 
   it('quotes cmd.exe arguments', () => {
-    expect(quoteArg('', 'windows-cmd')).toBe('""');
+    expect(quoteArg('', 'windows-cmd')).toBe('^"^"');
     expect(quoteArg('plain', 'windows-cmd')).toBe('plain');
-    expect(quoteArg('a b&%x!', 'windows-cmd')).toBe('"a b^&%%x^^!"');
+    expect(quoteArg('a b&%x!', 'windows-cmd')).toBe('^"a b^&%%cd:~,%x^!^"');
+    expect(quoteArg('C:\\My Files\\%x', 'windows-cmd')).toBe('^"C:\\My Files\\%%cd:~,%x^"');
+    expect(() => quoteArg('line\nbreak', 'windows-cmd')).toThrow(UnquotableShellArgumentError);
+  });
+
+  it('uses Rust batch-file quoting for cmd and bat scripts', () => {
+    expect(
+      formatWindowsBatchCommandLine({
+        command: 'C:\\Program Files\\provider.cmd',
+        args: [
+          'a&b',
+          'a^b',
+          '%PATH%',
+          'a|b',
+          'space here',
+          'trailing\\',
+          'a\\"b',
+          'embedded"quote',
+        ],
+      })
+    ).toBe(
+      '"C:\\Program Files\\provider.cmd" "a&b" "a^b" "%%cd:~,%PATH%%cd:~,%" "a|b" "space here" "trailing\\\\" "a\\\\""b" "embedded""quote"'
+    );
+    expect(() =>
+      formatWindowsBatchCommandLine({ command: 'provider.cmd', args: ['line\nbreak'] })
+    ).toThrow('Windows cmd arguments cannot contain carriage returns or line feeds');
+  });
+
+  it('preserves percent arguments under cmd expansion', () => {
+    let seed = 0x3910b1;
+    const random = () => ((seed = Math.imul(1664525, seed) + 1013904223) >>> 0) / 2 ** 32;
+    const values = ['100%', '%PATH%', '%A%%B%', '%%', 'a%b%c'];
+    for (let index = 0; index < 200; index += 1) {
+      const alphabet = 'abcXYZ%:~,=-^CMDCMDLINE';
+      let value = '';
+      for (let length = 1 + Math.floor(random() * 12), i = 0; i < length; i += 1) {
+        value += alphabet[Math.floor(random() * alphabet.length)];
+      }
+      values.push(value);
+    }
+    const variables = {
+      A: 'alpha',
+      B: 'beta',
+      PATH: 'path',
+      b: 'bee',
+      cd: 'C:\\work',
+      CMDCMDLINE: 'cmdline',
+    };
+    values.push('%CMDCMDLINE:^=%', '%A:~0,1%', '%b:x=y%');
+    for (const value of values) {
+      for (const line of [
+        formatWindowsBatchCommandLine({ command: 'x', args: [value] }),
+        quoteArg(value, 'windows-cmd'),
+      ]) {
+        const expanded = expandCmdPercent(line, variables).replaceAll('^^', '^');
+        expect(expanded).toContain(value);
+      }
+    }
   });
 
   it('quotes PowerShell arguments', () => {
