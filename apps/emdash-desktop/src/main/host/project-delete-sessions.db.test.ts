@@ -145,15 +145,7 @@ describe('deleteProject ends the deleted project’s sessions in workspaces it k
   });
 
   it('kills tmux sessions of unopened tasks on the project host once the attachment is gone', async () => {
-    fixture.sqlite.exec(`
-      INSERT INTO ssh_connections (id, name, host, username) VALUES ('ssh-1', 'box', 'example.test', 'dev');
-      INSERT INTO workspaces (id, type, kind, location, ssh_connection_id, path) VALUES
-        ('root', 'project-ssh', 'repository', 'remote', 'ssh-1', '/repo');
-      INSERT INTO projects (id, name, repository_workspace_id) VALUES ('a', 'A', 'root');
-      INSERT INTO tasks (id, project_id, name, status, workspace_id) VALUES
-        ('ta', 'a', 'unopened', 'in_progress', 'root');
-      INSERT INTO terminals (id, project_id, task_id, name) VALUES ('term-a', 'a', 'ta', 't');
-    `);
+    seedUnopenedSshTask();
     const local: string[] = [];
     const remote: string[] = [];
     const invalidate = vi.fn(async () => {});
@@ -173,7 +165,74 @@ describe('deleteProject ends the deleted project’s sessions in workspaces it k
     expect(local).toEqual([]);
   });
 
+  it('keeps the host connected until the sessions have ended', async () => {
+    seedUnopenedSshTask();
+    const killed: string[] = [];
+    // The project attachment holds the only lease; without one the runtime is detached.
+    let leases = 1;
+
+    const result = await deleteProject(
+      deletionDependencies({
+        runtimesFor: () => {
+          if (leases === 0) throw new Error('Runtime demand released');
+          return recordingRuntimes(killed);
+        },
+        hosts: {
+          requireReady: (host) => ({ success: true, data: { host, generation: 1 } }),
+          lease: (_host, owner) => {
+            leases += 1;
+            owner.add(() => {
+              leases -= 1;
+            });
+          },
+        },
+        invalidate: async () => {
+          leases -= 1;
+        },
+        deleteWorktree: vi.fn(async () => ok),
+      }),
+      'a'
+    );
+
+    expect(result.success).toBe(true);
+    expect(killed).toContain('tmux:repo:a:ta:term-a');
+    expect(leases).toBe(0);
+  });
+
+  it('does not start connecting to an offline host', async () => {
+    seedUnopenedSshTask();
+    const lease = vi.fn();
+
+    const result = await deleteProject(
+      deletionDependencies({
+        runtimesFor: () => {
+          throw new Error('offline');
+        },
+        hosts: { requireReady: () => ({ success: false }) as never, lease },
+        invalidate: async () => {},
+        deleteWorktree: vi.fn(async () => ok),
+      }),
+      'a'
+    );
+
+    expect(result.success).toBe(true);
+    expect(lease).not.toHaveBeenCalled();
+  });
+
+  function seedUnopenedSshTask(): void {
+    fixture.sqlite.exec(`
+      INSERT INTO ssh_connections (id, name, host, username) VALUES ('ssh-1', 'box', 'example.test', 'dev');
+      INSERT INTO workspaces (id, type, kind, location, ssh_connection_id, path) VALUES
+        ('root', 'project-ssh', 'repository', 'remote', 'ssh-1', '/repo');
+      INSERT INTO projects (id, name, repository_workspace_id) VALUES ('a', 'A', 'root');
+      INSERT INTO tasks (id, project_id, name, status, workspace_id) VALUES
+        ('ta', 'a', 'unopened', 'in_progress', 'root');
+      INSERT INTO terminals (id, project_id, task_id, name) VALUES ('term-a', 'a', 'ta', 't');
+    `);
+  }
+
   function deletionDependencies(options: {
+    hosts?: ProjectDeletionDependencies['hosts'];
     runtimesFor: (host: HostRef) => ReturnType<typeof recordingRuntimes>;
     invalidate: ProjectDeletionDependencies['projects']['invalidate'];
     deleteWorktree: () => Promise<typeof ok>;
@@ -203,6 +262,10 @@ describe('deleteProject ends the deleted project’s sessions in workspaces it k
           deleteOrphans: async () => ok,
         }) as unknown as MementosRuntimeClient,
       logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() } as unknown as Logger,
+      hosts: options.hosts ?? {
+        lease: () => {},
+        requireReady: () => ({ success: false }) as never,
+      },
       projects: { invalidate: options.invalidate },
       pullRequests: { deleteProjectData: async () => {} },
       sessionCleanup: {

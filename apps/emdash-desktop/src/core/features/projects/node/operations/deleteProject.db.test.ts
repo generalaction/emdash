@@ -146,6 +146,7 @@ describe('deleteProject', () => {
       automations: automations as unknown as ProjectDeletionDependencies['automations'],
       getMementosRuntimeClient: async () => mementos as unknown as MementosRuntimeClient,
       logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() } as unknown as Logger,
+      hosts: { lease: () => {}, requireReady: () => ({ success: false }) as never },
       projects: projectsManager as unknown as ProjectDeletionDependencies['projects'],
       pullRequests,
       sessionCleanup,

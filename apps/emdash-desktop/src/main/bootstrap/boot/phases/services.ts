@@ -796,6 +796,7 @@ export async function bootServices(
     runtimes,
     automations: automationsService,
     getMementosRuntimeClient,
+    hosts: desktopRuntimes.hostAvailability,
     logger: log,
     projects: projectManager,
     pullRequests: pullRequestsRegistration,
