@@ -1,11 +1,6 @@
-import {
-  hostRefKey,
-  isLocalHostRef,
-  type HostRef,
-  type SerializedHostRef,
-} from '@emdash/core/primitives/host/api';
+import { hostRefKey, type HostRef, type SerializedHostRef } from '@emdash/core/primitives/host/api';
 import type { CreateConversationInput } from '@emdash/core/runtimes/conversations/api';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and } from 'drizzle-orm';
 import { conversationIdRegimeFor } from '@core/features/conversations/api/node/host-index';
 import {
   conversationRegistryTable as conversations,
@@ -15,6 +10,7 @@ import type { ConversationsRuntimeBroker } from '@core/features/conversations/ap
 import type { AppDb } from '@core/services/app-db/node/db';
 import { AppDbKeyValueStore } from '@core/services/app-db/node/key-value-store';
 import type { ConversationRow } from '@core/services/app-db/node/schema';
+import { hostIdentityFilter } from '@core/services/reconcile-sweep/node/host-identity-filter';
 
 export interface ConversationBackfillServiceOptions {
   db: AppDb;
@@ -89,17 +85,10 @@ export class ConversationBackfillService {
   }
 
   private loadHostRows(host: HostRef): ConversationRow[] {
-    const local = isLocalHostRef(host);
     return this.options.db
       .select()
       .from(conversations)
-      .where(
-        and(
-          liveConversations(),
-          eq(conversations.location, local ? 'local' : 'remote'),
-          local ? isNull(conversations.sshConnectionId) : eq(conversations.sshConnectionId, host.id)
-        )
-      )
+      .where(and(liveConversations(), hostIdentityFilter(host, conversations)))
       .all();
   }
 }
