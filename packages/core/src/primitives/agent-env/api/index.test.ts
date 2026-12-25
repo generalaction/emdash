@@ -220,6 +220,19 @@ describe('buildAllowlistedAgentEnv', () => {
     expect(env.META_API_KEY).toBe('meta-secret');
   });
 
+  it('keeps lowercase proxy variables on POSIX', () => {
+    const env = buildAllowlistedAgentEnv(
+      { https_proxy: 'https://proxy.test', http_proxy: 'http://proxy.test', SECRET: 'excluded' },
+      { platform: 'posix' }
+    );
+
+    expect(env).toMatchObject({
+      https_proxy: 'https://proxy.test',
+      http_proxy: 'http://proxy.test',
+    });
+    expect(env).not.toHaveProperty('SECRET');
+  });
+
   it('forwards all persistent XDG base-directory variables', () => {
     const env = buildAllowlistedAgentEnv({
       XDG_CACHE_HOME: '/home/ada/.cache',

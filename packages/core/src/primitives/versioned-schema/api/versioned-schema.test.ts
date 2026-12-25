@@ -449,4 +449,46 @@ describe('asNested', () => {
     const result = outer.safeParse({ config: { version: '99', name: 'A', count: 0 } });
     expect(result.success).toBe(false);
   });
+
+  it('returns a failed safeParse instead of throwing when nested upgrade needs context', () => {
+    const inner = defineVersionedSchema()
+      .initial('1', v1Schema)
+      .version('2', v2Schema, () => null)
+      .build();
+    const outer = z.object({ config: inner.asNested() });
+
+    expect(() =>
+      outer.safeParse({ config: { version: '1', name: 'needs context' } })
+    ).not.toThrow();
+    expect(outer.safeParse({ config: { version: '1', name: 'needs context' } }).success).toBe(
+      false
+    );
+  });
+
+  it('upgrades nested children in production while tolerating parent drift', () => {
+    const previous = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      const inner = makeTwoVersionSchema();
+      const parentSchema = z.object({ version: z.literal('1'), config: inner.asNested() });
+      const parent = defineVersionedSchema().initial('1', parentSchema).build();
+      const result = parent.safeParse({
+        version: '1',
+        config: { version: '1', name: 'nested' },
+        drifted: 42,
+      });
+
+      expect(result).toEqual({
+        status: 'ok',
+        data: {
+          version: '1',
+          config: { version: '2', name: 'nested', count: 0 },
+          drifted: 42,
+        },
+      });
+    } finally {
+      if (previous === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = previous;
+    }
+  });
 });

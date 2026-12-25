@@ -97,7 +97,9 @@ class RebindableConnection implements Connection {
     for (const attachment of this.attachments) {
       attachment.unsubscribe?.();
       attachment.unsubscribe = undefined;
-      if (attachment.established) void this.reattach(attachment);
+      if (attachment.established && attachment.attempt === undefined) {
+        void this.reattach(attachment);
+      }
     }
   }
 
@@ -151,7 +153,6 @@ class RebindableConnection implements Connection {
       if (!attachment.active) {
         throw new WireError('DISCONNECTED', 'Runtime connection disposed');
       }
-      attachment.established = true;
     } catch (error) {
       attachment.active = false;
       this.attachments.delete(attachment);
@@ -190,6 +191,9 @@ class RebindableConnection implements Connection {
     const generation = this.generation;
     const attempt = {};
     attachment.attempt = attempt;
+    // A rebind can run in the microtask immediately after connection.attach resolves, before
+    // the caller's await continuation marks this attachment as established.
+    attachment.established = true;
     let unsubscribe: Unsubscribe;
     try {
       unsubscribe = await connection.attach(attachment.topic, attachment.push, attachment.options);
@@ -202,6 +206,7 @@ class RebindableConnection implements Connection {
       ) {
         return false;
       }
+      attachment.attempt = undefined;
       throw error;
     }
     if (
@@ -215,6 +220,7 @@ class RebindableConnection implements Connection {
     }
     attachment.unsubscribe?.();
     attachment.unsubscribe = unsubscribe;
+    attachment.attempt = undefined;
     if (reattach) attachment.options.onReattach?.();
     return true;
   }

@@ -103,6 +103,26 @@ describe('RipgrepContentSearcher', () => {
     expect(result.data.files.map((file) => file.path)).toEqual(['keep.ts']);
   });
 
+  it.skipIf(!hasRipgrep)(
+    'skips Windows-looking paths on POSIX and keeps other matches',
+    async () => {
+      if (process.platform === 'win32') return;
+      const rootPath = await createRoot();
+      await writeFile(path.join(rootPath, 'C:\\x.txt'), 'VALUE\n');
+      await writeFile(path.join(rootPath, 'ok.txt'), 'VALUE\n');
+
+      const result = await createSearcher().search(
+        { root: absolute(rootPath), rootPath, searchPath: rootPath, query: 'value', limit: 1_000 },
+        { signal: new AbortController().signal, onProgress: () => {} }
+      );
+
+      expect(result).toMatchObject({
+        success: true,
+        data: { files: [{ path: 'ok.txt' }], complete: false },
+      });
+    }
+  );
+
   it.skipIf(!hasRipgrep)('treats ripgrep exit one as a successful empty search', async () => {
     const rootPath = await createRoot();
     await writeFile(path.join(rootPath, 'file.ts'), 'nothing here\n');

@@ -86,6 +86,7 @@ async function runRipgrep(
     let stderr = '';
     let state: RipgrepRunState = { kind: 'running' };
     let skippedOversizedRecord = false;
+    let skippedUnrepresentablePath = false;
     let receivedValidJsonRecord = false;
     let settled = false;
 
@@ -158,6 +159,13 @@ async function runRipgrep(
       try {
         relativePath = normalizeResultPath(input.rootPath, match.path);
       } catch (error) {
+        if (
+          error instanceof Error &&
+          error.message.startsWith('ripgrep returned an invalid file path')
+        ) {
+          skippedUnrepresentablePath = true;
+          return;
+        }
         stopForOutputError(error);
         return;
       }
@@ -241,7 +249,7 @@ async function runRipgrep(
       }
 
       try {
-        succeed(ok(accumulator.result(!skippedOversizedRecord)));
+        succeed(ok(accumulator.result(!skippedOversizedRecord && !skippedUnrepresentablePath)));
       } catch (error) {
         crash(error);
       }

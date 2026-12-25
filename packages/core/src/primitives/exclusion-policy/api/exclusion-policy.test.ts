@@ -25,6 +25,13 @@ describe('ExclusionPolicy', () => {
     expect(policy.excludes(relative('src/components/button.ts'))).toBe(false);
   });
 
+  it('matches slash-free globs at any depth', () => {
+    const policy = new ExclusionPolicy(['*.log'], { caseSensitive: true });
+
+    expect(policy.excludes(relative('a/b.log'))).toBe(true);
+    expect(policy.watchIgnoreGlobs()).toContain('**/*.log');
+  });
+
   it('can match case-insensitively', () => {
     const policy = new ExclusionPolicy(['Thumbs.db'], { caseSensitive: false });
 

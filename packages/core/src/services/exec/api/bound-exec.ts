@@ -244,7 +244,7 @@ class ProcessBoundExec implements BoundExec {
         fail(new ExecError(this.file, args, null, stdoutText(), error.message, { cause: error }));
       });
 
-      child.on('close', async (code) => {
+      child.on('close', async (code, signal) => {
         cleanup();
         if (settled) return;
         await terminationPromise;
@@ -254,6 +254,10 @@ class ProcessBoundExec implements BoundExec {
           return;
         }
         settled = true;
+        if (code === null && signal && !(sink.kind === 'stream' && stopped)) {
+          reject(new ExecError(this.file, args, null, stdoutText(), `killed by ${signal}`));
+          return;
+        }
         const exitCode = code ?? 0;
         if (exitCode === 0 || (sink.kind === 'stream' && stopped)) {
           resolve({ stderr });

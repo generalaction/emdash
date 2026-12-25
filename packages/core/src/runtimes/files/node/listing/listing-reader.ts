@@ -36,9 +36,11 @@ export class ListingReader {
     }
 
     const children = names.flatMap((name) => {
-      const childPath = joinPortableRelativePath(folderPath, name);
+      const joined = joinPortableRelativePath(folderPath, name);
+      if (!joined.success) return [];
+      const childPath = this.paths.resolveEntry(joined.data);
       return childPath.success
-        ? [{ path: childPath.data, canonical: path.join(resolved.data.realPath, name) }]
+        ? [{ path: childPath.data.path, canonical: path.join(resolved.data.realPath, name) }]
         : [];
     });
     const results = await mapWithConcurrency(children, ENTRY_READ_CONCURRENCY, (child) =>
