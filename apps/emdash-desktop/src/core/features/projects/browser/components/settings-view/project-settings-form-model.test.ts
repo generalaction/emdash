@@ -196,6 +196,7 @@ describe('project settings form model', () => {
     [[{ key: 'MY-VAR', value: '' }], '"MY-VAR" is not a valid name'],
     [[{ key: '1A', value: 'x' }], '"1A" is not a valid name'],
     [[{ key: ' ', value: 'x' }], 'Enter a name'],
+    [[{ key: '__proto__', value: 'x' }], '"__proto__" cannot be used'],
     [
       [
         { key: 'A', value: 'x' },

@@ -224,6 +224,8 @@ export function environmentVariablesError(form: EnvironmentFormState): string | 
       if (entry.value) return 'Enter a name for every variable that has a value.';
       continue;
     }
+    // Assigning this key to an object sets its prototype, so the value would be lost.
+    if (name === '__proto__') return '"__proto__" cannot be used as a variable name.';
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
       return `"${name}" is not a valid name. Use letters, digits and underscores, and do not start with a digit.`;
     }
