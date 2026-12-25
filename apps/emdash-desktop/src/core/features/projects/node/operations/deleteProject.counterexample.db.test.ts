@@ -73,6 +73,7 @@ describe('counterexample P1: interrupted project deletion', () => {
           deleteOrphans: vi.fn(async () => ({ success: true as const, data: undefined })),
         }) as unknown as MementosRuntimeClient,
       logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() } as unknown as Logger,
+      hosts: { lease: () => {}, requireReady: () => ({ success: false }) as never },
       projects: { invalidate: vi.fn(async () => {}) },
       pullRequests: { deleteProjectData: vi.fn(async () => {}) },
       sessionCleanup: {
