@@ -10,7 +10,6 @@ export type BrowserWebviewEventMap = {
     validatedURL: string;
     isMainFrame: boolean;
   };
-  'console-message': { level: number; message: string; line: number; sourceId: string };
   'page-title-updated': { title: string };
   'page-favicon-updated': { favicons: string[] };
 };
