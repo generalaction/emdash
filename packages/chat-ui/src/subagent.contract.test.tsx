@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createChatContext } from '@/chat-context';
 import { createChatView } from '@/chat-view';
-import type { TranscriptTurn } from '@/model';
+import type { AcpPermissionRequest, ToolNode, TranscriptTurn } from '@/model';
 import { createChatState } from '@/state/chat-state';
+import { textShimmer } from '@styles/effects.css';
 
 const paint = () =>
   new Promise<void>((resolve) =>
@@ -14,9 +15,10 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
 });
 
-function mount(turns: TranscriptTurn[]) {
+function mount(turns: TranscriptTurn[], permissions: AcpPermissionRequest[] = []) {
   const context = createChatContext();
   const state = createChatState(context, { uri: 'subagents' });
+  state.session.setPermissions(permissions);
   state.transcript.history.seed(turns);
   const host = document.createElement('div');
   host.style.cssText = 'position:fixed;top:0;left:0;width:800px;height:500px;';
@@ -77,5 +79,38 @@ describe('spawn-subagent-tool-call stopped rendering', () => {
     expect(getComputedStyle(stoppedDot!).backgroundColor).not.toBe(
       getComputedStyle(failedDot!).backgroundColor
     );
+  });
+});
+
+describe('standalone subagent permission', () => {
+  const launch: Extract<ToolNode, { kind: 'spawn-subagent-tool-call' }> = {
+    kind: 'spawn-subagent-tool-call',
+    id: 't0:tool:launch',
+    seq: 0,
+    toolCallId: 'launch',
+    title: 'Explore',
+    name: 'Explore',
+    status: 'running',
+  };
+  const turns: TranscriptTurn[] = [{ id: 't0', seq: 0, initiator: 'user', items: [launch] }];
+
+  it('standalone subagent shows awaiting permission', async () => {
+    const { host } = mount(turns, [
+      {
+        requestId: 'request',
+        toolCall: launch,
+        options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' }],
+      },
+    ]);
+    await paint();
+    expect(host.querySelector('[aria-label="awaiting permission"]')).not.toBeNull();
+    expect(host.querySelector('[title="Explore"]')?.classList.contains(textShimmer)).toBe(false);
+  });
+
+  it('shimmers without the permission icon while running', async () => {
+    const { host } = mount(turns);
+    await paint();
+    expect(host.querySelector('[aria-label="awaiting permission"]')).toBeNull();
+    expect(host.querySelector('[title="Explore"]')?.classList.contains(textShimmer)).toBe(true);
   });
 });

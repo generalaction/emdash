@@ -129,6 +129,14 @@ export class DiffTabResource implements TabResource {
     this.commitModifiedSha = undefined;
     this.status = status;
     this.renderer = resolveDiffRenderer(this.path);
+    // The tab engine dedupes, selects and restores by this state, so it has to follow.
+    const state: DiffPayload = {
+      path: this.path,
+      diffGroup: newGroup,
+      originalRef: newOriginalRef,
+      status,
+    };
+    this._handle?.updateState(state);
   }
 
   /** Update the status field without changing diff group/refs. */

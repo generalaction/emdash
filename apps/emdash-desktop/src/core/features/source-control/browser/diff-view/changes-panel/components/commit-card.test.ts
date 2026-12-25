@@ -49,7 +49,7 @@ vi.mock('@core/features/source-control/api/browser/stores/task-source-control-se
 vi.mock('@core/manifests/browser/modal-api', () => ({
   useOpenModal: () => mocks.openModal,
 }));
-vi.mock('../../pane-selectors', () => ({ activeDiffEntry: () => null }));
+vi.mock('../../pane-selectors', () => ({ activeDiffResource: () => null }));
 vi.mock('../hooks/use-prefetch-diff-models', () => ({ usePrefetchDiffModels: () => vi.fn() }));
 vi.mock('../hooks/use-changes-view-mode', () => ({
   useChangesViewMode: () => ({ mode: 'flat' }),

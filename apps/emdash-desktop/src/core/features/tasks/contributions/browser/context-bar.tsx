@@ -19,6 +19,7 @@ import {
   useConversations,
   useTaskComposition,
 } from '@core/features/workbench/api/browser/task-composition-context';
+import { projectAvailabilityUi } from '@core/manifests/browser/project-availability-ui';
 import { usePaneContext } from '@core/primitives/workbench-shell/browser/tabs/pane-context';
 
 interface ContextBarProps {
@@ -44,7 +45,8 @@ export const ContextBar = observer(function ContextBar({
     ? conversations.conversations.get(conversationId)
     : undefined;
   const activeSessionId = activeSession?.sessionId;
-  const canApplyContext = Boolean(activeSessionId);
+  const hostDisabledReason = projectAvailabilityUi.getLiveActionDisabledReason(projectId);
+  const canApplyContext = Boolean(activeSessionId) && !hostDisabledReason;
   const hasConversation = conversations.conversations.size > 0;
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -64,21 +66,26 @@ export const ContextBar = observer(function ContextBar({
   ) => {
     if (!activeSessionId || !text) return;
 
+    let accepted = false;
     await pastePromptInjection({
       providerId: activeConversationStore?.data.providerId,
       text,
       forceBracketedPaste: true,
       sendInput: async (data) => {
         await activeSession?.connect();
+        accepted = Boolean(activeSession?.pty && activeSession.canAcceptUserInput());
+        // A refused paste still goes to the session, which tells the user it was refused.
         activeSession?.pty?.sendInput(data);
       },
     });
 
-    if (action.kind === 'draft-comments') {
-      draftComments?.consumeAll();
+    // The comments exist only here: remove them only once the agent took them, and keep any
+    // added or edited while the session was connecting.
+    if (accepted && action.kind === 'draft-comments') {
+      draftComments?.deleteSent(action.comments);
     }
 
-    if (opts?.andSend) {
+    if (accepted && opts?.andSend) {
       await activeSession?.connect();
       activeSession?.pty?.sendInput('\r');
     }
@@ -95,7 +102,7 @@ export const ContextBar = observer(function ContextBar({
     <AddContextPopover
       actions={hideTrigger ? popoverActions : actions}
       disabled={!canApplyContext || isSavingPromptLibrary}
-      emptyMessage={canApplyContext ? undefined : 'No active sessions'}
+      emptyMessage={canApplyContext ? undefined : (hostDisabledReason ?? 'No active sessions')}
       hideTrigger={hideTrigger}
       hotkeyEnabled={hideTrigger ? true : undefined}
       isActivePane={isActivePane}

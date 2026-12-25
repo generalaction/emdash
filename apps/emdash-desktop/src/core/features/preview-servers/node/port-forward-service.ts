@@ -17,6 +17,7 @@ export type OpenPortForwardRequest = {
   proxy: Pick<SshClientProxy, 'openTcpChannel' | 'isConnected'>;
   remotePort: number;
   preferredLocalPort?: number;
+  localPortIsDefault?: boolean;
   probe?: PortForwardProbe;
 };
 
@@ -98,6 +99,7 @@ export class PortForwardService {
           signal: scope.signal,
           remotePort: request.remotePort,
           preferredLocalPort: request.preferredLocalPort,
+          localPortIsDefault: request.localPortIsDefault,
           onConnectionError: (error) => {
             if (isCurrent()) this.emitConnectionError(request.id, error);
           },

@@ -244,6 +244,9 @@ export function HoverCard({
         align={align}
         sideOffset={sideOffset}
         className={className ?? hoverCardDefault}
+        // Hovering must not move the keyboard out of the list's search box.
+        initialFocus={false}
+        finalFocus={false}
         onMouseEnter={popupHoverProps.onMouseEnter}
         onMouseLeave={popupHoverProps.onMouseLeave}
       >

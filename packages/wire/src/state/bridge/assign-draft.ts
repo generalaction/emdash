@@ -7,6 +7,9 @@ import { isDraft, original } from 'immer';
  */
 const UNCHANGED_PROBE_DEPTH = 2;
 
+/** Nothing to write. Distinct from `undefined`, which is a value `next` may carry. */
+const UNCHANGED = Symbol('unchanged');
+
 /**
  * Assigns `next` into an Immer draft so the produced patches describe only the
  * differences. Members are compared against the draft's original state before
@@ -34,8 +37,9 @@ export function assignDraft<T>(draft: T, next: T): T | void {
     if (draft.length !== next.length) draft.length = next.length;
     for (let index = 0; index < next.length; index += 1) {
       if (index < baseArray.length && isUnchanged(baseArray[index], next[index])) continue;
-      const replacement = assignDraftValue(draft[index], next[index]);
-      if (replacement !== undefined) draft[index] = replacement;
+      const replacement =
+        index < baseArray.length ? assignDraftValue(draft[index], next[index]) : next[index];
+      if (replacement !== UNCHANGED) draft[index] = replacement;
     }
     return;
   }
@@ -49,17 +53,19 @@ export function assignDraft<T>(draft: T, next: T): T | void {
   for (const key of Object.keys(nextRecord)) {
     const incoming = nextRecord[key];
     if (Object.hasOwn(baseRecord, key) && isUnchanged(baseRecord[key], incoming)) continue;
-    const current = Object.hasOwn(draftRecord, key) ? draftRecord[key] : undefined;
-    const replacement = assignDraftValue(current, incoming);
-    if (replacement !== undefined) draftRecord[key] = replacement;
+    const replacement = Object.hasOwn(draftRecord, key)
+      ? assignDraftValue(draftRecord[key], incoming)
+      : incoming;
+    if (replacement !== UNCHANGED) draftRecord[key] = replacement;
   }
 }
 
-function assignDraftValue(current: unknown, incoming: unknown): unknown | undefined {
-  if (Object.is(current, incoming)) return undefined;
+/** Returns the value to write, or `UNCHANGED` when `current` already holds `incoming`. */
+function assignDraftValue(current: unknown, incoming: unknown): unknown {
+  if (Object.is(current, incoming)) return UNCHANGED;
   if (isObjectLike(current) && isObjectLike(incoming)) {
     const replacement = assignDraft(current, incoming);
-    return replacement === undefined ? undefined : replacement;
+    return replacement === undefined ? UNCHANGED : replacement;
   }
   return incoming;
 }

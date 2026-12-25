@@ -20,6 +20,7 @@ import type {
 import type { ProjectSettingsSaveStatus } from './project-settings-footer';
 import {
   areFormStatesEqual,
+  environmentVariablesError,
   formToProjectSettingsDomainPatch,
   getAvailableWriteFields,
   normalizeShareableFieldValue,
@@ -168,6 +169,7 @@ export function useProjectSettingsForm({
     DEFAULT_WRITE_FIELDS.includes(field)
   );
   const dirty = retryPending || !areFormStatesEqual(form, savedForm);
+  const environmentError = environmentVariablesError(form.environment);
   const canShareConfig = availableWriteFields.length > 0 && writeTargets.length > 0;
   const shareDisabled = dirty || saveStatus === 'saving';
   const canImportConfig = configMigrations.length > 0;
@@ -246,7 +248,7 @@ export function useProjectSettingsForm({
   );
 
   const handleSave = useCallback(async () => {
-    if (inFlight.current || !live.current) return;
+    if (inFlight.current || !live.current || environmentError) return;
     inFlight.current = true;
     setSaveStatus('saving');
 
@@ -282,7 +284,7 @@ export function useProjectSettingsForm({
 
     setWorktreeDirectoryError(null);
     setSaveStatus('error');
-  }, [form, onSuccess, resolvedSnapshot.touchedFields, save]);
+  }, [environmentError, form, onSuccess, resolvedSnapshot.touchedFields, save]);
 
   const openShareConfigModal = useCallback(() => {
     if (!canShareConfig || shareDisabled) return;
@@ -378,6 +380,7 @@ export function useProjectSettingsForm({
     canImportConfig,
     importDisabled,
     configMigrations,
+    environmentError,
     worktreeDirectoryError,
     updateLifecycle,
     updateFileHandling,

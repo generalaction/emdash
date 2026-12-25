@@ -7,7 +7,7 @@ import {
 } from '@core/features/workbench/api/browser/task-composition-context';
 import { commitRef, refsEqual } from '@core/primitives/git/api';
 import { getPrNumber } from '@core/services/pull-requests/api';
-import { activeDiffEntry } from '../../../pane-selectors';
+import { activeDiffResource } from '../../../pane-selectors';
 import { useChangesViewMode } from '../../hooks/use-changes-view-mode';
 import { usePrefetchDiffModels } from '../../hooks/use-prefetch-diff-models';
 import { ChangesListOrTree } from '../changes-list-or-tree';
@@ -27,7 +27,7 @@ export const PrFilesList = observer(function PrFilesList({ pr }: { pr: PullReque
 
   const prefetchPrDiff = usePrefetchDiffModels('pr', baseRef, modifiedRef);
 
-  const _activeDiff = activeDiffEntry(taskView.activePane);
+  const _activeDiff = activeDiffResource(taskView.activePane);
   const activePath =
     _activeDiff?.diffGroup === 'pr' &&
     _activeDiff.prNumber === prNumber &&

@@ -3,6 +3,7 @@ import * as monaco from 'monaco-editor';
 import editorWorker from 'monaco-editor/editor/editor.worker?worker';
 import { act } from 'react';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { userEvent } from 'vitest/browser';
 import { DraftCommentsStore } from '@core/features/source-control/api/browser/diff-view/stores/draft-comments-store';
 import {
   getDraftCommentTargetKey,
@@ -17,6 +18,8 @@ beforeAll(() => {
   (
     globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
   ).IS_REACT_ACT_ENVIRONMENT = true;
+  // The app's Monaco bootstrap sets this global, which the manager's glyph widgets read.
+  (globalThis as typeof globalThis & { __monaco: typeof monaco }).__monaco = monaco;
 });
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
@@ -66,9 +69,8 @@ async function mountComments(
   await act(async () => {
     manager = new MonacoCommentManager(editor, {
       getComments: () => store.getCommentsForTarget(getDraftCommentTargetKey(getTarget())),
-      onAddComment: (lineNumber, content, lineContent) => {
-        store.addComment({ target: getTarget(), lineNumber, content, lineContent });
-      },
+      onAddComment: (lineNumber, content, lineContent) =>
+        store.addComment({ target: getTarget(), lineNumber, content, lineContent }) !== null,
       onEditComment: (id, content) => {
         store.updateComment(id, content);
       },
@@ -101,7 +103,8 @@ async function mountComments(
     Array.from(host.querySelectorAll<HTMLTextAreaElement>('.comment-view-zone textarea')).map(
       (node) => node.value
     );
-  return { editor, unmount, attachModels, renderedComments };
+  const showInputAt = (line: number) => act(async () => manager.showInputAt(line, 'after'));
+  return { host, editor, unmount, attachModels, renderedComments, showInputAt };
 }
 
 it.each([false, true])(
@@ -154,8 +157,8 @@ it('tracks edits, deletions and target changes without a React render', async ()
   const store = new DraftCommentsStore('task');
   const selected = observable.box<DraftCommentTarget>(target);
   const staged = { ...target, group: 'staged' } as const;
-  const firstId = store.addComment({ target, lineNumber: 2, content: 'Working tree' });
-  const stagedId = store.addComment({ target: staged, lineNumber: 2, content: 'Staged' });
+  const firstId = store.addComment({ target, lineNumber: 2, content: 'Working tree' })!;
+  const stagedId = store.addComment({ target: staged, lineNumber: 2, content: 'Staged' })!;
   const mounted = await mountComments(store, false, () => selected.get());
   await mounted.attachModels();
   expect(mounted.renderedComments()).toEqual(['Working tree']);
@@ -194,4 +197,36 @@ it('stops observing drafts when the editor binding is disposed', async () => {
   store.addComment({ target, lineNumber: 2, content: 'After disposal' });
   expect(getTarget).not.toHaveBeenCalled();
   expect(mounted.renderedComments()).toEqual([]);
+});
+
+it('keeps the text of a refused comment in its input', async () => {
+  const store = new DraftCommentsStore('task');
+  // Another file's comments use up the task's limit.
+  const elsewhere = { ...target, path: 'b.ts' };
+  const ids = Array.from({ length: 200 }, () =>
+    store.addComment({ target: elsewhere, lineNumber: 1, content: 'Note' })
+  );
+  const { host, attachModels, showInputAt } = await mountComments(store, false);
+  await attachModels();
+  await showInputAt(1);
+  const input = () => host.querySelector<HTMLTextAreaElement>('.comment-view-zone textarea');
+  await expect.poll(input).not.toBeNull();
+  await act(async () => userEvent.fill(input()!, 'One too many'));
+  const submit = () =>
+    act(async () =>
+      host.querySelector<HTMLButtonElement>('button[aria-label="Submit comment"]')!.click()
+    );
+
+  await submit();
+  expect(store.count).toBe(200);
+  expect(input()?.value).toBe('One too many');
+
+  await act(async () => {
+    store.deleteComment(ids[0]!);
+  });
+  await submit();
+  expect(store.getCommentsForTarget(getDraftCommentTargetKey(target))).toMatchObject([
+    { content: 'One too many' },
+  ]);
+  expect(host.querySelector('button[aria-label="Submit comment"]')).toBeNull();
 });
