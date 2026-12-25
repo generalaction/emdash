@@ -11,7 +11,7 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
-import React, { useCallback, useEffect } from 'react';
+import { useCallback, useEffect } from 'react';
 import { ConnectionStatusDot } from '@core/features/machines/contributions/browser/connection-status-dot';
 import {
   isUnregisteredProject,
@@ -41,7 +41,6 @@ import { cn } from '@core/primitives/styling/browser/cn';
 import {
   SidebarItemMiniButton,
   SidebarMenuAction,
-  SidebarMenuButton,
   SidebarMenuRow,
 } from './sidebar-primitives';
 
@@ -262,17 +261,3 @@ export const SidebarProjectItem = observer(function SidebarProjectItem({
     </ContextMenu.Root>
   );
 });
-
-interface BaseProjectItemProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-  isActive: boolean;
-}
-
-export function BaseProjectItem({ isActive, className, ...props }: BaseProjectItemProps) {
-  return (
-    <SidebarMenuButton
-      className={cn('justify-between flex item px-1 py-1', className)}
-      isActive={isActive}
-      {...props}
-    />
-  );
-}
