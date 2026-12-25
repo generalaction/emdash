@@ -216,7 +216,6 @@ describe('Host connection supervisor properties', () => {
             let probeGate: Promise<void> | undefined;
             const reset = vi.fn();
             const driver = createSupervisorDriver(peer, {
-              logger: quietLogger(),
               ssh: {
                 connected: () => true,
                 establish: async () => {},
