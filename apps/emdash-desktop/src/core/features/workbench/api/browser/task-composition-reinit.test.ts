@@ -55,7 +55,11 @@ function harness() {
     diffView: null,
     prStore: null,
     previewServers: null,
-    paneLayout: { startPersistence: vi.fn(), stopPersistence: vi.fn() },
+    paneLayout: {
+      startPersistence: vi.fn(),
+      stopPersistence: vi.fn(),
+      releasePendingOpens: vi.fn(),
+    },
     editorView: { startFiles, disposeFiles: vi.fn() },
     _taskStore: taskStore,
     _terminals: { hostAccess: undefined },
@@ -111,5 +115,14 @@ describe('TaskComposition workspace change while the first initialization is pen
     expect(h.task.prStore).toBeNull();
     expect(h.task.previewServers).toBeNull();
     expect(h.startFiles).not.toHaveBeenCalled();
+  });
+
+  it('releases queued opens when the workspace never starts', () => {
+    const h = harness();
+    h.taskStore.state = 'unprovisioned';
+
+    h.sync();
+
+    expect(h.task.paneLayout.releasePendingOpens).toHaveBeenCalledOnce();
   });
 });

@@ -152,6 +152,21 @@ describe('NavigationHistoryStore', () => {
     expect(history.canGoForward).toBe(true);
   });
 
+  it('keeps the nearest earlier page when a later duplicate is merged', () => {
+    const history = new NavigationHistoryStore();
+    const settings = entry(settingsViewDef(), undefined, 'Settings');
+    const project = entry(projectViewDef({ projectId: 'p2' }), undefined, 'P2');
+    const task = entry(taskViewDef({ projectId: 'p2', taskId: 'task' }), undefined, 'task');
+    const duplicateProject = entry(projectViewDef({ projectId: 'p2' }), undefined, 'P2');
+    history.replace([settings, project, task, duplicateProject], 2);
+
+    history.prune((item) => item.key === 'task');
+
+    expect(history.entries).toEqual([settings, duplicateProject]);
+    expect(history.current).toBe(duplicateProject);
+    expect(history.canGoBack).toBe(true);
+  });
+
   it('keeps the current page when pruning an earlier duplicate sequence', () => {
     const history = new NavigationHistoryStore();
     const firstA = entry(homeViewDef(), undefined, 'A');
@@ -197,7 +212,24 @@ describe('NavigationHistoryStore', () => {
 
           history.prune((item) => item.key === removedKey);
 
-          if (currentKey !== removedKey) expect(history.current?.key).toBe(currentKey);
+          const survivingKeys: string[] = [];
+          for (const key of keys) {
+            if (key === removedKey || survivingKeys.at(-1) === key) continue;
+            survivingKeys.push(key);
+          }
+          expect(history.entries.map((entry) => entry.key)).toEqual(survivingKeys);
+
+          if (currentKey !== removedKey) {
+            expect(history.current?.key).toBe(currentKey);
+            return;
+          }
+
+          const nearestEarlier = keys
+            .slice(0, index)
+            .reverse()
+            .find((key) => key !== removedKey);
+          const nearestLater = keys.slice(index + 1).find((key) => key !== removedKey);
+          expect(history.current?.key).toBe(nearestEarlier ?? nearestLater);
         }
       )
     );

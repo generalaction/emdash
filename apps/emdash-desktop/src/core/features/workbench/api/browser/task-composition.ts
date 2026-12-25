@@ -175,6 +175,7 @@ export class TaskComposition {
         );
       },
     });
+    this.paneLayout.prepareHydration();
     this._disposers.push(
       getNavigation().attachParticipant(taskRef, new TaskNavigationParticipant(this.paneLayout))
     );
@@ -335,6 +336,7 @@ export class TaskComposition {
       workspaceSshConnectionId: sshConnectionId,
     } = this._taskStore;
     if (this._taskStore.state !== 'provisioned' || workspaceId !== this.workspaceId || !path) {
+      this.paneLayout.releasePendingOpens();
       this.suspend();
       this.releaseWorkspace();
       return;

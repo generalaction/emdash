@@ -495,6 +495,50 @@ describe('PaneLayoutStore: memento-backed snapshot hydration', () => {
     layout.dispose();
   });
 
+  it('replays a tab released before restore without duplicating a saved single tab', async () => {
+    const registry = createTabRegistry([
+      {
+        kind: 'test',
+        mount: 'single',
+        resourceKey: (state: { name: string }) => state.name,
+        initialize: () => ({ dispose() {} }),
+        dispose() {},
+        TabBarItem: () => null,
+        TabBarItemDragPreview: () => null,
+        TabContent: () => null,
+      },
+    ]);
+    const memento = new FakeSnapshotMemento();
+    const layout = new PaneLayoutStore(registry, testCtx, memento);
+    const pending = layout.hydrate();
+    layout.open('test', { name: 'target' });
+    layout.releasePendingOpens();
+    const releasedTabId = layout.focusedPane.tabOrder[0];
+    expect(releasedTabId).toBeDefined();
+
+    memento.finishHydration({
+      version: '2',
+      groups: [
+        {
+          groupId: 'default',
+          tabManager: {
+            tabs: [
+              { kind: 'test', tabId: 'saved-other', isPreview: false, name: 'other' },
+              { kind: 'test', tabId: 'saved-target', isPreview: false, name: 'target' },
+            ],
+            activeTabId: 'saved-other',
+          },
+        },
+      ],
+      activeGroupId: 'default',
+    });
+
+    await expect(pending).resolves.toBe(true);
+    expect(layout.focusedPane.tabOrder).toEqual(['saved-other', 'saved-target']);
+    expect(layout.focusedPane.resolvedActiveTabId).toBe('saved-target');
+    layout.dispose();
+  });
+
   it('opens tabs before saved-layout hydration starts without waiting for the memento', () => {
     const memento = new FakeSnapshotMemento();
     const layout = new PaneLayoutStore(taskTabView.registry, testCtx, memento);
