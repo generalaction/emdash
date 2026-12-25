@@ -292,7 +292,11 @@ class LifecycleRegistryImpl<
         await this.removeEntry(entry, 'stop');
         return ok<void>();
       } catch (error) {
-        this.transition(entry, { kind: 'stop-failed', value: stoppingValue, error: error as StopError });
+        this.transition(entry, {
+          kind: 'stop-failed',
+          value: stoppingValue,
+          error: error as StopError,
+        });
         return err(error as StopError);
       }
     }).finally(() => {
