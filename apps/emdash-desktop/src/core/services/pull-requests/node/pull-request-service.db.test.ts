@@ -666,6 +666,149 @@ describe('PullRequestService ownership', () => {
     expect(h.context.fetchOpenPage).toHaveBeenCalledTimes(2);
   });
 
+  describe('open PRs absent from a complete inventory', () => {
+    const vanished = err<PullRequestError>({
+      type: 'not_found_or_no_access',
+      host: 'github.com',
+      message: 'Pull request was not found',
+    });
+    const refreshFailed = (message = 'Provider unavailable') =>
+      err<PullRequestError>({ type: 'refresh_failed', message });
+    const fixture = (number: number, status: PullRequest['status'] = 'open') =>
+      pullRequestFixture({
+        identifier: `#${number}`,
+        url: `${repositoryUrl}/pull/${number}`,
+        status,
+      });
+    type Absent = Awaited<ReturnType<PullRequestRepositoryClient['fetchPullRequest']>>;
+
+    /** Caches PRs 1..count as open, then answers each absent-PR read by number. */
+    async function absentHarness(
+      count: number,
+      respond: (number: number) => Absent | Promise<Absent>
+    ) {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(1_000);
+      const h = await harness();
+      await h.service.refreshRepository({ repositoryUrl, policy: 'force' });
+      for (let number = 1; number <= count; number++) h.store.savePullRequest(fixture(number));
+      h.context.fetchPullRequest.mockImplementation(async (number) => respond(number));
+      vi.setSystemTime(2_000);
+      return {
+        ...h,
+        sync: () => h.service.refreshRepository({ repositoryUrl, policy: 'force' }),
+        status: (number: number) =>
+          h.store.getPullRequestByNumber(repositoryUrl, number)?.status ?? null,
+      };
+    }
+
+    it('closes a vanished PR, updates the ones after it, and completes the sync', async () => {
+      const h = await absentHarness(2, (number) =>
+        number === 1 ? vanished : observed(fixture(number, 'merged'))
+      );
+      expect(await h.sync()).toEqual(ok());
+      expect([h.status(1), h.status(2)]).toEqual(['closed', 'merged']);
+      expect(h.state()).toMatchObject({ phase: 'idle', lastSyncedAt: 2_000 });
+      expect(await h.sync()).toEqual(ok());
+      expect(h.context.fetchPullRequest).toHaveBeenCalledTimes(2);
+    });
+
+    it('reopens a closed vanished PR once the inventory lists it again', async () => {
+      const h = await absentHarness(1, () => vanished);
+      await h.sync();
+      expect(h.status(1)).toBe('closed');
+      h.context.fetchOpenPage.mockResolvedValueOnce(observed(page([fixture(1)])));
+      expect(await h.sync()).toEqual(ok());
+      expect(h.status(1)).toBe('open');
+    });
+
+    it('keeps the updates around an unreadable PR but reports it and stays stale', async () => {
+      const h = await absentHarness(4, (number) =>
+        number === 1
+          ? vanished
+          : number === 4
+            ? observed(fixture(number, 'merged'))
+            : refreshFailed(`PR ${number} unavailable`)
+      );
+      expect(await h.sync()).toEqual(refreshFailed('PR 2 unavailable'));
+      expect([1, 2, 3, 4].map(h.status)).toEqual(['closed', 'open', 'open', 'merged']);
+      expect(h.state()).toMatchObject({
+        phase: 'error',
+        error: { message: 'PR 2 unavailable' },
+        lastSyncedAt: 1_000,
+      });
+    });
+
+    it.each<PullRequestError>([
+      { type: 'auth_required', integrationId: 'github', host: 'github.com', hint: 'Connect' },
+      { type: 'sso_required', integrationId: 'github', host: 'github.com', message: 'SSO' },
+      { type: 'forbidden', host: 'github.com', message: 'Forbidden' },
+      { type: 'rate_limited', host: 'github.com', message: 'Rate limited' },
+      { type: 'host_unreachable', host: 'github.com', reason: 'ECONNREFUSED' },
+      {
+        type: 'token_missing',
+        integrationId: 'github',
+        host: 'github.com',
+        accountId: 'account-1',
+        message: 'No token',
+      },
+      { type: 'account_not_found', integrationId: 'github', message: 'No account' },
+      {
+        type: 'account_host_mismatch',
+        integrationId: 'github',
+        host: 'github.com',
+        accountId: 'account-1',
+        accountHost: 'ghe.example.com',
+        message: 'Wrong host',
+      },
+      { type: 'integration_disabled', integrationId: 'github', message: 'Disabled' },
+      { type: 'invalid_repository', input: repositoryUrl },
+      { type: 'cross_host_pr', baseHost: 'github.com', headHost: 'ghe.example.com' },
+    ])('stops at the first repository-wide $type error', async (error) => {
+      const h = await absentHarness(5, () => err(error));
+      expect(await h.sync()).toEqual(err(error));
+      expect(h.context.fetchPullRequest).toHaveBeenCalledTimes(1);
+      expect(h.state().lastSyncedAt).toBe(1_000);
+    });
+
+    it('stops after three consecutive failures', async () => {
+      const h = await absentHarness(10, () => refreshFailed());
+      expect(await h.sync()).toEqual(refreshFailed());
+      expect(h.context.fetchPullRequest).toHaveBeenCalledTimes(3);
+    });
+
+    it('restarts the failure count after a PR that can be read', async () => {
+      const h = await absentHarness(9, (number) =>
+        number === 3
+          ? vanished
+          : number === 6
+            ? observed(fixture(number, 'merged'))
+            : refreshFailed()
+      );
+      expect(await h.sync()).toEqual(refreshFailed());
+      expect(h.context.fetchPullRequest).toHaveBeenCalledTimes(9);
+      expect([h.status(3), h.status(6)]).toEqual(['closed', 'merged']);
+    });
+
+    it('stops at once when the sync is cancelled', async () => {
+      let release!: () => void;
+      const h = await absentHarness(5, async () => {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return vanished;
+      });
+      const pending = h.sync();
+      await vi.waitFor(() => expect(h.context.fetchPullRequest).toHaveBeenCalledTimes(1));
+      const released = h.service.releaseRepository(repositoryUrl);
+      release();
+      await released;
+      expect(await pending).toMatchObject({ success: false });
+      expect(h.context.fetchPullRequest).toHaveBeenCalledTimes(1);
+      expect(h.status(1)).toBe('open');
+    });
+  });
+
   it('keeps foreground inventory independent of delayed historical work', async () => {
     const h = await harness();
     let finish!: () => void;

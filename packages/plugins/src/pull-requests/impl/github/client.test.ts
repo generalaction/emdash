@@ -10,7 +10,7 @@ import {
 } from '@emdash/shared/requests';
 import { retrySchedules } from '@emdash/shared/scheduling';
 import { createStubLogger } from '@emdash/shared/testing';
-import type { Octokit } from '@octokit/rest';
+import { Octokit } from '@octokit/rest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PullRequestAuthError } from '../../schemas';
 import type { PullRequestCredentials } from '../../types';
@@ -223,6 +223,96 @@ describe('GitHub pull request provider (without persistence)', () => {
       error: { type: 'not_found_or_no_access' },
     });
   });
+  it('recognizes the GraphQL error GitHub returns for a deleted PR', async () => {
+    const { context } = await graphQlRepository(() => ({
+      data: { repository: { pullRequest: null } },
+      errors: [
+        {
+          type: 'NOT_FOUND',
+          path: ['repository', 'pullRequest'],
+          message: 'Could not resolve to a PullRequest with the number of 42.',
+        },
+      ],
+    }));
+    expect(await context.fetchPullRequest(42, new AbortController().signal)).toEqual({
+      success: false,
+      error: {
+        type: 'not_found_or_no_access',
+        host: 'github.com',
+        message: 'Pull request #42 was not found',
+      },
+    });
+  });
+  it.each([
+    ['a missing repository', 'NOT_FOUND', ['repository'], 'refresh_failed'],
+    [
+      'a missing nested field',
+      'NOT_FOUND',
+      ['repository', 'pullRequest', 'headRepository'],
+      'refresh_failed',
+    ],
+    ['a NOT_FOUND without a path', 'NOT_FOUND', undefined, 'refresh_failed'],
+    ['a forbidden PR', 'FORBIDDEN', ['repository', 'pullRequest'], 'refresh_failed'],
+    ['an exhausted rate limit', 'RATE_LIMITED', undefined, 'rate_limited'],
+  ])('does not report %s as a missing PR', async (_case, type, path, expected) => {
+    const { context } = await graphQlRepository(() => ({
+      data: { repository: null },
+      errors: [{ type, path, message: 'Provider refused the read' }],
+    }));
+    expect(await context.fetchPullRequest(42, new AbortController().signal)).toMatchObject({
+      success: false,
+      error: { type: expected, message: expect.stringContaining('Provider refused the read') },
+    });
+  });
+  it('does not report a PR as missing when other errors accompany its NOT_FOUND', async () => {
+    const { context } = await graphQlRepository(() => ({
+      data: { repository: { pullRequest: null } },
+      errors: [
+        { type: 'NOT_FOUND', path: ['repository', 'pullRequest'], message: 'Missing' },
+        { type: 'FORBIDDEN', path: ['repository'], message: 'SAML enforcement' },
+      ],
+    }));
+    expect(await context.fetchPullRequest(42, new AbortController().signal)).toMatchObject({
+      success: false,
+      error: { type: 'refresh_failed' },
+    });
+  });
+  it.each([
+    [
+      'GraphQL NOT_FOUND',
+      {
+        errors: [
+          { type: 'NOT_FOUND', path: ['repository', 'pullRequest'], message: 'Could not resolve' },
+        ],
+      },
+      200,
+    ],
+    ['HTTP 404', { message: 'Not Found' }, 404],
+  ])(
+    'does not report a loaded PR as missing when its collections fail with %s',
+    async (_case, failure, status) => {
+      const { context, queries } = await graphQlRepository((query) =>
+        query.includes('pullRequestCollections')
+          ? { status, ...failure }
+          : {
+              data: {
+                repository: {
+                  pullRequest: {
+                    ...gqlPullRequest(),
+                    state: 'MERGED',
+                    labels: { nodes: [], pageInfo: { hasNextPage: true, endCursor: 'next' } },
+                  },
+                },
+              },
+            }
+      );
+      expect(await context.fetchPullRequest(42, new AbortController().signal)).toMatchObject({
+        success: false,
+        error: { type: 'refresh_failed' },
+      });
+      expect(queries).toHaveLength(2);
+    }
+  );
   it('does not return an observation after cancellation', async () => {
     const controller = new AbortController();
     const graphql = vi.fn(async () => {
@@ -520,6 +610,33 @@ function fakeGitHubAuth(accountId?: string): FakeAuth {
         credentials: { accessToken: 'test-token', apiBaseUrl: 'https://api.github.com' },
       }),
   };
+}
+
+/** Runs the real Octokit GraphQL client, so responses with `errors` throw its own error type. */
+async function graphQlRepository(
+  respond: (query: string) => { status?: number; [key: string]: unknown }
+) {
+  const queries: string[] = [];
+  const { logger } = createStubLogger();
+  const provider = createProvider({
+    githubAuth: fakeGitHubAuth(),
+    logger,
+    createOctokit: () =>
+      new Octokit({
+        request: {
+          fetch: async (_url: string, init: { body: string }) => {
+            const { query } = JSON.parse(init.body) as { query: string };
+            queries.push(query);
+            const { status = 200, ...body } = respond(query);
+            return new Response(JSON.stringify(body), {
+              status,
+              headers: { 'content-type': 'application/json' },
+            });
+          },
+        },
+      }),
+  });
+  return { context: await repository(provider), queries };
 }
 
 function fakeOctokit(graphql: (...args: never[]) => Promise<unknown>): Octokit {

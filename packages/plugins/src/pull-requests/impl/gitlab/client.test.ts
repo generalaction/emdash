@@ -372,6 +372,57 @@ describe('GitLab pull request client', () => {
     }
   );
 
+  it('reports a missing MR from the MR request alone', async () => {
+    const { client, requests } = setup({
+      ...project,
+      '/api/v4/projects/99/merge_requests/42': { data: {}, status: 404 },
+    });
+    const repo = await open(client);
+    expect(await repo.fetchPullRequest(42, new AbortController().signal)).toMatchObject({
+      success: false,
+      error: { type: 'not_found_or_no_access' },
+    });
+    expect(requests).toHaveLength(2);
+  });
+
+  const mergedMr = '/api/v4/projects/99/merge_requests/42';
+  const mergedMrResponses = {
+    ...project,
+    [mergedMr]: { data: { ...mr, state: 'merged', labels: ['bug'] } },
+    [`${mergedMr}/approvals`]: { data: {} },
+    [`${mergedMr}/commits`]: { data: [] },
+    [`${mergedMr}/diffs`]: { data: [] },
+    '/api/v4/projects/99/merge_requests': { data: [{ ...mr, state: 'merged' }] },
+  };
+  it.each([
+    ['approvals', `${mergedMr}/approvals`],
+    ['commits', `${mergedMr}/commits`],
+    ['diffs', `${mergedMr}/diffs`],
+    ['label details', '/api/v4/projects/99/merge_requests'],
+  ])('does not report a merged MR as missing when its %s return 404', async (_name, path) => {
+    const { client } = setup({ ...mergedMrResponses, [path]: { data: {}, status: 404 } });
+    const repo = await open(client);
+    expect(await repo.fetchPullRequest(42, new AbortController().signal)).toMatchObject({
+      success: false,
+      error: { type: 'refresh_failed', message: 'GitLab request failed (404)' },
+    });
+  });
+
+  it.each(
+    [mergedMr, `${mergedMr}/approvals`].flatMap((path) => [
+      [path, 401, 'auth_required'] as const,
+      [path, 403, 'forbidden'] as const,
+      [path, 429, 'rate_limited'] as const,
+    ])
+  )('keeps the error type when %s returns %s', async (path, status, type) => {
+    const { client } = setup({ ...mergedMrResponses, [path]: { data: {}, status } });
+    const repo = await open(client);
+    expect(await repo.fetchPullRequest(42, new AbortController().signal)).toMatchObject({
+      success: false,
+      error: { type },
+    });
+  });
+
   it('does not report complete diff counts when GitLab truncates a diff', async () => {
     const { client } = setup({
       ...project,

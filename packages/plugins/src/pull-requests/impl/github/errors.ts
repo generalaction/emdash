@@ -78,6 +78,10 @@ export function mapApiError(
         : message,
     };
   }
+  // GraphQL reports an exhausted rate limit as HTTP 200 with a typed error.
+  if (status === 429 || readGraphQlErrors(error).some((item) => item.type === 'RATE_LIMITED')) {
+    return { type: 'rate_limited', host, message };
+  }
   if (status === 403) {
     const resetAt = readHeader(error, 'x-ratelimit-reset');
     if (resetAt) {
@@ -97,6 +101,32 @@ export function mapApiError(
   }
   if (isNetworkError(error)) return { type: 'host_unreachable', host, reason: message };
   return { type: operationType, message: message || fallback };
+}
+
+/**
+ * GitHub answers a query for a deleted or nonexistent PR with HTTP 200 and a `NOT_FOUND` error at
+ * `repository.pullRequest`. Any other path or type says nothing about whether that PR exists.
+ */
+export function isPullRequestNotFound(error: unknown): boolean {
+  const errors = readGraphQlErrors(error);
+  return (
+    errors.length > 0 &&
+    errors.every(
+      ({ type, path }) =>
+        type === 'NOT_FOUND' &&
+        Array.isArray(path) &&
+        path.length === 2 &&
+        path[0] === 'repository' &&
+        path[1] === 'pullRequest'
+    )
+  );
+}
+
+function readGraphQlErrors(error: unknown): { type?: unknown; path?: unknown }[] {
+  if (typeof error !== 'object' || error === null || !('errors' in error)) return [];
+  return Array.isArray(error.errors)
+    ? error.errors.filter((item) => typeof item === 'object' && item !== null)
+    : [];
 }
 
 function readStatus(error: unknown): number | undefined {
