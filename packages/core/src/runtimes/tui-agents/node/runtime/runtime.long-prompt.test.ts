@@ -101,17 +101,17 @@ describe('TuiAgentsRuntime with a first prompt longer than a command line takes'
   );
 
   it('off Windows, starts nothing when the prompt step refuses', async () => {
-    const { runtime, spawner } = createRuntime(
-      'linux',
-      POSIX_ENV,
-      '/usr/bin/agent',
-      async (prompt) => ({
+    const { runtime, spawner } = createRuntime({
+      platform: 'linux',
+      env: POSIX_ENV,
+      command: '/usr/bin/agent',
+      spillPrompt: async (prompt) => ({
         prompt,
         spilled: false,
         refused: true,
         cleanup: async () => undefined,
-      })
-    );
+      }),
+    });
     const result = await runtime.startSession(input(LONG));
     expect(result).toMatchObject({ success: false, error: { type: 'spawn-failed' } });
     expect(spawner.specs).toEqual([]);
@@ -120,19 +120,19 @@ describe('TuiAgentsRuntime with a first prompt longer than a command line takes'
 
   it('on Windows, writes a long prompt to one file for a .cmd agent', async () => {
     const written: string[] = [];
-    const { runtime, spawner } = createRuntime(
-      'win32',
-      { Path: 'C:\\Tools', ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
-      'C:\\npm\\agent.cmd',
-      async (prompt) => {
+    const { runtime, spawner } = createRuntime({
+      platform: 'win32',
+      env: { Path: 'C:\\Tools', ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
+      command: 'C:\\npm\\agent.cmd',
+      spillPrompt: async (prompt) => {
         written.push(prompt);
         return {
           prompt: 'Read the file at C:/t/task-context.md and complete the task',
           spilled: true,
           cleanup: async () => undefined,
         };
-      }
-    );
+      },
+    });
     const result = await runtime.startSession(input(LONG, { cwd: 'C:\\work' }));
     expect(result.success).toBe(true);
     expect(written).toEqual([LONG]);

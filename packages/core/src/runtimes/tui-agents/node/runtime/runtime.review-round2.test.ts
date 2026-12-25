@@ -1,14 +1,11 @@
-import { err, ok } from '@emdash/shared';
+import { ok } from '@emdash/shared';
 import { noopLogger } from '@emdash/shared/logger';
-import { createManualClock, deferred, mulberry32, type ManualClock } from '@emdash/shared/testing';
-import { peek } from '@emdash/wire/state';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createManualClock, deferred } from '@emdash/shared/testing';
+import { describe, expect, it } from 'vitest';
 import type { TuiAgentStartInput } from '#runtimes/tui-agents/api';
 import type { AgentPluginHost, ResolvedTuiProvider } from '#services/agent-plugins/api/plugins';
-import { createRecordingConversationLifecycleReporter } from '#services/conversation-reports/node/testing';
-import type { IExecutionContext } from '#services/exec/api';
-import { makeTmuxSessionName, type PtySpawner } from '#services/pty/api';
-import { FakePtyProcess, FakePtySpawner } from '#services/pty/testing';
+import { makeTmuxSessionName } from '#services/pty/api';
+import { FakePtySpawner } from '#services/pty/testing';
 import { createMemorySessionIntentStore } from '#services/session-intents/api';
 import { TuiAgentsRuntime } from './runtime';
 

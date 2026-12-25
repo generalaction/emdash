@@ -3,7 +3,7 @@ import { peek } from '@emdash/wire/state';
 import { describe, expect, it } from 'vitest';
 import type { TuiAgentStartInput } from '../../api';
 import { createRuntime, pointedContents } from '../testing/runtime';
-import { TuiAgentsRuntime } from './runtime';
+import type { TuiAgentsRuntime } from './runtime';
 
 // Every step of a launch that waits (building the command, writing the prompt file, planning the
 // launch) ends in a result: a failure is reported as `spawn-failed` while the launch is current,
