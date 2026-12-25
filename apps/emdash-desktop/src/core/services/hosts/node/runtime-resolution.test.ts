@@ -8,7 +8,8 @@ import {
 import { describe, expect, it } from 'vitest';
 import { SshConnectionNotFoundError } from '@core/primitives/ssh/api';
 import { translateHostPreparationError } from './runtime-resolution';
-import { WorkspaceServerProtocolError, WorkspaceServerProvisionError } from './workspace-server';
+import { WorkspaceServerProtocolError } from './workspace-server/connect/protocol';
+import { WorkspaceServerProvisionError } from './workspace-server/provision/provisioner';
 
 const host = hostRef('remote', 'ssh-private-id');
 

@@ -183,15 +183,18 @@ describe('RemoteHostWorkspaceServer', () => {
     await fixture.dispose();
   });
 
-  it('preserves the latest available version when latest-version resolution fails', async () => {
+  it('preserves a cached latest version when forced resolution fails', async () => {
     const fixture = createFixture();
+    await fixture.operations.refresh();
     fixture.installer.availableVersion.mockRejectedValueOnce(new Error('metadata unavailable'));
 
-    await fixture.operations.refresh();
+    await fixture.operations.refresh({ force: true });
 
     expect(fixture.status('ssh-1')).toEqual({
       status: 'healthy',
       version: '1.2.3',
+      latestVersion: '1.2.4',
+      updateAvailable: true,
       startedAt: 100,
     });
     await fixture.dispose();
@@ -330,7 +333,7 @@ function createFixture(options: { platform?: 'posix' | 'win32' } = {}) {
     wire,
     provision,
     status(connectionId: string) {
-      return state.snapshot()[connectionId];
+      return state.get(connectionId);
     },
     async dispose() {
       state.dispose();

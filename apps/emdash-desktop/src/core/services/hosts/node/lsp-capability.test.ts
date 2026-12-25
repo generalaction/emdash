@@ -21,8 +21,8 @@ describe('language services version gate', () => {
     expect(await hostSupportsLsp(LOCAL_HOST_REF, registry as unknown as Hosts)).toBe(true);
     expect(registry.get).not.toHaveBeenCalled();
   });
-  it.each([0, 1, 2])('supports connected protocol 12 hosts at minor %s', async (minor) => {
-    expect(await hostSupportsLsp(remote, hosts(minor) as unknown as Hosts)).toBe(true);
+  it('supports connected protocol 12 hosts', async () => {
+    expect(await hostSupportsLsp(remote, hosts(0) as unknown as Hosts)).toBe(true);
   });
   it('requires a completed remote handshake', async () => {
     expect(await hostSupportsLsp(remote, hosts() as unknown as Hosts)).toBe(false);

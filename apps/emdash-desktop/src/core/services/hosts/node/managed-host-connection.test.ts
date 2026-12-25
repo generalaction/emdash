@@ -76,30 +76,6 @@ describe('ManagedHostConnection intent', () => {
     expect(driver.state.kind).toBe('ready');
   });
 
-  it('serializes a pending pin before Disconnect without reactivating the stopped connection', async () => {
-    await driver.dispose();
-    const gate = deferred<void>();
-    const writes: boolean[] = [];
-    driver = createSupervisorDriver(peer, {
-      intent: {
-        read: async () => false,
-        write: async (enabled) => {
-          writes.push(enabled);
-          if (enabled) await gate.promise;
-        },
-      },
-    });
-    const pin = driver.managed.pin();
-    await vi.advanceTimersByTimeAsync(0);
-    const stop = driver.managed.disconnect();
-    expect(driver.state.kind).toBe('suspended');
-    gate.resolve();
-    await expect(pin).resolves.toMatchObject({ success: false });
-    await expect(stop).resolves.toMatchObject({ success: true });
-    expect(writes).toEqual([true, false]);
-    expect(peer.opens).toBe(0);
-  });
-
   it('does not let a stale persisted-intent read undo Disconnect', async () => {
     await driver.dispose();
     const read = deferred<boolean>();

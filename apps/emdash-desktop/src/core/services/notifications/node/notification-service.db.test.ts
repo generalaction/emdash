@@ -1,7 +1,7 @@
 import { openFixture } from '@tooling/utils/db';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppNotification } from '../api';
-import { systemClock } from '../api/ports';
+import { systemClock } from '@emdash/shared/scheduling';
 import { NotificationService } from './notification-service';
 import { SqliteNotificationStore } from './sqlite-store';
 

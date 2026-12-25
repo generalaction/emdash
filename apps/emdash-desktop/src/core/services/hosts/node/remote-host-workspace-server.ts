@@ -2,7 +2,7 @@ import { isNewerRelease, type WireInitializeResult } from '@emdash/core/workspac
 import { ok, err, type Result } from '@emdash/shared';
 import type { Scope } from '@emdash/shared/concurrency';
 import { throwIfAborted } from '@emdash/shared/scheduling';
-import { runWithTimeout, systemClock, TimeoutError, type Clock } from '@emdash/shared/scheduling';
+import { runWithTimeout, systemClock, TimeoutError } from '@emdash/shared/scheduling';
 import { cell, derived, snapshot, type Readable } from '@emdash/wire/state';
 import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
 import type { HostServerState } from '../api/contract';
@@ -54,7 +54,6 @@ type HostWorkspaceServerDeps = {
   wire: Pick<WorkspaceServerDialer, 'dialOnce' | 'invalidateConnection'>;
   /** Cached provisioned targets; dropped whenever an operation changes daemon state. */
   provision: { drop(): void; resetAutomaticStarts(): void };
-  clock?: Clock;
 };
 
 type PendingOperation = {
@@ -78,10 +77,8 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
   readonly state: Readable<HostServerState | undefined>;
   private operation: PendingOperation | undefined;
   private latestVersion: LatestVersionCacheEntry | undefined;
-  private readonly clock: Clock;
 
   constructor(private readonly deps: HostWorkspaceServerDeps) {
-    this.clock = deps.clock ?? systemClock;
     const active = cell(!deps.scope.disposed);
     this.state = derived(() =>
       snapshot(active).value ? snapshot(deps.state.runtime).value[deps.connectionId] : undefined
@@ -303,7 +300,7 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
       probe: () => this.deps.wire.dialOnce(target, { signal }),
       version,
       signal,
-      clock: this.clock,
+      clock: systemClock,
       noteFailure,
     });
     throwIfAborted(signal);
@@ -360,7 +357,7 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
     if (
       !options.force &&
       cached !== undefined &&
-      this.clock.now() - cached.checkedAt < latestVersionCacheTtlMs
+      systemClock.now() - cached.checkedAt < latestVersionCacheTtlMs
     ) {
       return cached.version;
     }
@@ -368,7 +365,7 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
     try {
       const version = await this.deps.installer.availableVersion(connectionId, signal);
       throwIfAborted(signal);
-      this.latestVersion = { version, checkedAt: this.clock.now() };
+      this.latestVersion = { version, checkedAt: systemClock.now() };
       return version;
     } catch {
       throwIfAborted(signal);
@@ -406,7 +403,7 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
                   });
                   throwIfAborted(inner);
                 },
-                { signal, clock: this.clock, timeoutMs: 120_000 }
+                { signal, clock: systemClock, timeoutMs: 120_000 }
               );
               return ok<void>();
             } catch (error) {

@@ -1,7 +1,8 @@
 import { ok } from '@emdash/shared';
+import { ManualClock } from '@emdash/shared/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppNotification, PublishNotification } from '../api';
-import type { Clock, NotificationStore, TimerHandle } from '../api/ports';
+import type { NotificationSink, NotificationStore } from '../api/ports';
 import { NotificationService } from './notification-service';
 
 class MemoryNotificationStore implements NotificationStore {
@@ -48,32 +49,6 @@ class MemoryNotificationStore implements NotificationStore {
   }
 }
 
-class ManualClock implements Clock {
-  private nextId = 1;
-  private readonly timers = new Map<number, () => void>();
-  time = 1_000;
-
-  now() {
-    return this.time;
-  }
-
-  setTimeout(callback: () => void): TimerHandle {
-    const id = this.nextId++;
-    this.timers.set(id, callback);
-    return id as unknown as TimerHandle;
-  }
-
-  clearTimeout(timer: TimerHandle): void {
-    this.timers.delete(timer as unknown as number);
-  }
-
-  runAll(): void {
-    const callbacks = [...this.timers.values()];
-    this.timers.clear();
-    for (const callback of callbacks) callback();
-  }
-}
-
 function input(overrides: Partial<PublishNotification> = {}): PublishNotification {
   return {
     kind: 'agent-attention',
@@ -90,10 +65,6 @@ function input(overrides: Partial<PublishNotification> = {}): PublishNotificatio
     },
     ...overrides,
   };
-}
-
-function feed(service: NotificationService) {
-  return service.snapshot();
 }
 
 describe('NotificationService', () => {
@@ -119,7 +90,7 @@ describe('NotificationService', () => {
     expect(duplicateId).toBe(firstId);
     expect(secondId).not.toBe(firstId);
 
-    const list = feed(service);
+    const list = service.snapshot();
     expect(Object.keys(list)).toEqual([secondId]);
     expect(list[secondId]?.count).toBe(2);
   });
@@ -133,7 +104,7 @@ describe('NotificationService', () => {
       createdAt: clock.now(),
       readAt: null,
     };
-    const sink = { id: 'system', deliver: vi.fn() };
+    const sink: NotificationSink = { id: 'system', deliver: vi.fn() };
     service = new NotificationService({
       store: new MemoryNotificationStore([existing]),
       clock,
@@ -142,14 +113,14 @@ describe('NotificationService', () => {
     service.registerSink(sink);
 
     await service.initialize();
-    expect(feed(service).existing).toEqual(existing);
+    expect(service.snapshot().existing).toEqual(existing);
     expect(sink.deliver).not.toHaveBeenCalled();
   });
 
   it('routes flushed batches to registered sinks', async () => {
     const clock = new ManualClock();
-    const systemSink = { id: 'system', deliver: vi.fn() };
-    const soundSink = { id: 'sound', deliver: vi.fn() };
+    const systemSink: NotificationSink = { id: 'system', deliver: vi.fn() };
+    const soundSink: NotificationSink = { id: 'sound', deliver: vi.fn() };
     service = new NotificationService({
       store: new MemoryNotificationStore(),
       clock,
@@ -160,7 +131,7 @@ describe('NotificationService', () => {
     service.registerSink(soundSink);
 
     const id = service.publish(input());
-    clock.runAll();
+    await clock.runAll();
 
     await vi.waitFor(() =>
       expect(systemSink.deliver).toHaveBeenCalledWith(
@@ -178,7 +149,7 @@ describe('NotificationService', () => {
     'summarizes a batch of %i grouped events with the unread group count',
     async (events) => {
       const clock = new ManualClock();
-      const systemSink = { id: 'system', deliver: vi.fn() };
+      const systemSink: NotificationSink = { id: 'system', deliver: vi.fn() };
       service = new NotificationService({
         store: new MemoryNotificationStore(),
         clock,
@@ -188,9 +159,9 @@ describe('NotificationService', () => {
 
       let latestId = '';
       for (let i = 0; i < events; i++) latestId = service.publish(input());
-      expect(feed(service)[latestId]?.count).toBe(events);
+      expect(service.snapshot()[latestId]?.count).toBe(events);
 
-      clock.runAll();
+      await clock.runAll();
 
       await vi.waitFor(() =>
         expect(systemSink.deliver).toHaveBeenCalledWith(
@@ -207,7 +178,7 @@ describe('NotificationService', () => {
 
   it('does not count an earlier delivery batch in a later turn', async () => {
     const clock = new ManualClock();
-    const systemSink = { id: 'system', deliver: vi.fn() };
+    const systemSink: NotificationSink = { id: 'system', deliver: vi.fn() };
     service = new NotificationService({
       store: new MemoryNotificationStore(),
       clock,
@@ -216,11 +187,11 @@ describe('NotificationService', () => {
     service.registerSink(systemSink);
 
     service.publish(input());
-    clock.runAll();
+    await clock.runAll();
     await vi.waitFor(() => expect(systemSink.deliver).toHaveBeenCalledOnce());
 
     service.publish(input());
-    clock.runAll();
+    await clock.runAll();
     await vi.waitFor(() => expect(systemSink.deliver).toHaveBeenCalledTimes(2));
 
     expect(systemSink.deliver.mock.calls[1]?.[0].summary).toEqual({

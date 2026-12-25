@@ -10,7 +10,7 @@ import { peek } from '@emdash/wire/state';
 import { describe, expect, it, vi } from 'vitest';
 import type { ProjectProvider } from '@core/features/projects/api/node/project-provider';
 import type { Project } from '@core/primitives/projects/api';
-import { createHostAvailability } from '@core/services/hosts/node/availability';
+import { HostAvailabilityService } from '@core/services/hosts/node/availability';
 import {
   createFaultPeer,
   createSupervisorDriver,
@@ -1293,7 +1293,7 @@ function runtimeConnection(call: Connection['call']): Connection {
 function supervisedHostAvailability(scope: Scope, host: HostRef) {
   const peer = createFaultPeer();
   const driver = createSupervisorDriver(peer);
-  const availability = createHostAvailability({
+    const availability = new HostAvailabilityService({
     scope,
     local: createWorkerHostAvailability({ scope, readiness: { prepare: async () => ok() } }),
     remote: () => ({

@@ -3,7 +3,6 @@ import { runWithTimeout, waitWithSignal, type Clock } from '@emdash/shared/sched
 import type { Connection, ContractClient, WireTransport } from '@emdash/wire/rpc';
 import type { WorkspaceServerTarget } from '../../../api/targets';
 import type { WorkspaceServerSshPort } from '../ports';
-import { openLocalWorkspaceServerTransport } from './local-socket-transport';
 import { initializeWorkspaceServerTransport } from './protocol';
 import { openSshWorkspaceServerTransport } from './ssh-streamlocal-transport';
 
@@ -46,7 +45,6 @@ function openWorkspaceServerTransport(
   target: WorkspaceServerTarget,
   options: WorkspaceServerDialerOptions
 ): Promise<WireTransport> {
-  if (target.kind === 'local-socket') return openLocalWorkspaceServerTransport(target);
   if (!options.ssh) throw new Error('SSH control is required for a remote workspace-server target');
   return openSshWorkspaceServerTransport(target, options.ssh);
 }

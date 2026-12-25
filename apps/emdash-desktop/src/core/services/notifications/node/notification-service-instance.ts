@@ -4,7 +4,7 @@ import type { AppDb } from '@core/services/app-db/node/db';
 import type { EmitNotificationDelivery, NotificationSink } from '../api/ports';
 import { NotificationService, type NotificationServiceDeps } from './notification-service';
 import { installAgentStatusNotificationProducer } from './producers';
-import { createSoundNotificationSink } from './sinks';
+import { createSoundNotificationSink } from './sinks/sound-sink';
 import { SqliteNotificationStore } from './sqlite-store';
 
 export type CreateNotificationServiceDeps = {

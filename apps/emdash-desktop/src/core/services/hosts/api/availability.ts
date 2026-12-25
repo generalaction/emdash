@@ -44,9 +44,9 @@ export const hostReadySchema = z.object({
 export type HostAvailabilityState = z.output<typeof hostAvailabilityStateSchema>;
 export type HostReady = z.output<typeof hostReadySchema>;
 export type HostPreparingPhase = Extract<HostAvailabilityState, { kind: 'preparing' }>['phase'];
-export type RecoveryCause = 'demand' | 'connect' | 'retry' | 'ssh-edge' | 'online' | 'focus';
+export type RecoveryCause = 'demand' | 'connect' | 'retry' | 'online' | 'focus';
 export type ExplicitRecoveryCause = Extract<RecoveryCause, 'connect' | 'retry'>;
-export type HostWakeCause = Extract<RecoveryCause, 'ssh-edge' | 'online' | 'focus'>;
+export type HostWakeCause = Extract<RecoveryCause, 'online' | 'focus'>;
 export type BrowserHostWakeCause = Extract<HostWakeCause, 'online' | 'focus'>;
 
 export interface HostAvailability {

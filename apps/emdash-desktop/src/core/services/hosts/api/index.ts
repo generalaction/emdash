@@ -1,5 +1,3 @@
-import type { WorkspaceServerTarget } from './targets';
-
 export {
   hostAvailabilityStateSchema,
   hostReadySchema,
@@ -11,7 +9,6 @@ export {
   type RecoveryCause,
 } from './availability';
 export type {
-  LocalWorkspaceServerTarget,
   SshWorkspaceServerTarget,
   WorkspaceServerTarget,
 } from './targets';
@@ -30,8 +27,6 @@ export {
 export type HostInvalidation = {
   connectionId: string;
   reason: 'reconnect-failed' | 'machine-mutation' | 'connection-lost';
-  target?: WorkspaceServerTarget;
-  error?: unknown;
 };
 
 export type MachineMutationEvents = {

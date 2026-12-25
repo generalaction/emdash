@@ -48,18 +48,15 @@ connection.
 
 ## Desktop Utility Shape
 
-The desktop should expose a resource cache keyed by the full workspace-server
-target. Local sockets are the first implementation; SSH becomes another stream
-source without changing handshake or reconnect behavior. Including the socket path
-in the key avoids conflating custom daemon sockets on the same host.
+The desktop should expose a resource cache keyed by the full SSH workspace-server
+target. The socket path remains part of the target so custom daemon sockets on the
+same host are not conflated.
 
 ```ts
 type WorkspaceServerTarget =
-  | { kind: 'local-socket'; socketPath: string }
-  | { kind: 'ssh'; sshConnectionId: string; socketPath: string };
+  { kind: 'ssh'; sshConnectionId: string; socketPath: string };
 
 const workspaces = createResourceCache({
-  key: workspaceServerTargetKey,
   idleTtlMs: 30_000,
   async create(target: WorkspaceServerTarget, scope) {
     let negotiated: WireInitializeResult | undefined;
@@ -108,10 +105,8 @@ async function openInitializedWorkspaceTransport(
 }
 ```
 
-`openWorkspaceServerStream()` initially opens a manually-started local daemon's
-Unix socket. The later SSH implementation obtains the stable proxy from
-`SshConnectionManager`, ensures the daemon exists, and opens a streamlocal channel
-to the same socket path.
+`openWorkspaceServerStream()` obtains the stable proxy from `SshConnectionManager`,
+ensures the daemon exists, and opens a streamlocal channel to the socket path.
 
 `ownedStreamTransport()` wraps `streamTransport(stream, stream)` and destroys the
 underlying socket/channel from `close()`. `streamTransport()` itself only releases

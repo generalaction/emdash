@@ -336,6 +336,7 @@ describe('Host supervisor lifecycle policy', () => {
     const connecting = driver.connect();
     await vi.advanceTimersByTimeAsync(0);
     const disconnecting = driver.disconnect();
+    expect(driver.state.kind).toBe('suspended');
     gate.resolve();
     await disconnecting;
     await expect(connecting).resolves.toMatchObject({ success: false });

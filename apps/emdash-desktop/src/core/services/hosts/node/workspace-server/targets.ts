@@ -11,12 +11,3 @@ export function sshWorkspaceServerTarget(
     socketPath: layout.socketPath,
   };
 }
-
-export function workspaceServerTargetKey(target: WorkspaceServerTarget): string {
-  switch (target.kind) {
-    case 'local-socket':
-      return `${target.kind}\0${target.socketPath}`;
-    case 'ssh':
-      return `${target.kind}\0${target.sshConnectionId}\0${target.socketPath}`;
-  }
-}

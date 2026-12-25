@@ -1,4 +1,5 @@
 import type { Result } from '@emdash/shared';
+import type { Clock } from '@emdash/shared/scheduling';
 import type { AppNotification, NotificationDeliveryEvent } from './schemas';
 
 export type NotificationSummary = {
@@ -13,7 +14,7 @@ export type NotificationDeliveryBatch = {
 };
 
 export type NotificationSink = {
-  readonly id: 'system' | 'sound' | string;
+  readonly id: 'system' | 'sound';
   deliver(batch: NotificationDeliveryBatch): void | Promise<void>;
 };
 
@@ -26,18 +27,4 @@ export type NotificationStore = {
   prune(options: { olderThan: number; maxRows: number }): Promise<Result<void, string>>;
 };
 
-export type TimerHandle = ReturnType<typeof setTimeout>;
-
-export type Clock = {
-  now(): number;
-  setTimeout(callback: () => void, ms: number): TimerHandle;
-  clearTimeout(timer: TimerHandle): void;
-};
-
 export type EmitNotificationDelivery = (event: NotificationDeliveryEvent) => void;
-
-export const systemClock: Clock = {
-  now: () => Date.now(),
-  setTimeout: (callback, ms) => setTimeout(callback, ms),
-  clearTimeout: (timer) => clearTimeout(timer),
-};
