@@ -1,3 +1,4 @@
+import { err, ok } from '@emdash/shared';
 import type { Logger } from '@emdash/shared/logger';
 import { openRegistryFixture, type RegistryFixture } from '@tooling/utils/provider-accounts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -24,21 +25,22 @@ describe('GitHub authentication shared connection lifecycle', () => {
     const user = { id: 42, login: 'ada', name: 'Ada', email: '', avatar_url: '' };
     const operations = createGithubOperations({
       cliAccountImporter: {
-        importAccounts: async () => [
-          (
-            await connectGitHubAccount(connections, {
-              accessToken: 'test-token',
-              credentialSource: 'cli',
-              providerAccount: {
-                providerId: 'github',
-                providerAccountId: '42',
-                host: 'github.com',
-                login: user.login,
-                avatarUrl: user.avatar_url,
-              },
-            })
-          ).account,
-        ],
+        importAccounts: async () =>
+          ok([
+            (
+              await connectGitHubAccount(connections, {
+                accessToken: 'test-token',
+                credentialSource: 'cli',
+                providerAccount: {
+                  providerId: 'github',
+                  providerAccountId: '42',
+                  host: 'github.com',
+                  login: user.login,
+                  avatarUrl: user.avatar_url,
+                },
+              })
+            ).account,
+          ]),
       },
       logger,
       repositoryService: {} as never,
@@ -52,5 +54,25 @@ describe('GitHub authentication shared connection lifecycle', () => {
       provider: 'github',
     });
     expect(accountsChanged).toHaveBeenCalledExactlyOnceWith('github');
+  });
+
+  it.each([
+    [{ type: 'gh-not-found' }, 'GitHub CLI was not found'],
+    [{ type: 'command-failed', exitCode: 1, timedOut: false }, 'Update GitHub CLI'],
+    [{ type: 'command-failed', timedOut: true }, 'did not respond in time'],
+    [{ type: 'identity-lookup-failed' }, 'could not be verified'],
+  ] as const)('explains CLI import failure %o', async (failure, message) => {
+    const logger = { error: vi.fn(), warn: vi.fn() };
+    const operations = createGithubOperations({
+      cliAccountImporter: { importAccounts: async () => err(failure) },
+      logger: logger as unknown as Logger,
+      repositoryService: {} as never,
+    });
+
+    await expect(operations.importCliAccounts()).resolves.toEqual({
+      success: false,
+      error: expect.stringContaining(message),
+    });
+    expect(logger.warn).toHaveBeenCalled();
   });
 });

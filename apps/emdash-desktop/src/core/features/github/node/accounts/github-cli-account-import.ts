@@ -1,4 +1,5 @@
 import { normalizeRepositoryHost } from '@emdash/core/primitives/repository/api';
+import { err, ok, type Result } from '@emdash/shared';
 import type { IntegrationConnections } from '@core/features/integrations/api/node/integration-accounts';
 import type { CommandRunner } from '@core/primitives/command-runner/api/command-runner';
 import type { GitHubAccountSummary } from '@core/primitives/github/api';
@@ -19,6 +20,13 @@ type GitHubCliAuthStatusEntry = {
 type GitHubCliAuthStatus = {
   hosts?: unknown;
 };
+
+export type GitHubCliImportError =
+  | { type: 'gh-not-found' }
+  /** `gh` failed, for example because it is too old for `--json`, or did not answer in time. */
+  | { type: 'command-failed'; exitCode?: number; timedOut: boolean }
+  /** `gh` lists accounts, but GitHub confirmed none of them. */
+  | { type: 'identity-lookup-failed' };
 
 const GITHUB_CLI_AUTH_STATUS_TIMEOUT_MS = 5_000;
 
@@ -51,20 +59,28 @@ export class GitHubCliAccountImportService {
     private readonly identityClient: GitHubIdentityClient
   ) {}
 
-  async importAccounts(): Promise<GitHubAccountSummary[]> {
-    const stdout = await this.readCliStatus();
-    if (!stdout) return [];
+  /** Succeeds without accounts when `gh` is not signed in. */
+  async importAccounts(): Promise<Result<GitHubAccountSummary[], GitHubCliImportError>> {
+    const status = await this.readCliStatus();
+    if (!status.success) return status;
 
     const imported: GitHubAccountSummary[] = [];
-    for (const entry of cliEntries(parseCliStatus(stdout))) {
-      if (entry.state !== 'success') continue;
+    let unconfirmed = false;
+    for (const entry of cliEntries(parseCliStatus(status.data))) {
+      if (entry.state !== 'success') {
+        unconfirmed = true;
+        continue;
+      }
       if (typeof entry.token !== 'string' || entry.token.trim().length === 0) continue;
       const host = typeof entry.host === 'string' ? normalizeRepositoryHost(entry.host) : '';
       if (!host) continue;
 
       const token = entry.token.trim();
       const user = await this.identityClient.getAuthenticatedUser(token, host);
-      if (!user) continue;
+      if (!user) {
+        unconfirmed = true;
+        continue;
+      }
 
       const { account } = await connectGitHubAccount(this.connections, {
         accessToken: token,
@@ -79,19 +95,27 @@ export class GitHubCliAccountImportService {
       });
       imported.push(account);
     }
-    return imported;
+    if (imported.length === 0 && unconfirmed) return err({ type: 'identity-lookup-failed' });
+    return ok(imported);
   }
 
-  private async readCliStatus(): Promise<string | null> {
+  private async readCliStatus(): Promise<Result<string, GitHubCliImportError>> {
     try {
       const { stdout } = await this.exec(
         'gh',
         ['auth', 'status', '--json', 'hosts', '--show-token'],
         { timeout: GITHUB_CLI_AUTH_STATUS_TIMEOUT_MS }
       );
-      return stdout;
-    } catch {
-      return null;
+      return ok(stdout);
+    } catch (error) {
+      // The raw error carries the command output, which can hold tokens; never pass it on.
+      const { code, killed } = error as { code?: unknown; killed?: unknown };
+      if (code === 'ENOENT') return err({ type: 'gh-not-found' });
+      return err({
+        type: 'command-failed',
+        ...(typeof code === 'number' ? { exitCode: code } : {}),
+        timedOut: killed === true,
+      });
     }
   }
 }

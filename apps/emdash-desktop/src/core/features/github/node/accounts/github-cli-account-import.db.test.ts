@@ -1,3 +1,4 @@
+import type { Result } from '@emdash/shared';
 import { openRegistryFixture, type RegistryFixture } from '@tooling/utils/provider-accounts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CommandRunner } from '@core/primitives/command-runner/api/command-runner';
@@ -17,6 +18,11 @@ function makeGitHubUser(id: number, login: string): GitHubUser {
 
 function makeExec(stdout: string): CommandRunner {
   return vi.fn().mockResolvedValue({ stdout, stderr: '' });
+}
+
+function unwrap<T, E>(result: Result<T, E>): T {
+  if (!result.success) throw new Error(`Expected ok result, got ${JSON.stringify(result.error)}`);
+  return result.data;
 }
 
 describe('GitHubCliAccountImportService', () => {
@@ -72,7 +78,7 @@ describe('GitHubCliAccountImportService', () => {
       })
     );
 
-    const imported = await service.importAccounts();
+    const imported = unwrap(await service.importAccounts());
 
     expect(imported.map((account) => account.accountId)).toEqual([
       'github.com:42',
@@ -166,7 +172,7 @@ describe('GitHubCliAccountImportService', () => {
       })
     );
 
-    const imported = await service.importAccounts();
+    const imported = unwrap(await service.importAccounts());
 
     expect(imported.map((account) => account.accountId)).toEqual(['github.com:42']);
     await expect(fixture.registry.listAccounts(GITHUB_PROVIDER_ID)).resolves.toHaveLength(1);
@@ -189,7 +195,7 @@ describe('GitHubCliAccountImportService', () => {
       })
     );
 
-    const imported = await service.importAccounts();
+    const imported = unwrap(await service.importAccounts());
 
     expect(imported.map((account) => account.accountId)).toEqual(['ghe.example.com:168']);
     expect(getAuthenticatedUser).toHaveBeenCalledWith('ghes_enterprise', 'ghe.example.com');
@@ -220,7 +226,7 @@ describe('GitHubCliAccountImportService', () => {
       })
     );
 
-    const imported = await service.importAccounts();
+    const imported = unwrap(await service.importAccounts());
 
     expect(imported.map((account) => account.accountId)).toEqual(['ghe.example.com:168']);
     expect(getAuthenticatedUser).toHaveBeenCalledWith('ghes_enterprise', 'ghe.example.com');
@@ -255,9 +261,74 @@ describe('GitHubCliAccountImportService', () => {
       })
     );
 
-    await expect(service.importAccounts()).resolves.toMatchObject([
+    expect(unwrap(await service.importAccounts())).toMatchObject([
       { accountId: 'github.com:42', credentialSource: 'cli' },
     ]);
     await expect(fixture.registry.listAccounts(GITHUB_PROVIDER_ID)).resolves.toHaveLength(1);
+  });
+
+  function makeFailingService(error: Error) {
+    return new GitHubCliAccountImportService(
+      fixture.connections,
+      vi.fn().mockRejectedValue(error),
+      { getAuthenticatedUser }
+    );
+  }
+
+  it('reports gh-not-found when gh is missing', async () => {
+    const service = makeFailingService(
+      Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' })
+    );
+
+    await expect(service.importAccounts()).resolves.toMatchObject({
+      success: false,
+      error: { type: 'gh-not-found' },
+    });
+  });
+
+  it('reports command-failed without the command output, which can hold tokens', async () => {
+    const service = makeFailingService(
+      Object.assign(new Error('Command failed: gh auth status'), {
+        code: 1,
+        stdout: 'gho_monalisa',
+        stderr: 'unknown flag: --json',
+      })
+    );
+
+    const result = await service.importAccounts();
+
+    expect(result).toEqual({
+      success: false,
+      error: { type: 'command-failed', exitCode: 1, timedOut: false },
+    });
+  });
+
+  it('reports identity-lookup-failed when GitHub confirms none of the accounts', async () => {
+    getAuthenticatedUser.mockResolvedValue(null);
+    const service = makeService(
+      JSON.stringify({
+        hosts: { 'github.com': [{ state: 'success', login: 'monalisa', token: 'gho_monalisa' }] },
+      })
+    );
+
+    await expect(service.importAccounts()).resolves.toEqual({
+      success: false,
+      error: { type: 'identity-lookup-failed' },
+    });
+  });
+
+  it('reports identity-lookup-failed when gh could not check its accounts', async () => {
+    const service = makeService(
+      JSON.stringify({ hosts: { 'github.com': [{ state: 'timeout', login: 'monalisa' }] } })
+    );
+
+    await expect(service.importAccounts()).resolves.toEqual({
+      success: false,
+      error: { type: 'identity-lookup-failed' },
+    });
+  });
+
+  it('succeeds with no accounts when gh is not signed in', async () => {
+    await expect(makeService('{}').importAccounts()).resolves.toEqual({ success: true, data: [] });
   });
 });
