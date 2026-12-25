@@ -614,25 +614,33 @@ export class TaskService implements Hookable<TaskLifecycleHooks> {
     projectId: string,
     taskIds: string[],
     options?: DeleteTaskOptions
-  ): Promise<{ worktreeErrors: string[]; removedWorktreeTaskIds: string[] }> {
+  ): Promise<{
+    worktreeErrors: string[];
+    removedWorktreeTaskIds: string[];
+    failures: { taskId: string; message: string }[];
+  }> {
     // Notify per deletion: one failure must not suppress taskDeleted for the
     // already-removed tasks, or the renderer rollback would resurrect them.
     const results = await Promise.allSettled(
       taskIds.map((id) => this.deleteTaskReportingWorktree(projectId, id, options))
     );
-    const failure = results.find(
-      (result): result is PromiseRejectedResult => result.status === 'rejected'
-    );
-    if (failure) throw failure.reason;
-    const outcomes = results.flatMap((result) =>
-      result.status === 'fulfilled' ? [result.value] : []
-    );
-    return {
-      worktreeErrors: outcomes.flatMap((o) => (o.worktreeError !== null ? [o.worktreeError] : [])),
-      removedWorktreeTaskIds: outcomes.flatMap((o, index) =>
-        o.worktreeRemoved ? [taskIds[index]!] : []
-      ),
-    };
+    const worktreeErrors: string[] = [];
+    const removedWorktreeTaskIds: string[] = [];
+    const failures: { taskId: string; message: string }[] = [];
+    results.forEach((result, index) => {
+      const taskId = taskIds[index]!;
+      if (result.status === 'rejected') {
+        const { reason } = result;
+        failures.push({
+          taskId,
+          message: reason instanceof Error ? reason.message : String(reason),
+        });
+        return;
+      }
+      if (result.value.worktreeError !== null) worktreeErrors.push(result.value.worktreeError);
+      if (result.value.worktreeRemoved) removedWorktreeTaskIds.push(taskId);
+    });
+    return { worktreeErrors, removedWorktreeTaskIds, failures };
   }
 
   async archiveTask(
