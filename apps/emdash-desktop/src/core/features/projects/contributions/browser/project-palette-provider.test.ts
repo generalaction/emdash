@@ -18,7 +18,6 @@ function project(id: string, title: string, path: string): SearchItem {
     taskId: null,
     title,
     subtitle: path,
-    score: 0,
   };
 }
 

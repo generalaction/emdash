@@ -99,7 +99,7 @@ describe('SkillsList details modal', () => {
 
     await act(async () => card!.click());
 
-    expect(modalStore.activeModalId).toBe('skillDetailModal');
-    expect(modalStore.activeModalArgs?.skill).toEqual(skill);
+    expect(modalStore.topEntry?.id).toBe('skillDetailModal');
+    expect(modalStore.topEntry?.args.skill).toEqual(skill);
   });
 });

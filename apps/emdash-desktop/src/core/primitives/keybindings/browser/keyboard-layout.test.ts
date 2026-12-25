@@ -15,10 +15,6 @@ class FakeKeyboardApi implements KeyboardLayoutApi {
     this.listeners.add(listener);
   }
 
-  removeEventListener(_type: 'layoutchange', listener: () => void): void {
-    this.listeners.delete(listener);
-  }
-
   emitChange(): void {
     for (const listener of this.listeners) listener();
   }
@@ -83,7 +79,6 @@ describe('KeyboardLayoutService', () => {
     expect(listener).toHaveBeenCalledOnce();
 
     unsubscribe();
-    service.dispose();
     api.entries = [['BracketLeft', 'å']];
     api.emitChange();
     expect(listener).toHaveBeenCalledOnce();

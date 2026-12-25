@@ -371,7 +371,6 @@ describe('ViewScopes', () => {
       .querySelector<HTMLElement>('#sidebar')
       ?.dispatchEvent(new dom.window.FocusEvent('focusin', { bubbles: true }));
 
-    expect(scopes.activePath[0]).toBe(terminal);
     expect(scopes.activePath).toEqual([terminal, outer]);
     scopes.dispose();
   });
@@ -394,7 +393,6 @@ describe('ViewScopes', () => {
 
     terminal.attachRef(null);
 
-    expect(scopes.activePath[0]).toBe(outer);
     expect(scopes.activePath).toEqual([outer]);
     scopes.dispose();
   });
@@ -497,7 +495,6 @@ describe('ViewScopes', () => {
 
     scopes.activate(nextView);
 
-    expect(scopes.activePath[0]).toBe(nextView);
     expect(scopes.activePath).toEqual([nextView, outer]);
     scopes.dispose();
   });
@@ -511,12 +508,12 @@ describe('ViewScopes', () => {
     const root = dom.window.document.querySelector<HTMLElement>('#root');
     const delegate = dom.window.document.querySelector<HTMLInputElement>('#delegate');
     terminal.attachRef(root);
-    terminal.attachFocusDelegate(delegate);
+    terminal.setFocusDelegate(() => delegate?.focus());
 
     expect(focusScopeInstance(terminal)).toBe(true);
     expect(dom.window.document.activeElement).toBe(delegate);
 
-    terminal.attachFocusDelegate(null);
+    terminal.setFocusDelegate(undefined);
     expect(focusScopeInstance(terminal)).toBe(true);
     expect(dom.window.document.activeElement).toBe(root);
     scopes.dispose();

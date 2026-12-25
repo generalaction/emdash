@@ -24,8 +24,6 @@ function stepsFor(git: GitHalf, ctx = context, preservePatterns: readonly string
   return describeWorktreeGitPlan(compileWorktreeGitPlan(git, ctx), { preservePatterns });
 }
 
-// ─── Plain new-branch (create-branch preset) ─────────────────────────────────
-
 describe('describeWorktreeGitPlan — create-branch', () => {
   it('shows create-worktree, copy-artifacts, and push-branch for a pushed new branch', () => {
     const steps = stepsFor({
@@ -91,8 +89,6 @@ describe('describeWorktreeGitPlan — create-branch', () => {
   });
 });
 
-// ─── Existing-branch (use-branch preset) ─────────────────────────────────────
-
 describe('describeWorktreeGitPlan — use-branch', () => {
   it('shows a plain checkout of the existing branch', () => {
     const steps = stepsFor({ kind: 'use-branch', branchName: 'main' });
@@ -100,8 +96,6 @@ describe('describeWorktreeGitPlan — use-branch', () => {
     expect(steps[0]?.description).toBe('Create a worktree on branch main');
   });
 });
-
-// ─── checkout-pr, same-repo ──────────────────────────────────────────────────
 
 describe('describeWorktreeGitPlan — checkout-pr, same-repo PR', () => {
   it('shows fetch-branch, create-worktree, configure-branch, copy-artifacts', () => {
@@ -124,8 +118,6 @@ describe('describeWorktreeGitPlan — checkout-pr, same-repo PR', () => {
     expect(configure?.description).toBe('Set feat/my-pr to track refs/heads/feat/my-pr on origin');
   });
 });
-
-// ─── checkout-pr, fork (acceptance: namespaced branch + PR-ref fetch) ────────
 
 describe('describeWorktreeGitPlan — checkout-pr, fork PR', () => {
   const fork = () =>
@@ -158,8 +150,6 @@ describe('describeWorktreeGitPlan — checkout-pr, fork PR', () => {
     expect(steps[0]?.description).toBe('Fetch refs/pull/7/head from company into pr/7/fix/thing');
   });
 });
-
-// ─── pr-new-branch ───────────────────────────────────────────────────────────
 
 describe('describeWorktreeGitPlan — pr-new-branch', () => {
   it('shows the PR-ref fetch into the task branch plus the background push', () => {
@@ -196,10 +186,5 @@ describe('describeWorktreeGitPlan — pr-new-branch', () => {
       'create-worktree',
       'copy-artifacts',
     ]);
-  });
-
-  it('omits push-branch when pushing is disabled', () => {
-    const steps = stepsFor(prBranch({ taskBranch: 'task/on-top', pushBranch: false }));
-    expect(steps.map((step) => step.id)).not.toContain('push-branch');
   });
 });

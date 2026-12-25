@@ -1,8 +1,6 @@
 import { action, makeObservable, observable } from 'mobx';
 import { createContext, useContext, useEffect, useRef, type ReactNode } from 'react';
 
-// ── Sink ──────────────────────────────────────────────────────────────────────
-
 /** Receives pixel dimensions from the ResizeObserver. PaneStore satisfies this structurally. */
 export interface PaneDimensionSink {
   readonly dimensions: { width: number; height: number } | null;
@@ -26,8 +24,6 @@ export function createPaneDimensionSink(): PaneDimensionSink {
   return new StandaloneSink();
 }
 
-// ── Context ───────────────────────────────────────────────────────────────────
-
 export interface PaneDimensionsValue {
   containerRef: React.RefObject<HTMLDivElement | null>;
   sink: PaneDimensionSink;
@@ -38,8 +34,6 @@ const PaneDimensionContext = createContext<PaneDimensionsValue | null>(null);
 export function usePaneDimensions(): PaneDimensionsValue | null {
   return useContext(PaneDimensionContext);
 }
-
-// ── Provider ──────────────────────────────────────────────────────────────────
 
 export function PaneDimensionProvider({
   sink,

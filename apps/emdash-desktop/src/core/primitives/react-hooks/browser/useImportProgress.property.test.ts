@@ -15,10 +15,6 @@ import { createRoot } from 'react-dom/client';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { useImportProgress } from './useImportProgress';
 
-/**
- * Scenario runner for useImportProgress properties: one import of a given duration and outcome,
- * an optional unmount, and fake time advanced in fixed steps until well past the due time.
- */
 const ANIMATION_MS = 4000;
 const COMPLETE_DELAY_MS = 1000;
 /** One animation frame of slack: the animation ends on the first frame at or past 4 s. */
@@ -67,6 +63,10 @@ function unmountsBetweenAnimationEndAndImport(scenario: ImportScenario): boolean
   return unmountAtMs < importMs + stepMs && unmountAtMs + stepMs >= ANIMATION_MS - FRAME_SLACK_MS;
 }
 
+/**
+ * Scenario runner for useImportProgress properties: one import of a given duration and outcome,
+ * an optional unmount, and fake time advanced in fixed steps until well past the due time.
+ */
 async function runImportScenario({
   importMs,
   outcome,

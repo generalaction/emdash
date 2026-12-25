@@ -4,7 +4,6 @@ export {
   type LocationContract,
   type RefArgs,
   type ViewDef,
-  type ViewLocation,
   type ViewParams,
   type ViewRef,
   type ViewTrait,

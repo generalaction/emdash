@@ -83,6 +83,3 @@ export function defineMemento<TValue, TSubject extends SubjectDef<string, z.ZodT
     retention: normalizedRetention,
   });
 }
-
-export type MementoValue<TDef extends MementoDef<unknown, SubjectDef<string, z.ZodType>>> =
-  TDef extends MementoDef<infer TValue, SubjectDef<string, z.ZodType>> ? TValue : never;

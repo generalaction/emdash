@@ -45,7 +45,6 @@ type FtsRow = {
   task_id: string | null;
   title: string;
   keywords?: string;
-  rank: number;
 };
 
 type RecentTaskRow = {
@@ -224,7 +223,7 @@ export class SearchService {
         kind === 'conversation'
           ? this.deps.sqlite
               .prepare(
-                `SELECT item_type, item_id, project_id, task_id, title, keywords, 0 AS rank
+                `SELECT item_type, item_id, project_id, task_id, title, keywords
                  FROM search_index
                  WHERE item_type = ? AND task_id = ?
                    AND item_id IN (
@@ -253,7 +252,7 @@ export class SearchService {
               )
           : this.deps.sqlite
               .prepare(
-                `SELECT item_type, item_id, project_id, task_id, title, keywords, 0 AS rank
+                `SELECT item_type, item_id, project_id, task_id, title, keywords
                  FROM search_index
                  WHERE item_type = ?
                    AND (title LIKE ? ESCAPE '\\' OR keywords LIKE ? ESCAPE '\\')
@@ -284,7 +283,6 @@ export class SearchService {
         taskId: row.task_id,
         title: row.title,
         subtitle: row.keywords ?? '',
-        score: row.rank,
       }));
     } catch (error) {
       log.warn('SearchService: palette entity query failed', {
@@ -326,7 +324,6 @@ export class SearchService {
       taskId: null,
       title: r.name,
       subtitle: '',
-      score: 0,
     }));
 
     if (context?.taskId) {
@@ -348,7 +345,6 @@ export class SearchService {
           taskId: r.task_id,
           title: r.title,
           subtitle: '',
-          score: 0,
         });
       }
     }

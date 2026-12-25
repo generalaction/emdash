@@ -178,8 +178,7 @@ For state that must survive React unmounts or be shared across unrelated compone
   `src/core/manifests/browser/app-scoped-stores.ts`; access them through per-slice typed
   selectors (for example `getNavigation()` from
   `src/core/primitives/navigation/browser/navigation-selectors.ts`)
-- **`useSyncExternalStore`-compatible stores** — e.g., the memento hooks in
-  `src/core/primitives/mementos/react/` and the layout-storage facade in
+- **`useSyncExternalStore`-compatible stores** — e.g., the layout-storage facade in
   `src/core/primitives/mementos/browser/`
 - **MobX task and project stores** — slice-owned; access them through selectors
   (`src/core/features/tasks/api/browser/task-state/task-selectors.ts`,

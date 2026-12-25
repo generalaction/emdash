@@ -121,7 +121,7 @@ describe('createChromeStore', () => {
     await space.ready;
 
     store.commands.openSidebarTab('files');
-    await store.flush();
+    await setup.client.flush();
 
     expect(setup.persistence.snapshot()).toHaveLength(1);
 
@@ -145,13 +145,13 @@ describe('createChromeStore', () => {
     await space.ready;
 
     store.commands.openSidebarTab('files');
-    await store.flush();
+    await setup.client.flush();
     expect(setup.persistence.snapshot()).toHaveLength(1);
     setup.persistence.deleteAll();
 
     // Structurally identical result: the sidebar is already expanded on 'files'.
     store.commands.openSidebarTab('files');
-    await store.flush();
+    await setup.client.flush();
 
     expect(setup.persistence.snapshot()).toEqual([]);
   });
@@ -164,7 +164,7 @@ describe('createChromeStore', () => {
     const before = store.state;
 
     store.commands.noop();
-    await store.flush();
+    await setup.client.flush();
 
     expect(store.state).toBe(before);
     expect(setup.persistence.snapshot()).toEqual([]);
@@ -190,7 +190,7 @@ describe('createChromeStore', () => {
     dispose();
 
     store.commands.openSidebarTab('changes');
-    await store.flush();
+    await setup.client.flush();
 
     const [row] = setup.persistence.snapshot();
     expect(JSON.parse(row!.data)).not.toHaveProperty('focusedRegion');

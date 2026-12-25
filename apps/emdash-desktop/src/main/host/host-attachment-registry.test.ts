@@ -107,7 +107,6 @@ function createFixture({ connectedIds = [] }: { connectedIds?: string[] } = {}) 
   const ssh = new EventEmitter();
   const connected = new Set(connectedIds);
   Object.assign(ssh, {
-    getConnectionIds: () => [...connected],
     isConnected: (connectionId: string) => connected.has(connectionId),
   });
   let invalidate = (_event: { connectionId: string; reason: 'connection-lost' }): void => {};

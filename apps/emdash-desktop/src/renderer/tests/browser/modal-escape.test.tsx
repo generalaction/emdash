@@ -181,7 +181,7 @@ describe('Modal Escape routing', () => {
     await openConfirmModal('Guarded modal');
 
     await act(async () => {
-      modalStore.setCloseGuard(true);
+      modalStore.setEntryCloseGuard(modalStore.topEntry!.key, true);
     });
 
     await act(async () => {

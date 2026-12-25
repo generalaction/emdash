@@ -46,9 +46,7 @@ const subject = taskSubject({ taskId });
 The callable definition also exposes:
 
 - `kind`, used to bind memento definitions and locate React providers;
-- `keySchema`, the domain key's Zod schema;
 - `encode(key)`, for deterministic key generation;
-- `is(subject)`, a kind-level type guard;
 - optional kind-level retention defaults.
 
 Use `appSubject({})` for state that belongs to the application rather than a

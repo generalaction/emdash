@@ -23,9 +23,8 @@ describe('FocusTracker', () => {
     tracker.setTransitionEmitter(emit);
 
     tracker.initialize({ view: 'home', mainPanel: null, focusedRegion: null });
-    const result = tracker.transition({}, 'navigation');
+    tracker.transition({}, 'navigation');
 
-    expect(result).toBeNull();
     expect(emit).not.toHaveBeenCalled();
   });
 });

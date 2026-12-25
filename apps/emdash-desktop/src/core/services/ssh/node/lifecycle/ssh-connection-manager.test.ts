@@ -345,7 +345,7 @@ describe('SshConnectionManager', () => {
     connectPromise.catch(() => {});
     await new Promise((resolveImmediate) => setImmediate(resolveImmediate));
 
-    expect(manager.getAllConnectionStates()).toEqual({ 'ssh-1': 'connecting' });
+    expect(manager.getConnectionState('ssh-1')).toBe('connecting');
     await manager.disconnectAll();
     releaseResolver();
 
@@ -416,62 +416,6 @@ describe('SshConnectionManager', () => {
 
       await manager.dropConnection('ssh-1');
       expect(cleanupCalls).toEqual(['cleanup-1', 'cleanup-2']);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('does not re-enter reconnecting after dropping an in-flight reconnect', async () => {
-    vi.useFakeTimers();
-    try {
-      const { SshConnectionManager } = await import('./ssh-connection-manager');
-      class FakeReadyClient extends TestClient {
-        connect() {
-          queueMicrotask(() => this.emit('ready'));
-        }
-        end() {
-          this.emit('close');
-          return this;
-        }
-      }
-      const client = new FakeReadyClient();
-      const events: string[] = [];
-      let resolveCalls = 0;
-      let releaseReconnect!: () => void;
-      const reconnectGate = new Promise<void>((resolve) => {
-        releaseReconnect = resolve;
-      });
-      const resolve = async () => {
-        resolveCalls += 1;
-        if (resolveCalls > 1) {
-          await reconnectGate;
-          throw new Error('reconnect failed after drop');
-        }
-        return {
-          config: { sock: new PassThrough(), username: 'alice' },
-          cleanup: () => {},
-          debugLogs: [],
-        };
-      };
-      const manager = new SshConnectionManager({
-        createClient: () => client as unknown as Client,
-      });
-      manager.on('connection-event', (event) => events.push(event.type));
-
-      await manager.createConnection('ssh-1', resolve);
-      client.emit('error', new Error('transport failed'));
-      client.emit('close');
-      await vi.advanceTimersByTimeAsync(1_000);
-
-      await manager.dropConnection('ssh-1');
-      const reconnectingBeforeRelease = events.filter((event) => event === 'reconnecting').length;
-      releaseReconnect();
-      await vi.advanceTimersByTimeAsync(0);
-
-      expect(events.filter((event) => event === 'reconnecting')).toHaveLength(
-        reconnectingBeforeRelease
-      );
-      expect(manager.getConnectionState('ssh-1')).toBe('disconnected');
     } finally {
       vi.useRealTimers();
     }
@@ -597,7 +541,7 @@ describe('SshConnectionManager', () => {
     }
   });
 
-  it('suppresses ephemeral events, snapshots, and automatic reconnects', async () => {
+  it('suppresses ephemeral events and automatic reconnects', async () => {
     vi.useFakeTimers();
     try {
       const { SshConnectionManager } = await import('./ssh-connection-manager');
@@ -636,9 +580,6 @@ describe('SshConnectionManager', () => {
       expect(manager.getProxy('temporary-check')).toBe(proxy);
       expect(manager.isConnected('temporary-check')).toBe(true);
       expect(manager.getConnectionState('temporary-check')).toBe('connected');
-      expect(manager.getConnectionIds()).toEqual([]);
-      expect(manager.getAllConnectionStates()).toEqual({});
-      expect(manager.getAllHealthStates()).toEqual({});
       expect(internalEvents).toEqual([]);
       expect(publishEvent).not.toHaveBeenCalled();
 

@@ -1,10 +1,6 @@
 import { defineVersionedSchema } from '@emdash/core/primitives/versioned-schema/api';
 import z from 'zod';
 
-// ---------------------------------------------------------------------------
-// Supporting schemas (Branch and its dependencies)
-// ---------------------------------------------------------------------------
-
 const remoteSchema = z.object({
   name: z.string(),
   url: z.string(),
@@ -15,10 +11,7 @@ const branchSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('remote'), branch: z.string(), remote: remoteSchema }),
 ]);
 
-// ---------------------------------------------------------------------------
-// GitSetup schema — mirrors the task setup vocabulary.
-// ---------------------------------------------------------------------------
-
+// Mirrors the task setup vocabulary.
 const gitSetupSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('none') }),
   z.object({ kind: z.literal('use-branch'), branchName: z.string() }),
@@ -47,10 +40,7 @@ const gitSetupSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 
-// ---------------------------------------------------------------------------
-// v1 schema — stored in workspaces.config rows created before v2
-// ---------------------------------------------------------------------------
-
+// v1: stored in workspaces.config rows created before v2.
 const workspaceLocationSchema = z.discriminatedUnion('host', [
   z.object({ host: z.literal('local'), path: z.string().optional() }),
   z.object({ host: z.literal('project-ssh'), path: z.string().optional() }),
@@ -62,10 +52,6 @@ const v1Schema = z.object({
   workspace: workspaceLocationSchema,
 });
 
-// ---------------------------------------------------------------------------
-// v2 schema — current version
-// ---------------------------------------------------------------------------
-
 const workspaceTargetSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('repository-instance'), workspaceId: z.string() }),
   z.object({ kind: z.literal('new-worktree') }),
@@ -76,10 +62,6 @@ const v2Schema = z.object({
   git: gitSetupSchema,
   workspace: workspaceTargetSchema,
 });
-
-// ---------------------------------------------------------------------------
-// Versioned schema
-// ---------------------------------------------------------------------------
 
 /**
  * Versioned schema for workspace configuration stored in `workspaces.config`.
@@ -106,15 +88,5 @@ export const workspaceConfig = defineVersionedSchema()
   })
   .build();
 
-// ---------------------------------------------------------------------------
-// Exports
-// ---------------------------------------------------------------------------
-
-/** The Zod schema for the latest (v2) workspace config. */
-export const workspaceConfigSchema = workspaceConfig.schema;
-
 /** The TypeScript type for the latest (v2) workspace config. */
 export type WorkspaceConfig = typeof workspaceConfig.Type;
-
-/** The TypeScript type for the `workspace` field of a v2 config. */
-export type WorkspaceTarget = z.infer<typeof workspaceTargetSchema>;

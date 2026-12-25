@@ -115,9 +115,3 @@ export type ViewParams<TDef> = TDef extends {
 }
   ? z.output<TSchema>
   : never;
-
-export type ViewLocation<TDef> = TDef extends {
-  readonly location: LocationContract<infer TSchema extends z.ZodType<JsonValue>> | undefined;
-}
-  ? z.output<TSchema>
-  : never;

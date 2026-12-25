@@ -3,10 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { taskViewDef } from '@core/features/tasks/contributions/views';
-import {
-  conversationPaletteProviderDef,
-  conversationsPaletteProviderDefs,
-} from './conversation-palette-provider';
+import { conversationPaletteProviderDef } from './conversation-palette-provider';
 import type { ConversationPaletteMatch } from './conversation-palette-source';
 
 const mocks = vi.hoisted(() => ({
@@ -63,15 +60,6 @@ describe('ConversationPaletteProviderRow', () => {
     host.remove();
   });
 
-  it('contributes @conversations with one-character search enabled', () => {
-    expect(conversationPaletteProviderDef).toMatchObject({
-      kind: 'conversations',
-      keyword: '@conversations',
-      minQueryLength: 1,
-    });
-    expect(conversationsPaletteProviderDefs).toEqual([conversationPaletteProviderDef]);
-  });
-
   it.each([
     { type: 'pty', tabKind: 'conversation' },
     { type: 'acp', tabKind: 'acp-chat' },
@@ -102,7 +90,6 @@ describe('ConversationPaletteProviderRow', () => {
         taskId: 'task-1',
         title: 'claude (2)',
         subtitle: '',
-        score: 0,
       },
     };
     const Row = conversationPaletteProviderDef.render;

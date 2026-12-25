@@ -25,7 +25,6 @@ export interface PaletteResult {
 }
 
 export interface PaletteControllerSnapshot {
-  readonly input: string;
   readonly query: string;
   readonly mode?: {
     readonly kind: PaletteProviderDef['kind'];
@@ -42,7 +41,6 @@ interface RankedResult extends PaletteResult {
 }
 
 const EMPTY_SNAPSHOT: PaletteControllerSnapshot = {
-  input: '',
   query: '',
   results: [],
   pending: false,
@@ -77,7 +75,6 @@ export class PaletteController {
     const { query, mode } = parsed;
     const providers = mode ? [mode.provider] : this.catalog.providers;
     this.snapshot = {
-      input,
       query,
       mode: mode ? { kind: mode.provider.kind, keyword: mode.provider.keyword } : undefined,
       results: [],
@@ -104,7 +101,7 @@ export class PaletteController {
               .then((matches) => {
                 if (generation !== this.generation) return;
                 providerResults.set(provider, matches);
-                this.publish(input, query, mode?.provider, providerResults, true);
+                this.publish(query, mode?.provider, providerResults, true);
               })
               .catch((error: unknown) => {
                 if (generation !== this.generation) return;
@@ -114,7 +111,7 @@ export class PaletteController {
                   error: String(error),
                 });
                 providerResults.set(provider, []);
-                this.publish(input, query, mode?.provider, providerResults, true);
+                this.publish(query, mode?.provider, providerResults, true);
               })
           );
         } else {
@@ -122,10 +119,10 @@ export class PaletteController {
         }
       }
 
-      this.publish(input, query, mode?.provider, providerResults, pending.length > 0);
+      this.publish(query, mode?.provider, providerResults, pending.length > 0);
       return Promise.all(pending).then(() => {
         if (generation !== this.generation) return;
-        this.publish(input, query, mode?.provider, providerResults, false);
+        this.publish(query, mode?.provider, providerResults, false);
       });
     };
 
@@ -136,7 +133,6 @@ export class PaletteController {
   }
 
   private publish(
-    input: string,
     query: string,
     mode: PaletteProviderDef | undefined,
     providerResults: ReadonlyMap<PaletteProviderDef, readonly PaletteProviderMatch[]>,
@@ -165,7 +161,6 @@ export class PaletteController {
       : results[0]?.identity;
 
     this.snapshot = {
-      input,
       query,
       mode: mode ? { kind: mode.kind, keyword: mode.keyword } : undefined,
       results,

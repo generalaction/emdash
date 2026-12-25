@@ -15,44 +15,12 @@ export function getTelemetryClient(): Promise<TelemetryClient> {
   return domainClient<TelemetryClient>(telemetryDomain, telemetryContract);
 }
 
-let cachedSessionId: string | null | undefined;
-let pendingSessionIdPromise: Promise<string | null> | null = null;
-
-async function getSessionId(): Promise<string | null> {
-  if (cachedSessionId !== undefined) return cachedSessionId;
-  if (pendingSessionIdPromise) return pendingSessionIdPromise;
-
-  pendingSessionIdPromise = getTelemetryClient()
-    .then((client) => client.getStatus())
-    .then((result) => {
-      cachedSessionId = result.status?.session_id ?? null;
-      return cachedSessionId;
-    })
-    .catch(() => {
-      return null;
-    })
-    .finally(() => {
-      pendingSessionIdPromise = null;
-    });
-
-  return pendingSessionIdPromise;
-}
-
 async function captureWithProps(event: TelemetryEvent, properties?: Record<string, unknown>) {
-  const sessionId = await getSessionId();
-
-  void getTelemetryClient()
-    .then((client) =>
-      client.capture({
-        event,
-        properties: {
-          ...(properties ?? {}),
-          ...getTelemetryScope(),
-          ...(sessionId ? { session_id: sessionId } : {}),
-        },
-      })
-    )
-    .catch(() => {});
+  const client = await getTelemetryClient();
+  await client.capture({
+    event,
+    properties: { ...(properties ?? {}), ...getTelemetryScope() },
+  });
 }
 
 export function captureTelemetry<E extends TelemetryEvent>(

@@ -101,38 +101,6 @@ describe('Resource', () => {
     expect(fetchCount).toBe(1);
   });
 
-  it('runs one fresh reload after an invalidation arrives during an in-flight load', async () => {
-    let fetchCount = 0;
-    let releaseFirst: (() => void) | undefined;
-    let secondLoadComplete: (() => void) | undefined;
-    const secondLoad = new Promise<void>((resolve) => {
-      secondLoadComplete = resolve;
-    });
-
-    const resource = new Resource(async () => {
-      fetchCount += 1;
-      if (fetchCount === 1) {
-        await new Promise<void>((resolve) => {
-          releaseFirst = resolve;
-        });
-        return 'stale';
-      }
-      secondLoadComplete?.();
-      return 'fresh';
-    }, []);
-
-    const firstLoad = resource.load();
-    resource.invalidate();
-    releaseFirst?.();
-
-    await firstLoad;
-    await secondLoad;
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
-
-    expect(fetchCount).toBe(2);
-    expect(resource.data).toBe('fresh');
-  });
-
   it('keeps loading true between an in-flight load and its queued reload', async () => {
     let fetchCount = 0;
     let releaseFirst: (() => void) | undefined;

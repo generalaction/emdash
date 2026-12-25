@@ -7,7 +7,7 @@ describe('ModalStore', () => {
     const store = new ModalStore();
     const outcome = store.open('confirmModal', { title: 'Continue?' });
 
-    store.complete(true);
+    store.completeEntry(store.topEntry!.key, true);
 
     await expect(outcome).resolves.toEqual(ok(true));
     await Promise.resolve();
@@ -18,17 +18,17 @@ describe('ModalStore', () => {
     const store = new ModalStore();
     const first = store.open('firstModal', {});
 
-    store.complete('done');
+    store.completeEntry(store.topEntry!.key, 'done');
     await expect(first).resolves.toEqual(ok('done'));
 
     const second = store.open('secondModal', {});
     await Promise.resolve();
 
     expect(store.isOpen).toBe(true);
-    expect(store.activeModalId).toBe('secondModal');
+    expect(store.topEntry?.id).toBe('secondModal');
     expect(store.stack).toHaveLength(1);
 
-    store.dismiss();
+    store.dismissEntry(store.topEntry!.key);
     await expect(second).resolves.toEqual(err({ type: 'modal_dismissed', reason: 'explicit' }));
   });
 
@@ -38,14 +38,14 @@ describe('ModalStore', () => {
     const second = store.open('secondModal', {});
 
     expect(store.stack.map((entry) => entry.id)).toEqual(['firstModal', 'secondModal']);
-    expect(store.activeModalId).toBe('secondModal');
+    expect(store.topEntry?.id).toBe('secondModal');
 
-    store.dismiss();
+    store.dismissEntry(store.topEntry!.key);
     await expect(second).resolves.toEqual(err({ type: 'modal_dismissed', reason: 'explicit' }));
     await Promise.resolve();
-    expect(store.activeModalId).toBe('firstModal');
+    expect(store.topEntry?.id).toBe('firstModal');
 
-    store.complete('done');
+    store.completeEntry(store.topEntry!.key, 'done');
     await expect(first).resolves.toEqual(ok('done'));
   });
 
@@ -66,7 +66,7 @@ describe('ModalStore', () => {
     const store = new ModalStore();
     const outcome = store.open('exampleModal', {});
 
-    store.dismiss('navigation');
+    store.dismissEntry(store.topEntry!.key, 'navigation');
 
     await expect(outcome).resolves.toEqual(err({ type: 'modal_dismissed', reason: 'navigation' }));
   });

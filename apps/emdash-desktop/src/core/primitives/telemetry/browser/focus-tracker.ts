@@ -13,11 +13,6 @@ interface FocusState {
   focusedRegion: FocusedRegion | null;
 }
 
-export interface FocusTransitionResult {
-  previous: FocusState;
-  changed: boolean;
-}
-
 type FocusChangedPayload = TelemetryEventProperties['focus_changed'];
 
 type TransitionEmitter = (payload: FocusChangedPayload) => void;
@@ -45,10 +40,10 @@ export class FocusTracker {
     this.transitionEmitter = emitter;
   }
 
-  transition(partial: Partial<FocusState>, trigger: FocusTrigger): FocusTransitionResult | null {
+  transition(partial: Partial<FocusState>, trigger: FocusTrigger): void {
     if (!this.initialized) {
       this.initialize(partial);
-      return null;
+      return;
     }
 
     const previous = { ...this.state };
@@ -57,7 +52,7 @@ export class FocusTracker {
       if (value === undefined) return false;
       return this.state[key] !== value;
     });
-    if (!changed) return null;
+    if (!changed) return;
 
     this.transitionEmitter?.({
       view: previous.view,
@@ -69,11 +64,6 @@ export class FocusTracker {
     this.state = {
       ...this.state,
       ...partial,
-    };
-
-    return {
-      previous,
-      changed,
     };
   }
 

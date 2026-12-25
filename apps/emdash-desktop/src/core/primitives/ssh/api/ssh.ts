@@ -35,28 +35,7 @@ export type ConnectionState =
 
 export type SshHealthState = { status: 'ok' } | { status: 'degraded' };
 
-/**
- * SSH Connection with metadata
- * Extends SshConfig with runtime connection information
- */
-export interface SshConnection extends SshConfig {
-  id: string;
-  state: ConnectionState;
-  lastError?: string;
-  connectedAt?: Date;
-}
-
 export type SshConnectionUsage = Record<string, Array<{ id: string; name: string }>>;
-
-/**
- * Command execution result
- * Returned after executing a command on a remote host
- */
-export interface ExecResult {
-  stdout: string;
-  stderr: string;
-  exitCode: number;
-}
 
 /**
  * Test connection result
@@ -66,7 +45,6 @@ export interface ConnectionTestResult {
   success: boolean;
   error?: string;
   latency?: number;
-  serverVersion?: string;
   debugLogs?: string[];
 }
 
@@ -83,5 +61,4 @@ export interface SshConfigHost {
   proxyJump?: string;
   proxyCommand?: string;
   forwardAgent?: boolean;
-  forwardAgentValue?: string;
 }

@@ -79,7 +79,6 @@ export function useTelemetryConsent() {
 
   return {
     ...state,
-    refresh,
     setTelemetryEnabled,
   };
 }
