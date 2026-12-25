@@ -35,6 +35,7 @@ const DEFAULT_MCP_REGISTRY_BASE_URL = 'https://registry.modelcontextprotocol.io'
 const MCP_REGISTRY_CACHE_TTL_MS = 60 * 60 * 1000;
 const CATALOG_VERSION = 2;
 const MAX_REDIRECTS = 5;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_HTTP_RESPONSE_BYTES = 2 * 1024 * 1024;
 const SKILLSH_SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
 const SKILLSH_SKILL_CACHE_MAX_ENTRIES = 200;
@@ -80,10 +81,17 @@ function httpsGet(
       url,
       { headers: { 'User-Agent': 'emdash-catalog', Accept: 'application/json' } },
       (res) => {
-        if (res.statusCode === 301 || res.statusCode === 302) {
+        if (res.statusCode !== undefined && REDIRECT_STATUSES.has(res.statusCode)) {
           const location = res.headers.location;
           if (location) {
-            const resolved = new URL(location, url).href;
+            // This callback runs outside the promise: a throw here would end the app.
+            let resolved: string;
+            try {
+              resolved = new URL(location, url).href;
+            } catch {
+              reject(new Error(`Invalid redirect address from ${url}`));
+              return;
+            }
             httpsGet(resolved, { ...options, redirectCount: redirectCount + 1 }).then(
               resolve,
               reject
@@ -95,21 +103,22 @@ function httpsGet(
           reject(new HttpStatusError(res.statusCode, url));
           return;
         }
-        let data = '';
+        const chunks: Buffer[] = [];
         let bytes = 0;
         let destroyed = false;
         const maxBytes = options.maxBytes ?? MAX_HTTP_RESPONSE_BYTES;
-        res.on('data', (chunk: Buffer | string) => {
-          bytes += Buffer.byteLength(chunk);
+        res.on('data', (chunk: Buffer) => {
+          bytes += chunk.length;
           if (bytes > maxBytes) {
             destroyed = true;
             req.destroy(new Error(`Response too large for ${url}`));
             return;
           }
-          data += chunk;
+          chunks.push(chunk);
         });
         res.on('end', () => {
-          if (!destroyed) resolve(data);
+          // Decoded once: a character can be split between two chunks.
+          if (!destroyed) resolve(Buffer.concat(chunks).toString('utf8'));
         });
         res.on('error', reject);
       }
@@ -148,14 +157,28 @@ export class CatalogService {
 
   async refreshSkillsCatalog(): Promise<CatalogIndex> {
     try {
-      const [openaiSkills, anthropicSkills] = await Promise.allSettled([
+      const previous = await this.getSkillsCatalog();
+      const results = await Promise.allSettled([
         this.fetchOpenAICatalog(),
         this.fetchAnthropicCatalog(),
       ]);
+      if (results.every(({ status }) => status === 'rejected')) {
+        log.warn('Failed to refresh skills catalog, using cached catalog', {
+          errors: results.map((result) => result.status === 'rejected' && result.reason),
+        });
+        return previous;
+      }
 
-      const allSkills: CatalogSkill[] = [];
-      if (openaiSkills.status === 'fulfilled') allSkills.push(...openaiSkills.value);
-      if (anthropicSkills.status === 'fulfilled') allSkills.push(...anthropicSkills.value);
+      // A source that failed keeps the skills it had.
+      const allSkills = (['openai', 'anthropic'] as const).flatMap((source, index) => {
+        const result = results[index]!;
+        if (result.status === 'fulfilled') return result.value;
+        log.warn('Failed to refresh a skills source, keeping its cached skills', {
+          source,
+          error: result.reason,
+        });
+        return previous.skills.filter((skill) => skill.source === source);
+      });
 
       const seen = new Set<string>();
       const skills = allSkills.filter((skill) => {
@@ -163,7 +186,7 @@ export class CatalogService {
         seen.add(skill.id);
         return true;
       });
-      if (skills.length === 0) return this.getSkillsCatalog();
+      if (skills.length === 0) return previous;
 
       const catalog: CatalogIndex = {
         version: CATALOG_VERSION,
@@ -567,7 +590,11 @@ export class CatalogService {
     const rawBase = 'https://raw.githubusercontent.com/openai/skills/main/skills';
     const [curatedData, systemData] = await Promise.all([
       httpsGet(`${baseUrl}/.curated`),
-      httpsGet(`${baseUrl}/.system`).catch(() => '[]'),
+      httpsGet(`${baseUrl}/.system`).catch((error: unknown) => {
+        // The folder is optional. Any other failure must not read as "no system skills".
+        if (error instanceof HttpStatusError && error.statusCode === 404) return '[]';
+        throw error;
+      }),
     ]);
     const entries = [
       ...(JSON.parse(curatedData) as Array<{ name: string; type: string; html_url?: string }>).map(

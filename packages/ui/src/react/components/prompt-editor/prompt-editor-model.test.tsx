@@ -15,6 +15,18 @@ function editorIn(element: HTMLElement): Editor {
 }
 
 describe('conversation-owned prompt editor models', () => {
+  it('selection offset counts a trailing empty line', () => {
+    const model = new PromptEditorModel({ text: 'a\n' });
+    const result = render(<PromptEditor model={model} />);
+    const editor = editorIn(result.container);
+    act(() => {
+      editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    });
+    expect(model.getSelection()).toEqual({ from: 2, to: 2 });
+    result.unmount();
+    model.dispose();
+  });
+
   it('recreates an internally owned editor safely during StrictMode setup replay', () => {
     const onChange = vi.fn();
     const result = render(

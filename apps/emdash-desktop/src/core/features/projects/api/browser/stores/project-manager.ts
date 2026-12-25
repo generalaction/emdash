@@ -60,6 +60,8 @@ export class ProjectManagerStore {
   projects = observable.map<string, ProjectStore>();
   pendingCreationIds = observable.set<string>();
   private _projectCreationJobs = new Map<string, { cancel(): Promise<void> }>();
+  /** Creations cancelled before their job was registered. */
+  private _cancelledCreationIds = new Set<string>();
   private _projectContextHydrations = new Map<string, ProjectContextHydration>();
   private _loadPromise: Promise<void> | null = null;
   private readonly _projectListScope: Scope = createScope({ label: 'project-list-replica' });
@@ -434,6 +436,7 @@ export class ProjectManagerStore {
 
     const completion = this._doCreateProject(projectType, data, projectId, targetPath).finally(
       () => {
+        this._cancelledCreationIds.delete(projectId);
         runInAction(() => this.pendingCreationIds.delete(projectId));
       }
     );
@@ -717,7 +720,9 @@ export class ProjectManagerStore {
   }
 
   cancelProjectCreation(projectId: string): void {
-    void this._projectCreationJobs.get(projectId)?.cancel();
+    const job = this._projectCreationJobs.get(projectId);
+    if (job) void job.cancel();
+    else if (this.pendingCreationIds.has(projectId)) this._cancelledCreationIds.add(projectId);
   }
 
   private async _rollbackCreatedHostedRepository(
@@ -781,6 +786,7 @@ export class ProjectManagerStore {
     });
     const job = await lease.ready();
     this._projectCreationJobs.set(opts.projectId, job);
+    if (this._cancelledCreationIds.delete(opts.projectId)) void job.cancel();
     const unsubscribe = job.onProgress((progress) => {
       this._updatePhase(
         opts.projectId,

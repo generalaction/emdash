@@ -1,4 +1,5 @@
 import { ok } from '@emdash/shared';
+import { deferred } from '@emdash/shared/testing';
 import {
   createEventStreamHost,
   LiveJobCancelledError,
@@ -39,6 +40,7 @@ const mocks = vi.hoisted(() => ({
   logError: vi.fn(),
   projectWireCreate: vi.fn(),
   projectWireCancel: vi.fn(),
+  projectWireReady: undefined as Promise<void> | undefined,
   projectWireDelete: vi.fn(),
   projectWireProgressCallbacks: [] as Array<(progress: ProjectCreationProgress) => void>,
   projectWireResult: undefined as Promise<LocalProject | SshProject> | undefined,
@@ -320,6 +322,7 @@ describe('ProjectManagerStore project creation', () => {
     mocks.recoverAttachment.mockResolvedValue(ok());
     mocks.deleteMementoSubject.mockResolvedValue(1);
     mocks.projectWireResult = undefined;
+    mocks.projectWireReady = undefined;
     mocks.createLiveJobReplicaCache.mockReturnValue({
       start: async (input: {
         projectId: string;
@@ -330,29 +333,32 @@ describe('ProjectManagerStore project creation', () => {
       }) => {
         mocks.projectWireCreate(input);
         return {
-          ready: async () => ({
-            result:
-              mocks.projectWireResult ??
-              Promise.resolve(
-                input.host.type === 'ssh'
-                  ? sshProject({
-                      id: input.projectId,
-                      name: input.name,
-                      path: input.targetPath,
-                      connectionId: input.host.connectionId,
-                    })
-                  : localProject({
-                      id: input.projectId,
-                      name: input.name,
-                      path: input.targetPath,
-                    })
-              ),
-            onProgress: (cb: (progress: ProjectCreationProgress) => void) => {
-              mocks.projectWireProgressCallbacks.push(cb);
-              return vi.fn();
-            },
-            cancel: mocks.projectWireCancel,
-          }),
+          ready: async () => {
+            await mocks.projectWireReady;
+            return {
+              result:
+                mocks.projectWireResult ??
+                Promise.resolve(
+                  input.host.type === 'ssh'
+                    ? sshProject({
+                        id: input.projectId,
+                        name: input.name,
+                        path: input.targetPath,
+                        connectionId: input.host.connectionId,
+                      })
+                    : localProject({
+                        id: input.projectId,
+                        name: input.name,
+                        path: input.targetPath,
+                      })
+                ),
+              onProgress: (cb: (progress: ProjectCreationProgress) => void) => {
+                mocks.projectWireProgressCallbacks.push(cb);
+                return vi.fn();
+              },
+              cancel: mocks.projectWireCancel,
+            };
+          },
           release: async () => {},
         };
       },
@@ -1092,6 +1098,42 @@ describe('ProjectManagerStore project creation', () => {
         error: { type: 'cancelled', message: 'Project creation was cancelled' },
       });
     }
+    expect(store.projects.has('optimistic-project')).toBe(false);
+  });
+
+  it('cancel before the clone job registers cancels it', async () => {
+    let rejectResult: (error: unknown) => void = () => {};
+    mocks.projectWireResult = new Promise<LocalProject>((_, reject) => {
+      rejectResult = reject;
+    });
+    mocks.projectWireCancel.mockImplementation(async () => {
+      rejectResult(new LiveJobCancelledError());
+    });
+    const registered = deferred();
+    mocks.projectWireReady = registered.promise;
+    const store = new ProjectManagerStore();
+
+    const result = await store.startProjectCreation(
+      { type: 'local' },
+      {
+        mode: 'clone',
+        name: 'child-project',
+        path: '/parent',
+        repositoryUrl: 'https://github.com/acme/child-project.git',
+      },
+      { id: 'optimistic-project' }
+    );
+    await vi.waitFor(() => expect(mocks.projectWireCreate).toHaveBeenCalledOnce());
+    store.cancelProjectCreation('optimistic-project');
+    expect(mocks.projectWireCancel).not.toHaveBeenCalled();
+    registered.resolve();
+
+    await vi.waitFor(() => expect(mocks.projectWireCancel).toHaveBeenCalledOnce());
+    if (result.kind !== 'creating') throw new Error('expected a pending creation');
+    await expect(result.completion).resolves.toMatchObject({
+      success: false,
+      error: { type: 'cancelled' },
+    });
     expect(store.projects.has('optimistic-project')).toBe(false);
   });
 

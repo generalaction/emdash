@@ -34,11 +34,12 @@ export type LifecycleSessionContext = {
   workspacePath?: string;
 };
 
+/**
+ * Clients of the host the sessions run on. They do not come from the project attachment:
+ * project deletion drops that before it ends the sessions.
+ */
 export type SessionCleanupDependencies = {
   getAcpRuntimeClient(host: HostRef): Promise<AcpRuntimeClient>;
-  getProjectTerminals(
-    projectId: string
-  ): Pick<TerminalsRuntimeClient, 'killTmuxSessions'> | undefined;
   getTerminalsRuntimeClient(host: HostRef): Promise<TerminalsRuntimeClient>;
   getTuiAgentsRuntimeClient(host: HostRef): Promise<TuiAgentsRuntimeClient>;
 };
@@ -157,10 +158,9 @@ export async function killLifecycleTerminalSessions(
     }
   }
 
-  if (!operation.projectId || targets.tmuxSessionIdentities.length === 0) return;
-  const projectTerminals = dependencies.getProjectTerminals(operation.projectId);
-  if (!projectTerminals) return;
-  await projectTerminals.killTmuxSessions({
+  if (targets.tmuxSessionIdentities.length === 0) return;
+  const terminalClient = await dependencies.getTerminalsRuntimeClient(host);
+  await terminalClient.killTmuxSessions({
     sessionIdentities: targets.tmuxSessionIdentities,
     workspaceLabel: context.workspacePath ? workspaceLabel(context.workspacePath) : undefined,
   });

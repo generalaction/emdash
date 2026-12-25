@@ -263,6 +263,45 @@ describe('createTerminalsWireController', () => {
     expect(requireAttached).toHaveBeenCalledWith(identity.projectId);
   });
 
+  it('removes the row when start throws', async () => {
+    const rows: Array<{ id: string }> = [];
+    const db = {
+      insert: () => ({
+        values: (row: { id: string }) => ({
+          returning: async () => {
+            rows.push(row);
+            return [row];
+          },
+        }),
+      }),
+      delete: () => ({ where: () => ({ execute: async () => void rows.splice(0) }) }),
+    };
+    const start = vi.fn(async () => {
+      expect(rows).toHaveLength(1);
+      throw new Error('Connection lost');
+    });
+    const controller = createTerminalsWireController({
+      ...controllerDeps,
+      db: db as never,
+      runtimes: {
+        client: async () => ok({ terminals: { start } }),
+      } as unknown as TerminalsRuntimeBroker,
+      workspaceIdentity: { resolve: vi.fn(async () => identity) },
+    });
+
+    await expect(
+      controller.call('create', {
+        id: 'terminal-1',
+        projectId: identity.projectId,
+        taskId: 'task-1',
+        name: 'Terminal',
+        shell: 'system',
+      })
+    ).rejects.toThrow('Connection lost');
+    expect(start).toHaveBeenCalledOnce();
+    expect(rows).toEqual([]);
+  });
+
   it('resolves the output source for the workspace host', async () => {
     const source = liveSource();
     const handle = vi.fn(() => ({ asLiveSource: () => source }));

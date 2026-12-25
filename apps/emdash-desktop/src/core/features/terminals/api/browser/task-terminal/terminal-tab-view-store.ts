@@ -1,3 +1,4 @@
+import { toast } from '@emdash/ui/react/primitives';
 import { action, comparer, computed, makeObservable, reaction } from 'mobx';
 import type { TaskTerminalSelectionState } from '@core/features/tasks/contributions/mementos';
 import type {
@@ -99,7 +100,13 @@ export class TerminalTabViewStore implements TabViewProvider<TerminalStore, neve
   addTab(_args: never): void {}
 
   removeTab(id: string): void {
-    void this._getResource()?.deleteTerminal(id);
+    void this._getResource()
+      ?.deleteTerminal(id)
+      .catch((error: unknown) => {
+        toast.error('Failed to close terminal', {
+          description: error instanceof Error ? error.message : undefined,
+        });
+      });
   }
 
   closeActiveTab(): void {

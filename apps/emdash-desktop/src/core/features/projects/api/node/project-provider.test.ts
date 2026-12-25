@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { previewServerService } from '@core/features/preview-servers/api/node/preview-server-service-instance';
 import { hostPathFromNative } from '@core/primitives/desktop-runtime/api';
 import type { Project } from '@core/primitives/projects/api';
 import type { GitRuntimeClient } from '@core/services/runtime-broker/api/clients';
@@ -100,5 +101,73 @@ describe('ProjectProvider.findTaskWorktree', () => {
     ]).findTaskWorktree('refs/heads/emdash/task-one' as never);
 
     expect(found).toBeNull();
+  });
+});
+
+describe('ProjectProvider.dispose', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  function disposable(options: {
+    resolveTmux: () => Promise<{ value: boolean }>;
+    teardown?: () => Promise<void>;
+  }) {
+    const teardownAllForProject = vi.fn(options.teardown ?? (async () => {}));
+    const releaseLeases = vi.fn();
+    const project = new ProjectProvider(
+      { id: 'project-1', path: '/repo', type: 'ssh', connectionId: 'ssh-1' } as unknown as Project,
+      {
+        kind: 'ssh',
+        settings: { resolveTmux: options.resolveTmux },
+        repoFacts: { dispose: async () => {} },
+      } as unknown as ProjectProviderTransport,
+      {} as never,
+      { start: vi.fn(), stop: vi.fn() },
+      true,
+      {} as never,
+      {} as never,
+      {} as never,
+      { teardownAllForProject },
+      releaseLeases
+    );
+    return { project, teardownAllForProject, releaseLeases };
+  }
+
+  it('stops previews when tmux cannot be read', async () => {
+    const { project, teardownAllForProject, releaseLeases } = disposable({
+      resolveTmux: async () => {
+        throw new Error('host offline');
+      },
+    });
+
+    await project.dispose();
+
+    expect(teardownAllForProject).toHaveBeenCalledExactlyOnceWith('project-1', 'detach');
+    expect(previewServerService.stopForProject).toHaveBeenCalledExactlyOnceWith('project-1');
+    expect(releaseLeases).toHaveBeenCalledOnce();
+  });
+
+  it('stops previews and still reports a failed task teardown', async () => {
+    const { project, releaseLeases } = disposable({
+      resolveTmux: async () => ({ value: false }),
+      teardown: async () => {
+        throw new Error('teardown failed');
+      },
+    });
+
+    await expect(project.dispose()).rejects.toThrow('teardown failed');
+
+    expect(previewServerService.stopForProject).toHaveBeenCalledExactlyOnceWith('project-1');
+    expect(releaseLeases).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    [true, 'detach'],
+    [false, 'terminate'],
+  ] as const)('tears tasks down by the tmux setting (%s)', async (value, mode) => {
+    const { project, teardownAllForProject } = disposable({ resolveTmux: async () => ({ value }) });
+
+    await project.dispose();
+
+    expect(teardownAllForProject).toHaveBeenCalledExactlyOnceWith('project-1', mode);
   });
 });

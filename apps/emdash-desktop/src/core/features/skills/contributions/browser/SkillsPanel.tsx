@@ -1,5 +1,7 @@
 import { sshConnectionIdOf, type HostRef } from '@emdash/core/primitives/host/api';
 import { PageLayout } from '@emdash/ui/react/patterns';
+import { toast } from '@emdash/ui/react/primitives';
+import { useQuery } from '@tanstack/react-query';
 import { useCallback, useState } from 'react';
 import { SkillsList } from '@core/features/skills/browser/components/SkillsList';
 import { SkillsToolbar } from '@core/features/skills/browser/components/SkillsToolbar';
@@ -18,16 +20,30 @@ export function SkillsPanel({ host, header }: SkillsPanelProps) {
   const openCreateSkillModal = useOpenModal('createSkillModal');
   const sshConnectionId = sshConnectionIdOf(host);
 
+  const { data: platform } = useQuery({
+    queryKey: ['app', 'platform'],
+    queryFn: async () => (await getHostClient()).getPlatform(),
+    staleTime: Infinity,
+  });
+  // The system terminal can only open an SSH session on macOS.
+  const canOpenTerminal = sshConnectionId === undefined || platform === 'darwin';
+
   const handleOpenTerminal = useCallback(
-    (skillPath: string) => {
-      void getHostClient().then((client) =>
-        client.openIn({
+    async (skillPath: string) => {
+      try {
+        const client = await getHostClient();
+        const result = await client.openIn({
           app: 'terminal',
           path: skillPath,
           isRemote: sshConnectionId !== undefined,
           sshConnectionId,
-        })
-      );
+        });
+        if (!result.success) throw new Error(result.error);
+      } catch (error) {
+        toast.error('Could not open the skill folder', {
+          description: error instanceof Error ? error.message : String(error),
+        });
+      }
     },
     [sshConnectionId]
   );
@@ -54,7 +70,10 @@ export function SkillsPanel({ host, header }: SkillsPanelProps) {
       ) : (
         toolbar
       )}
-      <SkillsList skills={skills} onOpenTerminal={handleOpenTerminal} />
+      <SkillsList
+        skills={skills}
+        onOpenTerminal={canOpenTerminal ? (path) => void handleOpenTerminal(path) : undefined}
+      />
     </div>
   );
 }

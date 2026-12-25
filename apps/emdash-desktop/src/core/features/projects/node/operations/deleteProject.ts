@@ -1,5 +1,6 @@
 import type { HostRef } from '@emdash/core/primitives/host/api';
 import { err, ok, type Result } from '@emdash/shared';
+import { createScope, type Scope } from '@emdash/shared/concurrency';
 import type { Logger } from '@emdash/shared/logger';
 import { and, eq, inArray, isNull, ne } from 'drizzle-orm';
 import type { AutomationsService } from '@core/features/automations/api/node/automations-service';
@@ -26,6 +27,7 @@ import type { MutationError } from '@core/primitives/wire/api/mutations';
 import type { AppDb } from '@core/services/app-db/node/db';
 import { appDbPokes } from '@core/services/app-db/node/pokes';
 import { automations, projects, tasks, type WorkspaceRow } from '@core/services/app-db/node/schema';
+import type { HostAvailability } from '@core/services/hosts/api/availability';
 import type { MementosRuntimeClient } from '@core/services/runtime-broker/api/clients';
 
 /**
@@ -45,6 +47,7 @@ export type ProjectDeletionDependencies = {
   runtimes: WorkspaceRemovalBroker;
   automations: Pick<AutomationsService, 'removeProjectDeployments'>;
   getMementosRuntimeClient(): Promise<MementosRuntimeClient>;
+  hosts: Pick<HostAvailability, 'lease' | 'requireReady'>;
   logger: Logger;
   projects: Pick<ProjectAttachmentManager, 'invalidate'>;
   pullRequests: { deleteProjectData(projectId: string): Promise<void> };
@@ -70,16 +73,19 @@ export async function deleteProject(
     return err({ type: 'project-deleting', message: 'Project is already being deleted.' });
   }
   deletionsInFlight.add(projectId);
+  const scope = createScope({ label: `delete-project:${projectId}` });
   try {
-    return await runProjectDeletion(dependencies, projectId);
+    return await runProjectDeletion(dependencies, projectId, scope);
   } finally {
     deletionsInFlight.delete(projectId);
+    await scope.dispose();
   }
 }
 
 async function runProjectDeletion(
   dependencies: ProjectDeletionDependencies,
-  projectId: string
+  projectId: string,
+  scope: Scope
 ): Promise<ProjectDeletionResult> {
   const { db } = dependencies;
   const createdAt = Date.now();
@@ -119,6 +125,16 @@ async function runProjectDeletion(
     }
   }
   appDbPokes.projects.poke({ projectId });
+  const repository = {
+    location: project.repositoryLocation,
+    sshConnectionId: project.repositorySshConnectionId,
+  };
+  // The attachment may hold the last lease on the host, and the steps below still need the
+  // connection. An offline host is not leased: deletion must not start connecting to it.
+  const projectHost = operationHostRef({ repository });
+  if (dependencies.hosts.requireReady(projectHost).success) {
+    dependencies.hosts.lease(projectHost, scope);
+  }
   await dependencies.projects.invalidate(projectId, 'deletion').catch((error: unknown) => {
     dependencies.logger.warn('deleteProject: failed to dispose project attachment', {
       projectId,
@@ -129,10 +145,6 @@ async function runProjectDeletion(
   const taskRows = await db.select().from(tasks).where(eq(tasks.projectId, projectId));
   const registryRows = await loadProjectRegistryRows(db, project);
   const registryRowById = new Map(registryRows.map((row) => [row.id, row]));
-  const repository = {
-    location: project.repositoryLocation,
-    sshConnectionId: project.repositorySshConnectionId,
-  };
 
   // Kill each task's sessions best-effort before its worktree goes away.
   for (const task of taskRows) {
@@ -168,7 +180,7 @@ async function runProjectDeletion(
   }
   appDbPokes.tasks.poke({ projectId });
 
-  await purgeProjectLocalState(dependencies, projectId, operationHostRef({ repository }));
+  await purgeProjectLocalState(dependencies, projectId, projectHost);
   appDbPokes.projects.poke({ projectId });
   return ok(undefined);
 }
