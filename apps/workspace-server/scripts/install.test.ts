@@ -123,7 +123,10 @@ describe('workspace-server install.sh', () => {
     if (process.platform === 'win32') ctx.skip();
     const fixture = await createFixture({ os: 'Linux', machine: 'x86_64', downloadDelay: 1 });
     const versionDir = resolve(fixture.home, '.emdash/workspace-server/versions', fixture.version);
-    const child = spawn('sh', fixture.args, { env: fixture.env, stdio: ['ignore', 'ignore', 'pipe'] });
+    const child = spawn('sh', fixture.args, {
+      env: fixture.env,
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
     let stderr = '';
     child.stderr?.on('data', (chunk: Buffer) => {
       stderr += chunk.toString();
@@ -341,7 +344,9 @@ async function readLog(path: string): Promise<string[]> {
   }
 }
 
-function waitForExit(child: ReturnType<typeof spawn>): Promise<{ status: number | null; stderr: string }> {
+function waitForExit(
+  child: ReturnType<typeof spawn>
+): Promise<{ status: number | null; stderr: string }> {
   let stderr = '';
   child.stderr?.on('data', (chunk: Buffer) => {
     stderr += chunk.toString();

@@ -488,7 +488,10 @@ describe('WireWorkerHost and WorkerSlot', () => {
     const baseSpawner = new FakeWorkerProcessSpawner();
     const cleanupGate = deferred<void>();
     const spawner = {
-      spawn: async (spec: Parameters<FakeWorkerProcessSpawner['spawn']>[0], generationScope: Scope) => {
+      spawn: async (
+        spec: Parameters<FakeWorkerProcessSpawner['spawn']>[0],
+        generationScope: Scope
+      ) => {
         const process = await baseSpawner.spawn(spec, generationScope);
         generationScope.add(() => cleanupGate.promise);
         return process;

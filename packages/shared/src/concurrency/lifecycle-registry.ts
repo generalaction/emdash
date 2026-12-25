@@ -181,8 +181,7 @@ class LifecycleRegistryImpl<
     if (entry.startPromise) return entry.startPromise;
     if (entry.stopPromise) return entry.stopPromise.then(() => this.start(input));
 
-    const restartAfterStopFailure =
-      entry.restartOnStart && entry.state.kind === 'stop-failed';
+    const restartAfterStopFailure = entry.restartOnStart && entry.state.kind === 'stop-failed';
     const existing = valueFromState(entry.state);
     if (existing !== undefined && !restartAfterStopFailure) return Promise.resolve(ok(existing));
 
@@ -397,8 +396,7 @@ class LifecycleRegistryImpl<
     input: StartInput
   ): Promise<Result<Value, StartError>> {
     const current = valueFromState(entry.state);
-    const restartAfterStopFailure =
-      entry.restartOnStart && entry.state.kind === 'stop-failed';
+    const restartAfterStopFailure = entry.restartOnStart && entry.state.kind === 'stop-failed';
     return current === undefined || restartAfterStopFailure
       ? this.startEntry(entry, input, restartAfterStopFailure)
       : Promise.resolve(ok(current));
