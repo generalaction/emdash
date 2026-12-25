@@ -320,7 +320,6 @@ export class TaskService implements Hookable<TaskLifecycleHooks> {
           path: workspaceRow.path,
           files: access.data.files,
           tuiAgents: access.data.client.tuiAgents,
-          workspaceRegistry: access.data.client.workspaceRegistry,
         },
         project.projectId,
         this.dependencies.sessionLaunchContexts,

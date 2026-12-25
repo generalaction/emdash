@@ -47,9 +47,6 @@ type Model = { host: HostRef; live: boolean };
 function expectLiveMatches(model: Model, real: Real) {
   expect(real.sessions.getTask('task-1') !== undefined).toBe(model.live);
   expect(real.sessions.getWorkspaceId('task-1')).toBe(model.live ? 'workspace-1' : undefined);
-  expect(real.sessions.getBootstrapStatus('task-1').status).toBe(
-    model.live ? 'ready' : 'not-started'
-  );
 }
 
 function makeReal(host: HostRef): Real {

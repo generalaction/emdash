@@ -3,7 +3,7 @@ import type { PullRequest } from '@emdash/plugins/pull-requests/schemas';
 import z from 'zod';
 import type { AutomationRunStatus } from '@core/primitives/automations/api/automation-run-status';
 import type { Conversation } from '@core/primitives/conversations/api';
-import type { CreateBranchError, GitBranchRef, PushError } from '@core/primitives/git/api';
+import type { GitBranchRef } from '@core/primitives/git/api';
 import type { LinkedIssue } from '@core/primitives/linked-issues/api';
 import type { TaskConfig } from '@core/primitives/tasks/api';
 import type { WorkspaceConfig } from '@core/primitives/workspaces/api';
@@ -159,12 +159,6 @@ export type TaskStatsData = {
   >;
 };
 
-export type TaskBootstrapStatus =
-  | { status: 'ready' }
-  | { status: 'bootstrapping' }
-  | { status: 'error'; message: string }
-  | { status: 'not-started' };
-
 export type CreateTaskParams = {
   id: string;
   projectId: string;
@@ -177,27 +171,14 @@ export type CreateTaskParams = {
 export type CreateTaskError =
   | { type: 'project-not-found' }
   | { type: 'project-unavailable'; reason: string; message: string }
-  | { type: 'initial-commit-required'; branch: string }
-  | { type: 'branch-create-failed'; branch: string; error: CreateBranchError }
-  | { type: 'branch-not-found'; branch: string }
-  | { type: 'worktree-setup-failed'; branch: string; message?: string }
   | { type: 'provision-failed'; message: string }
-  | { type: 'provision-timeout'; timeoutMs: number; step?: string }
   | { type: 'workspace-unavailable'; workspaceId: string; message: string }
   /** Creation admission refusal (ADR 0006): the target carries a pending deletion tombstone. */
   | { type: 'workspace-tombstone-pending'; workspaceId: string; message: string };
 
-export type CreateTaskWarning = {
-  type: 'branch-publish-failed';
-  branch: string;
-  remote: string;
-  error: PushError;
-};
-
 export type CreateTaskSuccess = {
   task: Task;
   initialConversation?: Conversation;
-  warning?: CreateTaskWarning;
 };
 
 export type RenameTaskError = { type: 'task-not-found'; taskId: string };
@@ -212,7 +193,6 @@ export type ProvisionTaskResult = {
 };
 
 export type ProvisionWorkspaceError =
-  | { type: 'no-intent' }
   | { type: 'missing-workspace' }
   | { type: 'project-missing'; projectId: string }
   | { type: 'project-unavailable'; reason: string; message: string }

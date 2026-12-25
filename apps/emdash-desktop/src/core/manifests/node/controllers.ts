@@ -341,8 +341,8 @@ export const desktopNodeControllers = {
       controllerFromImpl(desktopDomainContracts.catalog, createCatalogWireController(), scope),
   },
   workspaces: {
-    create: ({ db, projects, runtimes, scope, workspaces }) => {
-      const mutations = new WorkspaceMutationService({ db, projects, runtimes });
+    create: ({ db, projects, scope, workspaces }) => {
+      const mutations = new WorkspaceMutationService({ projects });
       return controllerFromImpl(
         desktopDomainContracts.workspaces,
         createWorkspacesWireController({

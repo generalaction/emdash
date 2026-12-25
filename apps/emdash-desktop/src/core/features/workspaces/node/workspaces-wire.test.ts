@@ -15,7 +15,7 @@ describe('provisionWorkspaceErrorToWorkspaceError', () => {
     });
   });
 
-  it('preserves setup failure step context', () => {
+  it('keeps the setup failure message', () => {
     expect(
       provisionWorkspaceErrorToWorkspaceError({
         type: 'setup-failed',
@@ -25,9 +25,7 @@ describe('provisionWorkspaceErrorToWorkspaceError', () => {
       })
     ).toEqual({
       type: 'setup-failed',
-      stageId: 'git-clone',
       message: 'Destination already exists',
-      resolutions: ['clone-destination-exists'],
     });
   });
 

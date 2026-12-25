@@ -652,13 +652,11 @@ describe('workspace provision errors', () => {
         new LiveJobFailedError({
           type: 'setup-failed',
           message: 'Path must be POSIX absolute',
-          stageId: 'activation-gate',
         })
       )
     ).toEqual({
       type: 'setup-failed',
       message: 'Path must be POSIX absolute',
-      stageId: 'activation-gate',
     });
   });
 });

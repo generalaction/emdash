@@ -30,5 +30,4 @@ const v1Schema = z.object({
 
 export const taskConfig = defineVersionedSchema().initial('1', v1Schema).build();
 
-export const taskConfigSchema = taskConfig.schema;
 export type TaskConfig = typeof taskConfig.Type;

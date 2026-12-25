@@ -7,8 +7,6 @@ import { mutationAckSchema, mutationErrorSchema } from '@core/primitives/wire/ap
 export const workspaceErrorSchema = z.object({
   type: z.string().min(1),
   message: z.string().min(1),
-  stageId: z.string().optional(),
-  resolutions: z.array(z.string()).optional(),
 });
 
 export const workspaceProvisionProgressSchema = z.object({
@@ -59,12 +57,6 @@ export const workspacesWireContract = defineContract({
     callTimeoutMs: 0,
   }),
   removeAndReprovision: fallible({
-    input: workspaceIdInputSchema,
-    data: mutationAckSchema,
-    error: mutationErrorSchema,
-    callTimeoutMs: 0,
-  }),
-  delete: fallible({
     input: workspaceIdInputSchema,
     data: mutationAckSchema,
     error: mutationErrorSchema,
