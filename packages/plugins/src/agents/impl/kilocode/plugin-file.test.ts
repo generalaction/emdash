@@ -88,4 +88,30 @@ describe('kilocode plugin hooks', () => {
 
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it('re-enables idle notifications after a busy turn delivered in event data', async () => {
+    vi.stubEnv('EMDASH_HOOK_PORT', '9876');
+    vi.stubEnv('EMDASH_HOOK_NONCE', 'nonce');
+    vi.stubEnv('EMDASH_PTY_ID', 'pty-kilo');
+    const fetchMock = vi.fn().mockResolvedValue(new Response());
+    vi.stubGlobal('fetch', fetchMock);
+    const source = Buffer.from(KILOCODE_PLUGIN_CONTENT).toString('base64');
+    const plugin = await import(`data:text/javascript;base64,${source}#${crypto.randomUUID()}`);
+    const hooks = await plugin.EmdashNotifications();
+
+    await hooks.event({ event: { type: 'session.idle', data: { sessionID: 'ses_kilo' } } });
+    await hooks.event({
+      event: {
+        type: 'session.updated',
+        data: { sessionID: 'ses_kilo', status: { type: 'busy' } },
+      },
+    });
+    await hooks.event({ event: { type: 'session.idle', data: { sessionID: 'ses_kilo' } } });
+
+    expect(
+      fetchMock.mock.calls
+        .map(([, init]) => new Headers((init as RequestInit).headers).get('X-Emdash-Event-Type'))
+        .filter((type) => type !== 'session')
+    ).toEqual(['notification', 'notification']);
+  });
 });

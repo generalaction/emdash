@@ -358,5 +358,16 @@ describe('trello issues plugin', () => {
         },
       });
     });
+
+    it('keeps an unrecognized Trello error message', async () => {
+      fetchMock.mockRejectedValue(new Error('Trello returned an unexpected response'));
+
+      const result = await getIssue(host(CREDENTIALS), { identifier: CARD.shortLink });
+
+      expect(result).toEqual({
+        success: false,
+        error: { type: 'generic', message: 'Trello returned an unexpected response' },
+      });
+    });
   });
 });

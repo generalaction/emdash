@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { mapApiError, mapGitHubAuthError } from './errors';
 
-function httpError(status: number, headers: Record<string, string> = {}) {
-  return Object.assign(new Error(`HTTP ${status}`), { status, response: { headers } });
+function httpError(status: number, headers: Record<string, string> = {}, message?: string) {
+  return Object.assign(new Error(message ?? `HTTP ${status}`), { status, response: { headers } });
 }
 
 describe('mapApiError', () => {
@@ -60,6 +60,26 @@ describe('mapApiError', () => {
     });
   });
 
+  it('checks SSO before an exhausted rate limit', () => {
+    expect(
+      mapApiError(
+        httpError(403, {
+          'x-github-sso': 'required; url=https://github.com/orgs/acme/sso',
+          'x-ratelimit-remaining': '0',
+          'retry-after': '60',
+        }),
+        'fallback',
+        'github.com'
+      )
+    ).toEqual({
+      type: 'sso_required',
+      integrationId: 'github',
+      host: 'github.com',
+      message: 'HTTP 403',
+      ssoUrl: 'https://github.com/orgs/acme/sso',
+    });
+  });
+
   it('maps a 403 with a reset header but quota left to forbidden', () => {
     expect(
       mapApiError(
@@ -81,6 +101,20 @@ describe('mapApiError', () => {
         message: error.message,
       });
     }
+  });
+
+  it('recognizes a secondary rate limit from the error message', () => {
+    expect(
+      mapApiError(
+        httpError(403, { 'x-ratelimit-remaining': '4999' }, 'You have exceeded a secondary rate limit.'),
+        'fallback',
+        'github.com'
+      )
+    ).toEqual({
+      type: 'rate_limited',
+      host: 'github.com',
+      message: 'You have exceeded a secondary rate limit.',
+    });
   });
 
   it('maps any other 403 to forbidden', () => {
