@@ -351,9 +351,7 @@ describe('notion issues plugin', () => {
         maxBlocks: 1,
         fetchChildren: async () => [paragraphBlock('nested-cap', 'Nested')],
       })
-    ).resolves.toContain(
-      'Some Notion content was omitted'
-    );
+    ).resolves.toContain('Some Notion content was omitted');
   });
 
   it('keeps a flat page larger than the nested-content cap intact', async () => {
