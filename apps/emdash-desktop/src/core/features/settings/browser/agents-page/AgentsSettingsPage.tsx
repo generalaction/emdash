@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useSettingsSearch } from '@core/features/settings/browser/search/settings-search-context';
 import { AgentsPanel } from '@core/features/settings/contributions/browser/agents-page/AgentsPanel';
 
