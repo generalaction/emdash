@@ -397,6 +397,10 @@ describe('files runtime fs mutations', () => {
     }
   });
 
+  // Spec §3.4: the runtime reflects its own stateless mutations into affected
+  // folder listings at ack time. The watcher here is a stub that never emits,
+  // so every listing update observed after a mutation ack must come from the
+  // synchronous republish path.
   it('reflects fs mutations into listed folders at ack time without watcher events', async () => {
     const dir = await makeDir();
     await mkdir(path.join(dir, 'src'));
@@ -485,7 +489,6 @@ async function settlesWithin<T>(promise: Promise<T>, timeoutMs: number): Promise
   }
 }
 
-/** Accepts watch registrations but never reports any filesystem events. */
 /** Whether this file system treats names that differ only by case as one name. */
 async function namesFoldCase(): Promise<boolean> {
   const probe = await mkdtemp(path.join(tmpdir(), 'emdash-files-case-'));
