@@ -516,6 +516,66 @@ describe('notion issues plugin', () => {
     expect(context).toContain('Plain text after limit');
   });
 
+  it('keeps all plain paragraphs after a large nested table', async () => {
+    const blocks = [
+      {
+        object: 'block',
+        id: 'table-before-paragraphs',
+        type: 'table',
+        has_children: true,
+        table: { table_width: 1, has_column_header: false, has_row_header: false },
+      },
+      {
+        object: 'block',
+        id: 'toggle-before-paragraphs',
+        type: 'toggle',
+        has_children: true,
+        toggle: { rich_text: richText('Toggle before paragraphs') },
+      },
+      ...Array.from({ length: 100 }, (_, index) =>
+        paragraphBlock(`paragraph-after-table-${index}`, `Paragraph after table ${index}`)
+      ),
+    ] as unknown as Parameters<typeof formatNotionContext>[0];
+
+    const context = await formatNotionContext(blocks, {
+      fetchChildren: async (blockId) =>
+        (blockId === 'table-before-paragraphs'
+          ? Array.from({ length: 60 }, (_, index) =>
+              paragraphBlock(`table-row-${index}`, `Table row ${index}`)
+            )
+          : [paragraphBlock('toggle-child', 'Toggle child')]) as unknown as Parameters<
+              typeof formatNotionContext
+            >[0],
+    });
+
+    expect(context).toContain('Table row 49');
+    expect(context).toContain('Toggle before paragraphs');
+    expect(context).toContain('Paragraph after table 99');
+  });
+
+  it('keeps trailing text after nested bullets reach the cap', async () => {
+    const blocks = [
+      ...Array.from({ length: 60 }, (_, index) => ({
+        object: 'block',
+        id: `bullet-${index}`,
+        type: 'bulleted_list_item',
+        has_children: true,
+        bulleted_list_item: { rich_text: richText(`Bullet ${index}`) },
+      })),
+      paragraphBlock('paragraph-after-bullets', 'Paragraph after bullets'),
+    ] as unknown as Parameters<typeof formatNotionContext>[0];
+
+    const context = await formatNotionContext(blocks, {
+      fetchChildren: async () =>
+        [paragraphBlock('bullet-child', 'Bullet child')] as unknown as Parameters<
+          typeof formatNotionContext
+        >[0],
+    });
+
+    expect(context).toContain('- Bullet 59');
+    expect(context).toContain('Paragraph after bullets');
+  });
+
   it('stops paging nested blocks at the nested cap', async () => {
     notionSdk.pagesRetrieve.mockResolvedValueOnce(notionPage('large-table', 'Large table'));
     notionSdk.blocksChildrenList.mockImplementation(
