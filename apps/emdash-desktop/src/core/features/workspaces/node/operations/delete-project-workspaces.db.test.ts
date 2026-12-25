@@ -3,6 +3,7 @@ import { err, ok } from '@emdash/shared';
 import { openFixture } from '@tooling/utils/db';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createConversationRegistry } from '@core/features/conversations/api/node/registry';
 import { TaskService } from '@core/features/tasks/api/node/task-service';
 import {
   createWorkspaceRegistry,
@@ -236,5 +237,68 @@ describe('deleteProjectWorkspaces', () => {
     expect(summary).toMatchObject({ succeededCount: 0, failedCount: 1 });
     expect(registry.deleteWorktree).not.toHaveBeenCalled();
     expect(createWorkspaceRegistry(fixture.db).getLive('wt-1')).toBeDefined();
+  });
+
+  describe('conversations in the workspace', () => {
+    function seedConversation(id: string, taskId: string | null, path = WORKTREE_PATH): void {
+      fixture.sqlite
+        .prepare(
+          `INSERT INTO conversations (id, title, project_id, task_id, type, location, workspace_path)
+           VALUES (?, 'Chat', 'project-1', ?, 'acp', 'local', ?)`
+        )
+        .run(id, taskId, path);
+    }
+    const isTombstoned = (id: string) =>
+      createConversationRegistry(fixture.db).getLive(id)?.deletionTombstone != null;
+
+    beforeEach(async () => {
+      await seedWorktree({ adopted: false, linkedTask: true });
+      await fixture.db.insert(tasks).values({
+        id: 'task-other',
+        projectId: 'project-1',
+        name: 'Other',
+        status: 'in_progress',
+      });
+      seedConversation('conv-task', 'task-1');
+      seedConversation('conv-unlinked', null);
+      seedConversation('conv-elsewhere', null, '/repo/.worktrees/other');
+      seedConversation('conv-other-task', 'task-other');
+    });
+
+    it('deletes unlinked workspace conversations with the tasks', async () => {
+      const summary = await deleteProjectWorkspaces(makeDependencies(makeRuntimes().runtimes), {
+        ...DELETE_INPUT,
+        deleteConversations: true,
+      });
+
+      expect(summary).toMatchObject({ succeededCount: 1, failedCount: 0 });
+      expect(isTombstoned('conv-task')).toBe(true);
+      expect(isTombstoned('conv-unlinked')).toBe(true);
+      expect(isTombstoned('conv-elsewhere')).toBe(false);
+      expect(isTombstoned('conv-other-task')).toBe(false);
+    });
+
+    it('keeps every conversation without the opt-in', async () => {
+      await deleteProjectWorkspaces(makeDependencies(makeRuntimes().runtimes), DELETE_INPUT);
+
+      expect(isTombstoned('conv-task')).toBe(false);
+      expect(isTombstoned('conv-unlinked')).toBe(false);
+    });
+
+    it('keeps unlinked conversations when the worktree could not be removed', async () => {
+      const { registry, runtimes } = makeRuntimes();
+      registry.deleteWorktree.mockResolvedValue({
+        success: false,
+        error: { type: 'remove-failed', message: 'boom' },
+      } as never);
+
+      const summary = await deleteProjectWorkspaces(makeDependencies(runtimes), {
+        ...DELETE_INPUT,
+        deleteConversations: true,
+      });
+
+      expect(summary).toMatchObject({ succeededCount: 0, failedCount: 1 });
+      expect(isTombstoned('conv-unlinked')).toBe(false);
+    });
   });
 });
