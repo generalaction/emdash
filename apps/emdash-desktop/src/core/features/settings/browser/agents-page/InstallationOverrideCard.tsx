@@ -57,9 +57,7 @@ export function InstallationOverrideCard({
           setValue(e.target.value);
           setError(null);
         }}
-        placeholder={
-          kind === 'path' ? '/usr/local/bin/claude' : kind === 'cli' ? 'claude' : undefined
-        }
+        placeholder={kind === 'path' ? '/usr/local/bin/claude' : 'claude'}
         className="font-mono text-sm"
         disabled={isChecking}
       />

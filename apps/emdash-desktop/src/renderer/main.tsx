@@ -12,7 +12,7 @@ import { configureDevPerfClient } from '@core/features/dev-perf/api/browser/clie
 import { installMonacoFacetBinder } from '@core/features/editor/browser/monaco/install-monaco-facet-binder';
 import { monacoBootstrap } from '@core/features/editor/browser/monaco/monaco-bootstrap';
 import { getProjectManagerStore } from '@core/features/projects/api/browser/stores/project-selectors';
-import { prefetchAppSettingsKey } from '@core/features/settings/api/browser/use-app-settings-key';
+import { prefetchAppSettingsKey } from '@core/features/settings/api/browser/app-settings-client';
 import { initSoundPlayer, soundPlayer } from '@core/features/settings/browser/sound-player';
 import { getSidebarStore } from '@core/features/workbench/contributions/browser/app-stores';
 import { workbenchSidebarMemento } from '@core/features/workbench/contributions/mementos';

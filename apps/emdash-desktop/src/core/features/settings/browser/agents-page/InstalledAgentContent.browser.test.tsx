@@ -190,6 +190,15 @@ describe('InstalledAgentContent', () => {
     await expect.element(page.getByLabelText('Additional parameters')).toBeVisible();
   });
 
+  it('shows the help icons in the muted text colour', async () => {
+    const { container } = await renderForm({});
+    const buttons = [...container.querySelectorAll('[aria-label="More information"]')];
+    expect(buttons).toHaveLength(2);
+    for (const button of buttons) {
+      expect(button.classList.contains('text-foreground-muted')).toBe(true);
+    }
+  });
+
   it('does not nest the help buttons', async () => {
     const { container } = await renderForm({});
     expect(container.querySelectorAll('[aria-label="More information"]')).toHaveLength(2);

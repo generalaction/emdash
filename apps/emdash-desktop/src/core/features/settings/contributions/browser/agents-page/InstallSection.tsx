@@ -7,17 +7,17 @@ import { useAgentInstallationStatus } from '@core/features/agents/api/browser/us
 import { DependencyInstallationStatusCard } from '@core/features/settings/browser/agents-page/DependencyInstallationStatusCard';
 import type { InstallationState } from '@core/features/settings/browser/agents-page/DependencyInstallationStatusCard';
 import {
-  findInstallation,
   refFromUsed,
   toSelection,
 } from '@core/features/settings/browser/agents-page/installation-sources';
 import { InstallationOverrideCard } from '@core/features/settings/browser/agents-page/InstallationOverrideCard';
 import { InstallDependencyCard } from '@core/features/settings/browser/agents-page/InstallDependencyCard';
-import type {
-  AgentPayload,
-  InstallMethod,
-  InstallOption,
-  SelectedSource,
+import {
+  resolveActiveInstallation,
+  type AgentPayload,
+  type InstallMethod,
+  type InstallOption,
+  type SelectedSource,
 } from '@core/primitives/agents/api';
 
 export type InstallSectionProps = {
@@ -147,7 +147,7 @@ const LocalInstallSection = observer(function LocalInstallSection({
     return vm.used?.kind === 'cli' ? vm.used.command : '';
   }, [vm.used]);
 
-  const selectedInstall = findInstallation(vm.installations, selectedSource);
+  const selectedInstall = resolveActiveInstallation(vm.installations, selectedSource);
 
   const isOverrideEmpty =
     isOverrideRef(selectedSource) &&

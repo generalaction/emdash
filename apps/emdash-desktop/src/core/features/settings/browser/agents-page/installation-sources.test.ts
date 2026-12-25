@@ -5,13 +5,8 @@ import type {
   Provenance,
   SelectedSource,
 } from '@core/primitives/agents/api';
-import { sourceKey } from '@core/primitives/agents/api';
-import {
-  buildSourceRows,
-  findInstallation,
-  refFromUsed,
-  toSelection,
-} from './installation-sources';
+import { resolveActiveInstallation, sourceKey } from '@core/primitives/agents/api';
+import { buildSourceRows, refFromUsed, toSelection } from './installation-sources';
 
 function makeInstall(opts: {
   realpath?: string;
@@ -58,7 +53,7 @@ describe('sourceKey', () => {
     ));
 });
 
-describe('findInstallation', () => {
+describe('resolveActiveInstallation', () => {
   const npmInstall = makeInstall({
     realpath: '/usr/local/lib/node_modules/.bin/tool',
     isActive: true,
@@ -76,11 +71,11 @@ describe('findInstallation', () => {
   const installs = [npmInstall, pathOverride];
 
   it('finds by auto ref (isActive installation)', () => {
-    expect(findInstallation(installs, { kind: 'auto' })?.isActive).toBe(true);
+    expect(resolveActiveInstallation(installs, { kind: 'auto' })?.isActive).toBe(true);
   });
 
   it('returns undefined for a method ref, which names a way to install', () => {
-    expect(findInstallation(installs, { kind: 'method', method: 'npm' })).toBeUndefined();
+    expect(resolveActiveInstallation(installs, { kind: 'method', method: 'npm' })).toBeUndefined();
   });
 
   it('finds by pinned ref (realpath match)', () => {
@@ -88,15 +83,19 @@ describe('findInstallation', () => {
       kind: 'pinned',
       realpath: '/usr/local/lib/node_modules/.bin/tool',
     };
-    expect(findInstallation(installs, ref)?.realpath).toBe('/usr/local/lib/node_modules/.bin/tool');
+    expect(resolveActiveInstallation(installs, ref)?.realpath).toBe(
+      '/usr/local/lib/node_modules/.bin/tool'
+    );
   });
 
   it('finds path override by id', () => {
-    expect(findInstallation(installs, { kind: 'path', path: '/custom/tool' })?.id).toBe('path');
+    expect(resolveActiveInstallation(installs, { kind: 'path', path: '/custom/tool' })?.id).toBe(
+      'path'
+    );
   });
 
   it('returns undefined for missing cli ref', () => {
-    expect(findInstallation(installs, { kind: 'cli', command: 'tool' })).toBeUndefined();
+    expect(resolveActiveInstallation(installs, { kind: 'cli', command: 'tool' })).toBeUndefined();
   });
 });
 
@@ -105,20 +104,6 @@ describe('toSelection', () => {
     expect(toSelection({ kind: 'pinned', realpath: '/opt/homebrew/bin/tool' })).toEqual({
       kind: 'path',
       path: '/opt/homebrew/bin/tool',
-    });
-  });
-
-  it('builds path selection', () => {
-    expect(toSelection({ kind: 'path', path: '' }, { path: '/usr/bin/foo' })).toEqual({
-      kind: 'path',
-      path: '/usr/bin/foo',
-    });
-  });
-
-  it('builds cli selection', () => {
-    expect(toSelection({ kind: 'cli', command: '' }, { cli: 'foo' })).toEqual({
-      kind: 'cli',
-      command: 'foo',
     });
   });
 

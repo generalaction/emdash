@@ -140,15 +140,7 @@ function CapabilityBadge({ children }: { children: ReactNode }) {
   );
 }
 
-function AddAccountCard({
-  integration,
-  label,
-  detail,
-}: {
-  integration: IntegrationItem;
-  label?: string;
-  detail?: string;
-}) {
+function AddAccountCard({ integration, label }: { integration: IntegrationItem; label?: string }) {
   return (
     <button
       type="button"
@@ -169,7 +161,7 @@ function AddAccountCard({
           {label ?? `Add ${integration.name} account`}
         </p>
         <p className="truncate text-xs text-foreground-muted">
-          {detail ?? `Connect ${integration.name} to start using this integration.`}
+          {`Connect ${integration.name} to start using this integration.`}
         </p>
       </div>
     </button>
