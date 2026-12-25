@@ -457,6 +457,12 @@ export class TuiAgentsRuntime {
     if (config) this.configs.set(conversationId, { ...config, intent: 'stopped' });
     this.unexpectedRespawns.delete(conversationId);
     const killing = this.killTmuxForConfig(config);
+    killing.catch((error: unknown) => {
+      this.deps.logger.warn('TuiAgentsRuntime: tmux kill failed', {
+        conversationId,
+        error: String(error),
+      });
+    });
     this.registry.dispose(conversationId);
     const active = this.sessions.get(conversationId);
     if (active) active.pty = null;

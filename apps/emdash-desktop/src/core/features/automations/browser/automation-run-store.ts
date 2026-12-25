@@ -33,6 +33,7 @@ export class AutomationRunStore {
   private hasConnected = false;
   private unsubscribe: (() => void) | undefined;
   private connecting: Promise<void> | undefined;
+  private reacquiredWhileConnecting = false;
   private catchUpPromise: Promise<void> | undefined;
   private overview: GetRunOverviewResult = {
     counts: { ...EMPTY_COUNTS },
@@ -55,7 +56,10 @@ export class AutomationRunStore {
 
   acquire(): () => void {
     this.references += 1;
-    if (this.references === 1) this.ensureConnected();
+    if (this.references === 1) {
+      if (this.connecting) this.reacquiredWhileConnecting = true;
+      this.ensureConnected();
+    }
     let released = false;
     return () => {
       if (released) return;
@@ -156,15 +160,19 @@ export class AutomationRunStore {
 
   private ensureConnected(): void {
     if (this.unsubscribe || this.connecting) return;
-    const connecting = this.connect()
+    this.connecting = this.connect()
       .catch((error) => {
         this.overviewError = asError(error);
         this.notify();
       })
       .finally(() => {
-        if (this.connecting === connecting) this.connecting = undefined;
+        this.connecting = undefined;
+        // The release in between may have dropped the subscription this connect made. Only a
+        // re-acquire asks for another try, so a failing connect does not retry in a loop.
+        const reacquired = this.reacquiredWhileConnecting;
+        this.reacquiredWhileConnecting = false;
+        if (reacquired && this.references > 0) this.ensureConnected();
       });
-    this.connecting = connecting;
   }
 
   private catchUp(sinceSeq: number): Promise<void> {
