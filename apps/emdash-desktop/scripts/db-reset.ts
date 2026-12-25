@@ -16,9 +16,16 @@ export type DbResetOptions = {
   platform: NodeJS.Platform;
   home: string;
   appData?: string | undefined;
+  userDataDir?: string | undefined;
+  xdgConfigHome?: string | undefined;
 };
 
-const SIBLING_SUFFIXES = ['-file-search', '-automations', '-operations'];
+const SIBLING_SUFFIXES = [
+  '-file-search',
+  '-automations',
+  '-operations',
+  '-editor-buffers',
+];
 const SIDECAR_SUFFIXES = ['', '-wal', '-shm'];
 
 /** Mirrors the app's sibling-path derivation (see file-search/database-path.ts). */
@@ -33,6 +40,7 @@ function withSidecars(files: string[]): string[] {
 }
 
 function defaultUserDataDir(options: DbResetOptions): string {
+  if (options.userDataDir) return options.userDataDir;
   const dirName = 'emdash-dev';
   switch (options.platform) {
     case 'darwin':
@@ -40,8 +48,21 @@ function defaultUserDataDir(options: DbResetOptions): string {
     case 'win32':
       return path.join(options.appData ?? path.join(options.home, 'AppData', 'Roaming'), dirName);
     default:
-      return path.join(options.home, '.config', dirName);
+      return path.join(options.xdgConfigHome ?? path.join(options.home, '.config'), dirName);
   }
+}
+
+export function isProductionUserDataDir(options: DbResetOptions, dir: string): boolean {
+  const appData = options.appData ?? path.join(options.home, 'AppData', 'Roaming');
+  const productionRoots =
+    options.platform === 'darwin'
+      ? [path.join(options.home, 'Library', 'Application Support')]
+      : options.platform === 'win32'
+        ? [appData]
+        : [options.xdgConfigHome ?? path.join(options.home, '.config')];
+  return productionRoots.some((root) =>
+    ['emdash', 'emdash-canary'].some((name) => path.resolve(dir) === path.join(root, name))
+  );
 }
 
 export function resolveDbResetTargets(options: DbResetOptions): string[] {
@@ -58,25 +79,41 @@ export function resolveDbResetTargets(options: DbResetOptions): string[] {
     path.join(dir, 'emdash3.db'),
     path.join(dir, 'emdash4.db'),
     ...SIBLING_SUFFIXES.map((suffix) => path.join(dir, `emdash4${suffix}.db`)),
+    ...['conversations.db', 'mementos.db', 'pull-requests.db', 'workspace-registry.db'].map(
+      (name) => path.join(dir, name)
+    ),
   ];
   return withSidecars(family);
 }
 
+export function runDbReset(
+  options: DbResetOptions & { force?: boolean; isProduction?: boolean }
+): string[] {
+  const dir = options.dbFile ? path.dirname(options.dbFile) : defaultUserDataDir(options);
+  if (!options.force && (options.isProduction ?? isProductionUserDataDir(options, dir))) {
+    throw new Error(`Refusing to reset the production profile at ${dir}. Pass --force to continue.`);
+  }
+  const targets = resolveDbResetTargets(options);
+  for (const target of targets) {
+    rmSync(target, { force: true });
+  }
+  return targets;
+}
+
 function main(): void {
-  const targets = resolveDbResetTargets({
+  const options: DbResetOptions = {
     dbFile: process.env.EMDASH_DB_FILE?.trim() || undefined,
     platform: process.platform,
     home: os.homedir(),
     appData: process.env.APPDATA,
-  });
-
-  for (const target of targets) {
-    rmSync(target, { force: true });
-  }
+    userDataDir: process.env.EMDASH_USER_DATA_DIR?.trim() || undefined,
+    xdgConfigHome: process.env.XDG_CONFIG_HOME?.trim() || undefined,
+  };
+  const targets = runDbReset({ ...options, force: process.argv.includes('--force') });
 
   const scope = process.env.EMDASH_DB_FILE
     ? `EMDASH_DB_FILE family at ${process.env.EMDASH_DB_FILE}`
-    : 'default dev databases';
+    : `userData directory ${path.dirname(targets[0] ?? defaultUserDataDir(options))}`;
   console.log(`db:reset: removed the ${scope} (${targets.length} paths checked).`);
 }
 

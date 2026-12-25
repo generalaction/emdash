@@ -259,6 +259,20 @@ describe('runLegacyPort', () => {
     expect(await stateStore.getStatus()).toBe('no-legacy-file');
   });
 
+  it('rejects an unreadable legacy db and leaves status unset', async () => {
+    const appDb = createAppDb();
+    openDbs.push(appDb);
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'legacy-port-unreadable-'));
+    tempDirs.push(tmpDir);
+    fs.writeFileSync(path.join(tmpDir, 'emdash.db'), 'not a sqlite database');
+
+    const stateStore = new InMemoryLegacyPortStateStore();
+
+    await expect(runLegacyPort(tmpDir, { appDb, stateStore })).rejects.toThrow();
+    expect(await stateStore.getStatus()).toBeNull();
+  });
+
   it('ports once and is idempotent via state-store guard', async () => {
     const appDb = createAppDb();
     openDbs.push(appDb);
@@ -324,7 +338,7 @@ describe('runLegacyPort', () => {
       );
     legacy.close();
 
-    await runLegacyPort(tmpDir, { appDb, stateStore });
+    await expect(runLegacyPort(tmpDir, { appDb, stateStore })).rejects.toThrow();
 
     const projectsAfterSecondRun = appDb
       .prepare(`SELECT COUNT(*) AS count FROM projects`)
@@ -402,7 +416,7 @@ describe('runLegacyPort', () => {
 
     const stateStore = new InMemoryLegacyPortStateStore();
 
-    await runLegacyPort(tmpDir, { appDb, stateStore });
+    await expect(runLegacyPort(tmpDir, { appDb, stateStore })).rejects.toThrow();
 
     const projects = appDb.prepare(`SELECT id, name FROM projects ORDER BY id ASC`).all() as Array<{
       id: string;
@@ -483,7 +497,9 @@ describe('runLegacyPort', () => {
       const stateStore = new InMemoryLegacyPortStateStore();
 
       const unrelatedWrite = writeUnrelatedKvRowSoon(appDb);
-      await runLegacyPort(tmpDir, { appDb, stateStore });
+      await expect(runLegacyPort(tmpDir, { appDb, stateStore })).rejects.toThrow(
+        'simulated import failure'
+      );
       await unrelatedWrite;
 
       expect(await stateStore.getStatus()).toBeNull();

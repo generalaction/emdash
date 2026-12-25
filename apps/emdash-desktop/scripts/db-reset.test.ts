@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveDbResetTargets } from './db-reset.ts';
+import { isProductionUserDataDir, resolveDbResetTargets, runDbReset } from './db-reset.ts';
 
 describe('resolveDbResetTargets', () => {
   it('targets the EMDASH_DB_FILE family when the override is set', () => {
@@ -11,6 +11,7 @@ describe('resolveDbResetTargets', () => {
 
     expect(targets).toContain('/tmp/scratch.db');
     expect(targets).toContain('/tmp/scratch-file-search.db');
+    expect(targets).toContain('/tmp/scratch-editor-buffers.db');
     expect(targets).toContain('/tmp/scratch-automations.db');
     expect(targets).toContain('/tmp/scratch-operations.db');
     // Every database file brings its SQLite sidecars along.
@@ -57,6 +58,39 @@ describe('resolveDbResetTargets', () => {
     });
 
     expect(targets).toContain('/home/dev/.config/emdash-dev/emdash4.db');
+    expect(targets).toContain('/home/dev/.config/emdash-dev/emdash4-editor-buffers.db');
+    expect(targets).toContain('/home/dev/.config/emdash-dev/conversations.db-wal');
+    expect(targets).toContain('/home/dev/.config/emdash-dev/mementos.db');
+    expect(targets).toContain('/home/dev/.config/emdash-dev/pull-requests.db-shm');
+    expect(targets).toContain('/home/dev/.config/emdash-dev/workspace-registry.db');
+  });
+
+  it('honours XDG_CONFIG_HOME', () => {
+    const targets = resolveDbResetTargets({
+      dbFile: undefined,
+      platform: 'linux',
+      home: '/home/dev',
+      xdgConfigHome: '/x',
+    });
+
+    expect(targets[0]).toBe('/x/emdash-dev/emdash3.db');
+  });
+
+  it('honours EMDASH_USER_DATA_DIR', () => {
+    const targets = resolveDbResetTargets({
+      dbFile: undefined,
+      platform: 'linux',
+      home: '/home/dev',
+      userDataDir: '/custom',
+    });
+
+    expect(targets[0]).toBe('/custom/emdash3.db');
+  });
+
+  it('recognizes production profiles and allows an explicit force', () => {
+    const options = { dbFile: undefined, platform: 'linux' as const, home: '/home/dev' };
+    expect(isProductionUserDataDir(options, '/home/dev/.config/emdash')).toBe(true);
+    expect(() => runDbReset({ ...options, isProduction: true })).toThrow('production profile');
   });
 
   it('targets the default dev databases under APPDATA on Windows', () => {
