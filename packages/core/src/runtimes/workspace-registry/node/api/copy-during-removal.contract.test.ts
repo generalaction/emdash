@@ -3,7 +3,6 @@ import os from 'node:os';
 import path from 'node:path';
 import type { SleepOptions } from '@emdash/shared/scheduling';
 import { ManualClock } from '@emdash/shared/testing';
-import { remote, snapshot } from '@emdash/wire/state';
 import { createTestWire, type TestWire } from '@emdash/wire/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { TempStoreHandle } from '#primitives/sqlite-store/api';
@@ -18,7 +17,7 @@ import {
 } from '#runtimes/workspace-registry/node/persistence/store';
 import { WorkspaceRegistryRuntime } from '#runtimes/workspace-registry/node/runtime';
 import { LocalAttachmentStore } from '#services/attachments/node/local-attachment-store';
-import { exists, git } from '../registry-test-support';
+import { exists, git, readRecords } from '../registry-test-support';
 import { createWorkspaceRegistryController } from './controller';
 
 // The background artifact copy against the verbs that remove or stop a worktree: a delete
@@ -132,14 +131,7 @@ describe('workspace registry: artifact copy during removal', () => {
   }
 
   async function records() {
-    const live = remote(workspaceRegistryContract.records, wire.client.records);
-    const model = live(undefined);
-    try {
-      await model.states.list.refresh();
-      return snapshot(model.states.list).value ?? {};
-    } finally {
-      await live.dispose();
-    }
+    return readRecords(wire.client);
   }
 
   it('a delete during the copy removes worktree, branch and record, and nothing comes back', async () => {

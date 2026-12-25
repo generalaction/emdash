@@ -1,7 +1,6 @@
 import { ManualClock } from '@emdash/shared/testing';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LOCAL_HOST_REF } from '#primitives/host/api';
 import type { TempStoreHandle } from '#primitives/sqlite-store/api';
 import type { AutomationDeployment } from '../../api/deployment';
 import type { AutomationRun } from '../../api/run';
@@ -11,44 +10,10 @@ import { automationRuns } from '../persistence/schema';
 import type { AutomationsDb } from '../persistence/store';
 import { automationsStore } from '../persistence/store';
 import { AutomationRunTransitions } from '../runs/transitions';
+import { deployment } from '../testing/deployment';
 import { AutomationScheduler } from './scheduler';
 const MINUTE = 60000;
 const START = Date.UTC(2026, 6, 16, 8, 59);
-function deployment(overrides: Partial<AutomationDeployment> = {}): AutomationDeployment {
-  return {
-    automationId: 'auto-1',
-    enabled: true,
-    name: 'Nightly',
-    schedule: { expr: '0 9 * * *', tz: 'UTC' },
-    agent: {
-      type: 'acp',
-      start: {
-        providerId: 'claude',
-        initialQueue: [{ text: 'Review open PRs' }],
-      },
-    },
-    workspace: {
-      kind: 'worktree',
-      repository: {
-        host: LOCAL_HOST_REF,
-        path: { root: { kind: 'posix' }, segments: ['repo'] },
-      },
-      worktreePoolPath: {
-        root: { kind: 'posix' },
-        segments: ['worktrees', 'repo-12345678'],
-      },
-      baseRemote: 'origin',
-      preservePatterns: ['.env*'],
-      git: {
-        kind: 'create-branch',
-        fromBranch: { type: 'local', branch: 'main' },
-        pushRemote: null,
-      },
-    },
-    revision: 1,
-    ...overrides,
-  };
-}
 async function createHarness(options: {
   deployments?: AutomationDeployment[];
   execute?: (run: AutomationRun, signal: AbortSignal) => Promise<void>;
@@ -81,6 +46,8 @@ async function createHarness(options: {
       return { id: `run-${identity}`, generatedName: `automation-${identity}` };
     },
   });
+  schedulers.push(scheduler);
+  handles.push(handle);
   return { changed, clock, deploymentStore, execute, handle, runStore, scheduler, transitions };
 }
 const schedulers: AutomationScheduler[] = [];
@@ -98,8 +65,6 @@ describe('AutomationScheduler', () => {
         deployment({ automationId: 'auto-3' }),
       ],
     });
-    schedulers.push(harness.scheduler);
-    handles.push(harness.handle);
     harness.scheduler.start();
     harness.scheduler.reconcile();
     const scheduled = ['auto-1', 'auto-2', 'auto-3']
@@ -117,8 +82,6 @@ describe('AutomationScheduler', () => {
   });
   it('queues and claims a due cron run, then schedules its next occurrence', async () => {
     const harness = await createHarness({});
-    schedulers.push(harness.scheduler);
-    handles.push(harness.handle);
     harness.scheduler.start();
     await harness.clock.advanceBy(MINUTE);
     await harness.scheduler.idle();
@@ -155,8 +118,6 @@ describe('AutomationScheduler', () => {
       sessionId: null,
       error: null,
     });
-    schedulers.push(harness.scheduler);
-    handles.push(harness.handle);
     harness.scheduler.start();
     expect(harness.runStore.getRun('stuck-run')).toMatchObject({
       status: 'failed',
@@ -166,8 +127,6 @@ describe('AutomationScheduler', () => {
   });
   it('starts a manual run immediately from a deployment snapshot', async () => {
     const harness = await createHarness({});
-    schedulers.push(harness.scheduler);
-    handles.push(harness.handle);
     const run = harness.scheduler.runNow(deployment());
     await harness.scheduler.idle();
     // Draining is synchronous, so the returned run is already claimed.
@@ -197,8 +156,6 @@ describe('AutomationScheduler', () => {
       maxConcurrentRuns: 2,
       execute: () => new Promise<void>((resolve) => releases.push(resolve)),
     });
-    schedulers.push(harness.scheduler);
-    handles.push(harness.handle);
     harness.scheduler.start();
     harness.scheduler.runNow(deployment());
     harness.scheduler.runNow(deployment({ automationId: 'auto-2' }));
@@ -221,8 +178,6 @@ describe('AutomationScheduler', () => {
       maxConcurrentRuns: 2,
       execute: () => new Promise<void>((resolve) => (release = resolve)),
     });
-    schedulers.push(harness.scheduler);
-    handles.push(harness.handle);
     harness.scheduler.runNow(deployment());
     await vi.waitFor(() => {
       expect(harness.execute).toHaveBeenCalledTimes(1);
@@ -249,8 +204,6 @@ describe('AutomationScheduler', () => {
           });
         }),
     });
-    schedulers.push(harness.scheduler);
-    handles.push(harness.handle);
     harness.scheduler.start();
     const run = harness.scheduler.runNow(deployment());
     await vi.waitFor(() => {
@@ -270,8 +223,6 @@ describe('AutomationScheduler', () => {
           signal.addEventListener('abort', () => resolve());
         }),
     });
-    schedulers.push(harness.scheduler);
-    handles.push(harness.handle);
     harness.scheduler.start();
     harness.scheduler.runNow(deployment());
     await vi.waitFor(() => {
@@ -287,8 +238,6 @@ describe('AutomationScheduler', () => {
   });
   it('replaces a scheduled run when the deployment schedule changes', async () => {
     const harness = await createHarness({});
-    schedulers.push(harness.scheduler);
-    handles.push(harness.handle);
     harness.scheduler.start();
     const original = harness.runStore.getScheduledRun('auto-1');
     expect(original).not.toBeNull();
@@ -308,8 +257,6 @@ describe('AutomationScheduler', () => {
   });
   it('fires a scheduled run with the settings deployed after it was scheduled (#3598)', async () => {
     const harness = await createHarness({});
-    schedulers.push(harness.scheduler);
-    handles.push(harness.handle);
     harness.scheduler.start();
     const edited = deployment({
       revision: 2,
@@ -354,8 +301,6 @@ describe('AutomationScheduler', () => {
           signal.addEventListener('abort', () => resolve());
         }),
     });
-    schedulers.push(harness.scheduler);
-    handles.push(harness.handle);
     harness.scheduler.start();
     await harness.clock.advanceBy(MINUTE);
     expect(harness.execute).toHaveBeenCalledTimes(1);
@@ -383,8 +328,6 @@ describe('AutomationScheduler', () => {
             })
           : Promise.resolve(),
     });
-    schedulers.push(harness.scheduler);
-    handles.push(harness.handle);
     harness.scheduler.start();
     harness.scheduler.runNow(deployment());
     await vi.waitFor(() => {
@@ -405,8 +348,6 @@ describe('AutomationScheduler', () => {
   });
   it('does not fire a scheduled run whose automation was disabled before it was due', async () => {
     const harness = await createHarness({});
-    schedulers.push(harness.scheduler);
-    handles.push(harness.handle);
     harness.scheduler.start();
     const scheduled = harness.runStore.getScheduledRun('auto-1');
     harness.deploymentStore.upsertDeployment(deployment({ revision: 2, enabled: false }), START);
@@ -422,8 +363,6 @@ describe('AutomationScheduler', () => {
   });
   it('cancelRun returns null only for unknown runs and is idempotent for terminal runs', async () => {
     const harness = await createHarness({});
-    schedulers.push(harness.scheduler);
-    handles.push(harness.handle);
     expect(harness.scheduler.cancelRun('missing')).toBeNull();
     const run = harness.scheduler.runNow(deployment());
     await harness.scheduler.idle();
@@ -435,8 +374,6 @@ describe('AutomationScheduler', () => {
 
   it('cancelled scheduled run is not recreated by reconcile', async () => {
     const harness = await createHarness({});
-    schedulers.push(harness.scheduler);
-    handles.push(harness.handle);
     harness.scheduler.start();
     const scheduled = harness.runStore.getScheduledRun('auto-1');
     expect(scheduled).not.toBeNull();
@@ -457,8 +394,6 @@ describe('AutomationScheduler', () => {
     const harness = await createHarness({
       deployments: [deployment({ schedule: { expr: '0 9 * * *', tz: 'America/New_York' } })],
     });
-    schedulers.push(harness.scheduler);
-    handles.push(harness.handle);
     harness.scheduler.start();
     const scheduled = harness.runStore.getScheduledRun('auto-1');
     expect(scheduled?.scheduledAt).toBe(Date.UTC(2026, 6, 16, 13));
@@ -481,8 +416,6 @@ describe('AutomationScheduler', () => {
     const harness = await createHarness({
       deployments: [deployment({ schedule: { expr: '* * * * *', tz: 'UTC' } })],
     });
-    schedulers.push(harness.scheduler);
-    handles.push(harness.handle);
     const cancelled = (id: string, scheduledAt: number): Omit<AutomationRun, 'seq'> => ({
       id,
       automationId: 'auto-1',
@@ -512,8 +445,6 @@ describe('AutomationScheduler', () => {
     const harness = await createHarness({
       deployments: [deployment(), deployment({ automationId: 'auto-2' })],
     });
-    schedulers.push(harness.scheduler);
-    handles.push(harness.handle);
     harness.runStore.insertRun({
       id: 'damaged-run',
       automationId: 'auto-1',
@@ -545,8 +476,6 @@ describe('AutomationScheduler', () => {
 
   it('does not advance a schedule after disable and re-enable', async () => {
     const harness = await createHarness({});
-    schedulers.push(harness.scheduler);
-    handles.push(harness.handle);
     harness.scheduler.start();
     const scheduled = harness.runStore.getScheduledRun('auto-1');
     expect(scheduled?.scheduledAt).toBe(START + MINUTE);
@@ -569,8 +498,6 @@ describe('AutomationScheduler', () => {
     const harness = await createHarness({
       deployments: [deployment({ schedule: { expr: '0 0 1 1 *', tz: 'UTC' } })],
     });
-    schedulers.push(harness.scheduler);
-    handles.push(harness.handle);
     harness.scheduler.start();
     const yearly = harness.runStore.getScheduledRun('auto-1');
     expect(yearly?.scheduledAt).toBe(Date.UTC(2027, 0, 1));
@@ -591,8 +518,6 @@ describe('AutomationScheduler', () => {
 
   it('only uses cancelled runs with the current schedule history', async () => {
     const harness = await createHarness({});
-    schedulers.push(harness.scheduler);
-    handles.push(harness.handle);
     harness.scheduler.start();
     const scheduled = harness.runStore.getScheduledRun('auto-1');
     expect(scheduled?.scheduledAt).toBe(START + MINUTE);
@@ -612,8 +537,6 @@ describe('AutomationScheduler', () => {
     const harness = await createHarness({
       deployments: [deployment({ schedule: { expr: '0 0 1 1 *', tz: 'UTC' } })],
     });
-    schedulers.push(harness.scheduler);
-    handles.push(harness.handle);
     harness.scheduler.start();
     const yearly = harness.runStore.getScheduledRun('auto-1');
     expect(yearly?.scheduledAt).toBe(Date.UTC(2027, 0, 1));
@@ -635,8 +558,6 @@ describe('AutomationScheduler', () => {
         throw new Error('executor');
       },
     });
-    schedulers.push(harness.scheduler);
-    handles.push(harness.handle);
     const markFailed = vi.spyOn(harness.transitions, 'markFailed').mockImplementation(() => {
       throw new Error('recording failed');
     });

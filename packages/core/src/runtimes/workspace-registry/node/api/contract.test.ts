@@ -23,7 +23,7 @@ import * as execApi from '#services/exec/api';
 import { measureAbsolutePathUsage } from '#services/fs-usage/node';
 import { nativeWatchBackend } from '#services/fs-watch/impl/native-backend';
 import { createWatchService } from '#services/fs-watch/impl/watch-service';
-import { eventually, git, makeRepo } from '../registry-test-support';
+import { eventually, git, makeRepo, readRecords } from '../registry-test-support';
 import { createWorkspaceRegistryController } from './controller';
 
 // Contract-seam tests for the host workspace registry (ADR 0005), against real SQLite
@@ -81,14 +81,7 @@ describe('workspace registry contract', () => {
   });
 
   async function listRecords() {
-    const records = remote(workspaceRegistryContract.records, wire.client.records);
-    const model = records(undefined);
-    try {
-      await model.states.list.refresh();
-      return snapshot(model.states.list).value ?? {};
-    } finally {
-      await records.dispose();
-    }
+    return readRecords(wire.client);
   }
 
   it('createWorkspace detects a repository and the records model lists it', async () => {

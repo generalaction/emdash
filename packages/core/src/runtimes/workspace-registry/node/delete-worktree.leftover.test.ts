@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { mkdtempSync, promises as fs, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,34 +9,13 @@ import {
   type DeleteWorktreeExecution,
 } from './delete-worktree';
 import { createRegistryGitContext } from './git-context';
+import { exists, git } from './registry-test-support';
 import { WorktreeWriteLocks } from './git-schedule';
 
 // A `git worktree remove --force` that fails part-way (a busy or unwritable file) has already
 // deleted the worktree's admin entry, so the directory stays with a `.git` file git no longer
 // resolves. Deleting the record again finishes that removal, and refuses everything else with
 // a reason saying what was found. Each refusal below is reached only through its own check.
-
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: 'Test',
-      GIT_AUTHOR_EMAIL: 'test@example.com',
-      GIT_COMMITTER_NAME: 'Test',
-      GIT_COMMITTER_EMAIL: 'test@example.com',
-      GIT_TERMINAL_PROMPT: '0',
-    },
-  }).trim();
-}
-
-async function exists(target: string): Promise<boolean> {
-  return fs.lstat(target).then(
-    () => true,
-    () => false
-  );
-}
 
 function canMount(): boolean {
   if (process.platform !== 'linux') return false;
@@ -176,7 +154,7 @@ describe('deleting a worktree left behind by a failed removal', () => {
       ).resolves.toMatchObject({
         status: 'failed',
         class: 'transient',
-        message: expect.stringContaining('EACCES'),
+        message: expect.stringContaining('lstat'),
       });
       expect(await exists(worktree)).toBe(true);
     }

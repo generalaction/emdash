@@ -1,9 +1,7 @@
-import { execFileSync } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ManualClock } from '@emdash/shared/testing';
-import { remote, snapshot } from '@emdash/wire/state';
 import { createTestWire, type TestWire } from '@emdash/wire/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { TempStoreHandle } from '#primitives/sqlite-store/api';
@@ -23,40 +21,13 @@ import {
 import { WorkspaceRegistryRuntime } from '#runtimes/workspace-registry/node/runtime';
 import { approveCurrentTeamConfig } from '#runtimes/workspace-registry/node/team-config-test-support';
 import { LocalAttachmentStore } from '#services/attachments/node/local-attachment-store';
+import { git, makeRepo, readRecords, TEST_USER_ENV } from '../registry-test-support';
 import { createWorkspaceRegistryController } from './controller';
-
-const TEST_USER_ENV = Object.fromEntries(
-  Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)
-);
 
 // Contract-seam tests for deleteWorktree (ADR 0005): one call that deactivates
 // (sessions + teardown), force-removes the artifact, optionally deletes the branch, and
 // unregisters — with no host-side dirty/unpushed refusals, and idempotent on absent ids.
 
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: 'Test',
-      GIT_AUTHOR_EMAIL: 'test@example.com',
-      GIT_COMMITTER_NAME: 'Test',
-      GIT_COMMITTER_EMAIL: 'test@example.com',
-      GIT_TERMINAL_PROMPT: '0',
-    },
-  }).trim();
-}
-
-async function makeRepo(root: string, name: string): Promise<string> {
-  const repoPath = path.join(root, name);
-  await fs.mkdir(repoPath, { recursive: true });
-  git(repoPath, 'init', '--initial-branch=main');
-  await fs.writeFile(path.join(repoPath, 'README.md'), `# ${name}\n`);
-  git(repoPath, 'add', '.');
-  git(repoPath, 'commit', '-m', 'initial');
-  return repoPath;
-}
 
 describe('workspace registry deleteWorktree', () => {
   let root: string;
@@ -100,14 +71,7 @@ describe('workspace registry deleteWorktree', () => {
   });
 
   async function listRecords() {
-    const records = remote(workspaceRegistryContract.records, wire.client.records);
-    const model = records(undefined);
-    try {
-      await model.states.list.refresh();
-      return snapshot(model.states.list).value ?? {};
-    } finally {
-      await records.dispose();
-    }
+    return readRecords(wire.client);
   }
 
   async function createWorktree(repositoryId: string, name: string) {
@@ -326,14 +290,13 @@ describe('workspace registry deleteWorktree', () => {
 
   it('removes an already vanished worktree without trying to run a script there', async () => {
     const repoPath = await makeRepo(root, 'repo');
-    await wire.client.createWorkspace({ workspaceId: 'ws-repo', path: repoPath });
-    const worktree = await createWorktree('ws-repo', 'vanished');
     await fs.writeFile(
-      path.join(worktree.path, '.emdash.json'),
-      JSON.stringify({
-        scripts: { teardown: 'exit 9' },
-      })
+      path.join(repoPath, '.emdash.json'),
+      JSON.stringify({ scripts: { teardown: 'exit 9' } })
     );
+    await wire.client.createWorkspace({ workspaceId: 'ws-repo', path: repoPath });
+    await approveCurrentTeamConfig(wire.client, 'ws-repo');
+    const worktree = await createWorktree('ws-repo', 'vanished');
     await wire.client.refresh({ workspaceId: worktree.id });
     await wire.client.activateWorkspace({ workspaceId: worktree.id });
     await fs.rm(worktree.path, { recursive: true, force: true });
