@@ -299,15 +299,20 @@ function resolveWindowsSpawn(
                 args: [...planned.invocation.argv],
               })
             : formatWindowsBatchCommandLine({
-                command,
+                command: planned.resolvedExecutable ?? command,
                 args,
               })
-        : planned.diagnostics.length === 0 && planned.invocation.kind === 'argv'
-          ? formatCommandLine(
-              { command: planned.invocation.executable, args: [...planned.invocation.argv] },
-              family
-            )
-          : formatCommandLine({ command, args }, family);
+        : planned.diagnostics.length > 0
+          ? formatCommandLine({ command, args }, family)
+          : planned.invocation.kind === 'argv'
+            ? formatCommandLine(
+                { command: planned.invocation.executable, args: [...planned.invocation.argv] },
+                family
+              )
+            : formatCommandLine(
+                { command: planned.resolvedExecutable ?? command, args },
+                family
+              );
     const batchFile = family === 'windows-cmd';
     return windowsShellLineSpawn({
       commandLine: combineShellSetup(intent.shellSetup, plannedCommandLine, family),

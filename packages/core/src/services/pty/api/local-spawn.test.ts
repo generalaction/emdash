@@ -351,6 +351,42 @@ describe('resolveLocalPtySpawn', () => {
     expect(resolved.invocation.rawArguments.toLowerCase()).toContain('c:\\tools\\claude.exe');
   });
 
+  it.each([
+    { name: 'cmd', shellProfile: cmdProfile },
+    { name: 'PowerShell', shellProfile: powershellProfile },
+  ])('uses resolved .cmd paths behind a $name setup', ({ shellProfile }) => {
+    const relative = '.\\direct.cmd';
+    const bare = 'claude';
+    const env = {
+      ComSpec: 'C:\\Windows\\System32\\cmd.exe',
+      Path: 'C:\\tools',
+      PATHEXT: '.EXE;.CMD',
+    };
+    const fileExists = (candidate: string) =>
+      candidate === 'C:\\workspace\\direct.cmd' || candidate === 'C:\\tools\\claude.cmd';
+    for (const [command, expected] of [
+      [relative, 'C:\\workspace\\direct.cmd'],
+      [bare, 'C:\\tools\\claude.cmd'],
+    ] as const) {
+      const resolved = resolveLocalPtySpawn({
+        platform: 'win32',
+        env,
+        intent: {
+          kind: 'run-command',
+          cwd: 'C:\\workspace',
+          command: { kind: 'argv', command, args: ['run'] },
+          shellSetup: 'cd only',
+          shellProfile,
+        },
+        fileExists,
+      });
+      expect(JSON.stringify(resolved.invocation)).toContain(expected.replaceAll('\\', '\\\\'));
+      if (command === relative) {
+        expect(JSON.stringify(resolved.invocation)).not.toContain(command.replaceAll('\\', '\\\\'));
+      }
+    }
+  });
+
   it('keeps a missing relative command when a PowerShell setup changes directory', () => {
     const resolved = resolveLocalPtySpawn({
       platform: 'win32',
