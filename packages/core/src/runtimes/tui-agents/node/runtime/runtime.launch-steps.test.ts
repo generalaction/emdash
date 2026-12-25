@@ -143,7 +143,7 @@ describe('TuiAgentsRuntime launch contract', () => {
     const first = runtime.startSession(input('linux', 'first'));
     await enteredBuild.promise;
     vi.mocked(agentHost.resolveTuiProvider).mockReturnValue(null);
-    vi.mocked(agentHost.get).mockReturnValue(null);
+    vi.mocked(agentHost.get).mockReturnValue(undefined);
 
     const unknown = runtime.startSession({ ...input('linux', 'second'), providerId: 'missing' });
     const result = await Promise.race([
