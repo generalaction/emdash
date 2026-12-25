@@ -19,7 +19,6 @@ type WriteStatus = 'idle' | 'writing' | 'written' | 'error';
 
 export type ShareProjectConfigModalArgs = {
   availableFields: ShareableProjectSettingsWriteField[];
-  defaultFields: ShareableProjectSettingsWriteField[];
   initialTarget: string;
   targets: ProjectSettingsWriteTargetOption[];
   writeConfigToRepo: (
@@ -57,7 +56,6 @@ function unknownErrorMessage(error: unknown): string {
 
 export function ShareProjectConfigModal({
   availableFields,
-  defaultFields,
   initialTarget,
   targets,
   writeConfigToRepo,
@@ -71,7 +69,7 @@ export function ShareProjectConfigModal({
     initialTargetOption ?? firstTarget
   );
   const [selectedFields, setSelectedFields] =
-    useState<ShareableProjectSettingsWriteField[]>(defaultFields);
+    useState<ShareableProjectSettingsWriteField[]>(availableFields);
   const [status, setStatus] = useState<WriteStatus>('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -81,7 +79,7 @@ export function ShareProjectConfigModal({
   const disabled = status === 'writing' || selectedFields.length === 0 || !selectedTarget;
 
   function toggleField(field: ShareableProjectSettingsWriteField, checked: boolean) {
-    setStatus((current) => (current === 'idle' ? current : 'idle'));
+    setStatus('idle');
     setErrorMessage(null);
     setSelectedFields((current) =>
       checked ? [...current, field] : current.filter((candidate) => candidate !== field)

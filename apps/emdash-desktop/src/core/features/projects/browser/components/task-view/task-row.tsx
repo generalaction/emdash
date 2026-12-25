@@ -118,12 +118,7 @@ export const TaskRow = observer(function TaskRow({
           {currentPr && <PrBadge pr={currentPr} />}
         </div>
         <StackedAgentLogos stats={taskConversationStats(task)} />
-        <div
-          className={cn(
-            'flex min-w-8 shrink-0 items-center justify-end',
-            agentAttention ? 'justify-end' : 'justify-middle'
-          )}
-        >
+        <div className="flex min-w-8 shrink-0 items-center justify-end">
           {agentAttention ? (
             <AgentStatus status={agentAttention} tooltip />
           ) : (

@@ -7,7 +7,6 @@ import {
   environmentVariablesError,
   formToProjectSettingsDomainPatch,
   formToStoredGitSettings,
-  formToStoredIntegrationAccounts,
   getAvailableWriteFields,
   normalizeShareableFieldValue,
   projectSettingsDomainsToForm,
@@ -305,18 +304,13 @@ describe('project settings form model', () => {
         baseRemote: 'origin',
         pushRemote: 'upstream',
       },
-      integrationAccounts: { github: { kind: 'none' }, jira: null },
       placement: { worktreeDirectory: ' ../worktrees ' },
     });
-    // Tombstoned entries (jira: null) never leak into the resolver preview.
     expect(formToStoredGitSettings(form)).toEqual({
       worktreeRoot: '../worktrees',
       defaultBranch: { remote: 'origin', branch: 'main' },
       baseRemote: 'origin',
       pushRemote: 'upstream',
-    });
-    expect(formToStoredIntegrationAccounts(form.integrationAccounts)).toEqual({
-      github: { kind: 'none' },
     });
   });
 

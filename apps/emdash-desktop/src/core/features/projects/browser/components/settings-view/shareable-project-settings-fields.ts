@@ -12,7 +12,6 @@ export type ShareableFieldDescriptor = {
   formKey: ShareableFieldFormKey;
   modalLabel: string;
   leafLabel: string;
-  defaultWrite: boolean;
   normalizeText(value: string): string;
   placeholder?: string;
   description?: string;
@@ -38,7 +37,6 @@ export const SHAREABLE_FIELD_DESCRIPTORS: ShareableFieldDescriptor[] = [
     formKey: 'preservePatterns',
     modalLabel: 'Preserve patterns',
     leafLabel: 'preserve patterns',
-    defaultWrite: true,
     normalizeText: normalizePatternList,
     placeholder: '.env\n.env.local',
     description:
@@ -50,7 +48,6 @@ export const SHAREABLE_FIELD_DESCRIPTORS: ShareableFieldDescriptor[] = [
     formKey: 'scriptPrepare',
     modalLabel: 'Prepare script',
     leafLabel: 'prepare',
-    defaultWrite: true,
     normalizeText: trimText,
     placeholder: 'python -m venv .venv\nmise install',
     description:
@@ -63,7 +60,6 @@ export const SHAREABLE_FIELD_DESCRIPTORS: ShareableFieldDescriptor[] = [
     formKey: 'scriptSetup',
     modalLabel: 'Setup script',
     leafLabel: 'setup',
-    defaultWrite: true,
     normalizeText: trimText,
     placeholder: 'npm install\ncp .env.example .env',
     multiline: true,
@@ -74,7 +70,6 @@ export const SHAREABLE_FIELD_DESCRIPTORS: ShareableFieldDescriptor[] = [
     formKey: 'scriptRun',
     modalLabel: 'Run script',
     leafLabel: 'run',
-    defaultWrite: true,
     normalizeText: trimText,
     placeholder: 'npm run dev',
     multiline: true,
@@ -85,7 +80,6 @@ export const SHAREABLE_FIELD_DESCRIPTORS: ShareableFieldDescriptor[] = [
     formKey: 'scriptTeardown',
     modalLabel: 'Teardown script',
     leafLabel: 'teardown',
-    defaultWrite: true,
     normalizeText: trimText,
     placeholder: 'docker compose down',
     multiline: true,
@@ -96,11 +90,3 @@ export const SHAREABLE_FIELD_DESCRIPTORS: ShareableFieldDescriptor[] = [
 export const SHAREABLE_FIELD_DESCRIPTOR_BY_ID = Object.fromEntries(
   SHAREABLE_FIELD_DESCRIPTORS.map((descriptor) => [descriptor.id, descriptor])
 ) as Record<ShareableProjectSettingsWriteField, ShareableFieldDescriptor>;
-
-export const DEFAULT_WRITE_FIELDS = SHAREABLE_FIELD_DESCRIPTORS.filter(
-  (descriptor) => descriptor.defaultWrite
-).map((descriptor) => descriptor.id);
-
-export const SHAREABLE_FIELD_FORM_KEY = Object.fromEntries(
-  SHAREABLE_FIELD_DESCRIPTORS.map((descriptor) => [descriptor.id, descriptor.formKey])
-) as Record<ShareableProjectSettingsWriteField, ShareableFieldFormKey>;

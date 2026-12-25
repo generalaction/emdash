@@ -5,7 +5,6 @@ import type {
   ShareableProjectSettingsWriteField,
   StoredDefaultBranch,
   StoredIntegrationAccount,
-  StoredIntegrationAccounts,
   StoredProjectGitSettings,
 } from '@core/primitives/project-settings/api';
 import { normalizeBranchPrefix } from '@core/primitives/tasks/api';
@@ -349,16 +348,6 @@ export function formToStoredGitSettings(
       : {}),
     ...(worktreeRoot !== undefined ? { worktreeRoot } : {}),
   };
-}
-
-export function formToStoredIntegrationAccounts(
-  form: IntegrationAccountsFormState
-): StoredIntegrationAccounts {
-  return Object.fromEntries(
-    Object.entries(form).filter(
-      (entry): entry is [string, StoredIntegrationAccount] => entry[1] != null
-    )
-  );
 }
 
 export function shareableFieldFormValue(

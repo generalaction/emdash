@@ -66,12 +66,8 @@ export const AddProjectModal = observer(function AddProjectModal({
       connections.filter((connection): connection is MachineOption => connection.id !== undefined),
     [connections]
   );
-  const availableConnectionIds = useMemo(
-    () => availableConnections.map((connection) => connection.id),
-    [availableConnections]
-  );
   const selectedConnectionId =
-    strategy === 'ssh' ? (connectionId ?? availableConnectionIds[0]) : connectionId;
+    strategy === 'ssh' ? (connectionId ?? availableConnections[0]?.id) : connectionId;
   const [observedAvailability, setObservedAvailability] = useState<{
     connectionId: string;
     state: HostAvailabilityState | undefined;

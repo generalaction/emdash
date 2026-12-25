@@ -38,7 +38,6 @@ import {
   type PlacementFormState,
 } from './project-settings-form-model';
 import { projectConfigTargetValue } from './share-project-config-modal';
-import { DEFAULT_WRITE_FIELDS } from './shareable-project-settings-fields';
 
 type UseProjectSettingsFormArgs = {
   domains: ProjectSettingsDomains;
@@ -165,9 +164,6 @@ export function useProjectSettingsForm({
   const { form, savedForm } = resolvedSnapshot;
   const writeTargets = domains.lifecycle.writeTargets;
   const availableWriteFields = getAvailableWriteFields(savedForm);
-  const defaultSelectedWriteFields = availableWriteFields.filter((field) =>
-    DEFAULT_WRITE_FIELDS.includes(field)
-  );
   const dirty = retryPending || !areFormStatesEqual(form, savedForm);
   const environmentError = environmentVariablesError(form.environment);
   const canShareConfig = availableWriteFields.length > 0 && writeTargets.length > 0;
@@ -290,7 +286,6 @@ export function useProjectSettingsForm({
     if (!canShareConfig || shareDisabled) return;
     void openShareProjectConfigModal({
       availableFields: availableWriteFields,
-      defaultFields: defaultSelectedWriteFields,
       initialTarget: initialWriteTarget,
       targets: writeTargets,
       writeConfigToRepo,
@@ -312,7 +307,6 @@ export function useProjectSettingsForm({
   }, [
     availableWriteFields,
     canShareConfig,
-    defaultSelectedWriteFields,
     domains,
     initialWriteTarget,
     onSuccess,
