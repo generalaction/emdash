@@ -13,8 +13,6 @@ export function appSettingsMetaQueryKey<K extends AppSettingsKey>(key: K) {
 const appSettingsGcTime = <K extends AppSettingsKey>(key: K) =>
   key === 'interface' || key === 'browser' ? Infinity : undefined;
 
-const appSettingsAllQueryKey = ['appSettings', 'all'] as const;
-
 export function mergeAppSettingsValue<K extends AppSettingsKey>(
   current: AppSettings[K] | undefined,
   partial: Partial<AppSettings[K]>
@@ -68,9 +66,6 @@ export function setAppSettingsValueInCache<K extends AppSettingsKey>(
   queryClient.setQueryData<AppSettingsMeta<K> | undefined>(appSettingsMetaQueryKey(key), (old) =>
     old ? { ...old, value } : old
   );
-  queryClient.setQueryData<AppSettings | undefined>(appSettingsAllQueryKey, (all) =>
-    all ? { ...all, [key]: value } : all
-  );
 }
 
 export function getAppSettingsMetaFromCache<K extends AppSettingsKey>(
@@ -86,17 +81,11 @@ export function getAppSettingValueSnapshot<K extends AppSettingsKey>(
   return getAppSettingsMetaFromCache(key)?.value;
 }
 
-export function getAllAppSettingsFromCache(): AppSettings | undefined {
-  return queryClient.getQueryData<AppSettings>(appSettingsAllQueryKey);
-}
-
 export function restoreAppSettingsCache<K extends AppSettingsKey>(
   key: K,
-  meta: AppSettingsMeta<K> | undefined,
-  all: AppSettings | undefined
+  meta: AppSettingsMeta<K> | undefined
 ): void {
   queryClient.setQueryData(appSettingsMetaQueryKey(key), meta);
-  queryClient.setQueryData(appSettingsAllQueryKey, all);
 }
 
 export function updateAppSettingsRequest<K extends AppSettingsKey>(
@@ -121,5 +110,4 @@ export function resetAppSettingsFieldRequest<K extends AppSettingsKey>(
 
 export function invalidateAppSettingsKey<K extends AppSettingsKey>(key: K): void {
   void queryClient.invalidateQueries({ queryKey: appSettingsMetaQueryKey(key) });
-  void queryClient.invalidateQueries({ queryKey: appSettingsAllQueryKey });
 }

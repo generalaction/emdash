@@ -7,7 +7,7 @@ export type SettingsSearchEntry = {
   id: string;
   /** The visible label of the setting in the UI. */
   label: string;
-  tab: Exclude<SettingsPageTab, 'docs'>;
+  tab: SettingsPageTab;
   description?: string;
   /** Extra terms (synonyms, provider names) that should also match this entry. */
   keywords?: string[];
@@ -229,7 +229,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     label: 'System',
     tab: 'system',
     description: 'Review local resource utilization and system dependencies.',
-    keywords: ['cpu', 'memory', 'disk', 'dependencies', 'git', 'tmux'],
+    keywords: ['cpu', 'memory', 'disk', 'dependencies', 'git', 'tmux', 'monitor', 'performance'],
   },
 
   // Interface
@@ -302,13 +302,6 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     tab: 'interface',
     description: 'Show the relative task timestamp in the left sidebar.',
     keywords: ['time'],
-  },
-  {
-    id: 'resource-monitor',
-    label: 'Resource monitor',
-    tab: 'interface',
-    description: 'Track CPU and memory usage for running agents.',
-    keywords: ['cpu', 'memory', 'performance'],
   },
   {
     id: 'context-bar',

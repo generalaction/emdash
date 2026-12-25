@@ -3,7 +3,7 @@ import { Button, Collapsible, Field, Input, Label, Tooltip } from '@emdash/ui/re
 import { useForm } from '@tanstack/react-form';
 import { ChevronRight, Info, RotateCcw } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { ProviderCustomConfig } from '@core/primitives/app-settings/api';
 import {
   EnvironmentVariableInputs,
@@ -76,13 +76,13 @@ export const InstalledAgentContent = observer(function InstalledAgentContent({
 
   /** Configs this form saved that have not come back as `storedConfig` yet, oldest first. */
   const ownSaves = useRef<ReturnType<typeof editedFields>[]>([]);
-  const trackSave = useCallback((config: ProviderCustomConfig | undefined) => {
+  const trackSave = (config: ProviderCustomConfig | undefined) => {
     const save = editedFields(config);
     ownSaves.current.push(save);
     return () => {
       ownSaves.current = ownSaves.current.filter((candidate) => candidate !== save);
     };
-  }, []);
+  };
 
   // Re-sync the form when the config changes elsewhere. A save of this form coming back must not
   // re-sync: the user may have typed more since, and blank rows are not stored.
@@ -96,47 +96,44 @@ export const InstalledAgentContent = observer(function InstalledAgentContent({
     form.setFieldValue('envEntries', next.envEntries);
   }, [storedConfig, form]);
 
-  const commit = useCallback(
-    (entries?: EnvironmentVariableEntry[]) => {
-      const { extraArgs, envEntries: currentEntries } = form.state.values;
-      const envEntries = entries ?? currentEntries;
-      const envRecord: Record<string, string> = {};
-      for (const { key, value } of envEntries) {
-        const k = key.trim();
-        if (k && /^[A-Za-z_]\w*$/.test(k)) {
-          envRecord[k] = value;
-        }
+  const commit = (entries?: EnvironmentVariableEntry[]) => {
+    const { extraArgs, envEntries: currentEntries } = form.state.values;
+    const envEntries = entries ?? currentEntries;
+    const envRecord: Record<string, string> = {};
+    for (const { key, value } of envEntries) {
+      const k = key.trim();
+      if (k && /^[A-Za-z_]\w*$/.test(k)) {
+        envRecord[k] = value;
       }
+    }
 
-      const isAtDefaults = extraArgs.trim() === '' && envEntries.every((e) => !e.key.trim());
+    const isAtDefaults = extraArgs.trim() === '' && envEntries.every((e) => !e.key.trim());
 
-      if (isAtDefaults) {
-        const forgetSave = trackSave(undefined);
-        reset(undefined, {
-          onError: (err) => {
-            forgetSave();
-            log.error('Failed to reset agent config:', err);
-          },
-        });
-      } else {
-        const config: ProviderCustomConfig = {
-          ...storedConfig,
-          extraArgs: extraArgs.trim() || undefined,
-          env: Object.keys(envRecord).length > 0 ? envRecord : undefined,
-        };
-        const forgetSave = trackSave(config);
-        update(config, {
-          onError: (err) => {
-            forgetSave();
-            log.error('Failed to save agent config:', err);
-          },
-        });
-      }
-    },
-    [form, storedConfig, reset, trackSave, update]
-  );
+    if (isAtDefaults) {
+      const forgetSave = trackSave(undefined);
+      reset(undefined, {
+        onError: (err) => {
+          forgetSave();
+          log.error('Failed to reset agent config:', err);
+        },
+      });
+    } else {
+      const config: ProviderCustomConfig = {
+        ...storedConfig,
+        extraArgs: extraArgs.trim() || undefined,
+        env: Object.keys(envRecord).length > 0 ? envRecord : undefined,
+      };
+      const forgetSave = trackSave(config);
+      update(config, {
+        onError: (err) => {
+          forgetSave();
+          log.error('Failed to save agent config:', err);
+        },
+      });
+    }
+  };
 
-  const handleResetToDefaults = useCallback(() => {
+  const handleResetToDefaults = () => {
     form.setFieldValue('extraArgs', '');
     form.setFieldValue('envEntries', []);
     const forgetSave = trackSave(undefined);
@@ -146,7 +143,7 @@ export const InstalledAgentContent = observer(function InstalledAgentContent({
         log.error('Failed to reset agent config:', err);
       },
     });
-  }, [form, reset, trackSave]);
+  };
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-2">

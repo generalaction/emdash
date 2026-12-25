@@ -13,7 +13,7 @@ import {
   TriggerButton,
 } from '@emdash/ui/react/primitives';
 import { observer } from 'mobx-react-lite';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   matchedTabsForQuery,
   searchSettings,
@@ -53,7 +53,7 @@ const SIDEBAR_ITEMS: PageSidebarMenuItem[] = [
   navItemFor('connections'),
 ];
 
-function navItemFor(id: Exclude<SettingsPageTab, 'docs'>): PageNavItem {
+function navItemFor(id: SettingsPageTab): PageNavItem {
   const page = settingsPageContributions.find((contribution) => contribution.id === id);
   if (!page) throw new Error(`Unknown settings page: ${id}`);
   return toNavItem(page);
@@ -166,14 +166,14 @@ export const SettingsPage = observer(function SettingsPage({
         }
       : null;
 
-  const focusSearchInput = useCallback(() => {
+  const focusSearchInput = () => {
     searchInputRef.current?.focus();
-  }, []);
+  };
 
-  const handleMenuOpenChange = useCallback((open: boolean) => {
+  const handleMenuOpenChange = (open: boolean) => {
     if (open) focusSearchAfterMenuCloseRef.current = false;
     setMenuOpen(open);
-  }, []);
+  };
 
   useChordKeydown(
     'Mod+F',

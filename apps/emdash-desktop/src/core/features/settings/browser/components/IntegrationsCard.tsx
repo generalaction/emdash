@@ -22,7 +22,6 @@ export type IntegrationItem = {
   loadError?: string;
   hasMalformedConnection: boolean;
   displayName?: string;
-  displayDetail?: string;
   canReconnect: boolean;
   onConnect: () => void;
 };
@@ -68,7 +67,6 @@ const IntegrationsCard: React.FC = () => {
         displayName:
           integrationAccounts[provider]?.find((account) => account.isDefault)?.displayName ??
           status.displayName,
-        displayDetail: status.displayDetail,
         canReconnect: supportsIntegrationReconnect(integration),
         onConnect: () => void openIntegrationSetup({ integration: provider }),
       };
