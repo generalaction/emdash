@@ -60,11 +60,9 @@ export type WireWorkerState =
 
 export interface WireWorker<Defs extends ContractDefinitions> {
   readonly name: string;
-  readonly contract: Contract<Defs>;
   readonly state: WireWorkerState;
   ready(): Promise<ContractClient<Defs>>;
   stop(): Promise<void>;
-  restart(reason?: unknown): Promise<void>;
   onStateChanged(cb: (state: WireWorkerState) => void): Unsubscribe;
 }
 
@@ -113,7 +111,6 @@ export type WireWorkerHostOptions = {
 };
 
 export interface WireWorkerHost {
-  readonly scope: Scope;
   create<
     Id extends string,
     Defs extends ContractDefinitions,

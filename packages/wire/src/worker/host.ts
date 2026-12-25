@@ -22,10 +22,6 @@ class WireWorkerHostImpl implements WireWorkerHost {
 
   constructor(private readonly options: WireWorkerHostOptions) {}
 
-  get scope() {
-    return this.options.scope;
-  }
-
   private defineSlot<Defs extends ContractDefinitions>(
     definition: WireWorkerDefinition<Defs>
   ): WireWorker<Defs> {
