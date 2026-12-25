@@ -844,14 +844,6 @@ function isIpv6Text(text: string): boolean {
 
 const BACKSLASH = 92;
 
-/**
- * Whether an address may start at `index`: the previous character is not a word character, or is
- * the letter of an escape (`\n`, `\t`, `\r`) in JSON-serialized text, which starts a line.
- */
-function startsAfterBoundary(value: string, index: number): boolean {
-  return isKeyStart(value, index);
-}
-
 /** Whether the text after `index` closes `quote`, allowing escaping backslashes before it. */
 function closesQuote(value: string, index: number, quote: string): boolean {
   let at = index;
@@ -897,7 +889,7 @@ function ipv6InRun(value: string, runStart: number, runEnd: number): TokenMatch 
     value.charCodeAt(first - 1) === BACKSLASH &&
     (value[first] === 'b' || value[first] === 'f');
   const mayStart = (index: number): boolean =>
-    (index === first && startsAfterBoundary(value, first)) ||
+    (index === first && isKeyStart(value, first)) ||
     (index === first + 1 && escapedHexLetter) ||
     (index > first &&
       value.charCodeAt(index - 1) === COLON &&
@@ -950,7 +942,7 @@ function ipv4InRun(value: string, runStart: number, runEnd: number): TokenMatch 
   let end = runEnd;
   while (start < end && value.charCodeAt(start) === DOT) start++;
   while (end > start && value.charCodeAt(end - 1) === DOT) end--;
-  if (!startsAfterBoundary(value, start)) return null;
+  if (!isKeyStart(value, start)) return null;
   if (end < value.length && isWordCode(value.charCodeAt(end))) return null;
   if (end - start > IPV4_MAX_LENGTH || !isDottedQuad(value.slice(start, end))) return null;
   return { start, end, resume: runEnd };
