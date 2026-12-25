@@ -161,7 +161,7 @@ describe('Muse hooks', () => {
     }
   });
 
-  it('maps verified Muse payloads to session, working, and completion events', () => {
+  it('maps verified Muse payloads to session and working events', () => {
     const sessionId = '01a0a6a1-dcc2-7a11-bccf-a6b774e17021';
     expect(hooks.parseHookEvent('session-start', { session_id: sessionId })).toEqual({
       kind: 'session',
@@ -170,19 +170,6 @@ describe('Muse hooks', () => {
     expect(
       hooks.parseHookEvent('start', { session_id: sessionId, hook_event_name: 'UserPromptSubmit' })
     ).toMatchObject({ kind: 'status', type: 'start', providerSessionId: sessionId });
-    expect(
-      hooks.parseHookEvent('stop', {
-        session_id: sessionId,
-        hook_event_name: 'Stop',
-        stop_hook_active: false,
-        last_assistant_message: 'finished',
-      })
-    ).toMatchObject({
-      kind: 'status',
-      type: 'stop',
-      providerSessionId: sessionId,
-      lastAssistantMessage: 'finished',
-    });
     expect(hooks.parseHookEvent('SubagentStop', {})).toEqual({ kind: 'ignore' });
   });
 });

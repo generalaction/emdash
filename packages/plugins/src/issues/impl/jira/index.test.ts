@@ -1,4 +1,4 @@
-import type { Logger } from '@emdash/shared/logger';
+import { noopLogger } from '@emdash/shared/logger';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConnectedIntegrationHostContext } from '../../../integrations/host';
 import * as jiraClient from '../../../integrations/impl/jira/client';
@@ -22,16 +22,8 @@ if (!issues) {
 }
 
 function makeHost(): ConnectedIntegrationHostContext {
-  const log: Logger = {
-    level: 'info',
-    debug: () => {},
-    info: () => {},
-    warn: () => {},
-    error: () => {},
-    child: () => log,
-  };
   return {
-    log,
+    log: noopLogger,
     credentials: {
       siteUrl: 'https://example.atlassian.net',
       email: 'user@example.com',

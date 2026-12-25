@@ -2,7 +2,7 @@
  * Minimal standalone AcpProcessHost for fixture recording scripts.
  *
  * Deliberately avoids importing any `@main/*` / Electron-specific modules so
- * the scripts run in plain Node (--experimental-strip-types) without the full
+ * the scripts run in plain Node via tsx without the full
  * Electron main-process boot.
  *
  * CLI resolution priority for a given provider:
@@ -61,13 +61,6 @@ const recordingFs: AcpFs = {
   mkdir: (path, opts) => mkdir(path, opts),
 };
 
-/** Map of provider id → common binary names (first entry is tried first). */
-const PROVIDER_BINARY_NAMES: Record<string, string[]> = {
-  claude: ['claude'],
-  codex: ['codex'],
-  opencode: ['opencode'],
-};
-
 function resolveBinary(providerId: string): string {
   const envKey = `EMDASH_${providerId.toUpperCase()}_BIN`;
   const fromEnv = process.env[envKey] ?? process.env['EMDASH_CLI_PATH'];
@@ -83,19 +76,16 @@ function resolveBinary(providerId: string): string {
     .filter((p) => !p.includes('node_modules/.bin'))
     .join(':');
 
-  const names = PROVIDER_BINARY_NAMES[providerId] ?? [providerId];
-  for (const name of names) {
-    try {
-      const found = execSync(`which ${name}`, {
-        encoding: 'utf8',
-        env: { ...process.env, PATH: cleanPath },
-      }).trim();
-      // Resolve symlinks so agent adapters that use `import.meta.url`-based
-      // require resolution find the correct native dependencies.
-      if (found) return realpathSync(found);
-    } catch {
-      // not found in PATH, try next
-    }
+  try {
+    const found = execSync(`which ${providerId}`, {
+      encoding: 'utf8',
+      env: { ...process.env, PATH: cleanPath },
+    }).trim();
+    // Resolve symlinks so agent adapters that use `import.meta.url`-based
+    // require resolution find the correct native dependencies.
+    if (found) return realpathSync(found);
+  } catch {
+    // The provider binary is not on PATH.
   }
 
   throw new Error(

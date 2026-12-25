@@ -9,13 +9,8 @@ export async function getMondayIssueContext(client: MondayClient, item: MondayIt
   const description =
     extractDescription(item.column_values) ??
     (await fetchDocDescription(client, item.column_values));
-  const context = formatMondayContext(item);
+  const context = formatUpdates(item.updates);
   return { description, context };
-}
-
-function formatMondayContext(item: MondayItemWithContext): string | undefined {
-  const sections = [formatUpdates(item.updates)].filter(Boolean);
-  return sections.length ? sections.join('\n\n') : undefined;
 }
 
 function formatUpdates(updates: MondayUpdate[]): string | undefined {

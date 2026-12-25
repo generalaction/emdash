@@ -49,7 +49,7 @@ vi.mock('@core/features/integrations/contributions/browser/integrations-provider
         auth: {
           methods: [
             { kind: 'oauth', providerId: 'gitlab' },
-            { kind: 'oauth-device', clientId: 'test', scopes: ['api', 'read_user'] },
+            { kind: 'oauth-device' },
             {
               kind: 'form',
               fields: [

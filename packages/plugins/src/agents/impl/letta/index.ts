@@ -23,7 +23,6 @@ export const plugin = definePlugin(
     hostDependency: npmDependency({
       id: 'letta',
       package: '@letta-ai/letta-code',
-      skipVersionProbe: true,
     }),
     prompt: {
       kind: 'pty-only',

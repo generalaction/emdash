@@ -1,4 +1,4 @@
-import type { Logger } from '@emdash/shared/logger';
+import { noopLogger } from '@emdash/shared/logger';
 import type * as PlainSdk from '@team-plain/graphql';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConnectedIntegrationHostContext } from '../../../integrations/host';
@@ -27,15 +27,7 @@ if (!issues) {
 }
 
 function makeHost(): ConnectedIntegrationHostContext {
-  const log: Logger = {
-    level: 'info',
-    debug: () => {},
-    info: () => {},
-    warn: () => {},
-    error: () => {},
-    child: () => log,
-  };
-  return { log, credentials: { apiKey: 'plain_api_key' } };
+  return { log: noopLogger, credentials: { apiKey: 'plain_api_key' } };
 }
 
 function plainThread(overrides: Record<string, unknown> = {}) {
@@ -190,10 +182,21 @@ describe('plain issues plugin', () => {
     });
   });
 
-  it('returns a generic error when the thread lookup fails otherwise', async () => {
+  it('returns a generic error when listIssues fails', async () => {
     plainSdk.threads.mockRejectedValueOnce(new Error('boom'));
 
     const result = await issues.listIssues(makeHost(), { limit: 10 });
+
+    expect(result).toEqual({
+      success: false,
+      error: { type: 'generic', message: 'boom' },
+    });
+  });
+
+  it('returns a generic error when threadByRef fails otherwise', async () => {
+    plainSdk.threadByRef.mockRejectedValueOnce(new Error('boom'));
+
+    const result = await issues.getIssue?.(makeHost(), { identifier: 'SUP-42' });
 
     expect(result).toEqual({
       success: false,

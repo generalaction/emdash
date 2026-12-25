@@ -1,9 +1,9 @@
-import type { PluginFs } from '@emdash/core/services/agent-plugins/api/plugins';
 import {
   buildNestedEntry,
   makeStdinHookCommand,
 } from '@emdash/core/services/agent-plugins/api/plugins/helpers';
 import { describe, expect, it } from 'vitest';
+import { createMemoryFs } from '../../testing/memory-fs';
 import { GOOSE_HOOKS_PATH, GOOSE_PLUGIN_MANIFEST_PATH } from './hooks';
 import { provider } from './index';
 
@@ -16,23 +16,6 @@ const baseContext = {
   isResuming: false,
   model: '',
 };
-
-function createMemoryFs(files = new Map<string, string>()): PluginFs & {
-  files: Map<string, string>;
-} {
-  return {
-    files,
-    read: async (path) => files.get(path) ?? null,
-    write: async (path, content) => {
-      files.set(path, content);
-    },
-    delete: async (path) => {
-      files.delete(path);
-    },
-    exists: async (path) => files.has(path),
-    list: async () => [],
-  };
-}
 
 describe('goose provider', () => {
   it('starts an empty named interactive session without using run', () => {

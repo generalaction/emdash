@@ -39,11 +39,7 @@ export async function verifyFeaturebaseCredentials(
   const client = createFeaturebaseClient(credentials.data);
   try {
     await client.feedback.posts.list({ limit: 1 });
-    return ok({
-      credentials: {
-        apiKey: credentials.data.apiKey,
-      },
-    });
+    return ok({ credentials: credentials.data });
   } catch (error) {
     return err(toIntegrationError(error, 'Featurebase'));
   }

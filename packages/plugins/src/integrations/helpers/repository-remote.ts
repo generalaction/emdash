@@ -1,7 +1,9 @@
+import { parseRepositoryRef } from '@emdash/core/primitives/repository/api';
 import { err, ok, type Result } from '@emdash/shared';
 import type { IntegrationError } from '../types';
-import { parseGitRemoteUrl, type ParsedGitRemote } from './git-remote';
 import { checkRemoteHostMatchesInstance } from './hosted-instance';
+
+type ParsedRemote = { host: string; slug: string };
 
 export type RemoteRepository = {
   owner: string;
@@ -14,7 +16,7 @@ export function resolveInstanceRemote(
   repositoryUrl: string | undefined,
   instanceUrl: string,
   providerName: string
-): Result<ParsedGitRemote, IntegrationError> {
+): Result<ParsedRemote, IntegrationError> {
   const remoteUrl = repositoryUrl?.trim();
   if (!remoteUrl) {
     return err({
@@ -23,7 +25,8 @@ export function resolveInstanceRemote(
     });
   }
 
-  const remote = parseGitRemoteUrl(stripInstancePathPrefix(remoteUrl, instanceUrl));
+  const parsed = parseRepositoryRef(stripInstancePathPrefix(remoteUrl, instanceUrl));
+  const remote = parsed ? { host: parsed.host, slug: parsed.nameWithOwner } : null;
   if (!remote) {
     return err({
       type: 'invalid_input',

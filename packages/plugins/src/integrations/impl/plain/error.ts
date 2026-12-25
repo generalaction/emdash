@@ -3,7 +3,6 @@ import {
   ForbiddenError,
   InternalError,
   NetworkError,
-  PlainError,
   RateLimitError,
 } from '@team-plain/graphql';
 import type { IntegrationError } from '../../types';
@@ -40,7 +39,7 @@ export function toPlainIntegrationError(
     };
   }
 
-  if (error instanceof PlainError || error instanceof Error) {
+  if (error instanceof Error) {
     return { type: 'generic', message: error.message || fallback };
   }
 

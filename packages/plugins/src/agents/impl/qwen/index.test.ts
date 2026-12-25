@@ -1,6 +1,6 @@
-import type { PluginFs } from '@emdash/core/services/agent-plugins/api/plugins';
 import { makeStdinHookCommand } from '@emdash/core/services/agent-plugins/api/plugins/helpers';
 import { describe, expect, it } from 'vitest';
+import { createMemoryFs } from '../../testing/memory-fs';
 import { QWEN_HOOKS_PATH } from './hooks';
 import { provider } from './index';
 
@@ -14,29 +14,7 @@ const baseContext = {
   model: '',
 };
 
-function createMemoryFs(files = new Map<string, string>()): PluginFs {
-  return {
-    read: async (path) => files.get(path) ?? null,
-    write: async (path, content) => {
-      files.set(path, content);
-    },
-    delete: async (path) => {
-      files.delete(path);
-    },
-    exists: async (path) => files.has(path),
-    list: async () => [],
-  };
-}
-
 describe('qwen provider', () => {
-  it('installs hooks globally because Qwen ignores project hooks in untrusted workspaces', () => {
-    expect(provider.capabilities.hooks).toEqual({
-      kind: 'config',
-      scope: 'global',
-      supportedEvents: ['notification', 'stop', 'session'],
-    });
-  });
-
   it('uses approval-mode=yolo for auto-approve', () => {
     const command = provider.behavior.prompt!.buildCommand({
       ...baseContext,

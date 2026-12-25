@@ -33,8 +33,6 @@ const plugin = defineIntegrationPlugin(
         { kind: 'oauth', providerId: 'gitlab' },
         {
           kind: 'oauth-device',
-          clientId: GITLAB_OAUTH_CLIENT_ID,
-          scopes: GITLAB_OAUTH_SCOPES,
         },
         {
           kind: 'form',

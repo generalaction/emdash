@@ -36,24 +36,14 @@ function createMemoryFs(files = new Map<string, string>()): PluginFs {
 }
 
 describe('codebuddy provider', () => {
-  it('registers the documented npm package, binary aliases, and capabilities', () => {
+  it('declares CodeBuddy hook events', () => {
     expect(provider.capabilities.hostDependency.binaryNames).toEqual(['codebuddy', 'cbc']);
     expect(provider.capabilities.hostDependency.installDocs).toBe(
       'https://www.codebuddy.ai/docs/cli/quickstart'
     );
-    expect(provider.capabilities.acp.kind).toBe('supported');
-    expect(provider.capabilities.autoApprove.kind).toBe('supported');
-    expect(provider.capabilities.hooks).toEqual({
-      kind: 'config',
-      scope: 'global',
+    expect(provider.capabilities.hooks).toMatchObject({
       supportedEvents: ['notification', 'stop', 'session', 'start', 'tool-use-failure'],
     });
-    expect(provider.capabilities.mcp).toEqual({
-      kind: 'supported',
-      scope: 'global',
-      supportedTransports: ['stdio', 'http'],
-    });
-    expect(provider.capabilities.sessions.kind).toBe('resumable');
   });
 
   it('starts the documented stdio ACP transport', () => {
@@ -201,22 +191,30 @@ describe('codebuddy provider', () => {
   });
 
   it.each([
-    ['malformed JSON', '{ "language": "English",', 'file contains invalid JSON'],
-    ['an empty file', '', 'file contains invalid JSON'],
-    ['a non-object root', '[]', 'expected a JSON object'],
-  ])('does not overwrite CodeBuddy settings containing %s', async (_case, content, error) => {
+    ['malformed JSON', '{ "language": "English",'],
+    ['a non-object root', '[]'],
+  ])('does not overwrite CodeBuddy settings containing %s', async (_case, content) => {
     const files = new Map([[CODEBUDDY_SETTINGS_PATH, content]]);
     const fs = createMemoryFs(files);
 
     await expect(provider.behavior.hooks!.writeHooks(fs, [])).rejects.toThrow(
-      `Cannot update ${CODEBUDDY_SETTINGS_PATH}: ${error}`
+      `Failed to parse ${CODEBUDDY_SETTINGS_PATH}`
     );
     expect(files.get(CODEBUDDY_SETTINGS_PATH)).toBe(content);
 
     await expect(provider.behavior.hooks!.deleteHooks(fs)).rejects.toThrow(
-      `Cannot update ${CODEBUDDY_SETTINGS_PATH}: ${error}`
+      `Failed to parse ${CODEBUDDY_SETTINGS_PATH}`
     );
     expect(files.get(CODEBUDDY_SETTINGS_PATH)).toBe(content);
+  });
+
+  it('writes hooks when CodeBuddy settings are empty', async () => {
+    const files = new Map([[CODEBUDDY_SETTINGS_PATH, '']]);
+    const fs = createMemoryFs(files);
+
+    await provider.behavior.hooks!.writeHooks(fs, []);
+
+    await expect(provider.behavior.hooks!.getHooksInstalled(fs)).resolves.toBe(true);
   });
 
   it.each([

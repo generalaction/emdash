@@ -1,30 +1,7 @@
-import type { PluginFs } from '@emdash/core/services/agent-plugins/api/plugins';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createMemoryFs } from '../../testing/memory-fs';
 import { provider } from './index';
 import { KILOCODE_PLUGIN_CONTENT } from './plugin-file';
-
-function createMemoryFs(): PluginFs & { files: Map<string, string> } {
-  const files = new Map<string, string>();
-
-  return {
-    files,
-    async read(path) {
-      return files.get(path) ?? null;
-    },
-    async write(path, content) {
-      files.set(path, content);
-    },
-    async delete(path) {
-      files.delete(path);
-    },
-    async exists(path) {
-      return files.has(path);
-    },
-    async list(path) {
-      return [...files.keys()].filter((file) => file.startsWith(path));
-    },
-  };
-}
 
 describe('kilocode plugin hooks', () => {
   afterEach(() => {

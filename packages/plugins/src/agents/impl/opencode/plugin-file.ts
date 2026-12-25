@@ -1,4 +1,5 @@
-// Verbatim source of the OpenCode emdash notifications plugin, embedded as a string constant.
+import { buildPostToEmdash } from '../../helpers/opencode-notifications-plugin';
+
 export const OPENCODE_PLUGIN_CONTENT = `\
 /* global fetch, process */
 
@@ -61,23 +62,7 @@ function recordChildSession(event) {
   }
 }
 
-async function postToEmdash({ port, token, ptyId, type, body }) {
-  try {
-    await fetch(\`http://127.0.0.1:\${port}/hook\`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Emdash-Token': token,
-        'X-Emdash-Pty-Id': ptyId,
-        'X-Emdash-Event-Type': type,
-      },
-      body: JSON.stringify(body),
-    });
-  } catch {
-    // Hook delivery is best-effort and must never interrupt OpenCode.
-  }
-}
-
+${buildPostToEmdash('OpenCode')}
 function getOpenCodeSessionId(event) {
   if (!event.type?.startsWith('session.')) return undefined;
 

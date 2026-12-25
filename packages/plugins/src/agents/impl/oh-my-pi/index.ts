@@ -1,4 +1,3 @@
-import type { CommandContext } from '@emdash/core/services/agent-plugins/api/plugins';
 import {
   definePlugin,
   registerPluginBehavior,
@@ -112,7 +111,7 @@ export const provider = registerPluginBehavior(plugin, {
     args: ['acp'],
   })),
   prompt: {
-    buildCommand: (ctx: CommandContext) =>
+    buildCommand: (ctx) =>
       buildStandardCommand(ctx, {
         initialPromptFlag: '',
         // Checked against omp: `--` does not cover every prompt there and it has no prompt flag; one

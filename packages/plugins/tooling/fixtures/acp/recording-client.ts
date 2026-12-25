@@ -1,7 +1,7 @@
 /**
  * ACP Client implementation for fixture recording.
  *
- * Mirrors the wiring of AcpSessionRuntime.buildAgentClient, replacing:
+ * Mirrors the wiring of buildAgentClient (@emdash/core/runtimes/acp/node), replacing:
  *   - sessionUpdate   → records raw SessionNotification verbatim
  *   - requestPermission → auto-approves (first allow_once/allow_always option) + records
  *   - readTextFile    → proxies node fs/promises + records
@@ -44,14 +44,11 @@ import type { Recorder } from './recorder';
  *
  * @param recorder   - Recorder instance to append events to.
  * @param host       - AcpProcessHost used to spawn terminals.
- * @param sessionId  - The ACP sessionId for the session this client handles.
- *                     Populated once from the first sessionUpdate notification.
  * @returns          - An ACP Client + a dispose function to release terminals.
  */
 export function buildRecordingClient(
   recorder: Recorder,
   host: AcpProcessHost,
-  getSessionId: () => string | null,
   terminalCommand?: IAcpBehavior['terminalCommand']
 ): { client: Client; dispose: () => void } {
   const CONV_ID = 'recording-session';

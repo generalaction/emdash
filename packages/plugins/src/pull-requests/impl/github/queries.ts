@@ -24,9 +24,7 @@ export const PR_SUMMARY_FRAGMENT = `
       ... on User { databaseId createdAt updatedAt }
     }
     headRepository {
-      nameWithOwner
       url
-      owner { login }
     }
     baseRepository { url }
     labels(first: 100) { pageInfo { hasNextPage endCursor } nodes { name color } }

@@ -1,4 +1,4 @@
-import type { Logger } from '@emdash/shared/logger';
+import { noopLogger } from '@emdash/shared/logger';
 import type * as LinearSdk from '@linear/sdk';
 import { AuthenticationLinearError } from '@linear/sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -26,19 +26,10 @@ vi.mock('@linear/sdk', async (importOriginal) => {
   };
 });
 
-const logger: Logger = {
-  level: 'error',
-  debug: () => {},
-  info: () => {},
-  warn: () => {},
-  error: () => {},
-  child: () => logger,
-};
-
 const auth = provider.behavior.auth;
 if (!auth) throw new Error('Linear auth behavior is not registered.');
 
-const host: IntegrationHostContext = { log: logger };
+const host: IntegrationHostContext = { log: noopLogger };
 
 afterEach(() => {
   linearSdk.constructor.mockReset();

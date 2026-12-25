@@ -2,17 +2,12 @@ import type {
   AgentAuthContext,
   AgentAuthStatus,
 } from '@emdash/core/services/agent-plugins/api/plugins';
-import { authenticatedFromEnv } from '../../helpers/auth';
+import { authenticatedFromEnv, outputFromExecError } from '../../helpers/auth';
 
 const AUTH_STATUS_TIMEOUT_MS = 5_000;
 const LOGGED_OUT_PATTERN = /not (authenticated|logged in|signed in)|login required|logged out/i;
 
-type ExecErrorWithOutput = {
-  code?: unknown;
-  stdout?: unknown;
-  stderr?: unknown;
-  message?: unknown;
-};
+type ExecErrorWithOutput = { code?: unknown; stdout?: unknown };
 
 export async function claudeAuthStatus(ctx: AgentAuthContext): Promise<AgentAuthStatus> {
   const envStatus = authenticatedFromEnv(ctx, ['ANTHROPIC_API_KEY']);
@@ -24,8 +19,12 @@ export async function claudeAuthStatus(ctx: AgentAuthContext): Promise<AgentAuth
     });
     return { kind: 'authenticated', account: accountFromAuthStatus(stdout) };
   } catch (error) {
+    const stdout =
+      typeof (error as { stdout?: unknown })?.stdout === 'string'
+        ? (error as { stdout: string }).stdout
+        : '';
     const output = outputFromExecError(error);
-    if (isExitCode(error, 1) && isAuthStatusResponse(output)) {
+    if (isExitCode(error, 1) && isAuthStatusResponse(stdout, output)) {
       return { kind: 'unauthenticated' };
     }
     return { kind: 'unknown' };
@@ -38,9 +37,9 @@ function isExitCode(error: unknown, code: number): boolean {
   );
 }
 
-function isAuthStatusResponse(output: ExecErrorOutput): boolean {
-  if (parseAuthStatus(output.stdout)) return true;
-  return LOGGED_OUT_PATTERN.test(output.combined);
+function isAuthStatusResponse(stdout: string, output: string): boolean {
+  if (parseAuthStatus(stdout)) return true;
+  return LOGGED_OUT_PATTERN.test(output);
 }
 
 function accountFromAuthStatus(output: string): string | undefined {
@@ -58,9 +57,7 @@ function accountFromAuthStatus(output: string): string | undefined {
 function parseAuthStatus(output: string): Record<string, unknown> | null {
   try {
     const parsed = JSON.parse(output);
-    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
+    return objectValue(parsed);
   } catch {
     return null;
   }
@@ -74,22 +71,4 @@ function objectValue(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
-}
-
-type ExecErrorOutput = {
-  stdout: string;
-  combined: string;
-};
-
-function outputFromExecError(error: unknown): ExecErrorOutput {
-  if (typeof error !== 'object' || error === null) {
-    const message = String(error);
-    return { stdout: '', combined: message };
-  }
-  const withOutput = error as ExecErrorWithOutput;
-  const stdout = typeof withOutput.stdout === 'string' ? withOutput.stdout : '';
-  const combined = [withOutput.stdout, withOutput.stderr, withOutput.message]
-    .filter((value): value is string => typeof value === 'string')
-    .join('\n');
-  return { stdout, combined };
 }

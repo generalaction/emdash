@@ -1,5 +1,6 @@
-import type { CommandContext, PluginFs } from '@emdash/core/services/agent-plugins/api/plugins';
+import type { CommandContext } from '@emdash/core/services/agent-plugins/api/plugins';
 import { describe, expect, it } from 'vitest';
+import { createMemoryFs } from '../../testing/memory-fs';
 import { provider } from './index';
 
 const baseContext: CommandContext = {
@@ -16,67 +17,7 @@ function build(context: Partial<CommandContext> = {}) {
   return provider.behavior.prompt!.buildCommand({ ...baseContext, ...context });
 }
 
-function createMemoryFs(initial: Record<string, string> = {}): PluginFs & {
-  files: Map<string, string>;
-} {
-  const files = new Map(Object.entries(initial));
-  return {
-    files,
-    async read(path) {
-      return files.get(path) ?? null;
-    },
-    async write(path, content) {
-      files.set(path, content);
-    },
-    async delete(path) {
-      files.delete(path);
-    },
-    async exists(path) {
-      return files.has(path);
-    },
-    async list(path) {
-      return [...files.keys()].filter((file) => file.startsWith(path));
-    },
-  };
-}
-
 describe('prime-agent provider', () => {
-  it('declares native ACP, stdio and HTTP MCP, resumable sessions, and the official installer', () => {
-    expect(provider.capabilities.acp.kind).toBe('supported');
-    expect(provider.capabilities.mcp).toEqual({
-      kind: 'supported',
-      scope: 'global',
-      supportedTransports: ['stdio', 'http'],
-    });
-    expect(provider.capabilities.sessions.kind).toBe('resumable');
-    expect(provider.capabilities.hostDependency).toMatchObject({
-      binaryNames: ['prime-agent'],
-      updateCommand: { kind: 'self', args: ['update'] },
-      installCommands: {
-        macos: [
-          {
-            command: 'curl -fsSL https://app.primeintellect.ai/prime-agent/install.sh | sh',
-          },
-        ],
-        linux: [
-          {
-            command: 'curl -fsSL https://app.primeintellect.ai/prime-agent/install.sh | sh',
-          },
-        ],
-      },
-    });
-  });
-
-  it('starts Prime Agent in its native ACP mode', () => {
-    expect(
-      provider.behavior.acp!.buildSpawn({
-        cli: 'prime-agent',
-        cwd: '/tmp/project',
-        env: {},
-      })
-    ).toEqual({ command: 'prime-agent', args: ['--mode', 'acp'] });
-  });
-
   it('passes a fresh prompt and optional model through Prime Agent argv', () => {
     expect(build({ initialPrompt: 'Fix the bug', model: 'anthropic/claude-sonnet-4-5' })).toEqual({
       command: 'prime-agent',

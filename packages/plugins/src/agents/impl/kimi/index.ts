@@ -9,7 +9,6 @@ import { addKimiHooksToConfigText, buildKimiHookConfig } from './hooks';
 
 function injectKimiHooksIntoInlineConfig(args: string[]): string[] {
   return args.map((arg, index) => {
-    if (arg === '--config' && args[index + 1] !== undefined) return arg;
     if (index > 0 && args[index - 1] === '--config') return addKimiHooksToConfigText(arg);
     if (arg.startsWith('--config='))
       return `--config=${addKimiHooksToConfigText(arg.slice('--config='.length))}`;
@@ -67,16 +66,6 @@ export const plugin = definePlugin(
           },
         ],
       },
-      updates: {
-        kind: 'supported',
-        releaseSource: {
-          kind: 'github',
-          repo: 'moonshotai/kimi-cli',
-        },
-        update: {
-          kind: 'package-manager',
-        },
-      },
     },
     prompt: {
       kind: 'pty-only',
@@ -96,7 +85,4 @@ export const provider = registerPluginBehavior(plugin, {
     buildCommand: buildKimiCommand,
   },
   hooks: buildKimiHookConfig(),
-  sessions: {
-    validateSessionId: undefined,
-  },
 });

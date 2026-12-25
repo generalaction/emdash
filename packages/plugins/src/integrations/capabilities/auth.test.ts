@@ -11,8 +11,8 @@ describe('integration authentication methods', () => {
       schema.safeParse({
         methods: [
           { kind: 'oauth', providerId: 'github' },
-          { kind: 'oauth-device', clientId: 'client', scopes: ['repo'] },
-          { kind: 'cli-import', cli: 'gh' },
+          { kind: 'oauth-device' },
+          { kind: 'cli-import' },
         ],
       }).success
     ).toBe(true);

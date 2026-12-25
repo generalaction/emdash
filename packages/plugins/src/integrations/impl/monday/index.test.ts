@@ -1,4 +1,4 @@
-import type { Logger } from '@emdash/shared/logger';
+import { noopLogger } from '@emdash/shared/logger';
 import { ClientError } from '@mondaydotcomorg/api';
 import { GraphQLError } from 'graphql';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -29,19 +29,10 @@ vi.mock('@mondaydotcomorg/api', () => ({
   },
 }));
 
-const logger: Logger = {
-  level: 'error',
-  debug: () => {},
-  info: () => {},
-  warn: () => {},
-  error: () => {},
-  child: () => logger,
-};
-
 const auth = provider.behavior.auth;
 if (!auth) throw new Error('Monday auth behavior is not registered.');
 
-const host: IntegrationHostContext = { log: logger };
+const host: IntegrationHostContext = { log: noopLogger };
 
 const ME_RESPONSE = {
   me: { id: '123', name: 'Snir', account: { id: 'acct-9', name: 'My Team' } },

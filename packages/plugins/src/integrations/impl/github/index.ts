@@ -27,10 +27,8 @@ const plugin = defineIntegrationPlugin(
         { kind: 'oauth', providerId: 'github' },
         {
           kind: 'oauth-device',
-          clientId: GITHUB_OAUTH_CLIENT_ID,
-          scopes: GITHUB_OAUTH_SCOPES,
         },
-        { kind: 'cli-import', cli: 'gh' },
+        { kind: 'cli-import' },
       ],
     },
   },

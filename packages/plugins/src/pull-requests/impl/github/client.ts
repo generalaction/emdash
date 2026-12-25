@@ -795,9 +795,6 @@ export class GitHubPullRequestClient implements PullRequestClient {
     signal.throwIfAborted();
   }
 
-  // Single-provider invariant: this module is the only place that constructs a
-  // PullRequestMetadata, so this literal is always correct. A second provider must
-  // never call this mapper — it produces its own.
   private mapNode(repository: RepositoryRef, node: GqlPrNode): PullRequestMetadata {
     // GitHub answers with its canonical URLs, which differ from the opened one after a rename and
     // on hosts reached through another port or scheme. The host looks PRs up by the opened URL.
