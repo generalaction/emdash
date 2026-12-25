@@ -44,6 +44,8 @@ export const terminalErrorSchema = z.discriminatedUnion('type', [
   terminalRuntimeErrorSchema,
 ]);
 
+export type TerminalError = z.infer<typeof terminalErrorSchema>;
+
 export type TerminalStartFailedError = z.infer<typeof terminalStartFailedErrorSchema>;
 export type ShellAvailabilityFailedError = z.infer<typeof shellAvailabilityFailedErrorSchema>;
 export type TerminalNotFoundError = z.infer<typeof terminalNotFoundErrorSchema>;
