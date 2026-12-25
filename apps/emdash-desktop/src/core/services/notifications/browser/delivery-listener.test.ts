@@ -40,4 +40,20 @@ describe('notification delivery listener', () => {
     });
     cleanup();
   });
+
+  it('logs when subscribing to delivery updates rejects', async () => {
+    const error = new Error('subscription failed');
+    mocks.subscribe.mockRejectedValue(error);
+    mocks.getNotificationsClient.mockResolvedValue({
+      delivery: { subscribe: mocks.subscribe },
+    });
+
+    const cleanup = initNotificationDeliveryListener(vi.fn());
+    await vi.waitFor(() =>
+      expect(mocks.logError).toHaveBeenCalledWith('Notification delivery subscription failed', {
+        error,
+      })
+    );
+    cleanup();
+  });
 });
