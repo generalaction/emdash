@@ -14,7 +14,7 @@ import type { TelemetryService } from '@core/primitives/telemetry/api/telemetry'
 import type { AppDb } from '@core/services/app-db/node/db';
 import { appDbPokes, matchProject } from '@core/services/app-db/node/pokes';
 import { tasks } from '@core/services/app-db/node/schema';
-import { createTaskOperations } from './controller';
+import { generateTaskName } from './name-generation/generateTaskName';
 import type { TaskListService } from './task-list-service';
 
 type ContractDefinitionsOf<TContract> = TContract extends Contract<infer Defs> ? Defs : never;
@@ -31,7 +31,6 @@ export function createTasksWireController(options: {
   taskList: Pick<TaskListService, 'load'>;
   telemetry: TelemetryService;
 }): TasksWireController {
-  const taskOperations = createTaskOperations(options);
   const taskListFamily = family(
     ({ projectId }: { projectId: string }, scope) =>
       query({
@@ -136,12 +135,11 @@ export function createTasksWireController(options: {
   });
   return {
     impl: {
-      createTask: (input) => taskOperations.createTask(input),
-      getDeletePreflight: ({ projectId, taskIds }) =>
-        taskOperations.getDeletePreflight(projectId, taskIds),
+      createTask: (input) => options.service.createTask(input),
+      getDeletePreflight: ({ taskIds }) => options.service.getDeletePreflight(taskIds),
       deleteTasks: ({ projectId, taskIds, options }) =>
-        taskOperations.deleteTasks(projectId, taskIds, options),
-      generateTaskName: (input) => taskOperations.generateTaskName(input),
+        options.service.deleteTasks(projectId, taskIds, options),
+      generateTaskName: (input) => generateTaskName(input),
       taskList: taskListProvider,
       taskStats: taskStatsProvider,
     },
