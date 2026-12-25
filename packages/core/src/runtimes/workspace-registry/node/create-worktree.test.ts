@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import { chmod } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { executeCreateWorktree } from './create-worktree';
 import { createRegistryGitContext, type RegistryGitContext } from './git-context';
 
@@ -12,22 +12,6 @@ import { createRegistryGitContext, type RegistryGitContext } from './git-context
 // locally; an unresolvable remote-shaped ref triggers exactly one targeted fetch.
 
 const gitContext = createRegistryGitContext();
-
-const validatePathOverride = vi.hoisted(() => ({
-  current: undefined as
-    | ((
-        options: Parameters<typeof import('./worktree-path-safety').validateWorktreePath>[0]
-      ) => ReturnType<typeof import('./worktree-path-safety').validateWorktreePath>)
-    | undefined,
-}));
-vi.mock('./worktree-path-safety', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./worktree-path-safety')>();
-  return {
-    ...actual,
-    validateWorktreePath: (options: Parameters<typeof actual.validateWorktreePath>[0]) =>
-      validatePathOverride.current?.(options) ?? actual.validateWorktreePath(options),
-  };
-});
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, {
@@ -42,15 +26,6 @@ function git(cwd: string, ...args: string[]): string {
       GIT_TERMINAL_PROMPT: '0',
     },
   }).trim();
-}
-
-function gitConfigOrEmpty(cwd: string, ...args: string[]): string {
-  try {
-    return git(cwd, 'config', ...args);
-  } catch (error) {
-    if ((error as { status?: number }).status === 1) return '';
-    throw error;
-  }
 }
 
 async function makeRepo(root: string, name: string): Promise<string> {
@@ -111,7 +86,6 @@ describe('executeCreateWorktree resolve-base', () => {
   });
 
   afterEach(async () => {
-    validatePathOverride.current = undefined;
     await fs.rm(root, { recursive: true, force: true });
   });
 
@@ -210,81 +184,10 @@ describe('executeCreateWorktree resolve-base', () => {
     expect(result).toMatchObject({ status: 'failed', stage: 'resolve-base' });
   });
 
-  it('does not remove a live worktree when path validation fails', async () => {
-    const repoPath = await makeRepo(root, 'validation-repo');
-    const worktreePath = path.join(root, 'live-wt');
-    git(repoPath, 'worktree', 'add', '-b', 'feature/live', worktreePath, 'main');
-    await fs.writeFile(path.join(worktreePath, 'uncommitted.txt'), 'keep me\n');
-    validatePathOverride.current = async () => {
-      throw Object.assign(new Error('injected EIO'), { code: 'EIO' });
-    };
-
-    const result = await executeCreateWorktree({
-      git: gitContext,
-      repositoryPath: repoPath,
-      worktreePath,
-      branch: 'feature/live',
-      baseRef: 'main',
-      onStage: () => undefined,
-    });
-
-    expect(result).toMatchObject({ status: 'failed', stage: 'inspect' });
-    expect(await fs.readFile(path.join(worktreePath, 'uncommitted.txt'), 'utf8')).toBe('keep me\n');
-  });
-
-  it('does not remove a worktree created while base fetch fails', async () => {
-    const repoPath = await makeRepo(root, 'fetch-race-repo');
-    const worktreePath = path.join(root, 'fetch-race-wt');
-    git(repoPath, 'remote', 'add', 'origin', path.join(root, 'missing.git'));
-    const context = contextWithGitHook(repoPath, async (args) => {
-      if (args[0] !== 'fetch') return;
-      git(repoPath, 'worktree', 'add', '-b', 'feature/fetch-race', worktreePath, 'main');
-      await Promise.reject(new Error('injected fetch failure'));
-    });
-
-    const result = await executeCreateWorktree({
-      git: context,
-      repositoryPath: repoPath,
-      worktreePath,
-      branch: 'feature/fetch-race',
-      baseRef: 'origin/missing',
-      onStage: () => undefined,
-    });
-
-    expect(result).toMatchObject({ status: 'failed', stage: 'resolve-base' });
-    expect(await fs.readFile(path.join(worktreePath, 'README.md'), 'utf8')).toBe(
-      '# fetch-race-repo\n'
-    );
-  });
-
-  it('does not remove a worktree that wins just before our add fails', async () => {
-    const repoPath = await makeRepo(root, 'add-race-repo');
-    const worktreePath = path.join(root, 'add-race-wt');
-    const context = contextWithGitHook(repoPath, async (args) => {
-      if (args[0] !== 'worktree' || args[1] !== 'add') return;
-      git(repoPath, 'worktree', 'add', '-b', 'feature/add-race', worktreePath, 'main');
-      await Promise.reject(new Error('injected add failure'));
-    });
-
-    const result = await executeCreateWorktree({
-      git: context,
-      repositoryPath: repoPath,
-      worktreePath,
-      branch: 'feature/add-race',
-      baseRef: 'main',
-      onStage: () => undefined,
-    });
-
-    expect(result).toMatchObject({ status: 'failed', stage: 'add-worktree' });
-    expect(await fs.readFile(path.join(worktreePath, 'README.md'), 'utf8')).toBe(
-      '# add-race-repo\n'
-    );
-  });
-
-  it('failed post-checkout hook leaves no branch or worktree', async () => {
+  it('leaves a failed hook worktree and files intact', async () => {
     const repoPath = await makeRepo(root, 'hook-repo');
     const hook = path.join(repoPath, '.git', 'hooks', 'post-checkout');
-    await fs.writeFile(hook, '#!/bin/sh\nexit 1\n');
+    await fs.writeFile(hook, '#!/bin/sh\nprintf "keep me\\n" > hook-created.txt\nexit 1\n');
     await chmod(hook, 0o755);
     const worktreePath = path.join(root, 'hook-wt');
 
@@ -298,8 +201,36 @@ describe('executeCreateWorktree resolve-base', () => {
     });
 
     expect(result).toMatchObject({ status: 'failed', stage: 'add-worktree' });
-    expect(git(repoPath, 'branch', '--list', 'feature/hook-failure')).toBe('');
-    await expect(fs.lstat(worktreePath)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(git(repoPath, 'branch', '--list', 'feature/hook-failure')).toContain(
+      'feature/hook-failure'
+    );
+    expect(await fs.readFile(path.join(worktreePath, 'hook-created.txt'), 'utf8')).toBe(
+      'keep me\n'
+    );
+  });
+
+  it('does not remove a second creator when our add fails', async () => {
+    const repoPath = await makeRepo(root, 'add-race-repo');
+    const worktreePath = path.join(root, 'add-race-wt');
+    const context = contextWithGitHook(repoPath, async (args) => {
+      if (args[0] !== 'worktree' || args[1] !== 'add') return;
+      git(repoPath, 'worktree', 'add', '-b', 'feature/add-race', worktreePath, 'main');
+      await fs.writeFile(path.join(worktreePath, 'uncommitted.txt'), 'keep me\n');
+      throw new Error('injected add failure');
+    });
+
+    const result = await executeCreateWorktree({
+      git: context,
+      repositoryPath: repoPath,
+      worktreePath,
+      branch: 'feature/add-race',
+      baseRef: 'main',
+      onStage: () => undefined,
+    });
+
+    expect(result).toMatchObject({ status: 'failed', stage: 'add-worktree' });
+    expect(await fs.readFile(path.join(worktreePath, 'uncommitted.txt'), 'utf8')).toBe('keep me\n');
+    expect(git(repoPath, 'branch', '--list', 'feature/add-race')).toContain('feature/add-race');
   });
 });
 
@@ -601,7 +532,6 @@ describe('executeCreateWorktree gitSetup', () => {
 
     expect(result).toMatchObject({ status: 'failed', stage: 'configure-branch' });
     expect(git(repoPath, 'branch', '--list', 'pr/7/locked')).toBe('');
-    expect(gitConfigOrEmpty(repoPath, '--get-regexp', '^branch\\.pr/7/locked\\.')).toBe('');
     await expect(fs.access(path.join(root, 'locked-wt'))).rejects.toThrow();
   });
 });

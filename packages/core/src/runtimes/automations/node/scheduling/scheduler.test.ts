@@ -494,6 +494,46 @@ describe('AutomationScheduler', () => {
     expect(harness.runStore.getScheduledRun('auto-1')?.scheduledAt).toBe(START + MINUTE);
   });
 
+  it('only uses cancelled runs with the current schedule history', async () => {
+    const harness = await createHarness({});
+    schedulers.push(harness.scheduler);
+    handles.push(harness.handle);
+    harness.scheduler.start();
+    const scheduled = harness.runStore.getScheduledRun('auto-1');
+    expect(scheduled?.scheduledAt).toBe(START + MINUTE);
+    if (!scheduled) return;
+
+    harness.scheduler.cancelRun(scheduled.id);
+    harness.deploymentStore.upsertDeployment(
+      deployment({ revision: 2, schedule: { expr: '* * * * *', tz: 'UTC' } }),
+      START
+    );
+    harness.scheduler.reconcile();
+
+    expect(harness.runStore.getScheduledRun('auto-1')?.scheduledAt).toBe(START + MINUTE);
+  });
+
+  it('ignores a cancelled run recorded for a different schedule', async () => {
+    const harness = await createHarness({
+      deployments: [deployment({ schedule: { expr: '0 0 1 1 *', tz: 'UTC' } })],
+    });
+    schedulers.push(harness.scheduler);
+    handles.push(harness.handle);
+    harness.scheduler.start();
+    const yearly = harness.runStore.getScheduledRun('auto-1');
+    expect(yearly?.scheduledAt).toBe(Date.UTC(2027, 0, 1));
+    if (!yearly) return;
+
+    harness.scheduler.cancelRun(yearly.id);
+    harness.deploymentStore.upsertDeployment(
+      deployment({ revision: 2, schedule: { expr: '* * * * *', tz: 'UTC' } }),
+      START
+    );
+    harness.scheduler.reconcile();
+
+    expect(harness.runStore.getScheduledRun('auto-1')?.scheduledAt).toBe(START + MINUTE);
+  });
+
   it('failure while recording executor failure is logged, not unhandled', async () => {
     const harness = await createHarness({
       execute: async () => {

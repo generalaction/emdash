@@ -266,26 +266,23 @@ export class AutomationRunStore {
     automationId: AutomationId,
     schedule: AutomationSchedule
   ): number | null {
-    const rows = this.handle.db
-      .select({ payload: automationRuns.payload })
+    const row = this.handle.db
+      .select({ scheduledAt: automationRuns.scheduledAt })
       .from(automationRuns)
-      .where(eq(automationRuns.automationId, automationId))
-      .all();
-    let latest: number | null = null;
-    for (const { payload } of rows) {
-      const run = parseRunPayload(payload);
-      if (
-        run.triggerKind !== 'cron' ||
-        run.scheduledAt === null ||
-        run.error?.code !== 'cancelled' ||
-        run.configSnapshot.schedule.expr !== schedule.expr ||
-        run.configSnapshot.schedule.tz !== schedule.tz
-      ) {
-        continue;
-      }
-      if (latest === null || run.scheduledAt > latest) latest = run.scheduledAt;
-    }
-    return latest;
+      .where(
+        and(
+          eq(automationRuns.automationId, automationId),
+          isNotNull(automationRuns.scheduledAt),
+          sql`json_extract(${automationRuns.payload}, '$.triggerKind') = 'cron'`,
+          sql`json_extract(${automationRuns.payload}, '$.error.code') = 'cancelled'`,
+          sql`json_extract(${automationRuns.payload}, '$.configSnapshot.schedule.expr') = ${schedule.expr}`,
+          sql`json_extract(${automationRuns.payload}, '$.configSnapshot.schedule.tz') = ${schedule.tz}`
+        )
+      )
+      .orderBy(desc(automationRuns.scheduledAt))
+      .limit(1)
+      .get();
+    return row?.scheduledAt ?? null;
   }
 
   getNextScheduledRun(automationId: AutomationId): AutomationRun | null {

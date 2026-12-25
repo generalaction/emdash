@@ -51,7 +51,7 @@ describe('WorkspaceRegistryRuntime script facts', () => {
     await fs.rm(root, { recursive: true, force: true });
   });
 
-  it('wires the creation base ref into EMDASH_DEFAULT_BRANCH for script runs', async () => {
+  it('preserves a local slash branch in EMDASH_DEFAULT_BRANCH for script runs', async () => {
     const repositoryPath = path.join(root, 'repo');
     await fs.mkdir(repositoryPath);
     git(repositoryPath, 'init', '--initial-branch=main');
@@ -61,7 +61,7 @@ describe('WorkspaceRegistryRuntime script facts', () => {
     git(repositoryPath, 'add', '.');
     git(repositoryPath, 'commit', '-m', 'initial');
     git(repositoryPath, 'remote', 'add', 'origin', path.join(root, 'origin.git'));
-    git(repositoryPath, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    git(repositoryPath, 'branch', 'release/2.0');
 
     const repository = await runtime.createWorkspace({ workspaceId: 'repo', path: repositoryPath });
     expect(repository.success).toBe(true);
@@ -70,7 +70,7 @@ describe('WorkspaceRegistryRuntime script facts', () => {
       workspaceId: 'worktree',
       repositoryId: 'repo',
       branch: 'feature/script-facts',
-      baseRef: 'origin/main',
+      baseRef: 'release/2.0',
       path: worktreePath,
       preservePatterns: [],
     });
@@ -86,7 +86,7 @@ describe('WorkspaceRegistryRuntime script facts', () => {
     ).scriptFactsFor(worktreePath);
     expect(facts).toMatchObject({
       workspaceId: 'worktree',
-      defaultBranch: 'main',
+      defaultBranch: 'release/2.0',
     });
   });
 });

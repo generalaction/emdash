@@ -54,16 +54,9 @@ export async function executeCreateWorktree(
   let existing = false;
   let createdWorktree = false;
   let createdBranch = false;
-  let pathExistedBefore: boolean | 'unknown' = 'unknown';
-  let branchOidForRollback: string | null = null;
 
   const fail = async (stage: string, error: unknown): Promise<CreateWorktreeExecutionResult> => {
-    await rollback(exec, execution, {
-      createdWorktree,
-      createdBranch,
-      pathExistedBefore,
-      branchOidForRollback,
-    });
+    await rollback(exec, execution, { createdWorktree, createdBranch });
     return {
       status: 'failed',
       stage,
@@ -85,7 +78,6 @@ export async function executeCreateWorktree(
     if (!safe.success) {
       return { status: 'failed', stage: 'inspect', message: safe.error.message };
     }
-    pathExistedBefore = await pathExistsStrict(execution.worktreePath);
     const target = await pathIdentity(execution.worktreePath);
     const worktrees = await listWorktrees(exec);
     await pruneBlockingRegistrations(exec, worktrees, target, execution.branch);
@@ -117,7 +109,6 @@ export async function executeCreateWorktree(
     // the fetch is skipped entirely and the branch reused. The destination is always
     // host-constructed from the verb's own branch, with a plain (never force) refspec.
     const fetchBranch = execution.gitSetup?.fetchBranch;
-    const branchExistedBefore = await branchExists(exec, execution.branch);
     if (fetchBranch && !(await branchExists(exec, execution.branch))) {
       execution.onStage('fetch-branch');
       try {
@@ -133,7 +124,6 @@ export async function executeCreateWorktree(
         ]);
         // The fetched branch belongs to this attempt: rollback deletes it on failure.
         createdBranch = true;
-        branchOidForRollback = await localBranchOid(exec, execution.branch);
       } catch (error) {
         return await fail('fetch-branch', error);
       }
@@ -173,19 +163,6 @@ export async function executeCreateWorktree(
 
     execution.onStage('add-worktree');
     try {
-      // The inspect snapshot can be stale by the time Git mutates the repository.
-      // Refresh both observations immediately before add so an unknown or newly
-      // occupied path is treated as user-owned during rollback.
-      pathExistedBefore = 'unknown';
-      pathExistedBefore = await pathExistsStrict(execution.worktreePath);
-      const addTarget = await pathIdentity(execution.worktreePath);
-      const addWorktrees = await listWorktrees(exec);
-      if (addWorktrees.some((worktree) => !worktree.prunable && worktree.identity === addTarget)) {
-        pathExistedBefore = true;
-      }
-      if (!branchExistedBefore && branchOidForRollback === null && execution.baseRef !== null) {
-        branchOidForRollback = await refOid(exec, execution.baseRef);
-      }
       // Concurrent adds against one repository are safe (conflict matrix); a transient
       // ref/index lock collision retries with short backoff instead of serializing.
       // Stop option parsing so the path and ref stay positional arguments.
@@ -194,7 +171,6 @@ export async function executeCreateWorktree(
           exec.exec([
             'worktree',
             'add',
-            '--no-checkout',
             '--end-of-options',
             execution.worktreePath,
             execution.branch,
@@ -206,7 +182,6 @@ export async function executeCreateWorktree(
           exec.exec([
             'worktree',
             'add',
-            '--no-checkout',
             '--no-track',
             '-b',
             execution.branch,
@@ -222,9 +197,6 @@ export async function executeCreateWorktree(
         throw new Error(`Branch ${execution.branch} does not exist and no base ref was given`);
       }
       createdWorktree = true;
-      await execution.git
-        .exec(execution.worktreePath, { tier: 'creation', repository: execution.repositoryPath })
-        .exec(['checkout', '--end-of-options', execution.branch]);
     } catch (error) {
       return await fail('add-worktree', error);
     }
@@ -274,77 +246,17 @@ export async function executeCreateWorktree(
 async function rollback(
   exec: BoundExec,
   execution: CreateWorktreeExecution,
-  created: {
-    createdWorktree: boolean;
-    createdBranch: boolean;
-    pathExistedBefore: boolean | 'unknown';
-    branchOidForRollback: string | null;
-  }
+  created: { createdWorktree: boolean; createdBranch: boolean }
 ): Promise<void> {
-  let listed: RegisteredWorktree[] | null = null;
   try {
-    // A path is removable only when this attempt completed its own `worktree add`.
-    // A failed add may have raced with another creator, and an unknown path state
-    // is conservatively treated as pre-existing.
-    if (created.createdWorktree && created.pathExistedBefore === false) {
-      listed = await listWorktrees(exec);
-      const target = await pathIdentity(execution.worktreePath);
-      const registered = listed.find(
-        (worktree) =>
-          !worktree.prunable && worktree.identity === target && worktree.branch === execution.branch
-      );
-      if (registered) {
-        await exec.exec(['worktree', 'remove', '--force', registered.path]);
-        listed = null;
-      }
+    if (created.createdWorktree) {
+      await exec.exec(['worktree', 'remove', '--force', execution.worktreePath]);
     }
-    if (
-      created.createdBranch &&
-      created.branchOidForRollback !== null &&
-      (listed ?? (await listWorktrees(exec))).every(
-        (worktree) => worktree.branch !== execution.branch
-      )
-    ) {
-      await exec.exec([
-        'update-ref',
-        '-d',
-        `refs/heads/${execution.branch}`,
-        created.branchOidForRollback,
-      ]);
-      for (const key of [
-        `branch.${execution.branch}.remote`,
-        `branch.${execution.branch}.merge`,
-        `branch.${execution.branch}.emdash-pr-url`,
-      ]) {
-        await exec.exec(['config', '--unset-all', key]).catch(() => undefined);
-      }
+    if (created.createdBranch) {
+      await exec.exec(['branch', '-D', '--', execution.branch]);
     }
   } catch {
     // Best-effort only: leftover debris is surfaced by adoption, never hidden.
-  }
-}
-
-async function pathExistsStrict(target: string): Promise<boolean> {
-  try {
-    await fs.lstat(target);
-    return true;
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT' || code === 'ENOTDIR') return false;
-    throw error;
-  }
-}
-
-async function localBranchOid(exec: BoundExec, branch: string): Promise<string | null> {
-  return refOid(exec, `refs/heads/${branch}`);
-}
-
-async function refOid(exec: BoundExec, ref: string): Promise<string | null> {
-  try {
-    const result = await exec.exec(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
-    return result.stdout.trim() || null;
-  } catch {
-    return null;
   }
 }
 

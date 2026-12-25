@@ -10,6 +10,7 @@ import {
   type DeleteWorktreeExecution,
 } from './delete-worktree';
 import { createRegistryGitContext } from './git-context';
+import { WorktreeWriteLocks } from './git-schedule';
 
 // A `git worktree remove --force` that fails part-way (a busy or unwritable file) has already
 // deleted the worktree's admin entry, so the directory stays with a `.git` file git no longer
@@ -150,6 +151,32 @@ describe('deleting a worktree left behind by a failed removal', () => {
     );
     expect(isCreatedByRegistry({ ...created, lastCreateOutcome: null })).toBe(false);
   });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'returns a failure when the late path check is unreadable',
+    async () => {
+      const worktree = path.join(root, 'late-path-check');
+      git(repo, 'worktree', 'add', '-b', 'late-path-check', worktree, 'main');
+      const mode = (await fs.stat(root)).mode & 0o777;
+      class UnreadablePathLocks extends WorktreeWriteLocks {
+        override async withWriter<T>(key: string, task: () => Promise<T> | T): Promise<T> {
+          void key;
+          await fs.chmod(root, 0o000);
+          try {
+            return await task();
+          } finally {
+            await fs.chmod(root, mode);
+          }
+        }
+      }
+      const context = { ...gitContext, locks: new UnreadablePathLocks() };
+
+      await expect(
+        executeDeleteWorktree(execution(worktree, { git: context }))
+      ).resolves.toMatchObject({ status: 'failed', class: 'transient' });
+      expect(await exists(worktree)).toBe(true);
+    }
+  );
 });
 
 describe('leftover refusals', () => {

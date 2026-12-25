@@ -212,6 +212,8 @@ async function filterUnsafeCandidates(
 ): Promise<{ entries: string[]; warnings: string[] }> {
   const entries: string[] = [];
   const warnings: string[] = [];
+  const pathInfo = new Map<string, Awaited<ReturnType<typeof lstat>> | null>();
+  const gitEntries = new Map<string, boolean | null>();
   for (const candidate of candidates) {
     const parts = candidate.split('/').filter(Boolean);
     let current = repositoryPath;
@@ -219,20 +221,32 @@ async function filterUnsafeCandidates(
     for (let index = 0; index < parts.length; index += 1) {
       current = path.join(current, parts[index]!);
       const isFinal = index === parts.length - 1;
-      let info: Awaited<ReturnType<typeof lstat>>;
-      try {
-        info = await lstat(current);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') break;
-        // Keep the candidate so its copy reports the unreadable path while other
-        // preserve matches continue through the per-entry failure handling.
-        break;
+      let info: Awaited<ReturnType<typeof lstat>> | null;
+      if (pathInfo.has(current)) {
+        info = pathInfo.get(current)!;
+      } else {
+        try {
+          info = await lstat(current);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') info = null;
+          else {
+            // Keep the candidate so its copy reports the unreadable path while other
+            // preserve matches continue through the per-entry failure handling.
+            info = null;
+          }
+        }
+        pathInfo.set(current, info);
       }
+      if (info === null) break;
       if (!isFinal && info.isSymbolicLink()) {
         reason = `behind symlinked directory "${current}"`;
         break;
       }
-      const gitEntry = info.isDirectory() ? await hasGitEntry(current) : false;
+      let gitEntry = gitEntries.get(current);
+      if (gitEntry === undefined && !gitEntries.has(current)) {
+        gitEntry = info.isDirectory() ? await hasGitEntry(current) : false;
+        gitEntries.set(current, gitEntry);
+      }
       if (!isFinal && info.isDirectory() && gitEntry === true) {
         reason = `inside submodule "${current}"`;
         break;
