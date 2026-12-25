@@ -25,9 +25,7 @@ describe('buildTaskFromWorkspace', () => {
       workspace,
       'project-1',
       { bind },
-      createConversationProvider,
-      'feature/one',
-      { type: 'local', branch: 'main' }
+      createConversationProvider
     );
 
     expect(bind).toHaveBeenCalledExactlyOnceWith({
@@ -48,11 +46,8 @@ describe('buildTaskFromWorkspace', () => {
     expect(result).toEqual({
       success: true,
       data: {
-        conversationProvider: conversations,
         taskProvider: {
           taskId: 'task-1',
-          taskBranch: 'feature/one',
-          sourceBranch: { type: 'local', branch: 'main' },
           conversations,
         },
       },

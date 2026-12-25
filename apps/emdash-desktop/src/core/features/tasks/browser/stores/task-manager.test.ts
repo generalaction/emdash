@@ -31,15 +31,12 @@ import type {
 const mocks = vi.hoisted(() => ({
   archiveMutation: vi.fn(),
   createTask: vi.fn(),
-  deleteBySubject: vi.fn(),
   deleteTasks: vi.fn(),
   getProjectManagerStore: vi.fn(),
   getProjectStore: vi.fn(),
-  getTasks: vi.fn(),
   invalidateSubject: vi.fn(),
   navigate: vi.fn(),
   restoreMutation: vi.fn(),
-  teardownTask: vi.fn(),
 }));
 
 let taskListState: ReturnType<typeof cell<TaskListData>>;
@@ -61,27 +58,8 @@ vi.mock('@core/manifests/browser/task-scoped-stores', () => ({
   taskStoreContributions: [],
 }));
 
-vi.mock('@core/features/conversations/browser/acp/acp-chat-store', () => ({
-  AcpChatStore: class {
-    conversationId = '';
-    dispose() {}
-    bootstrap() {}
-  },
-}));
-
-vi.mock('@core/features/conversations/browser/acp/acp-chat-panel', () => ({
-  AcpChatPanel: () => null,
-}));
-
 vi.mock('@core/features/tasks/api/browser/client', () => ({
   getTasksWireClient: async () => wire!.client,
-}));
-
-vi.mock('@core/primitives/mementos/browser', () => ({
-  getMementoClient: () => ({
-    deleteBySubject: mocks.deleteBySubject,
-    reportError: vi.fn(),
-  }),
 }));
 
 vi.mock('@core/primitives/navigation/browser/navigation-selectors', () => ({
@@ -187,14 +165,11 @@ function createTaskWire() {
   return createTestWire(tasksWireContract, {
     createTask: mocks.createTask,
     getDeletePreflight: vi.fn(),
-    deleteTask: vi.fn(),
     deleteTasks: (input: { projectId: string; taskIds: string[]; options?: unknown }) =>
       mocks.deleteTasks(input),
-    teardownTask: mocks.teardownTask,
     generateTaskName: vi.fn(async () => 'Task'),
     taskList: taskListProvider,
     taskStats: taskStatsProvider,
-    delete: vi.fn(),
   } as never);
 }
 
@@ -205,13 +180,11 @@ describe('TaskManagerStore lifecycle', () => {
     taskStatsState = cell({ byWorkspaceId: {}, observedAt: null });
     hostState = { kind: 'ready', hostGeneration: 1 };
     wire = createTaskWire();
-    mocks.deleteBySubject.mockResolvedValue(undefined);
     mocks.deleteTasks.mockResolvedValue({
       worktreeErrors: [],
       removedWorktreeTaskIds: [],
       failures: [],
     });
-    mocks.getTasks.mockResolvedValue([]);
     mocks.getProjectManagerStore.mockReturnValue({ projects: new Map() });
   });
 
@@ -560,6 +533,23 @@ describe('TaskManagerStore lifecycle', () => {
     manager.dispose();
   });
 
+  it('stops following the task list once disposed', async () => {
+    const disposed = makeTaskManager();
+    const open = makeTaskManager();
+    await disposed.loadTasks();
+    await open.loadTasks();
+
+    disposed.dispose();
+    // Scope cleanup is asynchronous.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const { prs: _prs, ...taskRow } = makeTask();
+    taskListState.set({ tasks: [taskRow] });
+
+    await vi.waitFor(() => expect(open.tasks.has('task-1')).toBe(true));
+    expect(disposed.tasks.size).toBe(0);
+    open.dispose();
+  });
+
   it('reports never-observed Task stats as unavailable', async () => {
     const manager = makeTaskManager();
     taskListState.set({ tasks: [makeTask()] });
@@ -587,6 +577,22 @@ describe('TaskManagerStore lifecycle', () => {
     });
 
     expect(task).toMatchObject({ state: 'unprovisioned', phase: 'idle' });
+    manager.dispose();
+  });
+
+  it('reports a Task without a workspace record as a failed provision', async () => {
+    const manager = makeTaskManager();
+    const { prs: _prs, workspaceId: _workspaceId, ...taskRow } = makeTask();
+    taskListState.set({ tasks: [taskRow] });
+    const message = 'This task does not have a workspace record and cannot be opened.';
+
+    await expect(manager.provisionTask('task-1')).resolves.toEqual({ kind: 'failed', message });
+
+    expect(manager.tasks.get('task-1')).toMatchObject({
+      state: 'unprovisioned',
+      phase: 'provision-error',
+      errorMessage: message,
+    });
     manager.dispose();
   });
 

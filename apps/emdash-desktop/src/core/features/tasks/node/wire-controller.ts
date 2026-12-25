@@ -1,4 +1,4 @@
-import { err, ok } from '@emdash/shared';
+import { ok } from '@emdash/shared';
 import type { Scope } from '@emdash/shared/concurrency';
 import type { Contract, ContractImpl } from '@emdash/wire/rpc';
 import { expose, family, query } from '@emdash/wire/state';
@@ -14,7 +14,7 @@ import type { TelemetryService } from '@core/primitives/telemetry/api/telemetry'
 import type { AppDb } from '@core/services/app-db/node/db';
 import { appDbPokes, matchProject } from '@core/services/app-db/node/pokes';
 import { tasks } from '@core/services/app-db/node/schema';
-import { createTaskOperations } from './controller';
+import { generateTaskName } from './name-generation/generateTaskName';
 import type { TaskListService } from './task-list-service';
 
 type ContractDefinitionsOf<TContract> = TContract extends Contract<infer Defs> ? Defs : never;
@@ -31,7 +31,6 @@ export function createTasksWireController(options: {
   taskList: Pick<TaskListService, 'load'>;
   telemetry: TelemetryService;
 }): TasksWireController {
-  const taskOperations = createTaskOperations(options);
   const taskListFamily = family(
     ({ projectId }: { projectId: string }, scope) =>
       query({
@@ -45,6 +44,8 @@ export function createTasksWireController(options: {
       }),
     { name: 'task-list' }
   );
+  const refreshedList = (context: { key: { projectId: string }; mutationId: string }) =>
+    taskListFamily(context.key).refresh({ mutationIds: [context.mutationId] });
   const taskStatsFamily = family(
     ({ projectId }: { projectId: string }, scope) =>
       query<TaskStatsData>({
@@ -71,30 +72,12 @@ export function createTasksWireController(options: {
             context.input.newName
           );
           if (!result.success) return result;
-          await context.observed(
-            'list',
-            taskListFamily(context.key).refresh({ mutationIds: [context.mutationId] })
-          );
+          await context.observed('list', refreshedList(context));
           return result;
-        },
-        async setStatus(context) {
-          await options.service.updateTaskStatus(
-            context.input.taskId,
-            context.input.status,
-            options.telemetry
-          );
-          await context.observed(
-            'list',
-            taskListFamily(context.key).refresh({ mutationIds: [context.mutationId] })
-          );
-          return ok<void>();
         },
         async setPinned(context) {
           await options.service.setTaskPinned(context.input.taskId, context.input.isPinned);
-          await context.observed(
-            'list',
-            taskListFamily(context.key).refresh({ mutationIds: [context.mutationId] })
-          );
+          await context.observed('list', refreshedList(context));
           return ok<void>();
         },
         async setLinkedIssue(context) {
@@ -103,18 +86,12 @@ export function createTasksWireController(options: {
             context.input.issue,
             options.telemetry
           );
-          await context.observed(
-            'list',
-            taskListFamily(context.key).refresh({ mutationIds: [context.mutationId] })
-          );
+          await context.observed('list', refreshedList(context));
           return ok<void>();
         },
         async convertAutomation(context) {
           const task = await options.service.convertAutomationTask(context.input.taskId);
-          await context.observed(
-            'list',
-            taskListFamily(context.key).refresh({ mutationIds: [context.mutationId] })
-          );
+          await context.observed('list', refreshedList(context));
           return ok(task);
         },
         async archive(context) {
@@ -123,18 +100,12 @@ export function createTasksWireController(options: {
             context.input.taskId,
             options.telemetry
           );
-          await context.observed(
-            'list',
-            taskListFamily(context.key).refresh({ mutationIds: [context.mutationId] })
-          );
+          await context.observed('list', refreshedList(context));
           return ok<void>();
         },
         async restore(context) {
           await options.service.restoreTask(context.input.taskId);
-          await context.observed(
-            'list',
-            taskListFamily(context.key).refresh({ mutationIds: [context.mutationId] })
-          );
+          await context.observed('list', refreshedList(context));
           return ok<void>();
         },
       },
@@ -148,21 +119,13 @@ export function createTasksWireController(options: {
   });
   return {
     impl: {
-      createTask: (input) => taskOperations.createTask(input),
-      getDeletePreflight: ({ projectId, taskIds }) =>
-        taskOperations.getDeletePreflight(projectId, taskIds),
-      deleteTask: ({ projectId, taskId, options }) =>
-        taskOperations.deleteTask(projectId, taskId, options),
-      deleteTasks: ({ projectId, taskIds, options }) =>
-        taskOperations.deleteTasks(projectId, taskIds, options),
-      teardownTask: ({ projectId, taskId }) => taskOperations.teardownTask(projectId, taskId),
-      generateTaskName: (input) => taskOperations.generateTaskName(input),
+      createTask: (input) => options.service.createTask(input),
+      getDeletePreflight: ({ taskIds }) => options.service.getDeletePreflight(taskIds),
+      deleteTasks: ({ projectId, taskIds, options: deleteOptions }) =>
+        options.service.deleteTasks(projectId, taskIds, deleteOptions),
+      generateTaskName: (input) => generateTaskName(input),
       taskList: taskListProvider,
       taskStats: taskStatsProvider,
-      delete: async (input) => {
-        const result = await options.service.delete(input);
-        return result.success ? ok({}) : err(result.error);
-      },
     },
     async dispose() {
       await taskListProvider.dispose();

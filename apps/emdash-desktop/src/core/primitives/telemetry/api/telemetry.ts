@@ -7,7 +7,6 @@ import type {
 } from '@core/primitives/automations/api';
 import type { LinkedIssue } from '@core/primitives/linked-issues/api';
 import type { OpenInAppId } from '@core/primitives/open-in-apps/api/open-in-apps';
-import type { TaskLifecycleStatus } from '@core/primitives/tasks/api';
 
 type EmptyProps = Record<string, never>;
 
@@ -97,7 +96,6 @@ export type TelemetryEventProperties = {
   /** Wall-clock cost of a full workspace provision, rounded to 100ms. */
   task_provision_timing: { duration_ms: number };
   task_archived: EmptyProps;
-  task_status_changed: { from_status: TaskLifecycleStatus; to_status: TaskLifecycleStatus };
   task_deleted: EmptyProps;
 
   conversation_created: { provider: AgentProviderId; is_first_in_task: boolean };

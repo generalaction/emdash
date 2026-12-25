@@ -46,7 +46,7 @@ import type { MementosRuntimeClient } from '@core/services/runtime-broker/api/cl
  * a mid-call disconnect leaves the workspace row unchanged for an explicit retry.
  */
 
-export type DeleteTaskInput = {
+type DeleteTaskInput = {
   taskId: string;
   deleteWorktree?: boolean;
   deleteBranch?: boolean;
@@ -60,7 +60,7 @@ export type DeleteTaskInput = {
 };
 
 /** `worktreeRemoved`: this deletion removed the task's worktree from disk. */
-export type TaskDeletionResult = Result<{ worktreeRemoved: boolean }, MutationError>;
+type TaskDeletionResult = Result<{ worktreeRemoved: boolean }, MutationError>;
 
 export type TaskDeletionDependencies = {
   db: AppDb;
