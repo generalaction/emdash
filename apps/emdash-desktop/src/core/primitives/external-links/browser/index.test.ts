@@ -24,6 +24,16 @@ describe('openInPageFragment', () => {
     expect(openInPageFragment('https://example.com')).toBe(false);
   });
 
+  it('keeps malformed percent fragments as raw IDs', () => {
+    const replaceState = vi.fn();
+    const getElementById = vi.fn();
+    vi.stubGlobal('window', { location: { hash: '' }, history: { state: null, replaceState } });
+    vi.stubGlobal('document', { getElementById, getElementsByName: vi.fn(() => []) });
+
+    expect(openInPageFragment('#100%')).toBe(true);
+    expect(getElementById).toHaveBeenCalledWith('100%');
+  });
+
   it('handles fragments through the Markdown link opener', () => {
     const replaceState = vi.fn();
     const openExternal = vi.fn();

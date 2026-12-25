@@ -26,7 +26,13 @@ export function openInPageFragment(href: string): boolean {
   if (!href.startsWith('#') || typeof window === 'undefined') return false;
   window.history.replaceState(window.history.state, '', href);
   if (typeof document !== 'undefined') {
-    const targetId = decodeURIComponent(href.slice(1));
+    const rawTargetId = href.slice(1);
+    let targetId = rawTargetId;
+    try {
+      targetId = decodeURIComponent(rawTargetId);
+    } catch {
+      targetId = rawTargetId;
+    }
     const target = document.getElementById(targetId) ?? document.getElementsByName(targetId)[0];
     target?.scrollIntoView({ block: 'nearest' });
   }
