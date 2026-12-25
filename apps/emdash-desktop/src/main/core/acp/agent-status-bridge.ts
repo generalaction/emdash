@@ -100,7 +100,12 @@ export class AcpAgentStatusBridge {
     observe(
       list,
       (snapshot) => {
-        if (snapshot.status === 'loading') return;
+        if (snapshot.status === 'loading' || snapshot.status === 'error') {
+          if (snapshot.status === 'error') {
+            log.warn('ACP agent status bridge received an error snapshot', { host: key });
+          }
+          return;
+        }
         const summaries = sessionSummaryListSchema.parse(snapshot.value ?? {});
         const bootstrap = first;
         first = false;

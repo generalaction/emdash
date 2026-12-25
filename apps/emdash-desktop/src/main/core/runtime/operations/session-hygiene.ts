@@ -58,6 +58,17 @@ export async function sweepSessionHygiene(
     }
     for (const intent of result.data) {
       if (validConversationIds.has(intent.conversationId)) continue;
+      const [currentOwner] = await db
+        .select({
+          taskDeletedAt: tasks.deletedAt,
+          projectDeletedAt: projects.deletedAt,
+        })
+        .from(conversations)
+        .innerJoin(tasks, eq(tasks.id, conversations.taskId))
+        .innerJoin(projects, eq(projects.id, tasks.projectId))
+        .where(eq(conversations.id, intent.conversationId))
+        .limit(1);
+      if (currentOwner?.taskDeletedAt === null && currentOwner.projectDeletedAt === null) continue;
       const removed = await store.remove(intent.conversationId);
       if (!removed.success) {
         dependencies.logger.warn('session hygiene could not prune session intent', {

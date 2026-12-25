@@ -489,19 +489,49 @@ describe('AppService.openIn', () => {
     setPlatform(row.platform);
     const target = `/projects/${row.name}`;
     await appService.openIn({ app: row.app, path: target });
-    expect(mocks.exec).toHaveBeenCalledExactlyOnceWith(
-      row.command,
-      expect.objectContaining({ cwd: target }),
-      expect.any(Function)
+    if (row.platform === 'linux') {
+      expect(mocks.spawn).toHaveBeenCalledExactlyOnceWith(
+        row.command,
+        expect.objectContaining({ cwd: target, detached: true, shell: true, stdio: 'ignore' })
+      );
+    } else {
+      expect(mocks.exec).toHaveBeenCalledExactlyOnceWith(
+        row.command,
+        expect.objectContaining({ cwd: target }),
+        expect.any(Function)
+      );
+    }
+  });
+
+  it('resolves a Linux open-in after the launcher stays running', async () => {
+    vi.useFakeTimers();
+    setPlatform('linux');
+    const child = Object.assign(new EventEmitter(), { unref: vi.fn() });
+    mocks.spawn.mockReturnValue(child);
+
+    const launch = appService.openIn({ app: 'zed', path: '/workspace/project' });
+    await vi.advanceTimersByTimeAsync(WINDOWS_EARLY_EXIT_MS);
+    await launch;
+
+    expect(mocks.spawn).toHaveBeenCalledWith(
+      "zed '/workspace/project' || xdg-open '/workspace/project'",
+      expect.objectContaining({
+        cwd: '/workspace/project',
+        detached: true,
+        shell: true,
+        stdio: 'ignore',
+      })
     );
+    expect(child.unref).toHaveBeenCalledOnce();
   });
 
   it.skipIf(process.platform === 'win32')(
     'opens the default Linux terminal through the shell fallback chain',
     async () => {
       setPlatform('linux');
-      const { exec } = await vi.importActual<typeof ChildProcess>('node:child_process');
-      mocks.exec.mockImplementation(exec);
+      const { spawn } = await vi.importActual<typeof ChildProcess>('node:child_process');
+      mocks.spawn.mockImplementation(((...args: Parameters<typeof spawn>) =>
+        spawn(...args)) as never);
       const bin = await realpath(await mkdtemp(path.join(os.tmpdir(), 'emdash-open-in-terminal-')));
       const launched = path.join(bin, 'launched.log');
       for (const name of ['xdg-terminal-exec', 'user-terminal']) {
@@ -588,10 +618,9 @@ describe('AppService.openIn', () => {
     // Single-quoted for sh; a quote inside the name is written as '\''.
     const quoted = name.includes("'") ? `'/tmp/projects/x$'\\'''` : `'${target}'`;
     await appService.openIn({ app: 'zed', path: target });
-    expect(mocks.exec).toHaveBeenCalledWith(
+    expect(mocks.spawn).toHaveBeenCalledWith(
       `zed ${quoted} || xdg-open ${quoted}`,
-      expect.objectContaining({ cwd: target }),
-      expect.any(Function)
+      expect.objectContaining({ cwd: target, detached: true, shell: true, stdio: 'ignore' })
     );
   });
 
