@@ -118,11 +118,11 @@ describe('path schemas', () => {
     if (!path.success) return;
 
     const ref = hostFileRef(LOCAL_HOST_REF, path.data);
-    const uri = 'emdash-file://local/v1/posix/repo/src/index.ts';
+    const uri = 'emdash-file://v2/local/local/posix/repo/src/index.ts';
 
     expect(resourceUriSchema.parse(uri)).toBe(uri);
     expect(resourceRefFromUriSchema.parse(uri)).toEqual(ref);
-    expect(resourceUriSchema.safeParse('emdash-file://local/v1/posix/%E0%A4%A').success).toBe(
+    expect(resourceUriSchema.safeParse('emdash-file://v2/local/local/posix/%E0%A4%A').success).toBe(
       false
     );
   });
