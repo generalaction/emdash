@@ -219,22 +219,9 @@ export function neverRunsReason(expr: string): string {
 }
 
 /**
- * When changing period, carry forward compatible fields and set sensible defaults
- * for newly relevant fields.
+ * Switches the period and keeps every other field. The fields the new period needs already
+ * hold a value, because `parseCron` starts from `DEFAULT_CRON_STATE`.
  */
 export function changePeriod(prev: CronState, period: CronPeriod): CronState {
-  switch (period) {
-    case 'minute':
-      return { ...prev, period };
-    case 'hour':
-      return { ...prev, period };
-    case 'day':
-      return { ...prev, period };
-    case 'week':
-      return { ...prev, period, weekDay: prev.weekDay };
-    case 'month':
-      return { ...prev, period, monthDay: prev.monthDay };
-    case 'year':
-      return { ...prev, period, monthDay: prev.monthDay, month: prev.month };
-  }
+  return { ...prev, period };
 }

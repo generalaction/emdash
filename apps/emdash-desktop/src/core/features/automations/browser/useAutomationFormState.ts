@@ -274,7 +274,7 @@ export function useAutomationFormState(
           : undefined;
   const saveBlockedReason = scheduleError ?? seedBlockedReason ?? workspaceBlockedReason;
 
-  function buildTaskConfig(): StoredAutomationTaskConfig | null {
+  function buildTaskConfig(): StoredAutomationTaskConfig {
     const result: StoredAutomationTaskConfig = {
       version: '1',
       taskConfig: {

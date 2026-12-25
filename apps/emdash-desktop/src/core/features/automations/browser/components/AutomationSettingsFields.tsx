@@ -1,5 +1,5 @@
 import { Field, Label } from '@emdash/ui/react/primitives';
-import { CronPicker } from '@core/features/automations/browser/CronPicker';
+import { CronPicker } from '@core/features/automations/browser/CronPicker/CronPicker';
 import { ProjectSelector } from '@core/features/tasks/contributions/browser/project-selector';
 import { ConversationField } from '@core/features/tasks/contributions/browser/task-config/conversation-field';
 import { TaskConfigProvider } from '@core/features/tasks/contributions/browser/task-config/task-config-context';

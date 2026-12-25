@@ -13,14 +13,10 @@ export function AutomationsTitlebar() {
   return <Titlebar leftSlot={<AutomationsBreadcrumb />} />;
 }
 
-export function AutomationsMainPanel() {
-  return <AutomationsView />;
-}
-
 export const automationsViewRuntime = defineViewRuntime(automationsViewDef, {
   slots: {
     wrap: AutomationsViewWrapper,
     titlebar: AutomationsTitlebar,
-    main: AutomationsMainPanel,
+    main: AutomationsView,
   },
 });

@@ -68,7 +68,6 @@ export const CreateAutomationView = observer(function CreateAutomationView({
     if (!effectiveProjectId || !provider || !canCreate || isPending) return;
     setError(null);
     const taskConfig = buildTaskConfig();
-    if (!taskConfig) return;
     try {
       assertValidCronTrigger(triggerConfig);
     } catch (validationError) {
@@ -150,7 +149,6 @@ export const CreateAutomationView = observer(function CreateAutomationView({
           <AutomationTemplateRail
             templates={emptyStateAutomationTemplates}
             onSelect={handleTemplateSelect}
-            compact
           />
         </Collapsible.Panel>
       </Collapsible.Root>

@@ -1,14 +1,11 @@
+import type { AutomationRun, AutomationRunStatus } from '@emdash/core/runtimes/automations/api';
 import { Tooltip } from '@emdash/ui/react/primitives';
 import { CheckCircle2, Clock, Loader2, MinusCircle, XCircle } from 'lucide-react';
-import type {
-  AutomationRun,
-  AutomationRunStatus,
-} from '@core/features/automations/api/automation-run';
 import { cn } from '@core/primitives/styling/browser/cn';
 import { formatRunError } from '../automation-run-format';
 
 interface RunStatusBadgeProps {
-  status: AutomationRun['status'] | null;
+  status: AutomationRun['status'];
   error: AutomationRun['error'];
 }
 
@@ -20,7 +17,7 @@ const PROGRESS_LABELS: Partial<Record<AutomationRunStatus, string>> = {
 };
 
 export function RunStatusBadge({ status, error }: RunStatusBadgeProps) {
-  if (!status || status === 'scheduled') return null;
+  if (status === 'scheduled') return null;
 
   if (status === 'done') {
     return (

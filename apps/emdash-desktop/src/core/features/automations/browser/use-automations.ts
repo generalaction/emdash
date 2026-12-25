@@ -85,11 +85,6 @@ export function useAutomationTargetAvailability(projectId?: string) {
   });
 }
 
-export function useAutomationRun(projectId: string, automationId: string, runId: string) {
-  const store = useRunStore(projectId, automationId, true);
-  return store.run(runId);
-}
-
 export function useLatestAutomationRun(projectId: string, automationId: string, enabled = true) {
   const store = useRunStore(projectId, automationId, enabled);
   return {
