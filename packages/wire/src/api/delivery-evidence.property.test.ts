@@ -63,7 +63,6 @@ class World {
     ),
   };
   readonly connection = connect(this.transport, { clock: this.clock, maxHeldCalls: 2 });
-  /** Call ids in the order the client issued them, read from what reached the transport. */
   private issued = 0;
 
   call(timeoutMs: number | undefined): void {
