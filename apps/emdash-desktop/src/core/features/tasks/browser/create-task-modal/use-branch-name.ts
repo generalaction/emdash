@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { getProjectSettingsStore } from '@core/features/projects/api/browser/stores/project-selectors';
 import { useAppSettingsKey } from '@core/features/settings/api/browser/use-app-settings-key';
 import { getGitRepositoryStore } from '@core/features/source-control/api/browser/stores/source-control-selectors';
@@ -10,7 +10,6 @@ import { resolveTaskBranchName } from '@core/primitives/tasks/api';
 export type BranchNameState = {
   branchName: string;
   setBranchName: (value: string) => void;
-  isUserModified: boolean;
   branchAlreadyExists: boolean;
   /**
    * The generated name cannot be used yet: the project settings, which can
@@ -51,21 +50,7 @@ export function useBranchName(opts: {
   // Generate random suffix once per modal session.
   const suffix = useMemo(() => Math.random().toString(36).slice(2, 7), []);
 
-  const derive = useCallback(
-    (name: string) =>
-      resolveTaskBranchName({
-        rawBranch: name,
-        branchPrefix,
-        suffix,
-        appendRandomSuffix,
-        linkedIssue: linkedIssue ?? undefined,
-      }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [branchPrefix, appendRandomSuffix, suffix, linkedIssue]
-  );
-
   const [userValue, setUserValue] = useState<string | undefined>(undefined);
-  const [isUserModified, setIsUserModified] = useState(false);
   const [prevResetKey, setPrevResetKey] = useState(resetKey);
   const issueSource = linkedIssue
     ? issueMentionToken(linkedIssue.provider, linkedIssue.identifier, linkedIssue)
@@ -77,25 +62,28 @@ export function useBranchName(opts: {
     setPrevResetKey(resetKey);
     setPrevIssueSource(issueSource);
     setUserValue(undefined);
-    setIsUserModified(false);
   }
 
   // When the linked issue changes (user selects a different issue), clear user override.
   if (issueSource !== prevIssueSource) {
     setPrevIssueSource(issueSource);
     setUserValue(undefined);
-    setIsUserModified(false);
   }
 
   // While the project prefix is not known, show no generated name. Otherwise the
   // field shows the app prefix first and then changes to the project prefix.
   const branchName =
-    userValue !== undefined ? userValue : projectSettingsLoading ? '' : derive(taskName);
-
-  const setBranchName = useCallback((value: string) => {
-    setUserValue(value);
-    setIsUserModified(true);
-  }, []);
+    userValue !== undefined
+      ? userValue
+      : projectSettingsLoading
+        ? ''
+        : resolveTaskBranchName({
+            rawBranch: taskName,
+            branchPrefix,
+            suffix,
+            appendRandomSuffix,
+            linkedIssue: linkedIssue ?? undefined,
+          });
 
   // Pre-flight: check against the already-loaded local branch list in the repository store.
   const repo = projectId ? getGitRepositoryStore(projectId) : undefined;
@@ -103,7 +91,12 @@ export function useBranchName(opts: {
     branchName.trim().length > 0 &&
     (repo?.localBranches.some((branch) => branch.ref === `refs/heads/${branchName}`) ?? false);
 
-  const branchPrefixPending = !isUserModified && projectSettingsLoading;
+  const branchPrefixPending = userValue === undefined && projectSettingsLoading;
 
-  return { branchName, setBranchName, isUserModified, branchAlreadyExists, branchPrefixPending };
+  return {
+    branchName,
+    setBranchName: setUserValue,
+    branchAlreadyExists,
+    branchPrefixPending,
+  };
 }

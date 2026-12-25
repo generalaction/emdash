@@ -202,15 +202,7 @@ export const LargeTree: Story = {
 export const GitChangesTree: Story = {
   render: () => (
     <StoryFrame height="24rem">
-      <MockGitChanges mode="tree" />
-    </StoryFrame>
-  ),
-};
-
-export const GitChangesList: Story = {
-  render: () => (
-    <StoryFrame height="24rem">
-      <MockGitChanges mode="flat" />
+      <MockGitChanges />
     </StoryFrame>
   ),
 };
@@ -450,8 +442,7 @@ const gitChanges: GitChange[] = [
   { path: 'pnpm-lock.yaml', status: 'conflicted', additions: 120, deletions: 114 },
 ];
 
-function MockGitChanges({ mode: initialMode }: { mode: 'tree' | 'flat' }) {
-  const [mode, setMode] = React.useState<'tree' | 'flat'>(initialMode);
+function MockGitChanges() {
   const nodes = React.useMemo(() => gitChangesToNodes(gitChanges), []);
   const { rootNodes, childrenById } = React.useMemo(() => deriveTree(nodes), [nodes]);
   const [activePath, setActivePath] = React.useState(gitChanges[0]!.path);
@@ -481,32 +472,12 @@ function MockGitChanges({ mode: initialMode }: { mode: 'tree' | 'flat' }) {
       <div style={{ display: 'flex', gap: 6 }}>
         <Button
           size="xs"
-          variant={mode === 'tree' ? 'secondary' : 'ghost'}
-          onClick={() => setMode('tree')}
-        >
-          Tree
-        </Button>
-        <Button
-          size="xs"
-          variant={mode === 'flat' ? 'secondary' : 'ghost'}
-          onClick={() => setMode('flat')}
-        >
-          List
-        </Button>
-        <Button
-          size="xs"
           variant="ghost"
-          disabled={mode === 'flat'}
           onClick={() => setExpandedPaths(new Set(allDirectoryPaths))}
         >
           Expand all
         </Button>
-        <Button
-          size="xs"
-          variant="ghost"
-          disabled={mode === 'flat'}
-          onClick={() => setExpandedPaths(new Set())}
-        >
+        <Button size="xs" variant="ghost" onClick={() => setExpandedPaths(new Set())}>
           Collapse all
         </Button>
       </div>
@@ -516,7 +487,6 @@ function MockGitChanges({ mode: initialMode }: { mode: 'tree' | 'flat' }) {
         expandedPaths={expandedPaths}
         selectedPath={activePath}
         openedPaths={new Set([activePath])}
-        mode={mode}
         compactChains
         renderHeader={() => null}
         onToggleExpand={(node, expanded) => {

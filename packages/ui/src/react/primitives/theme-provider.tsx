@@ -5,7 +5,7 @@
  * --------
  * import = CSS loaded: just importing this module pulls in the full CSS
  * stack as side-effects (palette vars, semantic aliases, VE globals, fonts,
- * typography, overflow-fade). No separate CSS import is required.
+ * overflow-fade). No separate CSS import is required.
  *
  * mount  = theme applied: mounting the component applies the active theme's
  * selector class. All @emdash/ui primitives work immediately within the tree.
@@ -52,14 +52,10 @@
 import '@styles/global.css';
 // Generated palette ramps + per-theme semantic aliases (wrapped in @layer tokens).
 import '@emdash/theme/theme.css';
-import '@emdash/theme/semantic.css';
 // JetBrains Mono variable font + structural keyframes (accordion, panel-blur).
 import '@styles/theme.base.css';
-// Semantic typography role classes (.text-role-body, .text-role-h1, etc.).
-import '@styles/typography.css';
 // Scroll-aware overflow-fade utility (.scroll-fade / .scroll-fade__viewport).
 import '@styles/effects/overflow-fade.css';
-// ── Component ────────────────────────────────────────────────────────────────
 import { DENSITY_MANIFEST } from '@emdash/theme/densities';
 import type { DensityId } from '@emdash/theme/densities';
 import { THEME_MANIFEST } from '@emdash/theme/manifest';
@@ -114,26 +110,6 @@ export function useThemeOptional(): ThemeContextValue | null {
   return useContext(ThemeContext);
 }
 
-/**
- * Returns the CSS selector class for the active theme (e.g. `"emlight"` or
- * `"emdark"`), or an empty string when called outside a ThemeProvider.
- *
- * Designed for portal elements that need to inherit the theme when they render
- * outside the ThemeProvider's wrapper element. Apply the returned class to the
- * outermost element of the portal so theme-scoped CSS tokens resolve correctly.
- *
- * In documentElement mode (the default) the theme class is already on <html>,
- * so all portals inherit it automatically — this hook returns an empty string
- * and has no effect in that case.
- */
-export function usePortalThemeClass(): string {
-  const ctx = useContext(ThemeContext);
-  if (!ctx) return '';
-  const themeEntry = THEME_MANIFEST.find((e) => e.id === ctx.themeId) ?? THEME_MANIFEST[0]!;
-  const densityEntry = DENSITY_MANIFEST.find((e) => e.id === ctx.densityId) ?? DENSITY_MANIFEST[0]!;
-  return cx(themeEntry.selector.replace(/^\./, ''), densityEntry.selector.replace(/^\./, ''));
-}
-
 export interface ThemeProviderProps {
   /**
    * Controlled theme id. When provided, the component is fully controlled —
@@ -165,7 +141,7 @@ export interface ThemeProviderProps {
    * forwarded to the optional wrapper element rendered when either is present.
    *
    * "wrapper" — applies the class to the wrapper element (controlled by `as`).
-   * Portals that render outside the wrapper must use usePortalThemeClass().
+   * Portals that render outside the wrapper do not get the class.
    *
    * "none" — context-only mode. No theme class is written to the DOM at all.
    * Use when the host application's own provider is the sole DOM class writer

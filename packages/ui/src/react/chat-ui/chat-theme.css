@@ -11,7 +11,7 @@
  *   └── this file (.emlight / .emdark rules)  — overrides fonts/colors for desktop
  *       └── --chat-font-sans: var(--em-font-sans) — system sans (not Inter) on desktop
  *
- * Import alongside @emdash/ui/theme/theme.css and semantic.css in the host app.
+ * Import alongside @emdash/ui/theme/theme.css in the host app.
  * emdash-desktop imports this at main.tsx. The specificity of .emlight / .emdark
  * beats the :where() defaults regardless of stylesheet load order.
  *

@@ -14,7 +14,8 @@ export interface MentionItem {
   /** Stable unique identifier (e.g. a file path or issue identifier). */
   id: string;
   /**
-   * Serialization label — written as `@label` in clipboard / plain-text output.
+   * Serialization target — file and issue mentions are written as
+   * `@[name](label)`, other kinds as `@label`.
    * Typically the full path for files.
    */
   label: string;

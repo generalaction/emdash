@@ -24,7 +24,6 @@ import {
 } from './file-tree-header';
 import {
   ancestorPathsFor,
-  buildFlatFileRows,
   canMoveNode,
   creationTargetPath,
   dedupeDescendantPaths,
@@ -35,7 +34,6 @@ import {
   selectionRange,
   sortFileNodes,
   type ChildrenById,
-  type FileTreeFlatRow,
   type FileTreeNode,
 } from './file-tree-utils';
 import * as styles from './file-tree.css';
@@ -103,7 +101,6 @@ export interface FileTreeProps {
   openedPaths?: ReadonlySet<string>;
   isLoading?: boolean;
   error?: React.ReactNode;
-  mode?: 'tree' | 'flat';
   compactChains?: boolean;
   defaultExpanded?: 'all' | 'none';
   dnd?: FileTreeDndSpec;
@@ -144,9 +141,7 @@ interface DraftState {
   parentPath: string;
 }
 
-type RenderableData =
-  | { kind: 'node'; node: FileTreeNode; flatDirectory?: string }
-  | { kind: 'draft'; draft: DraftState };
+type RenderableData = { kind: 'node'; node: FileTreeNode } | { kind: 'draft'; draft: DraftState };
 
 function FileTreeInner(
   {
@@ -159,7 +154,6 @@ function FileTreeInner(
     openedPaths,
     isLoading = false,
     error,
-    mode = 'tree',
     compactChains = false,
     defaultExpanded = 'none',
     dnd,
@@ -229,11 +223,8 @@ function FileTreeInner(
   const targetPath = creationTargetPath(selectedNode, normalizedRootPath);
 
   const treeNodes = React.useMemo(
-    () =>
-      mode === 'flat'
-        ? buildFlatRenderableNodes(rootNodes, childrenById, draft)
-        : buildRenderableTreeNodes(rootNodes, childrenById, draft, normalizedRootPath),
-    [childrenById, draft, mode, normalizedRootPath, rootNodes]
+    () => buildRenderableTreeNodes(rootNodes, childrenById, draft, normalizedRootPath),
+    [childrenById, draft, normalizedRootPath, rootNodes]
   );
   const visibleRows = React.useMemo(
     () =>
@@ -474,9 +465,6 @@ function FileTreeInner(
           >
             {displayName(row)}
           </span>
-          {row.node.data.flatDirectory ? (
-            <span className={styles.secondary}>{row.node.data.flatDirectory}</span>
-          ) : null}
         </span>
         {state?.loadError ? (
           <span className={styles.decoration} aria-label="Folder load failed. Click to retry.">
@@ -971,23 +959,6 @@ function chainNodes(row: TreeRow<RenderableData>): FileTreeNode[] {
 /** Symlinked folders stay separate rows so a compacted chain never follows a link. */
 function canCompactRow(node: TreeNode<RenderableData>): boolean {
   return node.data.kind === 'node' && node.data.node.type === 'directory';
-}
-
-function buildFlatRenderableNodes(
-  rootNodes: readonly FileTreeNode[],
-  childrenById: ChildrenById,
-  draft: DraftState | null
-): TreeNode<RenderableData>[] {
-  const rows = buildFlatFileRows(rootNodes, childrenById);
-  const nodes = rows.map((row) => flatTreeNode(row));
-  return draft ? [draftTreeNode(draft), ...nodes] : nodes;
-}
-
-function flatTreeNode(row: FileTreeFlatRow): TreeNode<RenderableData> {
-  return {
-    id: normalizeFileTreePath(row.node.path),
-    data: { kind: 'node', node: row.node, flatDirectory: row.directory },
-  };
 }
 
 function draftTreeNode(draft: DraftState): TreeNode<RenderableData> {

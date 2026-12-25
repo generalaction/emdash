@@ -1,5 +1,4 @@
 import { compareFileNames } from '@emdash/shared/util';
-import type { TreeNode } from '../../patterns/tree-view';
 
 export type FileTreeNodeType = 'file' | 'directory' | 'symlink';
 export type FileTreeSymlinkTargetKind = 'file' | 'directory' | 'other' | 'missing' | 'outside-root';
@@ -20,30 +19,9 @@ export interface FileTreeNode {
 
 export type ChildrenById = ReadonlyMap<string | null, readonly FileTreeNode[]>;
 
-export interface FileTreeFlatRow {
-  node: FileTreeNode;
-  directory: string;
-}
-
 export interface FileTreeDropTarget {
   targetDir: FileTreeNode | null;
   targetDirPath: string;
-}
-
-export function buildFileTreeNodes(
-  rootNodes: readonly FileTreeNode[],
-  childrenById: ChildrenById
-): TreeNode<FileTreeNode>[] {
-  return sortFileNodes(rootNodes).map((node) => toTreeNode(node, childrenById));
-}
-
-export function buildFlatFileRows(
-  rootNodes: readonly FileTreeNode[],
-  childrenById: ChildrenById
-): FileTreeFlatRow[] {
-  const rows: FileTreeFlatRow[] = [];
-  appendFlatRows(rows, sortFileNodes(rootNodes), childrenById);
-  return rows;
 }
 
 export function sortFileNodes(nodes: readonly FileTreeNode[]): FileTreeNode[] {
@@ -186,31 +164,4 @@ export function dedupeDescendantPaths(paths: readonly string[]): string[] {
     deduped.push(path);
   }
   return deduped;
-}
-
-function toTreeNode(node: FileTreeNode, childrenById: ChildrenById): TreeNode<FileTreeNode> {
-  if (!isExpandableFileTreeNode(node)) return { id: node.id, data: node };
-  const children = sortFileNodes(childrenById.get(node.id) ?? []).map((child) =>
-    toTreeNode(child, childrenById)
-  );
-  return { id: node.id, data: node, children };
-}
-
-function appendFlatRows(
-  rows: FileTreeFlatRow[],
-  nodes: readonly FileTreeNode[],
-  childrenById: ChildrenById
-) {
-  for (const node of nodes) {
-    if (isOpenableFileTreeNode(node)) {
-      rows.push({ node, directory: directoryLabel(node) });
-      continue;
-    }
-    appendFlatRows(rows, sortFileNodes(childrenById.get(node.id) ?? []), childrenById);
-  }
-}
-
-function directoryLabel(node: FileTreeNode): string {
-  const parentPath = node.parentPath ? normalizeFileTreePath(node.parentPath) : '';
-  return parentPath;
 }

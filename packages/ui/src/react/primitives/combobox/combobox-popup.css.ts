@@ -134,17 +134,3 @@ export const popupItemDescription = style({
   fontSize: tokenVars.textXs,
   color: vars.foregroundMuted,
 });
-
-export const popupDismiss = style({
-  display: 'inline-flex',
-  width: '1rem',
-  height: '1rem',
-  flexShrink: 0,
-  alignItems: 'center',
-  justifyContent: 'center',
-  borderRadius: tokenVars.radiusSm,
-  opacity: 0.5,
-  selectors: {
-    '&:hover': { opacity: 1 },
-  },
-});

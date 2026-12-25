@@ -58,8 +58,7 @@ function useBrailleFrame(frames: readonly string[]) {
 
 /**
  * Terminal-style braille-frame text spinner. Inherits the ambient font size,
- * so size it through the surrounding text context (AgentStatus sizes it via
- * its bounding box).
+ * so size it through the surrounding text context.
  */
 function BrailleSpinner({ variant = 'dots', className, ...props }: BrailleSpinnerProps) {
   const frame = useBrailleFrame(variant === 'wave' ? WAVE_FRAMES : DOTS_FRAMES);

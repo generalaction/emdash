@@ -65,33 +65,6 @@ function PageLayoutRoot({
   );
 }
 
-// ── Sidebar (bare slot) ───────────────────────────────────────────────────────
-
-export interface PageSidebarProps extends React.HTMLAttributes<HTMLDivElement> {
-  /**
-   * Adds an Electron window drag region so the sidebar is draggable.
-   * Default: false.
-   */
-  draggable?: boolean;
-}
-
-/**
- * PageLayout.Sidebar — a bare sticky wrapper for custom sidebar content.
- *
- * Use this when you need full control over the sidebar contents.
- * For a standard nav-item list, prefer `PageLayout.SidebarMenu` instead.
- */
-function Sidebar({ draggable = false, className, children, ...props }: PageSidebarProps) {
-  return (
-    <div
-      className={cx(styles.sidebarWrapper, draggable && styles.dragRegion, className)}
-      {...props}
-    >
-      {children}
-    </div>
-  );
-}
-
 // ── Content ───────────────────────────────────────────────────────────────────
 
 export interface PageContentProps extends React.HTMLAttributes<HTMLDivElement> {
@@ -112,4 +85,4 @@ function Content({ maxWidth = '4xl', className, ...props }: PageContentProps) {
   return <div className={cx(styles.content({ maxWidth }), className)} {...props} />;
 }
 
-export { PageLayoutRoot, Sidebar, Content };
+export { PageLayoutRoot, Content };

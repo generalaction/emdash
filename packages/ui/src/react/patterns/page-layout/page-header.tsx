@@ -35,10 +35,9 @@ export interface PageHeaderProps {
  * PageLayout.Header — a page-section heading with an optional description,
  * action slot, and bottom separator.
  *
- * Generalizes `PageHeader` from the desktop app: title + description + actions
- * (e.g. SearchInput + Button) + a 1px separator. The `sticky` variant pins the
- * header to `top: 0` so it stays visible during scroll, matching the behavior
- * of Library and Settings tab headers.
+ * Title + description + actions (e.g. SearchInput + Button) + a 1px separator.
+ * The `sticky` variant pins the header to `top: 0` so it stays visible during
+ * scroll, matching the behavior of Library and Settings tab headers.
  *
  * Usage:
  * ```tsx

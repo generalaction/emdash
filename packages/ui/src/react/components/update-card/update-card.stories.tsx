@@ -1,5 +1,4 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import * as React from 'react';
 import { UpdateCard, type UpdateStatus } from './update-card';
 
 const meta = {

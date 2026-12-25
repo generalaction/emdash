@@ -1,6 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { AlertCircleIcon } from 'lucide-react';
-import * as React from 'react';
 import { StatusIcon } from './status-icon';
 
 const meta: Meta<typeof StatusIcon> = {

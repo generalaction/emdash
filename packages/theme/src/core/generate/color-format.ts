@@ -2,8 +2,6 @@
  * generate/color-format.ts
  *
  * Shared color formatting and contrast utilities used across the generate/ modules.
- * Consolidates the duplicated toP3String / toSrgbString / pickContrastColor / resolveRef
- * that previously lived independently in ramp.ts, surfaces.ts, fill-gaps.ts, and syntax.ts.
  */
 
 import Color from 'colorjs.io';

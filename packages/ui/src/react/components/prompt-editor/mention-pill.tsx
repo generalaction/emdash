@@ -90,7 +90,6 @@ export function MentionPill({
             <X style={{ width: '0.625rem', height: '0.625rem' }} />
           </button>
         </span>
-        {/* Display name */}
         <span className={styles.pillName}>{name}</span>
       </span>
     </NodeViewWrapper>

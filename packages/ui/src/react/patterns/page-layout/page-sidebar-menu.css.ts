@@ -1,6 +1,5 @@
 import { style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
-import type { RecipeVariants } from '@vanilla-extract/recipes';
 import { narrowSidebar } from './page-layout.css';
 import { vars } from '@theme/core/contract/contract.css';
 import { tokenVars } from '@theme/tokens.css';
@@ -121,9 +120,7 @@ export const navItem = recipe({
   },
 });
 
-export type NavItemVariants = NonNullable<RecipeVariants<typeof navItem>>;
-
-// ── Icon + external-link icon ─────────────────────────────────────────────────
+// ── Nav item parts (icon, label, badge, external icon) ───────────────────────
 
 export const navItemIcon = style({
   color: 'inherit',
@@ -149,22 +146,7 @@ export const externalIcon = style({
   marginLeft: 'auto',
 });
 
-// ── Divider ───────────────────────────────────────────────────────────────────
-
-export const divider = style({
-  width: '100%',
-  paddingTop: '0.5rem',
-  paddingBottom: '0.5rem',
-  selectors: {
-    '&::before': {
-      content: "''",
-      display: 'block',
-      width: '100%',
-      height: '1px',
-      backgroundColor: vars.border,
-    },
-  },
-});
+// ── Section label ────────────────────────────────────────────────────────────
 
 export const sectionLabel = style({
   width: '100%',

@@ -151,18 +151,6 @@ describe('serializeMentionLabel', () => {
     );
   });
 
-  it('emits angle-bracket destination for a file path containing spaces', () => {
-    expect(serializeMentionLabel('/Users/me/My Project/foo.ts', 'file')).toBe(
-      '@[/Users/me/My Project/foo.ts](</Users/me/My Project/foo.ts>)'
-    );
-  });
-
-  it('emits angle-bracket destination for a path with parentheses', () => {
-    expect(serializeMentionLabel('/tmp/foo (copy).ts', 'file')).toBe(
-      '@[/tmp/foo (copy).ts](</tmp/foo (copy).ts>)'
-    );
-  });
-
   it('escapes a non-file kind when the label has spaces', () => {
     expect(serializeMentionLabel('my issue label', 'issue')).toBe(
       '@[my issue label](<my issue label>)'
@@ -170,25 +158,9 @@ describe('serializeMentionLabel', () => {
     expect(serializeMentionLabel('my issue label', null)).toBe('@my issue label');
   });
 
-  it('emits @[label](target) for an absolute path with no special chars', () => {
-    expect(serializeMentionLabel('/Users/me/projects/emdash/src/main.ts', 'file')).toBe(
-      '@[/Users/me/projects/emdash/src/main.ts](/Users/me/projects/emdash/src/main.ts)'
-    );
-  });
-
   it('uses name as bracket label when provided', () => {
     expect(serializeMentionLabel('/path/to/file.ts', 'file', 'file.ts')).toBe(
       '@[file.ts](/path/to/file.ts)'
     );
   });
-
-  it('uses name as bracket label with angle-bracket target for spaced paths', () => {
-    expect(serializeMentionLabel('/Users/me/My Project/foo.ts', 'file', 'foo.ts')).toBe(
-      '@[foo.ts](</Users/me/My Project/foo.ts>)'
-    );
-  });
 });
-
-// ── Shared grammar tests (stringifyMention) ───────────────────────────────────
-// These are co-located here since serializeMentionLabel delegates to stringifyMention.
-// The canonical grammar tests live in packages/shared/src/markdown/mention-grammar.test.ts.
