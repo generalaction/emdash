@@ -3,10 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { cn } from '@core/primitives/styling/browser/cn';
 import type { TabHost } from '@core/primitives/workbench-shell/browser/tabs/core/tab-host';
-import type {
-  ResolvedTab,
-  TabViewContext,
-} from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
+import type { ResolvedTab } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
 import { usePaneContext } from '../pane-context';
 import { DraggableTab } from './draggable-tab';
 import { TabCloseButton } from './tab-close-button';
@@ -18,7 +15,6 @@ import { TabTitle } from './tab-title';
 export interface GenericTabItemProps {
   tab: ResolvedTab;
   host: TabHost;
-  ctx: TabViewContext;
   /** Plain visible text; used as the default tooltip base and rename commit basis. */
   label: string;
   /** Tooltip base when different from label (e.g. full file path); preview hint appended. */
@@ -56,7 +52,6 @@ export interface GenericTabItemProps {
 export const GenericTabItem = observer(function GenericTabItem({
   tab,
   host,
-  ctx,
   label,
   tooltip,
   preSlot,
@@ -98,7 +93,7 @@ export const GenericTabItem = observer(function GenericTabItem({
   const fullTitle = tab.isPreview ? `${base} (preview — double-click to keep)` : base;
 
   return (
-    <TabContextMenu tab={tab} host={host} ctx={ctx} kindCommands={kindCommands}>
+    <TabContextMenu tab={tab} host={host} kindCommands={kindCommands}>
       <DraggableTab id={tab.tabId}>
         <div
           role="button"

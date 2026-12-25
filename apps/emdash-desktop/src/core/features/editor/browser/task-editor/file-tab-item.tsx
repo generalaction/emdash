@@ -36,7 +36,6 @@ function fileTabErrorTooltip(status: ContentStatus): string | undefined {
 export const FileTabBarItem = observer(function FileTabBarItem({
   tab,
   host,
-  ctx,
 }: TabBarItemProps<FileTabResource>) {
   const resource = tab.resource;
   const taskView = useTaskComposition();
@@ -72,7 +71,6 @@ export const FileTabBarItem = observer(function FileTabBarItem({
     <GenericTabItem
       tab={tab}
       host={host}
-      ctx={ctx}
       label={fileName}
       tooltip={tooltip}
       preSlot={

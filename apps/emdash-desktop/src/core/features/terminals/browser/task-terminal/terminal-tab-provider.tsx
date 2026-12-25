@@ -112,14 +112,11 @@ function TerminalIcon() {
 const TerminalTabBarItem = observer(function TerminalTabBarItem({
   tab,
   host,
-  ctx,
 }: TabBarItemProps<TerminalTabResourceView>) {
   const terminal = tab.resource.terminal;
   const label = terminal?.data.name ?? 'Terminal';
 
-  return (
-    <GenericTabItem tab={tab} host={host} ctx={ctx} label={label} preSlot={<TerminalIcon />} />
-  );
+  return <GenericTabItem tab={tab} host={host} label={label} preSlot={<TerminalIcon />} />;
 });
 
 const TerminalTabBarItemDragPreview = observer(function TerminalTabBarItemDragPreview({

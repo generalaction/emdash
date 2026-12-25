@@ -84,14 +84,12 @@ export type AcpSubagentTab = AcpSubagentTabResource | MissingConversationTab;
 const AcpSubagentTabBarItem = observer(function AcpSubagentTabBarItem({
   tab,
   host,
-  ctx,
 }: TabBarItemProps<AcpSubagentTab>) {
   if (!tab.resource.store) return null;
   return (
     <GenericTabItem
       tab={tab}
       host={host}
-      ctx={ctx}
       label={labelOf(tab.resource)}
       preSlot={
         <ConversationAgentIcon

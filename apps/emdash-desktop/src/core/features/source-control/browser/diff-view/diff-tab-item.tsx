@@ -28,7 +28,6 @@ export function diffGroupSuffix(diffGroup: DiffTabResource['diffGroup']): string
 export const DiffTabBarItem = observer(function DiffTabBarItem({
   tab,
   host,
-  ctx,
 }: TabBarItemProps<DiffTabResource>) {
   const resource = tab.resource;
   const fileName = resource.path.split('/').pop() ?? 'Untitled';
@@ -38,7 +37,6 @@ export const DiffTabBarItem = observer(function DiffTabBarItem({
     <GenericTabItem
       tab={tab}
       host={host}
-      ctx={ctx}
       label={fileName}
       tooltip={`${resource.path} ${suffix}`}
       preSlot={
