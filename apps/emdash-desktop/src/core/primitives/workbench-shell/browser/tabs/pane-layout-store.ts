@@ -58,6 +58,12 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
   private readonly _onActiveTabChange: ((tabId: string | undefined) => void) | undefined;
   private readonly _onPaneDestroyed: ((paneId: string) => void) | undefined;
   private readonly _activeTabDisposer: () => void;
+  private _hydrating = false;
+  private readonly _pendingOpens: Array<{
+    kind: string;
+    args: Record<string, unknown>;
+    config?: TabOpenOptions;
+  }> = [];
 
   constructor(
     registry: R,
@@ -284,6 +290,10 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
   /** Untyped overload used internally (handles, fallback from unknown registries). */
   open(kind: string, args: Record<string, unknown>, config?: TabOpenOptions): void;
   open(kind: string, args: Record<string, unknown>, config?: TabOpenOptions): void {
+    if (this._hydrating) {
+      this._pendingOpens.push({ kind, args, config });
+      return;
+    }
     const previewFlag = !!config?.preview;
     const overrideStateFlag = !!config?.overrideState;
     const resolvedTarget: OpenTarget = config?.target ?? 'active';
@@ -363,9 +373,7 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
   }
 
   restoreSnapshot(snapshot: TabGroupsSnapshot): void {
-    for (let i = 1; i < this.groups.length; i++) {
-      this.groups[i].pane.dispose();
-    }
+    for (const group of this.groups) group.pane.dispose();
     this.groups.splice(0, this.groups.length);
 
     for (const g of snapshot.groups) {
@@ -389,12 +397,19 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
   async hydrate(): Promise<boolean> {
     const memento = this._snapshotMemento;
     if (!memento) return false;
-    await memento.ready;
-    if (!memento.hasStoredValue) return false;
-    const snapshot = memento.read();
-    if (snapshot.groups.length === 0) return false;
-    this.restoreSnapshot(snapshot);
-    return true;
+    this._hydrating = true;
+    try {
+      await memento.ready;
+      if (!memento.hasStoredValue) return false;
+      const snapshot = memento.read();
+      if (snapshot.groups.length === 0) return false;
+      this.restoreSnapshot(snapshot);
+      return true;
+    } finally {
+      this._hydrating = false;
+      const pending = this._pendingOpens.splice(0);
+      for (const request of pending) this.open(request.kind, request.args, request.config);
+    }
   }
 
   /** Starts persisting snapshot changes. Call after hydrate() so the baseline

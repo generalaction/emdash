@@ -338,7 +338,7 @@ describe('runLegacyPort', () => {
       );
     legacy.close();
 
-    await expect(runLegacyPort(tmpDir, { appDb, stateStore })).rejects.toThrow();
+    await runLegacyPort(tmpDir, { appDb, stateStore });
 
     const projectsAfterSecondRun = appDb
       .prepare(`SELECT COUNT(*) AS count FROM projects`)

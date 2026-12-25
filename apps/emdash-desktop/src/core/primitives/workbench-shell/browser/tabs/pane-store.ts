@@ -639,16 +639,21 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
     if (opts?.activate) this.activeTabId = entry.tabId;
   }
 
-  private _removeTab(id: string, options?: { userInitiated?: boolean; keptTabId?: string }): void {
+  private _removeTab(
+    id: string,
+    options?: { userInitiated?: boolean; keptTabId?: string; recordHistory?: boolean }
+  ): void {
     const entry = this.entries.get(id);
     if (!entry) return;
     const resource = this._resources.get(id);
 
     // Record for reopen history before removing.
     const index = this.tabOrder.indexOf(id);
-    this._closedTabHistory.push({ desc: descriptorOf(entry), index });
-    if (this._closedTabHistory.length > PaneStore._MAX_CLOSED_HISTORY) {
-      this._closedTabHistory.shift();
+    if (options?.recordHistory !== false) {
+      this._closedTabHistory.push({ desc: descriptorOf(entry), index });
+      if (this._closedTabHistory.length > PaneStore._MAX_CLOSED_HISTORY) {
+        this._closedTabHistory.shift();
+      }
     }
 
     this._disposeEntry(id);
@@ -678,10 +683,13 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
       pin: action(() => {
         entry.isPreview = false;
       }),
-      close: (opts?: { force?: boolean }): Promise<boolean> => {
+      close: (opts?: { force?: boolean; recordHistory?: boolean }): Promise<boolean> => {
         // A split or drag transfers the resource, not its handle. Resolve the owner
         // again on removal: the tab can also move while an async veto is pending.
-        const remove = () => this._paneForTab(entry.tabId)?._removeTab(entry.tabId);
+        const remove = () =>
+          this._paneForTab(entry.tabId)?._removeTab(entry.tabId, {
+            recordHistory: opts?.recordHistory,
+          });
         if (opts?.force) {
           runInAction(remove);
           return Promise.resolve(true);

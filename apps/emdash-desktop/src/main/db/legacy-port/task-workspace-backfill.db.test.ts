@@ -224,10 +224,7 @@ describe('ensureImportedTaskWorkspaces', () => {
     });
 
     expect(() =>
-      ensureImportedTaskWorkspaces(
-        fixture.db,
-        new Map([['task-conflicting-path', '/repo/local']])
-      )
+      ensureImportedTaskWorkspaces(fixture.db, new Map([['task-conflicting-path', '/repo/local']]))
     ).not.toThrow();
 
     const [task] = await fixture.db

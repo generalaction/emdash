@@ -96,16 +96,17 @@ export class NavigationHistoryStore {
    *
    */
   prune(predicate: (entry: HistoryEntry) => boolean): void {
-    const currentEntry = this.current;
     const oldIndex = this.index;
-    this.entries = flatten(this.entries.filter((entry) => !predicate(entry)));
-    const newIndex = currentEntry ? this.entries.indexOf(currentEntry) : -1;
+    const originalEntries = this.entries;
+    const survivors = originalEntries.filter((entry) => !predicate(entry));
+    this.entries = flatten(survivors);
+    const survivorsBeforeCursor = originalEntries
+      .slice(0, Math.max(0, oldIndex + 1))
+      .filter((entry) => !predicate(entry));
     this.index =
-      newIndex !== -1
-        ? newIndex
-        : this.entries.length === 0
-          ? -1
-          : Math.min(oldIndex, this.entries.length - 1);
+      this.entries.length === 0
+        ? -1
+        : Math.min(Math.max(survivorsBeforeCursor.length - 1, 0), this.entries.length - 1);
     this.onDidChange.emit(undefined);
   }
 

@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
     whenReady: ReturnType<typeof vi.fn>;
   },
   showMainWindow: vi.fn(),
+  focusRecoveryWindow: vi.fn(),
 }));
 
 vi.mock('electron', async () => {
@@ -30,6 +31,9 @@ vi.mock('@main/host/file-logger', () => ({
 vi.mock('@main/host/protocol', () => ({ registerAppScheme: vi.fn() }));
 vi.mock('@main/lib/logger', () => ({ log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
 vi.mock('@main/host/window', () => ({ showMainWindow: mocks.showMainWindow }));
+vi.mock('@main/host/recovery/recovery-window', () => ({
+  focusRecoveryWindow: mocks.focusRecoveryWindow,
+}));
 
 const packaged = { isDev: false } as AppConfig;
 
@@ -38,6 +42,7 @@ beforeEach(() => {
   mocks.app.requestSingleInstanceLock.mockReset().mockReturnValue(true);
   mocks.app.quit.mockReset();
   mocks.showMainWindow.mockReset();
+  mocks.focusRecoveryWindow.mockReset();
 });
 
 // c6aaf473cb: launching the app while the auto-updater restarted it started a
@@ -51,6 +56,13 @@ describe('prepareElectron single-instance lock', () => {
     );
     expect(mocks.app.quit).toHaveBeenCalledOnce();
     expect(mocks.app.whenReady).not.toHaveBeenCalled();
+  });
+
+  it('focuses the recovery window instead of opening the main window before boot is ready', async () => {
+    await prepareElectron(packaged, { windowPhaseReady: false });
+    mocks.app.emit('activate');
+    await vi.waitFor(() => expect(mocks.focusRecoveryWindow).toHaveBeenCalledOnce());
+    expect(mocks.showMainWindow).not.toHaveBeenCalled();
   });
 
   it('focuses the existing window when a second instance launches', async () => {

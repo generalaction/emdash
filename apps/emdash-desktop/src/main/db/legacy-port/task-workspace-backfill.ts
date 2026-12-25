@@ -184,12 +184,7 @@ export function ensureImportedTaskWorkspaces(
           const importedPath = workspacePaths.get(row.taskId) ?? null;
           const path =
             importedPath &&
-            hasLiveWorkspaceAtPath(
-              tx,
-              host.location,
-              host.sshConnectionId,
-              importedPath
-            )
+            hasLiveWorkspaceAtPath(tx, host.location, host.sshConnectionId, importedPath)
               ? null
               : importedPath;
           tx.insert(workspaces)

@@ -25,6 +25,7 @@ export function AppShutdownLifecycle() {
       // All dirty buffers — file tabs and editable diffs alike — live in the
       // app-global OpenFileStore.
       const dirtyCount = openFileStore.dirtyEntries().length;
+      let discardAfterConfirm = false;
       if (dirtyCount > 0) {
         const outcome = await openUnsavedChangesModal({ count: dirtyCount });
         if (!outcome.success || activeRequestId.current !== requestId) return false;
@@ -39,7 +40,7 @@ export function AppShutdownLifecycle() {
               return false;
             }
           } else {
-            openFileStore.discardAllDirty();
+            discardAfterConfirm = true;
           }
         } catch (error) {
           log.error('Failed to resolve unsaved files before quit:', error);
@@ -56,7 +57,9 @@ export function AppShutdownLifecycle() {
         description: describeShutdownImpact(summary),
         confirmLabel: 'Quit',
       });
-      return confirmation.success && activeRequestId.current === requestId;
+      if (!confirmation.success || activeRequestId.current !== requestId) return false;
+      if (discardAfterConfirm) openFileStore.discardAllDirty();
+      return true;
     },
     [openConfirmQuitModal, openUnsavedChangesModal]
   );

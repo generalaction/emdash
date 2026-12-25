@@ -31,16 +31,15 @@ export function registerExternalLinkHandlers(win: BrowserWindow, rendererUrl: st
 
   // Handle window.open and target="_blank"
   wc.setWindowOpenHandler(({ url }) => {
-    if (!isInternalAppUrl(url, rendererUrl) && /^https?:\/\//i.test(url)) {
+    if (/^(?:https?:\/\/|mailto:)/i.test(url)) {
       requestExternalLinkOpen(url);
-      return { action: 'deny' };
     }
-    return { action: 'allow' };
+    return { action: 'deny' };
   });
 
   // Intercept navigations that would leave the app
   wc.on('will-navigate', (event, url) => {
-    if (!isInternalAppUrl(url, rendererUrl) && /^https?:\/\//i.test(url)) {
+    if (!isInternalAppUrl(url, rendererUrl) && /^(?:https?:\/\/|mailto:)/i.test(url)) {
       event.preventDefault();
       requestExternalLinkOpen(url);
     }

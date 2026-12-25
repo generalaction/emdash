@@ -67,7 +67,7 @@ export interface TabHandle {
    * Pass { force: true } to skip the veto (programmatic/auto-close).
    * Returns a promise that resolves to true if the tab was actually closed.
    */
-  close(opts?: { force?: boolean }): Promise<boolean>;
+  close(opts?: { force?: boolean; recordHistory?: boolean }): Promise<boolean>;
   /**
    * Open a tab in the view that owns this handle.
    * `kind` selects the provider; `args` are the domain open-args (the "searchParams");

@@ -33,6 +33,7 @@ describe('resolveDefaultDatabasePath', () => {
     const userData = join(root, 'profile');
     const previousPath = join(userData, 'emdash3.db');
     const temporaryPath = join(userData, 'emdash4.db.tmp');
+    mkdirSync(userData, { recursive: true });
 
     const previous = new Database(previousPath);
     previous.exec('CREATE TABLE imported (value TEXT); CREATE TABLE app_secrets (key TEXT);');
@@ -47,7 +48,9 @@ describe('resolveDefaultDatabasePath', () => {
     expect(existsSync(temporaryPath)).toBe(false);
     const current = new Database(currentPath, { readonly: true });
     expect(current.prepare('SELECT value FROM imported').get()).toEqual({ value: 'kept' });
-    expect(current.prepare('SELECT COUNT(*) AS count FROM app_secrets').get()).toEqual({ count: 0 });
+    expect(current.prepare('SELECT COUNT(*) AS count FROM app_secrets').get()).toEqual({
+      count: 0,
+    });
     current.close();
   });
 

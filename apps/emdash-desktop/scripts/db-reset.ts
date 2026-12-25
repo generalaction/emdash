@@ -20,12 +20,7 @@ export type DbResetOptions = {
   xdgConfigHome?: string | undefined;
 };
 
-const SIBLING_SUFFIXES = [
-  '-file-search',
-  '-automations',
-  '-operations',
-  '-editor-buffers',
-];
+const SIBLING_SUFFIXES = ['-file-search', '-automations', '-operations', '-editor-buffers'];
 const SIDECAR_SUFFIXES = ['', '-wal', '-shm'];
 
 /** Mirrors the app's sibling-path derivation (see file-search/database-path.ts). */
@@ -91,7 +86,9 @@ export function runDbReset(
 ): string[] {
   const dir = options.dbFile ? path.dirname(options.dbFile) : defaultUserDataDir(options);
   if (!options.force && (options.isProduction ?? isProductionUserDataDir(options, dir))) {
-    throw new Error(`Refusing to reset the production profile at ${dir}. Pass --force to continue.`);
+    throw new Error(
+      `Refusing to reset the production profile at ${dir}. Pass --force to continue.`
+    );
   }
   const targets = resolveDbResetTargets(options);
   for (const target of targets) {
