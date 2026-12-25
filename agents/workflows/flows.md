@@ -185,8 +185,6 @@ doctor lists any that are active.
 | `WAITLIST_API_URL` | Development builds only: send waitlist signups to another API, e.g. a local emdash.com dev server, instead of `https://emdash.com/api/waitlist` |
 | `EMDASH_SKIP_ELECTRON_REBUILD=1` | Skip the Electron-ABI rebuild in postinstall (CI sets this implicitly via `--ignore-scripts`) |
 | `EMDASH_DISABLE_NATIVE_DB=1` | Run without the native better-sqlite3 (also skips its rebuild) |
-| `EMDASH_DISABLE_PTY=1` | Run without PTY support |
 | `EMDASH_TEST_SKIP_BROWSER=1` | Omit the Playwright-backed `browser` Vitest projects locally |
 | `EMDASH_FORCE_BOOT_FAILURE=1` | Force the boot-failure path for recovery testing |
 | `TELEMETRY_ENABLED=false` | Disable telemetry |
-| `CODEX_SANDBOX_MODE`, `CODEX_APPROVAL_POLICY` | Override Codex provider sandbox/approval behavior |
