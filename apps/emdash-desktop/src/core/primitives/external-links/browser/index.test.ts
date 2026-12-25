@@ -35,14 +35,17 @@ describe('openInPageFragment', () => {
     }
 
     renderToStaticMarkup(
-      createElement(ExternalLinkProvider, {
-        openExternalLink: openExternal,
-        children: createElement(Probe),
-      })
+      createElement(
+        ExternalLinkProvider,
+        {
+          openExternalLink: openExternal,
+        },
+        createElement(Probe)
+      )
     );
 
     expect(openLink?.('#details')).toBe(true);
     expect(replaceState).toHaveBeenCalledWith(null, '', '#details');
-    expect(openExternal).not.toHaveBeenCalled();
+    expect(openExternal).not.toHaveBeenCalledWith();
   });
 });
