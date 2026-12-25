@@ -772,6 +772,8 @@ export class AcpChatStore {
     }
     const providerId = conversationRegistry.get(this.taskId)?.conversations.get(this.conversationId)
       ?.data.providerId;
+    // Read before attaching: if the host changes meanwhile, the session belongs to the older one.
+    const host = this.hostAccess?.state;
     let clientSession: AcpLiveSession | null = null;
     try {
       const attachedSession = await AcpLiveSession.create(this.conversationId);
@@ -784,6 +786,7 @@ export class AcpChatStore {
       runInAction(() => {
         this.session?.dispose();
         this.session = attachedSession;
+        if (host?.kind === 'ready') this._attachedHostGeneration = host.hostGeneration;
         this._markUnconfirmedReattached();
         const edit = this._returnEdit;
         if (edit) {
@@ -897,7 +900,11 @@ export class AcpChatStore {
             runInAction(() => {
               this.loadError = loadError;
             });
-            if (error instanceof AcpStartError) return;
+            if (error instanceof AcpStartError) {
+              // Recovery replaced the first load, which can no longer end it itself.
+              if (this._bootstrapped && this.historyLoading) this._failBootstrap(loadError);
+              return;
+            }
           }
           await systemClock.sleep(Math.min(1_000 * 2 ** attempt++, 15_000), {
             signal: scope.signal,
