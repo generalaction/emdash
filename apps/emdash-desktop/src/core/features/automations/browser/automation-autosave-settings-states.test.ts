@@ -1410,14 +1410,6 @@ describe('automation auto-save with the real branch name hook', () => {
     const savedWorkspaces = () =>
       saved().map((patch) => patch.taskConfig.workspaceConfig.workspace);
 
-    it('saves the worktree picked to reuse, not the repository root', async () => {
-      await openWith(inRepository);
-      await act(async () => form().workspaceConfig.setSelectedWorkspaceId('ws-2'));
-
-      expect(savedWorkspaces()).toEqual([{ kind: 'repository-instance', workspaceId: 'ws-2' }]);
-      expectStoredMatchesForm(1);
-    });
-
     it.each(['workspace-1', 'ws-2', 'ws-archived', 'ws-unlinked', 'ws-adopted'])(
       'stores %s when it is picked to reuse',
       async (workspaceId) => {
