@@ -40,7 +40,6 @@ export const AutomationDetailView = observer(function AutomationDetailView({
   onToggleEnabled,
 }: AutomationDetailViewProps) {
   const [activeTab, setActiveTab] = useState<AutomationTab>('runs');
-  const [cronError, setCronError] = useState<string | null>(null);
   const availability = useAutomationTargetAvailability(automation.projectId);
   const runtimeAvailability = availability.data ?? {
     available: false as const,
@@ -170,12 +169,7 @@ export const AutomationDetailView = observer(function AutomationDetailView({
         {activeTab === 'settings' && (
           <AutomationSettingsFields
             state={formState}
-            cronError={cronError}
-            onCronExprChange={(expr) => {
-              setCronExpr(expr);
-              setCronError(null);
-            }}
-            onCronErrorClear={() => setCronError(null)}
+            onCronExprChange={setCronExpr}
             onPromptBlur={handlePromptBlur}
             error={saveError}
             disabled={!canEdit}

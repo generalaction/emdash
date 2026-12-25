@@ -10,9 +10,7 @@ import type { AutomationFormState } from '../useAutomationFormState';
 
 interface AutomationSettingsFieldsProps {
   state: AutomationFormState;
-  cronError: string | null;
   onCronExprChange: (expr: string) => void;
-  onCronErrorClear: () => void;
   onPromptBlur?: () => void;
   error?: string | null;
   disabled?: boolean;
@@ -20,9 +18,7 @@ interface AutomationSettingsFieldsProps {
 
 export function AutomationSettingsFields({
   state,
-  cronError,
   onCronExprChange,
-  onCronErrorClear,
   onPromptBlur,
   error,
   disabled = false,
@@ -49,14 +45,7 @@ export function AutomationSettingsFields({
         </Field.Root>
         <Field.Root>
           <Label>Schedule</Label>
-          <CronPicker
-            value={cronExpr}
-            onChange={(nextCronExpr) => {
-              onCronExprChange(nextCronExpr);
-              onCronErrorClear();
-            }}
-          />
-          {cronError && <Field.Error match>{cronError}</Field.Error>}
+          <CronPicker value={cronExpr} onChange={onCronExprChange} />
         </Field.Root>
         <TaskStateProvider
           workspaceConfig={workspaceConfig}
