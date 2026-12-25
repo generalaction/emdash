@@ -1,5 +1,5 @@
 import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
-import type { McpServer } from '@emdash/core/primitives/mcp/api';
+import type { McpCatalogEntry, McpServer } from '@emdash/core/primitives/mcp/api';
 import { err, ok } from '@emdash/shared';
 import { toast } from '@emdash/ui/react/primitives';
 import { defineContract } from '@emdash/wire/rpc';
@@ -8,10 +8,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { getMcpClient } from '@core/features/mcp/api/browser/client';
 import { seedSliceWire } from '@core/primitives/wire/browser/testing';
 import { mcpContract, mcpDomain } from '../api';
+import { McpCard } from './components/McpCard';
 import { useMcps } from './components/useMcps';
 import {
   resetInstalledMcpServersLiveModelForTests,
@@ -32,6 +33,15 @@ function fakeServer(name: string): McpServer {
 // mount path — so the fake provider must be built against the domain-nested
 // def, exactly as production mounts slice contracts in the desktop wire.
 const nestedMcpContract = defineContract({ [mcpDomain]: mcpContract })[mcpDomain];
+
+const asana: McpCatalogEntry = {
+  key: 'asana',
+  name: 'Asana',
+  description: 'Asana tasks',
+  docsUrl: 'https://example.com/asana',
+  defaultConfig: { command: 'npx' },
+  credentialKeys: [],
+};
 
 describe('mcp slice through the wire seam', () => {
   const servers = cell<McpServer[]>([fakeServer('context7')]);
@@ -101,6 +111,29 @@ describe('mcp slice through the wire seam', () => {
     } finally {
       notify.mockRestore();
       queries.clear();
+    }
+  });
+
+  it('Enter on the docs button does not open the drawer', async () => {
+    const onAdd = vi.fn();
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    try {
+      await act(async () =>
+        root.render(<McpCard catalogEntry={asana} providers={[]} onAdd={onAdd} />)
+      );
+      container.querySelector<HTMLElement>('[aria-label="View Asana docs"]')!.focus();
+      await userEvent.keyboard('{Enter}');
+
+      expect(open).toHaveBeenCalledWith(asana.docsUrl, '_blank', 'noopener,noreferrer');
+      expect(onAdd).not.toHaveBeenCalled();
+      // One tab stop per action, so there is no wrapper whose click reaches the card.
+      expect(container.querySelectorAll('button')).toHaveLength(2);
+
+      container.querySelector<HTMLElement>('[role="button"]')!.focus();
+      await userEvent.keyboard('{Enter}');
+      expect(onAdd).toHaveBeenCalledExactlyOnceWith(asana);
+    } finally {
+      open.mockRestore();
     }
   });
 
