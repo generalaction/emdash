@@ -1,3 +1,5 @@
+import { createTestWire, type TestWire } from '@emdash/wire/testing';
+import { vi } from 'vitest';
 import { mementosWireContract, type MementoCatalogEntry } from '@core/primitives/mementos/api';
 import { MementoClient } from '@core/primitives/mementos/browser/memento-client';
 import { MementoService } from '@core/services/mementos/node/memento-service';
@@ -6,8 +8,6 @@ import {
   mementosSqliteStore,
 } from '@core/services/mementos/node/persistence';
 import { createMementosWireController } from '@core/services/mementos/node/wire-controller';
-import { createTestWire, type TestWire } from '@emdash/wire/testing';
-import { vi } from 'vitest';
 
 export async function readyWithFakeTimers(ready: Promise<void>): Promise<void> {
   let settled = false;

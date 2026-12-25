@@ -1,14 +1,3 @@
-import {
-  DEFAULT_TRANSIENT_MAX_ENTRIES,
-  mementoKeyId,
-  mementosWireContract,
-  persistedMementosForSubjectKind,
-  type MementoCatalogEntry,
-  type MementoDef,
-  type MementoModelKey,
-  type MementoRow,
-} from '@core/primitives/mementos/api';
-import type { Subject, SubjectDef } from '@core/primitives/subjects/api';
 import { createScope, type Scope } from '@emdash/shared/concurrency';
 import type { ContractClient } from '@emdash/wire/rpc';
 import {
@@ -31,6 +20,17 @@ import {
   type IReactionDisposer,
 } from 'mobx';
 import type { z } from 'zod';
+import {
+  DEFAULT_TRANSIENT_MAX_ENTRIES,
+  mementoKeyId,
+  mementosWireContract,
+  persistedMementosForSubjectKind,
+  type MementoCatalogEntry,
+  type MementoDef,
+  type MementoModelKey,
+  type MementoRow,
+} from '@core/primitives/mementos/api';
+import type { Subject, SubjectDef } from '@core/primitives/subjects/api';
 
 // The mementos node integration test pulls this file into the node program
 // (no DOM lib), so `window` is declared structurally here; the runtime guards

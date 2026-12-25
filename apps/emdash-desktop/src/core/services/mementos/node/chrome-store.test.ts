@@ -1,12 +1,12 @@
+import { defineVersionedSchema } from '@emdash/core/primitives/versioned-schema/api';
+import { reaction } from 'mobx';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 import { defineChromeStore } from '@core/primitives/chrome-stores/api';
 import { createChromeStore } from '@core/primitives/chrome-stores/browser';
 import { defineMemento } from '@core/primitives/mementos/api';
 import { MementoClient } from '@core/primitives/mementos/browser/memento-client';
 import { defineSubject } from '@core/primitives/subjects/api';
-import { defineVersionedSchema } from '@emdash/core/primitives/versioned-schema/api';
-import { reaction } from 'mobx';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { z } from 'zod';
 import { createSetup } from './testing/memento-setup';
 
 const taskSubject = defineSubject({

@@ -1,6 +1,6 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { JsonObject } from '@core/primitives/json/api';
 import { handle } from '@core/primitives/mementos/browser/testing';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Resolution } from '../api';
 import {
   workbenchHistoryMemento,

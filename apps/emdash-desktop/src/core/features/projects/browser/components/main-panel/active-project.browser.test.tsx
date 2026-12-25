@@ -1,10 +1,10 @@
-import { ProjectViewStore } from '@core/features/projects/browser/stores/project-view';
-import type { ProjectViewState } from '@core/features/projects/contributions/mementos';
-import type { MementoHandle } from '@core/primitives/mementos/browser';
 import { observable } from 'mobx';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ProjectViewStore } from '@core/features/projects/browser/stores/project-view';
+import type { ProjectViewState } from '@core/features/projects/contributions/mementos';
+import type { MementoHandle } from '@core/primitives/mementos/browser';
 import { ActiveProject } from './active-project';
 
 const state = vi.hoisted(() => ({
