@@ -41,7 +41,6 @@ import {
   spawnDetachedCommand,
 } from './utils';
 
-const FONT_CACHE_TTL_MS = 5 * 60 * 1_000;
 const MAX_AUDIO_FILE_BYTES = 20 * 1024 * 1024;
 
 const AUDIO_MIME_TYPES: Record<string, string> = {
@@ -96,9 +95,7 @@ type ShowWorkspaceItemInFolderError =
 class AppService implements Disposable {
   private readonly appLookupLifetime = new AbortController();
   private readonly installedAppDetector = createInstalledAppDetector();
-  private cachedAppVersion: string | null = null;
-  private cachedAppVersionPromise: Promise<string> | null = null;
-  private cachedInstalledFonts: { fonts: string[]; fetchedAt: number } | null = null;
+  private lastInstalledFonts: string[] | null = null;
   private emitHostEvent: (event: TerminalContextMenuEvent) => void = () => {};
   private acquireWorkspaceRuntime: WorkspaceRuntimeAcquirer | undefined;
 
@@ -108,7 +105,6 @@ class AppService implements Disposable {
   }): void {
     this.acquireWorkspaceRuntime = options.acquireWorkspaceRuntime;
     this.emitHostEvent = options.emitHostEvent;
-    void this.getCachedAppVersion();
   }
 
   dispose(): void {
@@ -117,35 +113,18 @@ class AppService implements Disposable {
   }
 
   getCachedAppVersion(): Promise<string> {
-    if (this.cachedAppVersion) return Promise.resolve(this.cachedAppVersion);
-    if (!this.cachedAppVersionPromise) {
-      this.cachedAppVersionPromise = resolveAppVersion().then((version) => {
-        this.cachedAppVersion = version;
-        return version;
-      });
-    }
-    return this.cachedAppVersionPromise;
+    return resolveAppVersion();
   }
 
-  async listInstalledFonts(
-    refresh?: boolean
-  ): Promise<{ fonts: string[]; cached: boolean; error?: string }> {
-    const now = Date.now();
-    if (
-      !refresh &&
-      this.cachedInstalledFonts &&
-      now - this.cachedInstalledFonts.fetchedAt < FONT_CACHE_TTL_MS
-    ) {
-      return { fonts: this.cachedInstalledFonts.fonts, cached: true };
-    }
+  async listInstalledFonts(): Promise<{ fonts: string[]; cached: boolean; error?: string }> {
     try {
       const fonts = await listInstalledFontsAll();
-      this.cachedInstalledFonts = { fonts, fetchedAt: now };
+      this.lastInstalledFonts = fonts;
       return { fonts, cached: false };
     } catch (error) {
       return {
-        fonts: this.cachedInstalledFonts?.fonts ?? [],
-        cached: Boolean(this.cachedInstalledFonts),
+        fonts: this.lastInstalledFonts ?? [],
+        cached: Boolean(this.lastInstalledFonts),
         error: error instanceof Error ? error.message : String(error),
       };
     }
@@ -507,9 +486,7 @@ class AppService implements Disposable {
 
     if (platformConfig?.openUrls) {
       for (const urlTemplate of platformConfig.openUrls) {
-        const url = urlTemplate
-          .replace('{{path_url}}', encodeURIComponent(target))
-          .replace('{{path}}', () => target);
+        const url = urlTemplate.replace('{{path_url}}', encodeURIComponent(target));
         try {
           await shell.openExternal(url);
           return;

@@ -49,7 +49,7 @@ vi.mock('node:os', async (importOriginal) => {
 });
 
 vi.mock('electron', () => ({
-  app: { getAppPath: vi.fn(() => ''), getVersion: vi.fn(() => '1.0.0'), quit: vi.fn() },
+  app: { getVersion: vi.fn(() => '1.0.0'), quit: vi.fn() },
   clipboard: { writeText: vi.fn() },
   dialog: { showOpenDialog: vi.fn() },
   shell: { openExternal: mocks.openExternal, openPath: vi.fn(), showItemInFolder: vi.fn() },

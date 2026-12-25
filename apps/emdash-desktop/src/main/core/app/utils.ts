@@ -1,6 +1,4 @@
 import { exec, execFile, spawn } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import {
   isFullyQualifiedWindowsPath,
   withWindowsSafeExeSearchEnv,
@@ -8,8 +6,6 @@ import {
 import { app } from 'electron';
 import { getWindowsEnvValue } from '@main/core/utils/exec';
 import { buildExternalToolEnv } from '@main/lib/childProcessEnv';
-
-const UNKNOWN_VERSION = 'unknown';
 
 function windowsPowerShellExecutable(): string {
   const root = getWindowsEnvValue(process.env, 'SystemRoot');
@@ -150,40 +146,4 @@ export const listInstalledFontsAll = async (): Promise<string[]> => {
   }
 };
 
-const readPackageVersion = async (packageJsonPath: string): Promise<string | null> => {
-  try {
-    const packageJson = JSON.parse(await readFile(packageJsonPath, 'utf-8'));
-    if (packageJson.name === 'emdash' && packageJson.version) {
-      return packageJson.version as string;
-    }
-  } catch {
-    // Ignore missing or malformed package.json; try the next path.
-  }
-  return null;
-};
-
-export const resolveAppVersion = async (): Promise<string> => {
-  try {
-    const version = app.getVersion();
-    if (version && version !== '0.0.0') return version;
-  } catch {
-    // fall through
-  }
-
-  const possiblePaths = [
-    join(__dirname, '../../package.json'),
-    join(process.cwd(), 'package.json'),
-    join(app.getAppPath(), 'package.json'),
-  ];
-
-  for (const packageJsonPath of possiblePaths) {
-    const version = await readPackageVersion(packageJsonPath);
-    if (version) return version;
-  }
-
-  try {
-    return app.getVersion();
-  } catch {
-    return UNKNOWN_VERSION;
-  }
-};
+export const resolveAppVersion = async (): Promise<string> => app.getVersion();

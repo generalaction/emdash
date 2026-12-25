@@ -69,7 +69,6 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 
 vi.mock('electron', () => ({
   app: {
-    getAppPath: vi.fn(() => ''),
     getVersion: mocks.getVersion,
     quit: vi.fn(),
   },
@@ -776,18 +775,13 @@ describe('AppService.openIn', () => {
     }
   );
 
-  it.each(dollarNames)('puts a folder named %s into an app URL unchanged', async (name) => {
+  it('opens a folder in Warp through its URL, with the folder encoded', async () => {
     setPlatform('darwin');
-    const config = OPEN_IN_APPS.warp.platforms.darwin!;
-    const original = config.openUrls;
-    config.openUrls = ['x-test://open?path={{path}}'];
     mocks.openExternal.mockResolvedValue(undefined);
-    try {
-      await appService.openIn({ app: 'warp', path: `/tmp/projects/${name}` });
-      expect(mocks.openExternal).toHaveBeenCalledWith(`x-test://open?path=/tmp/projects/${name}`);
-    } finally {
-      config.openUrls = original;
-    }
+    await appService.openIn({ app: 'warp', path: '/tmp/projects/a $& b' });
+    expect(mocks.openExternal).toHaveBeenCalledExactlyOnceWith(
+      'warp://action/new_window?path=%2Ftmp%2Fprojects%2Fa%20%24%26%20b'
+    );
   });
 
   describe('Windows launch', () => {
@@ -1596,6 +1590,39 @@ describe('AppService.openIn', () => {
     );
     // devenv is not started directly: the only process started is cmd.
     expect(mocks.spawn.mock.calls.map(([file]) => file)).toEqual(['cmd.exe']);
+  });
+});
+
+describe('AppService.getCachedAppVersion', () => {
+  it('returns the version Electron reports', async () => {
+    await expect(appService.getCachedAppVersion()).resolves.toBe('1.1.27');
+  });
+});
+
+describe('AppService.listInstalledFonts', () => {
+  beforeEach(() => setPlatform('linux'));
+  afterEach(() => {
+    if (originalPlatform) Object.defineProperty(process, 'platform', originalPlatform);
+  });
+
+  it('returns the last list it read when reading the fonts fails', async () => {
+    type Callback = (error: Error | null, stdout?: string) => void;
+    mocks.exec.mockImplementationOnce((_command: string, _options: object, callback: Callback) =>
+      callback(null, 'Menlo\nArial\n')
+    );
+    await expect(appService.listInstalledFonts()).resolves.toEqual({
+      fonts: ['Arial', 'Menlo'],
+      cached: false,
+    });
+
+    mocks.exec.mockImplementationOnce((_command: string, _options: object, callback: Callback) =>
+      callback(new Error('fc-list failed'))
+    );
+    await expect(appService.listInstalledFonts()).resolves.toEqual({
+      fonts: ['Arial', 'Menlo'],
+      cached: true,
+      error: 'fc-list failed',
+    });
   });
 });
 

@@ -149,7 +149,7 @@ export const desktopHostContract = defineContract({
     output: z.boolean(),
   }),
   listInstalledFonts: procedure({
-    input: z.object({ refresh: z.boolean().optional() }),
+    input: z.void(),
     output: z.custom<{ success: boolean; fonts: string[]; cached: boolean; error?: string }>(),
   }),
   openSelectDirectoryDialog: procedure({

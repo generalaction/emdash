@@ -86,7 +86,7 @@ export function createDesktopWireOptions(
       openIn: (input) => appOperations.openIn(input),
       checkInstalledApps: () => appOperations.checkInstalledApps(),
       checkLegacyMsiInstall: () => appOperations.checkLegacyMsiInstall(),
-      listInstalledFonts: (input) => appOperations.listInstalledFonts(input),
+      listInstalledFonts: () => appOperations.listInstalledFonts(),
       openSelectDirectoryDialog: (input) => appOperations.openSelectDirectoryDialog(input),
       openSelectAudioFileDialog: (input) => appOperations.openSelectAudioFileDialog(input),
       saveTextFile: (input) => appOperations.saveTextFile(input),

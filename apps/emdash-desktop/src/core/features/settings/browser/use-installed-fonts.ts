@@ -11,7 +11,7 @@ export function useInstalledFonts() {
     queryKey: ['app', 'installedFonts', 'all'],
     queryFn: async () => {
       try {
-        const result = await (await getHostClient()).listInstalledFonts({ refresh: true });
+        const result = await (await getHostClient()).listInstalledFonts();
         if (result?.success && Array.isArray(result.fonts)) {
           return dedupeAndSort(result.fonts);
         }
