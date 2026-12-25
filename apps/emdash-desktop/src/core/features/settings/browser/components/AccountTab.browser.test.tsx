@@ -1,6 +1,6 @@
 import { toast } from '@emdash/ui/react/primitives';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest';
 import { cleanup, render } from 'vitest-browser-react';
 import { page } from 'vitest/browser';
 import { AccountTab } from './AccountTab';
@@ -26,17 +26,20 @@ vi.mock('@core/manifests/browser/modal-api', () => ({
   useOpenModal: () => async () => ({ success: true }),
 }));
 
-// Spies instead of a mock of the UI package: that mock crashes the browser runner in large runs.
-const toastError = vi.spyOn(toast, 'error');
-const toastWarning = vi.spyOn(toast, 'warning');
+let toastError: MockInstance<typeof toast.error>;
+let toastWarning: MockInstance<typeof toast.warning>;
 
 const user = { userId: 'u1', username: 'ada', avatarUrl: '', email: '' };
 
 beforeEach(() => {
   vi.clearAllMocks();
+  toastError = vi.spyOn(toast, 'error');
+  toastWarning = vi.spyOn(toast, 'warning');
 });
 
 afterEach(async () => {
+  toastError.mockRestore();
+  toastWarning.mockRestore();
   await cleanup();
 });
 
