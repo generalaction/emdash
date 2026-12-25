@@ -296,7 +296,16 @@ export class AcpLiveSession {
       onFlush: (listener) => store.onFlush(listener),
     };
     this.terminalLogs.set(terminalId, { replica, output });
-    await replica.ready;
+    try {
+      await replica.ready;
+    } catch (error) {
+      // Its log catches up only if more output arrives. Let the next caller load it afresh.
+      if (this.terminalLogs.get(terminalId)?.replica === replica) {
+        this.terminalLogs.delete(terminalId);
+      }
+      void replica.dispose();
+      throw error;
+    }
     if (this.disposed) void replica.dispose();
     return output;
   }
