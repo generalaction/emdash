@@ -667,20 +667,21 @@ describe('PullRequestService ownership', () => {
   });
 
   describe('open PRs absent from a complete inventory', () => {
-    const vanished = err<PullRequestError>({
+    type Absent = Awaited<ReturnType<PullRequestRepositoryClient['fetchPullRequest']>>;
+    type ProviderError = Extract<Absent, { success: false }>['error'];
+    const vanished = err<ProviderError>({
       type: 'not_found_or_no_access',
       host: 'github.com',
       message: 'Pull request was not found',
     });
     const refreshFailed = (message = 'Provider unavailable') =>
-      err<PullRequestError>({ type: 'refresh_failed', message });
+      err<ProviderError>({ type: 'refresh_failed', message });
     const fixture = (number: number, status: PullRequest['status'] = 'open') =>
       pullRequestFixture({
         identifier: `#${number}`,
         url: `${repositoryUrl}/pull/${number}`,
         status,
       });
-    type Absent = Awaited<ReturnType<PullRequestRepositoryClient['fetchPullRequest']>>;
 
     /** Caches PRs 1..count as open, then answers each absent-PR read by number. */
     async function absentHarness(
@@ -739,7 +740,7 @@ describe('PullRequestService ownership', () => {
       });
     });
 
-    it.each<PullRequestError>([
+    it.each<ProviderError>([
       { type: 'auth_required', integrationId: 'github', host: 'github.com', hint: 'Connect' },
       { type: 'sso_required', integrationId: 'github', host: 'github.com', message: 'SSO' },
       { type: 'forbidden', host: 'github.com', message: 'Forbidden' },
