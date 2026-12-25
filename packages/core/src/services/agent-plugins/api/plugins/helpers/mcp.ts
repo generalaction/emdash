@@ -1,6 +1,6 @@
 import { parse as parseTOML, stringify as stringifyTOML } from 'smol-toml';
-import type { PluginFs } from '#primitives/plugin-fs/api';
 import type { McpServerRegistration } from '#primitives/mcp/api';
+import type { PluginFs } from '#primitives/plugin-fs/api';
 
 // ── Internal helpers ────────────────────────────────────────────────────────
 

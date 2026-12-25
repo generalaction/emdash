@@ -21,7 +21,6 @@ const migrations: BundledMigration[] = [
   },
 ];
 
-
 describe('SQLite store lifecycle', () => {
   it('awaits asynchronous temporary-database seeds', async () => {
     const store = defineDurableSqliteStore({

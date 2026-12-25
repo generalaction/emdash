@@ -22,8 +22,6 @@ export type EnvSource = () => Promise<Record<string, string | undefined>>;
  * so consumers have no knowledge of whether they are running locally or remotely.
  */
 export interface IExecutionContext {
-
-
   /** Run a command and buffer all output. Rejects on non-zero exit code. */
   exec(
     command: string,

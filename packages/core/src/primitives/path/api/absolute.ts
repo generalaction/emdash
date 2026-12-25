@@ -1,10 +1,6 @@
 import { err, ok, type Result } from '@emdash/shared';
 import { incompatibleRoot, invalidPath, outsideRoot, type PathError } from './errors';
-import {
-  normalizeSegmentStack,
-  splitPosixInput,
-  validateSegment,
-} from './segments';
+import { normalizeSegmentStack, splitPosixInput, validateSegment } from './segments';
 import { comparisonKeyForAbsolutePath, createPathProfile } from './semantics';
 import type { HostAbsolutePath, HostPathRoot, PathProfile } from './types';
 

@@ -29,9 +29,7 @@ export function resultRefine<Input>(
 }
 
 export function portableRelativePathInputSchema() {
-  return z
-    .string()
-    .transform(resultTransform((value) => parsePortableRelativePath(value)));
+  return z.string().transform(resultTransform((value) => parsePortableRelativePath(value)));
 }
 
 export const portableRelativePathSchema = portableRelativePathInputSchema();
@@ -103,7 +101,6 @@ export const resourceUriSchema = z
   .transform((value) => value as ResourceUri);
 
 export const resourceRefFromUriSchema = z.string().transform(resultTransform(decodeResourceUri));
-
 
 function addSegmentIssue(
   segment: string,

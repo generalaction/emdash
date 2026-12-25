@@ -34,16 +34,12 @@ export const hooksCapability = definePluginCapability<IHooksBehavior>()(
     z.object({
       kind: z.literal('config'),
       scope: z.enum(['global', 'workspace']),
-      supportedEvents: z.array(
-        z.enum(HOOK_EVENTS)
-      ),
+      supportedEvents: z.array(z.enum(HOOK_EVENTS)),
     }),
     z.object({
       kind: z.literal('plugin'),
       scope: z.enum(['global', 'workspace']),
-      supportedEvents: z.array(
-        z.enum(HOOK_EVENTS)
-      ),
+      supportedEvents: z.array(z.enum(HOOK_EVENTS)),
     }),
     z.object({ kind: z.literal('none') }),
   ]),

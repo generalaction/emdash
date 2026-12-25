@@ -2,16 +2,8 @@ import { err, ok, type Result } from '@emdash/shared';
 import { hostRefEquals, hostRefKey, type HostRef } from '#primitives/host/api';
 import { containsAbsolute, formatAbsolute, joinAbsolute } from './absolute';
 import { type PathError } from './errors';
-import {
-  parsePortableRelativePath,
-  portableRelativePathParts,
-} from './relative';
-import type {
-  HostAbsolutePath,
-  HostFileRef,
-  PortableRelativePath,
-  ScopedPath,
-} from './types';
+import { parsePortableRelativePath, portableRelativePathParts } from './relative';
+import type { HostAbsolutePath, HostFileRef, PortableRelativePath, ScopedPath } from './types';
 
 export function hostFileRef(host: HostRef, path: HostAbsolutePath): HostFileRef {
   return { host, path };
@@ -30,7 +22,7 @@ export function resolveScopedPath(scoped: ScopedPath): Result<HostFileRef, PathE
 
 export function relativizeHostFileRef(
   root: HostFileRef,
-  candidate: HostFileRef,
+  candidate: HostFileRef
 ): Result<PortableRelativePath, PathError> {
   if (!hostRefEquals(root.host, candidate.host)) {
     return err({

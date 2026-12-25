@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import z from 'zod';
 import { defineVersionedSchema } from './versioned-schema';
 
-
 const v1Schema = z.object({
   version: z.literal('1'),
   name: z.string(),
@@ -50,7 +49,6 @@ function makeThreeVersionSchema() {
     .build();
 }
 
-
 describe('safeParse — current-version fast path', () => {
   it('returns ok without running any up() when data is at the latest version', () => {
     const schema = makeTwoVersionSchema();
@@ -65,7 +63,6 @@ describe('safeParse — current-version fast path', () => {
     expect(schema.safeParse(data)).toEqual({ status: 'ok', data });
   });
 });
-
 
 describe('safeParse — single-step upgrade', () => {
   it('upgrades v1 data to v2 using the up() function', () => {
@@ -91,7 +88,6 @@ describe('safeParse — single-step upgrade', () => {
     expect(capturedPrev).toEqual({ version: '1', name: 'Dave' });
   });
 });
-
 
 describe('safeParse — multi-step upgrade chain', () => {
   it('runs all upgrade steps in order from v1 to v3', () => {
@@ -130,7 +126,6 @@ describe('safeParse — multi-step upgrade chain', () => {
     expect(calls).toEqual(['1->2', '2->3']);
   });
 });
-
 
 describe('safeParse — unversioned data', () => {
   const unversionedSchema = z.object({ name: z.string() });
@@ -176,7 +171,6 @@ describe('safeParse — unversioned data', () => {
   });
 });
 
-
 describe('safeParse — needs-context', () => {
   it('returns needs-context when up() returns null', () => {
     const schema = defineVersionedSchema()
@@ -209,16 +203,13 @@ describe('safeParse — needs-context', () => {
   });
 });
 
-
 describe('safeParse — future-version', () => {
   it('returns future-version for an unrecognized version string', () => {
     const schema = makeTwoVersionSchema();
     const result = schema.safeParse({ version: '99', name: 'Mia', count: 1 });
     expect(result).toEqual({ status: 'future-version', version: '99' });
   });
-
 });
-
 
 describe('safeParse — invalid data', () => {
   it('returns invalid for null input', () => {
@@ -261,7 +252,6 @@ describe('safeParse — invalid data', () => {
   });
 });
 
-
 describe('safeParse — up() throws', () => {
   it('returns invalid when up() throws instead of crashing', () => {
     const schema = defineVersionedSchema()
@@ -277,9 +267,7 @@ describe('safeParse — up() throws', () => {
       expect(result.reason).toContain('Simulated upgrade failure');
     }
   });
-
 });
-
 
 describe('parseJson', () => {
   it('returns null for null input', () => {
@@ -327,7 +315,6 @@ describe('parseJson', () => {
   });
 });
 
-
 describe('serialize', () => {
   it('produces a JSON string from a latest-version object', () => {
     const schema = makeTwoVersionSchema();
@@ -342,7 +329,6 @@ describe('serialize', () => {
     expect(schema.parseJson(schema.serialize(data))).toEqual(data);
   });
 });
-
 
 describe('asNested', () => {
   it('parses a current-version nested value transparently', () => {

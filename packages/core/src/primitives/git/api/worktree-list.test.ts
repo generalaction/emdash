@@ -89,10 +89,6 @@ describe('parseGitWorktreeList', () => {
     expect(entry).toMatchObject({ prunable: true, prunableReason: null });
   });
 
-
-
-
-
   it('parses every field of a fully populated record', () => {
     const [entry] = parseGitWorktreeList(
       record([

@@ -38,13 +38,8 @@ export {
   resolveScopedPath,
   scopedPath,
 } from './resource';
-export {
-  decodeResourceUri,
-  encodeResourceUri,
-} from './resource-uri';
-export {
-  resourceKeyFromFileRef,
-} from './resource-key';
+export { decodeResourceUri, encodeResourceUri } from './resource-uri';
+export { resourceKeyFromFileRef } from './resource-key';
 export {
   absolutePathInputSchema,
   drivePathRootSchema,

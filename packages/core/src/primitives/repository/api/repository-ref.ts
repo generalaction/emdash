@@ -1,4 +1,3 @@
-
 import { isOneOf, trimWhile } from '@emdash/shared/util';
 
 export type RepositoryRef = {

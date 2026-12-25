@@ -42,7 +42,6 @@ const migrations: BundledMigration[] = [
   },
 ];
 
-
 describe('durable SQLite migrations', () => {
   it('applies migrations idempotently with FK-safe table rebuilds', () => {
     const path = tempPath('sqlite-store-durable');

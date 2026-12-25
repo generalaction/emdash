@@ -24,7 +24,6 @@ export type NodeExecutionContextOptions = {
 };
 
 export class NodeExecutionContext implements IExecutionContext {
-
   private readonly lifetime = new AbortController();
   private readonly refreshShellEnvDelegate: (() => Promise<void>) | undefined;
   private readonly platform: NodeJS.Platform;

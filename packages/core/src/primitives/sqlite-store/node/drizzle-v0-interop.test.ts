@@ -13,7 +13,6 @@ const migration: BundledMigration = {
   sql: 'CREATE TABLE users (id INTEGER PRIMARY KEY);',
 };
 
-
 function createLegacyDatabase(path: string, hash: string, when: number): void {
   const connection = betterSqlite3Driver.open(path);
   connection.exec(`

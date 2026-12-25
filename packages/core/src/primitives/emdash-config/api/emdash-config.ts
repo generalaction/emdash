@@ -2,7 +2,6 @@ import z from 'zod';
 
 export const EMDASH_CONFIG_FILE = '.emdash.json';
 
-
 const preservePatternsSchema = z
   .array(z.string())
   .transform((patterns) => patterns.filter((pattern) => pattern !== EMDASH_CONFIG_FILE));

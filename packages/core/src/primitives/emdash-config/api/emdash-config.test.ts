@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  defaultEmdashConfig,
-  EMDASH_CONFIG_FILE,
-  parseEmdashConfig,
-} from './emdash-config';
-
+import { defaultEmdashConfig, EMDASH_CONFIG_FILE, parseEmdashConfig } from './emdash-config';
 
 describe('parseEmdashConfig', () => {
   it('filters the config file from preserve patterns', () => {

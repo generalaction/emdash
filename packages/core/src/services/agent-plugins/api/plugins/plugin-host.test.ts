@@ -2,13 +2,13 @@ import { createScope } from '@emdash/shared/concurrency';
 import { describe, expect, it, vi } from 'vitest';
 import type { EnvSource, ExecContextOptions, IExecutionContext } from '#primitives/exec/api';
 import type { HostDependencyResolver, Platform } from '#primitives/host-dependencies/api';
+import type { McpServerRegistration } from '#primitives/mcp/api';
 import type { IAcpBehavior } from '#services/agent-plugins/api/plugins/capabilities/acp';
 import type {
   AgentAuthContext,
   IAgentAuthBehavior,
 } from '#services/agent-plugins/api/plugins/capabilities/auth';
 import type { CanonicalHookEvent } from '#services/agent-plugins/api/plugins/capabilities/hooks';
-import type { McpServerRegistration } from '#primitives/mcp/api';
 import type {
   AgentCommand,
   CommandContext,

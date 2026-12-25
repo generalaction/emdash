@@ -33,14 +33,8 @@ export function registrationToMcpServer(
     command: typeof reg.command === 'string' ? reg.command : undefined,
     args: Array.isArray(reg.args) ? reg.args : undefined,
     url: typeof reg.url === 'string' ? reg.url : undefined,
-    headers:
-      typeof reg.headers === 'object' && reg.headers !== null
-        ? reg.headers
-        : undefined,
-    env:
-      typeof reg.env === 'object' && reg.env !== null
-        ? reg.env
-        : undefined,
+    headers: typeof reg.headers === 'object' && reg.headers !== null ? reg.headers : undefined,
+    env: typeof reg.env === 'object' && reg.env !== null ? reg.env : undefined,
     enabled: typeof reg.enabled === 'boolean' ? reg.enabled : undefined,
     cwd: typeof reg.cwd === 'string' ? reg.cwd : undefined,
     timeout: typeof reg.timeout === 'number' ? reg.timeout : undefined,

@@ -3,7 +3,6 @@ import { betterSqlite3Driver } from './better-sqlite3-driver';
 import { defineDerivedSqliteStore } from './store';
 import { cleanup, tempPath } from './test-support';
 
-
 describe('derived SQLite stores', () => {
   it('creates the schema once when its version matches', () => {
     const path = tempPath('sqlite-store-derived');
