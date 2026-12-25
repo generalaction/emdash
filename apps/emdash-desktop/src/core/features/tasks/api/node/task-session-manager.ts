@@ -1,5 +1,4 @@
-import { hostRefKey, type SerializedHostRef } from '@emdash/core/primitives/host/api';
-import { nativePathIdentityKey, type HostFileRef } from '@emdash/core/primitives/path/api';
+import type { HostFileRef } from '@emdash/core/primitives/path/api';
 import {
   runtimeResolveErrorAsError,
   type RuntimeBroker,
@@ -27,7 +26,6 @@ import { getTaskSessionLeafIds } from '@core/features/tasks/node/session-targets
 import type { WorkspaceIdentity } from '@core/features/workspaces/api/node/workspace-identity-service';
 import { HookCore, type Hookable } from '@core/primitives/hooks/api/hookable';
 import { makePtySessionId } from '@core/primitives/pty/api';
-import type { WorkspaceType as SharedWorkspaceType } from '@core/primitives/workspaces/api';
 import type { AppDb } from '@core/services/app-db/node/db';
 
 const TASK_TIMEOUT_MS = 600_000;
@@ -36,12 +34,6 @@ export type ProvisionTaskError = { type: 'error'; message: string };
 export type TeardownTaskError =
   | { type: 'timeout'; message: string; timeout: number }
   | { type: 'error'; message: string };
-
-export type WorkspaceHint = {
-  id: string;
-  type: SharedWorkspaceType;
-  path?: string;
-};
 
 type TeardownMode = 'detach' | 'terminate';
 
@@ -240,43 +232,9 @@ export class TaskSessionManager {
     }
   }
 
-  async forceRemoveTask(taskId: string, reason?: unknown): Promise<void> {
-    await this._lifecycle.forceRemove(taskId, reason);
-  }
-
   async teardownAllForProject(projectId: string, mode: TeardownMode): Promise<void> {
     const taskIds = Array.from(this._tasksByProject.get(projectId) ?? []);
     await Promise.all(taskIds.map((id) => this.teardownTask(id, mode)));
-  }
-
-  async destroySessionsAt(hostRef: SerializedHostRef, workspacePath: string): Promise<void> {
-    const taskIds = [...this._tasksByProject.values()].flatMap((ids) => [...ids]);
-    const targetPathKey = nativePathIdentityKey(workspacePath);
-    let matchedIdentity: WorkspaceIdentity | undefined;
-    for (const taskId of taskIds) {
-      const stored = this._lifecycle.get(taskId);
-      if (!stored) continue;
-      const identity = await this.dependencies.workspaceIdentity.resolve(
-        stored.persistData.workspaceId
-      );
-      if (
-        !identity ||
-        nativePathIdentityKey(identity.path) !== targetPathKey ||
-        hostRefKey(identity.host) !== hostRef
-      )
-        continue;
-      matchedIdentity = identity;
-      await stored.taskProvider.conversations.destroyAll().catch((error) => {
-        log.warn('TaskManager: failed to destroy sessions before workspace operation', {
-          taskId,
-          error: String(error),
-        });
-      });
-      await this._lifecycle.forceRemove(taskId, 'workspace operation');
-    }
-    if (matchedIdentity) {
-      await this.dependencies.deactivateWorkspaceParticipants(matchedIdentity);
-    }
   }
 
   getTask(taskId: string): TaskProvider | undefined {

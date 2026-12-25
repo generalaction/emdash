@@ -8,7 +8,7 @@
  * with faked registry rows, runtime access and task assembly. Commands provision the
  * task (possibly several overlapping calls) or tear it down ('archive' / 'detach'). The
  * model tracks whether the task is live: after every command the session manager holds
- * the task (in workspace-1, ready) exactly when the model says it is live.
+ * the task (in workspace-1) exactly when the model says it is live.
  *
  * Guards:
  *  - 22e996945e (#1980) provisioning a task that was already live returned
