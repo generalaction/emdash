@@ -22,6 +22,7 @@ const PROVIDER_SESSION_ID_REQUIRED_FOR_RESUME = new Set([
   'antigravity',
   'codex',
   'commandcode',
+  'cursor',
   'droid',
   'goose',
   'oh-my-pi',

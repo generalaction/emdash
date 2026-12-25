@@ -39,7 +39,7 @@ describe('TuiConversationProvider', () => {
     expect(resume).not.toHaveBeenCalled();
   });
 
-  it.each(['antigravity', 'codex', 'prime-agent'])(
+  it.each(['antigravity', 'codex', 'cursor', 'prime-agent'])(
     'routes native-id provider %s to the runtime resume path when a native id exists',
     async (providerId) => {
       const provider = createProvider();
@@ -66,6 +66,8 @@ describe('TuiConversationProvider', () => {
     { providerId: 'antigravity', sessionId: 'conversation-1' },
     { providerId: 'codex', sessionId: undefined },
     { providerId: 'codex', sessionId: 'conversation-1' },
+    { providerId: 'cursor', sessionId: undefined },
+    { providerId: 'cursor', sessionId: 'conversation-1' },
     { providerId: 'prime-agent', sessionId: undefined },
     { providerId: 'prime-agent', sessionId: 'conversation-1' },
   ])(
