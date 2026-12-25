@@ -15,7 +15,6 @@ function parseDefaultTitleIndex(title: string, providerId: AgentProviderId): num
 
   const rawIndex = match[1];
   const index = Number(rawIndex);
-  if (!Number.isInteger(index) || index < 1) return null;
   if (String(index) !== rawIndex) return null;
   return index;
 }

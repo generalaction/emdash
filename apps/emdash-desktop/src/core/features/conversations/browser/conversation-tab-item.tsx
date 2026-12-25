@@ -21,7 +21,6 @@ export const ConversationTabBarItem = observer(function ConversationTabBarItem({
   const store = tab.resource.store;
   if (!store) return null;
   const title = formatConversationTitleForDisplay(store.data.providerId, store.data.title);
-  const rawTitle = store.data.title ?? '';
 
   return (
     <GenericTabItem
@@ -39,12 +38,11 @@ export const ConversationTabBarItem = observer(function ConversationTabBarItem({
         {
           id: 'conversation:rename',
           label: 'Rename',
-          group: 'edit',
           shortcut: { commandId: 'workbench.tabRename' },
           run: () => host.requestRename(tab.tabId),
         },
       ]}
-      renameValue={rawTitle}
+      renameValue={store.data.title}
       renameMaxLength={MAX_CONVERSATION_TITLE_LENGTH}
     />
   );

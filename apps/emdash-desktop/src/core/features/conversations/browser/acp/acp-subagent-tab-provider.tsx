@@ -170,7 +170,5 @@ export const acpSubagentTabProvider: TabProvider<
 
   TabBarItem: AcpSubagentTabBarItem,
   TabBarItemDragPreview: AcpSubagentTabBarItemDragPreview,
-  TabContent: observer(function AcpSubagentTabContent() {
-    return <AcpSubagentPanel />;
-  }),
+  TabContent: AcpSubagentPanel,
 });

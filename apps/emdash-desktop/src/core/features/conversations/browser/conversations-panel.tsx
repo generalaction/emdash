@@ -20,10 +20,7 @@ import {
 import { projectAvailabilityUi } from '@core/manifests/browser/project-availability-ui';
 import { usePaneContext } from '@core/primitives/workbench-shell/browser/tabs/pane-context';
 import type { ConversationTab } from './conversation-tab-provider';
-import {
-  activeConversationResource,
-  activeConversationId as getActiveConversationId,
-} from './pane-selectors';
+import { activeConversationResource } from './pane-selectors';
 import { createConversationTerminalAttachments } from './terminal-attachments';
 
 export const ConversationsPanel = observer(function ConversationsPanel() {
@@ -200,10 +197,7 @@ export const ConversationsPanel = observer(function ConversationsPanel() {
         </div>
       </div>
       <div ref={contextBarWrapperRef} inert={disabledReason ? true : undefined}>
-        <ContextBar
-          conversationId={getActiveConversationId(pane)}
-          hideTrigger={hideContextBarTrigger}
-        />
+        <ContextBar conversationId={conversationId} hideTrigger={hideContextBarTrigger} />
       </div>
     </div>
   );

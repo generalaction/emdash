@@ -2,7 +2,6 @@ import { KeyedMutex } from '@emdash/shared/concurrency';
 import { and, eq } from 'drizzle-orm';
 import { conversationRegistryTable as conversations } from '@core/features/conversations/api/node/registry';
 import { mapConversationRowToConversation } from '@core/features/conversations/api/node/utils';
-import { resolveTask } from '@core/features/projects/api/node/utils';
 import type { TaskSessionManager } from '@core/features/tasks/api/node/task-session-manager';
 import type { Conversation } from '@core/primitives/conversations/api';
 import type { TelemetryService } from '@core/primitives/telemetry/api/telemetry';
@@ -49,7 +48,7 @@ export async function launchTuiConversation({
     if (conversation === null) throw new Error('Conversation has no task link');
     if (row.type === 'acp') return conversation;
 
-    const task = resolveTask(taskSessions, projectId, taskId);
+    const task = taskSessions.getTask(taskId);
     if (!task) throw new Error('Task not found');
 
     const isFirstSpawn = row.providerSessionId === null;

@@ -52,7 +52,11 @@ import {
 import { openModal } from '@core/manifests/browser/modal-api';
 import { projectAvailabilityUi } from '@core/manifests/browser/project-availability-ui';
 import { openExternal } from '@core/primitives/desktop-host/browser/host-client';
-import { issueMentionToken, parseIssueMentionToken } from '@core/primitives/issues/api';
+import {
+  buildIssueMentionHiddenContext,
+  issueMentionToken,
+  parseIssueMentionToken,
+} from '@core/primitives/issues/api';
 import { resolveIssueMentionSource } from '@core/primitives/issues/api/issue-context';
 import { linkedIssueMentionName, type LinkedIssue } from '@core/primitives/linked-issues/api';
 import { log } from '@core/primitives/logging/browser/logger';
@@ -69,7 +73,6 @@ import { AcpModelPicker } from './acp-model-picker';
 import { openSubagentTab } from './acp-subagent-tabs';
 import { useAgentIconSrc } from './agent-icon-src';
 import { appendDraftCommentsContext } from './draft-comments-context';
-import { buildIssueMentionHiddenContext } from './issue-mention-context';
 import { createTranscriptFileCommands } from './transcript-file-commands';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────

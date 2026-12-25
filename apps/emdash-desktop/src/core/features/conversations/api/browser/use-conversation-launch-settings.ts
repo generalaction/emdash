@@ -40,7 +40,7 @@ export function useConversationLaunchSettings(
     (autoApprove: boolean) => {
       if (!supported) return;
       if (isolated) setDraft((current) => current && { ...current, autoApprove });
-      else if (providerId && supported) {
+      else if (providerId) {
         void patchProviderSettings({ host, providerId }, { transport: 'pty', autoApprove });
       }
     },
@@ -60,7 +60,7 @@ export function useConversationLaunchSettings(
   return {
     ready: ready && (isolated || (!transportLoading && !transportSaving)),
     settings,
-    autoApprove: supported && (draft?.autoApprove ?? savedAutoApprove ?? false),
+    autoApprove: supported && (draft?.autoApprove ?? savedAutoApprove),
     setAutoApprove,
     useChatUi,
     setUseChatUi,

@@ -70,7 +70,6 @@ export const AcpChatTabBarItem = observer(function AcpChatTabBarItem({
         {
           id: 'conversation:rename',
           label: 'Rename',
-          group: 'edit',
           shortcut: { commandId: 'workbench.tabRename' },
           run: () => host.requestRename(tab.tabId),
         },
