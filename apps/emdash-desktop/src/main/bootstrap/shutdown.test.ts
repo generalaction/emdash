@@ -5,14 +5,12 @@ import type {
   DesktopHostEvent,
 } from '@core/primitives/desktop-host/api/host-contract';
 import * as databaseInstance from '@main/db/instance';
+import { requestBackupFlushes, shouldAllowWindowClose } from './shutdown';
 import {
   createShutdownCoordinator,
-  requestBackupFlushes,
-  runQuitCleanup,
-  shouldAllowWindowClose,
   type ShutdownCoordinatorDependencies,
-} from './shutdown';
-import { configureQuitCleanupServices } from './shutdown/phases';
+} from './shutdown/coordinator';
+import { configureQuitCleanupServices, runQuitCleanup } from './shutdown/phases';
 
 const mocks = vi.hoisted(() => ({
   appScopeDispose: vi.fn(),
@@ -36,9 +34,6 @@ vi.mock('electron', () => ({
 vi.mock('@core/features/workbench/node/event-host', () => ({
   desktopHostEvents: { emit: vi.fn() },
 }));
-vi.mock('@core/services/pull-requests/node/pull-requests-registration', () => ({
-  pullRequestsRegistration: { dispose: vi.fn() },
-}));
 vi.mock('@main/core/acp/agent-status-bridge', () => ({
   acpAgentStatusBridge: { dispose: vi.fn() },
 }));
@@ -47,9 +42,6 @@ vi.mock('@main/core/agent-status/agent-status-service', () => ({
 }));
 vi.mock('@main/core/agent-status/tui-agent-status-bridge', () => ({
   tuiAgentStatusBridge: { dispose: vi.fn() },
-}));
-vi.mock('@core/features/automations/api/node/automations-service', () => ({
-  automationsService: { stop: vi.fn() },
 }));
 vi.spyOn(databaseInstance, 'closeAppDb').mockImplementation(mocks.closeAppDb);
 vi.mock('@main/host/updates/update-service', () => ({
@@ -378,7 +370,6 @@ interface FakeWindow {
 
 function createFakeWindow(id: number): FakeWindow {
   const webContentsListeners = new Map<string, (...args: unknown[]) => void>();
-  const windowListeners = new Map<string, () => void>();
   const show = vi.fn();
   const focus = vi.fn();
   const window = {
@@ -394,9 +385,7 @@ function createFakeWindow(id: number): FakeWindow {
         webContentsListeners.set(event, listener);
       },
     },
-    on: (event: string, listener: () => void) => {
-      windowListeners.set(event, listener);
-    },
+    on: vi.fn(),
   } as unknown as BrowserWindow;
   return {
     window,
