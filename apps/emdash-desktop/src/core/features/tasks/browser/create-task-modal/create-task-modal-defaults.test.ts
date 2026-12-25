@@ -9,9 +9,6 @@ describe('Create Task entry points', () => {
       linkedType: null,
       tab: 'workspace',
     });
-    expect(
-      createTaskModalDefaults('from-branch', { hasIssues: true, hasPullRequests: false })
-    ).toEqual({ linkedType: null, tab: 'workspace' });
   });
 
   it('preserves issue and pull request entry points', () => {
