@@ -80,9 +80,6 @@ async function measureRow(
   if (row.pathState === 'missing') {
     return { path: row.path, success: false, message: 'Workspace path is missing.' };
   }
-  if (row.pathState === 'no-path') {
-    return { path: row.path, success: false, message: 'Workspace path is not available.' };
-  }
   if (row.workspaceId === null) {
     return { path: row.path, success: false, message: 'Workspace is not registered.' };
   }

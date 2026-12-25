@@ -48,7 +48,6 @@ export function createWorkspacesWireController(
       reprovision: (input) => options.reprovisionWorkspace(input.workspaceId),
       removeAndReprovision: (input) =>
         options.reprovisionWorkspace(input.workspaceId, { removeFirst: true }),
-      delete: (input) => options.mutations.delete(input),
       cleanArtifacts: (input) => options.mutations.cleanArtifacts(input),
     },
     async dispose() {},
@@ -108,7 +107,6 @@ export function provisionWorkspaceErrorToWorkspaceError(error: unknown): Workspa
     return workspaceError('workspace-provision-failed', String(error));
   }
   const type = (error as { type?: unknown }).type;
-  if (type === 'no-intent') return workspaceError('no-intent', 'Workspace has no setup intent');
   if (type === 'missing-workspace') {
     return workspaceError('missing-workspace', 'Workspace row is missing');
   }
@@ -132,16 +130,13 @@ export function provisionWorkspaceErrorToWorkspaceError(error: unknown): Workspa
     );
   }
   if (type === 'setup-failed') {
-    const setupError = error as { stepKind?: unknown; stepErrorType?: unknown; message?: unknown };
+    const setupError = error as { stepKind?: unknown; message?: unknown };
     return {
       type: 'setup-failed',
-      stageId: typeof setupError.stepKind === 'string' ? setupError.stepKind : undefined,
       message:
         typeof setupError.message === 'string'
           ? setupError.message
           : `Workspace setup failed during ${String(setupError.stepKind ?? 'unknown step')}`,
-      resolutions:
-        typeof setupError.stepErrorType === 'string' ? [setupError.stepErrorType] : undefined,
     };
   }
   return unknownToWorkspaceError(error);

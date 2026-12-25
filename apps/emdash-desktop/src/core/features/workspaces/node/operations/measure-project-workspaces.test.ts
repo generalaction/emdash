@@ -53,14 +53,7 @@ function listRows(rows: ProjectWorkspaceRow[]) {
     sshConnectionId: null,
     repositoryWorkspaceId: 'ws-root',
   });
-  mocks.list.mockResolvedValue({
-    scannedAt: new Date().toISOString(),
-    projectId: 'project-1',
-    rows,
-    totalBytes: 0,
-    artifactBytes: 0,
-    warnings: [],
-  });
+  mocks.list.mockResolvedValue({ rows, warnings: [] });
 }
 
 describe('measureProjectWorkspaces', () => {
@@ -69,35 +62,13 @@ describe('measureProjectWorkspaces', () => {
   });
 
   it('measures a remote workspace through its host runtime', async () => {
-    const row: ProjectWorkspaceRow = {
-      kind: 'root',
-      projectId: 'project-1',
-      workspaceId: 'workspace-1',
-      path: '/srv/repo',
-      tasks: [],
-      usage: null,
-      gitStats: null,
-      pathState: 'measured',
-      canCleanArtifacts: false,
-      canDelete: false,
-      hasActiveSessions: false,
-      pendingRemoval: false,
-      errors: [],
-    };
+    listRows([workspaceRow({ kind: 'root', workspaceId: 'workspace-1', path: '/srv/repo' })]);
     mocks.getProject.mockResolvedValue({
       id: 'project-1',
       path: '/srv/repo',
       workspaceProvider: 'ssh',
       sshConnectionId: 'ssh-1',
       repositoryWorkspaceId: 'workspace-1',
-    });
-    mocks.list.mockResolvedValue({
-      scannedAt: new Date().toISOString(),
-      projectId: 'project-1',
-      rows: [row],
-      totalBytes: 0,
-      artifactBytes: 0,
-      warnings: [],
     });
     const measureUsage = vi.fn(async () =>
       ok({
@@ -198,36 +169,7 @@ describe('measureProjectWorkspaces', () => {
   });
 
   it('fails a row without a registered workspace id instead of calling the host', async () => {
-    const row: ProjectWorkspaceRow = {
-      kind: 'candidate',
-      projectId: 'project-1',
-      workspaceId: null,
-      path: '/srv/unregistered',
-      tasks: [],
-      usage: null,
-      gitStats: null,
-      pathState: 'measured',
-      canCleanArtifacts: false,
-      canDelete: false,
-      hasActiveSessions: false,
-      pendingRemoval: false,
-      errors: [],
-    };
-    mocks.getProject.mockResolvedValue({
-      id: 'project-1',
-      path: '/srv/repo',
-      workspaceProvider: 'local',
-      sshConnectionId: null,
-      repositoryWorkspaceId: 'workspace-1',
-    });
-    mocks.list.mockResolvedValue({
-      scannedAt: new Date().toISOString(),
-      projectId: 'project-1',
-      rows: [row],
-      totalBytes: 0,
-      artifactBytes: 0,
-      warnings: [],
-    });
+    listRows([workspaceRow({ kind: 'candidate', workspaceId: null, path: '/srv/unregistered' })]);
     const measureUsage = vi.fn();
     const client = vi.fn(async () =>
       ok({

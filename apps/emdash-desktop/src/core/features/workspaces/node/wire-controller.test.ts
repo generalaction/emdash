@@ -11,7 +11,6 @@ vi.mock('@core/services/app-db/node/schema', () => ({
 describe('createWorkspacesWireController', () => {
   const mutations = {
     cleanArtifacts: vi.fn(),
-    delete: vi.fn(),
   };
 
   it('activates a task through the provision job', async () => {
@@ -79,7 +78,7 @@ describe('createWorkspacesWireController', () => {
     }));
     const controller = createWorkspacesWireController({
       db: {} as never,
-      mutations: { cleanArtifacts, delete: vi.fn() },
+      mutations: { cleanArtifacts },
       provisionTask: vi.fn(),
       reprovisionWorkspace: vi.fn(),
     });

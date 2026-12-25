@@ -13,10 +13,6 @@ const createBranchConfig: WorkspaceConfig = {
 };
 
 describe('workspace branch metadata', () => {
-  it('does not treat a repository row as owning a provisioned branch', () => {
-    expect(getProvisionedWorkspaceBranch({ kind: 'repository', config: null })).toBeNull();
-  });
-
   it('does not derive provisioned branch from repository workspace config', () => {
     expect(
       getProvisionedWorkspaceBranch({ kind: 'repository', config: createBranchConfig })

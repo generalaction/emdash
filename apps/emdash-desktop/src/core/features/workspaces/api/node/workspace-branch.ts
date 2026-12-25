@@ -1,9 +1,8 @@
 import type { GitSetup } from '@core/primitives/tasks/api';
-import type { WorkspaceConfig } from '@core/primitives/workspaces/api';
-import type { WorkspaceKind } from '@core/primitives/workspaces/api';
+import type { WorkspaceConfig, WorkspaceKind } from '@core/primitives/workspaces/api';
 
 type WorkspaceBranchRow = {
-  kind?: WorkspaceKind | string | null;
+  kind?: WorkspaceKind | null;
   config?: WorkspaceConfig | null;
 };
 

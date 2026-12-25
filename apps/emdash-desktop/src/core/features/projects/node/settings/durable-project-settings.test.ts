@@ -2,6 +2,15 @@ import { describe, expect, it, vi } from 'vitest';
 import { DesktopProjectSettingsAuthority } from './durable-project-settings';
 import type { ProjectSettingsStorage, StoredProjectSettings } from './project-settings-storage';
 
+/** Storage over one row; writes change `row` in place. */
+function rowStorage(row: StoredProjectSettings): ProjectSettingsStorage {
+  return {
+    get: async () => row,
+    insertIfMissing: async () => {},
+    mutate: async (_projectId, patch) => Object.assign(row, patch(row)),
+  };
+}
+
 describe('DesktopProjectSettingsAuthority', () => {
   it('normalizes an ancient account pin before applying a different provider patch', async () => {
     const row: StoredProjectSettings = {
@@ -9,14 +18,7 @@ describe('DesktopProjectSettingsAuthority', () => {
       shareableProjectSettingsJson: '{}',
       legacyConfigMigratedAt: null,
     };
-    const authority = new DesktopProjectSettingsAuthority({
-      get: vi.fn(async () => row),
-      insertIfMissing: vi.fn(),
-      mutate: vi.fn(async (_id, patch) => {
-        Object.assign(row, patch(row));
-        return row;
-      }),
-    });
+    const authority = new DesktopProjectSettingsAuthority(rowStorage(row));
     await expect(authority.read('project-1')).resolves.toMatchObject({
       success: true,
       data: {
@@ -47,15 +49,7 @@ describe('DesktopProjectSettingsAuthority', () => {
       shareableProjectSettingsJson: '{}',
       legacyConfigMigratedAt: null,
     };
-    const storage: ProjectSettingsStorage = {
-      get: vi.fn(async () => row),
-      insertIfMissing: vi.fn(),
-      mutate: vi.fn(async (_projectId, patch) => {
-        Object.assign(row, patch(row));
-        return row;
-      }),
-    };
-    const authority = new DesktopProjectSettingsAuthority(storage);
+    const authority = new DesktopProjectSettingsAuthority(rowStorage(row));
 
     await expect(authority.read('project-1')).resolves.toMatchObject({
       success: true,
@@ -94,15 +88,7 @@ describe('DesktopProjectSettingsAuthority', () => {
       shareableProjectSettingsJson: shareable,
       legacyConfigMigratedAt: null,
     };
-    const storage: ProjectSettingsStorage = {
-      get: vi.fn(async () => row),
-      insertIfMissing: vi.fn(),
-      mutate: vi.fn(async (_projectId, patch) => {
-        Object.assign(row, patch(row));
-        return row;
-      }),
-    };
-    const authority = new DesktopProjectSettingsAuthority(storage);
+    const authority = new DesktopProjectSettingsAuthority(rowStorage(row));
 
     await authority.patch('project-1', {
       gitIdentity: { stored: { pushRemote: 'fork' } },
@@ -123,14 +109,7 @@ describe('DesktopProjectSettingsAuthority', () => {
       shareableProjectSettingsJson: '{}',
       legacyConfigMigratedAt: null,
     };
-    const authority = new DesktopProjectSettingsAuthority({
-      get: vi.fn(async () => row),
-      insertIfMissing: vi.fn(),
-      mutate: vi.fn(async (_projectId, patch) => {
-        Object.assign(row, patch(row));
-        return row;
-      }),
-    });
+    const authority = new DesktopProjectSettingsAuthority(rowStorage(row));
 
     await authority.patch('project-1', { gitIdentity: { stored: { branchPrefix: '' } } });
 
@@ -151,14 +130,7 @@ describe('DesktopProjectSettingsAuthority', () => {
       shareableProjectSettingsJson: '{}',
       legacyConfigMigratedAt: null,
     };
-    const authority = new DesktopProjectSettingsAuthority({
-      get: vi.fn(async () => row),
-      insertIfMissing: vi.fn(),
-      mutate: vi.fn(async (_projectId, patch) => {
-        Object.assign(row, patch(row));
-        return row;
-      }),
-    });
+    const authority = new DesktopProjectSettingsAuthority(rowStorage(row));
 
     await authority.patch('project-1', { gitIdentity: { stored: { branchPrefix: ' /team/ ' } } });
     expect(JSON.parse(row.baseProjectSettingsJson)).toEqual({ branchPrefix: 'team' });

@@ -9,17 +9,9 @@ import { match } from 'ts-pattern';
 import { openFileStore } from '@core/features/editor/api/browser/open-file-store/open-file-store';
 import { PROJECT_LIVE_ACCESS_REQUIRED_MESSAGE } from '@core/features/projects/api/attachments';
 import type { ProjectHostAccess } from '@core/features/projects/api/browser/stores/project-context';
-import {
-  getProjectStore,
-  projectData,
-} from '@core/features/projects/api/browser/stores/project-selectors';
 import type { ProjectSettingsStore } from '@core/features/projects/api/browser/stores/project-settings-store';
 import type { ProjectHostObservation } from '@core/features/projects/api/host-observation';
 import { projectViewDef } from '@core/features/projects/contributions/views';
-import {
-  formatFetchErrorDetail,
-  formatPushErrorDetail,
-} from '@core/features/source-control/api/git-error-messages';
 import { tasksWireContract } from '@core/features/tasks/api';
 import {
   createUnprovisionedTask,
@@ -46,7 +38,6 @@ import {
 import type {
   CreateTaskError,
   CreateTaskParams,
-  CreateTaskWarning,
   DeleteTaskOptions,
   RenameTaskError,
   RenameTaskSuccess,
@@ -71,40 +62,11 @@ export type TaskProvisionOutcome =
   | { kind: 'skipped'; reason: 'task-missing' | 'task-not-provisionable' }
   | { kind: 'failed'; message: string };
 
-function formatCreateTaskError(error: CreateTaskError, opts?: { isSshProject?: boolean }): string {
+function formatCreateTaskError(error: CreateTaskError): string {
   return match(error)
     .with({ type: 'project-not-found' }, () => 'Project not found.')
     .with({ type: 'project-unavailable' }, (e) => e.message)
-    .with(
-      { type: 'initial-commit-required' },
-      () => 'Create an initial commit to enable branch-based tasks.'
-    )
-    .with({ type: 'branch-create-failed' }, (e) => {
-      switch (e.error.type) {
-        case 'already_exists':
-          return `Branch "${e.error.branch}" already exists. Try a different task name.`;
-        case 'fetch_failed':
-          return `Could not update "${e.error.remote}/${e.error.branch}" before creating the task: ${formatFetchErrorDetail(e.error.error, opts)}`;
-        case 'invalid_base':
-          return `Source branch "${e.error.from}" is not a valid base. Check that it exists locally or on the selected remote.`;
-        case 'invalid_name':
-          return `Branch "${e.error.branch}" is not a valid branch name.`;
-        default:
-          return `Could not create branch "${e.branch}": ${e.error.message}`;
-      }
-    })
-    .with(
-      { type: 'branch-not-found' },
-      (e) =>
-        `Branch "${e.branch}" was not found locally or on the remote. Make sure the PR branch exists.`
-    )
-    .with({ type: 'worktree-setup-failed' }, (e) =>
-      e.message
-        ? `Could not set up the worktree for branch "${e.branch}": ${e.message}`
-        : `Could not set up the worktree for branch "${e.branch}".`
-    )
     .with({ type: 'provision-failed' }, (e) => e.message)
-    .with({ type: 'provision-timeout' }, (e) => `Provisioning timed out after ${e.timeoutMs}ms.`)
     .with({ type: 'workspace-unavailable' }, (e) => e.message)
     .with({ type: 'workspace-tombstone-pending' }, (e) => e.message)
     .exhaustive();
@@ -112,15 +74,6 @@ function formatCreateTaskError(error: CreateTaskError, opts?: { isSshProject?: b
 
 function formatProvisionWorkspaceError(error: WorkspaceError): string {
   return error.message || `Workspace provisioning failed (${error.type}).`;
-}
-
-function formatCreateTaskWarning(warning: CreateTaskWarning): string {
-  return match(warning)
-    .with({ type: 'branch-publish-failed' }, (w) => {
-      const detail = formatPushErrorDetail(w.error);
-      return `Failed to publish branch "${w.branch}" to "${w.remote}": ${detail}`;
-    })
-    .exhaustive();
 }
 
 function formatErrorMessage(error: unknown): string {
@@ -444,11 +397,7 @@ export class TaskManagerStore {
       .then(async (client) => {
         const result = await client.createTask(wireParams);
         if (!result.success) {
-          throw new Error(
-            formatCreateTaskError(result.error, {
-              isSshProject: projectData(getProjectStore(this.projectId))?.type === 'ssh',
-            })
-          );
+          throw new Error(formatCreateTaskError(result.error));
         }
         return result.data;
       })
@@ -478,10 +427,6 @@ export class TaskManagerStore {
     });
 
     this._settingsStore.pageData.invalidate();
-
-    if (result.warning) {
-      toast.error(formatCreateTaskWarning(result.warning));
-    }
 
     await this.provisionTask(params.id);
   }

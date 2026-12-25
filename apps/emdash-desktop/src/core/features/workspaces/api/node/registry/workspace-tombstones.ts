@@ -14,10 +14,9 @@ import {
 
 /**
  * Durable deletion tombstones on the workspaces mirror (ADR 0006). This module owns
- * the write recipe salvaged from the retired `enqueue-tombstoned` helper —
- * compile-before-mutate, atomic tombstone write, zero-rows-updated = duplicate — and
- * the tombstone-aware creation admission check. The tombstoned row *is* the queue;
- * nothing submits anywhere (the submit/revert half of the recipe died with the outbox).
+ * the write recipe — compile-before-mutate, atomic tombstone write, zero-rows-updated =
+ * duplicate — and the tombstone-aware creation admission check. The tombstoned row *is*
+ * the queue; nothing submits anywhere.
  */
 
 export type WorkspaceTombstoneOptions = WorkspaceDeletionTombstone['options'];
@@ -70,9 +69,9 @@ export type WorkspaceTombstoneConflict = {
 /**
  * Tombstone-aware creation admission (ADR 0006, spec §4): creating at a workspace,
  * path, or branch that carries a pending deletion tombstone is refused until the sweep
- * converges or the user untracks. A pure data check against the mirror — the successor
- * to the retired claim-conflict preflight. Identity-keyed by construction: tombstones
- * live on the row they target, so an untracked old row never blocks a new record.
+ * converges or the user untracks. A pure data check against the mirror. Identity-keyed
+ * by construction: tombstones live on the row they target, so an untracked old row never
+ * blocks a new record.
  */
 export function findWorkspaceTombstoneConflict(
   db: AppDb,

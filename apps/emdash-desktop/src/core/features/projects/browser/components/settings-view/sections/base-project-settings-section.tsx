@@ -70,11 +70,10 @@ type BaseProjectSettingsSectionProps = {
 };
 
 /**
- * Per-field provenance treatment (spec: github-git-settings §9, prototype
- * Variant A): label + badge + reset affordance, source line for inferred
- * values, broken-setting warning below the label row. Provenance is resolved
- * over the *pending* form state so edits preview exactly what a save would
- * resolve to.
+ * Per-field provenance treatment (spec: github-git-settings §9): label + badge +
+ * reset affordance, source line for inferred values, broken-setting warning below
+ * the label row. Provenance is resolved over the *pending* form state so edits
+ * preview exactly what a save would resolve to.
  */
 function ProvenanceField({
   label,

@@ -1,5 +1,4 @@
 import { LOCAL_HOST_REF, hostRef } from '@emdash/core/primitives/host/api';
-import { hostRefFromParts } from '@emdash/core/primitives/host/api';
 import { describe, expect, it, vi } from 'vitest';
 import {
   WorkspaceIdentityService,
@@ -30,9 +29,6 @@ function createSource(rows: readonly WorkspaceIdentityRow[]): WorkspaceIdentityS
   return {
     findById: vi.fn(
       async (workspaceId) => rows.find((row) => row.workspaceId === workspaceId) ?? null
-    ),
-    findRepositoryForProject: vi.fn(
-      async (projectId) => rows.find((row) => row.projectId === projectId) ?? null
     ),
     findByPath: vi.fn(async (path) => rows.filter((row) => row.path === path)),
   };
@@ -72,23 +68,6 @@ describe('WorkspaceIdentityService', () => {
     });
   });
 
-  it('reads a replacement repository on each project lookup', async () => {
-    const rows = [{ ...localRow }];
-    const source = createSource(rows);
-    const service = new WorkspaceIdentityService(source);
-
-    expect(await service.resolveProject(localRow.projectId)).toMatchObject({
-      workspaceId: localRow.workspaceId,
-      projectId: localRow.projectId,
-    });
-    rows[0] = { ...localRow, workspaceId: 'replacement', path: '/replacement/repo' };
-    expect(await service.resolveProject(localRow.projectId)).toMatchObject({
-      workspaceId: 'replacement',
-      path: '/replacement/repo',
-      projectId: localRow.projectId,
-    });
-  });
-
   it('reads changed project associations and moved paths on each path lookup', async () => {
     const rows = [{ ...localRow }];
     const service = new WorkspaceIdentityService(createSource(rows));
@@ -121,20 +100,6 @@ describe('WorkspaceIdentityService', () => {
     expect(source.findById).toHaveBeenCalledTimes(2);
   });
 
-  it('retries project misses instead of caching them', async () => {
-    const rows: WorkspaceIdentityRow[] = [];
-    const source = createSource(rows);
-    const service = new WorkspaceIdentityService(source);
-
-    expect(await service.resolveProject(localRow.projectId)).toBeNull();
-    rows.push(localRow);
-
-    expect(await service.resolveProject(localRow.projectId)).toMatchObject({
-      projectId: localRow.projectId,
-    });
-    expect(source.findRepositoryForProject).toHaveBeenCalledTimes(2);
-  });
-
   it('selects the same identity for an ambiguous path regardless of row or lookup order', async () => {
     const remoteAtLocalPath = { ...remoteRow, path: localRow.path };
     const remoteFirst = new WorkspaceIdentityService(createSource([remoteAtLocalPath, localRow]));
@@ -157,13 +122,11 @@ describe('WorkspaceIdentityService', () => {
     const rows = [{ ...localRow }];
     const service = new WorkspaceIdentityService(createSource(rows));
     await service.resolve(localRow.workspaceId);
-    await service.resolveProject(localRow.projectId);
     await service.findByPath(localRow.path, LOCAL_HOST_REF);
 
     rows.length = 0;
 
     expect(await service.resolve(localRow.workspaceId)).toBeNull();
-    expect(await service.resolveProject(localRow.projectId)).toBeNull();
     expect(await service.findByPath(localRow.path, LOCAL_HOST_REF)).toBeNull();
   });
 
@@ -175,11 +138,6 @@ describe('WorkspaceIdentityService', () => {
     await expect(service.resolve(remoteRow.workspaceId)).rejects.toThrow(
       'Remote workspace row has no SSH connection.'
     );
-  });
-
-  it('derives host refs from canonical workspace row fields', () => {
-    expect(hostRefFromParts('local', null)).toEqual(LOCAL_HOST_REF);
-    expect(hostRefFromParts('remote', 'ssh-1')).toEqual(hostRef('remote', 'ssh-1'));
   });
 
   it('maps canonical host refs back to legacy workspace storage fields', () => {

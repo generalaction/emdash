@@ -14,11 +14,6 @@ import {
   type LegacyBaseProjectSettings,
 } from './legacy-stored-project-settings';
 
-export type StoredSettingsMigrationResult = {
-  next: StoredBaseProjectSettings;
-  changed: boolean;
-};
-
 /**
  * Canonical tolerant-version reader shared by execution, settings pages and account usage.
  * An unreadable row reads as empty settings.
@@ -30,7 +25,7 @@ export function readStoredProjectSettings(
   return migrateStoredBaseProjectSettings(
     readJson(json, legacyBaseProjectSettingsSchema, 'base project settings'),
     repoFacts
-  ).next;
+  );
 }
 
 /** Whether a stored row parses. Only an explicit save may replace a row that does not. */
@@ -44,13 +39,13 @@ export function isStoredProjectSettingsReadable(json: string): boolean {
 
 /**
  * Normalizes a historical DB JSON row into the current stored model. Pure: callers
- * may persist `next` when `changed`, or use it as a tolerant lazy reader.
+ * may persist the result, or use it as a tolerant lazy reader.
  */
 export function migrateStoredBaseProjectSettings(
   raw: LegacyBaseProjectSettings,
   repoFacts: RepoFacts | null,
   options: { tmuxDefault?: boolean } = {}
-): StoredSettingsMigrationResult {
+): StoredBaseProjectSettings {
   const {
     remote: legacyRemote,
     worktreeDirectory: legacyWorktreeDirectory,
@@ -91,10 +86,7 @@ export function migrateStoredBaseProjectSettings(
     next.tmuxDefaultMigrated = true;
   }
 
-  return {
-    next,
-    changed: !isDeepEqual(compactUndefined({ ...raw }), compactUndefined({ ...next })),
-  };
+  return next;
 }
 
 function migrateDefaultBranch(

@@ -56,15 +56,6 @@ export function legacyLifecycleSettingsFromStored(
   };
 }
 
-export function hasLegacyLifecycleSettings(settings: LegacyLifecycleSettings): boolean {
-  return (
-    settings.preservePatterns !== undefined ||
-    settings.scripts !== undefined ||
-    settings.autoRunSetup !== undefined ||
-    settings.autoRunRun !== undefined
-  );
-}
-
 /**
  * Retains migration source in a historical row while an unrelated current DB
  * setting is updated. The source is removed only by the explicit finalizer.

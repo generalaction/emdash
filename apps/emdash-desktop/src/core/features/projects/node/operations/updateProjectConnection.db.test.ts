@@ -1,35 +1,12 @@
-import type { WorkspaceRecord } from '@emdash/core/runtimes/workspace-registry/api';
 import type { RuntimeBroker } from '@emdash/core/services/runtime-broker/api';
 import { ok } from '@emdash/shared';
 import { openFixture } from '@tooling/utils/db';
+import { workspaceRecord } from '@tooling/utils/workspace-record';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { workspaceRegistryTable as workspaces } from '@core/features/workspaces/api/node/registry';
 import { projects, sshConnections, tasks } from '@core/services/app-db/node/schema';
 import { updateProjectConnection } from './updateProjectConnection';
-
-function hostRecord(id: string, path: string, parentId: string | null): WorkspaceRecord {
-  return {
-    id,
-    kind: parentId === null ? 'repository' : 'worktree',
-    path,
-    parentId,
-    origin: 'registered',
-    gitAdminName: null,
-    observedStatus: 'present',
-    creation: null,
-    lastCreateOutcome: null,
-    lifecycle: null,
-    lastRemovalAttempt: null,
-    git: null,
-    lastActivatedAt: null,
-    createdAt: 1,
-    updatedAt: 1,
-    lastObservedAt: 1,
-    config: null,
-    runtime: null,
-  };
-}
 
 describe('updateProjectConnection', () => {
   let fixture: Awaited<ReturnType<typeof openFixture>>;
@@ -76,7 +53,7 @@ describe('updateProjectConnection', () => {
   it('asks the destination Host to confirm every id before retracking the mirror', async () => {
     const createWorkspace = vi.fn(async (input: { workspaceId: string; path: string }) =>
       ok(
-        hostRecord(
+        workspaceRecord(
           input.workspaceId,
           input.path,
           input.workspaceId === 'worktree' ? 'repository' : null
@@ -113,7 +90,7 @@ describe('updateProjectConnection', () => {
 
   it('leaves the desktop unchanged when the destination path has another canonical id', async () => {
     const createWorkspace = vi.fn(async (input: { workspaceId: string; path: string }) =>
-      ok(hostRecord(`canonical-${input.workspaceId}`, input.path, null))
+      ok(workspaceRecord(`canonical-${input.workspaceId}`, input.path, null))
     );
     const runtimes = {
       client: vi.fn(async () => ok({ workspaceRegistry: { createWorkspace } })),
@@ -135,7 +112,7 @@ describe('updateProjectConnection', () => {
     fixture.db.update(workspaces).set({ sshConnectionId: null }).run();
     const createWorkspace = vi.fn(async (input: { workspaceId: string; path: string }) =>
       ok(
-        hostRecord(
+        workspaceRecord(
           input.workspaceId,
           input.path,
           input.workspaceId === 'worktree' ? 'repository' : null

@@ -6,16 +6,14 @@ import type {
   TerminalStore,
 } from '@core/features/terminals/api/browser/task-terminal/terminal-manager';
 import type { MementoHandle } from '@core/primitives/mementos/browser';
-import { type TabViewProvider } from '@core/primitives/workbench-shell/browser/tabs/generic-tab-view';
 import {
-  reorderTabIds,
   setNextTabActive,
   setPreviousTabActive,
   setTabActive,
   setTabActiveIndex,
 } from '@core/primitives/workbench-shell/browser/tabs/tab-utils';
 
-export class TerminalTabViewStore implements TabViewProvider<TerminalStore, never> {
+export class TerminalTabViewStore {
   private readonly _getResource: () => TerminalManagerStore | null;
   private readonly disposers: (() => void)[] = [];
 
@@ -29,9 +27,7 @@ export class TerminalTabViewStore implements TabViewProvider<TerminalStore, neve
       activeTabId: computed,
       tabs: computed,
       activeTab: computed,
-      addTab: action,
       removeTab: action,
-      reorderTabs: action,
       setNextTabActive: action,
       setPreviousTabActive: action,
       setTabActiveIndex: action,
@@ -80,10 +76,6 @@ export class TerminalTabViewStore implements TabViewProvider<TerminalStore, neve
     this.updateSelection((selection) => setTabActive(selection, id));
   }
 
-  reorderTabs(fromIndex: number, toIndex: number): void {
-    this.updateSelection((selection) => reorderTabIds(selection, fromIndex, toIndex));
-  }
-
   setNextTabActive(): void {
     this.updateSelection(setNextTabActive);
   }
@@ -95,9 +87,6 @@ export class TerminalTabViewStore implements TabViewProvider<TerminalStore, neve
   setTabActiveIndex(index: number): void {
     this.updateSelection((selection) => setTabActiveIndex(selection, index));
   }
-
-  // addTab is required by TabViewProvider but terminals are created explicitly
-  addTab(_args: never): void {}
 
   removeTab(id: string): void {
     void this._getResource()

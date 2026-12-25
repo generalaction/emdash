@@ -1,35 +1,12 @@
-import type { WorkspaceRecord } from '@emdash/core/runtimes/workspace-registry/api';
 import type { RuntimeBroker } from '@emdash/core/services/runtime-broker/api';
 import { ok } from '@emdash/shared';
 import { openFixture } from '@tooling/utils/db';
+import { workspaceRecord } from '@tooling/utils/workspace-record';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createWorkspaceRegistry } from '@core/features/workspaces/api/node/registry';
 import { hostPathFromNative } from '@core/primitives/desktop-runtime/api';
 import { projects } from '@core/services/app-db/node/schema';
 import { initializeRepository } from './initialize-repository';
-
-function hostRecord(id: string, path: string): WorkspaceRecord {
-  return {
-    id,
-    kind: 'repository',
-    path,
-    parentId: null,
-    origin: 'registered',
-    gitAdminName: null,
-    observedStatus: 'present',
-    creation: null,
-    lastCreateOutcome: null,
-    lifecycle: null,
-    lastRemovalAttempt: null,
-    git: null,
-    lastActivatedAt: null,
-    createdAt: 1,
-    updatedAt: 1,
-    lastObservedAt: 1,
-    config: null,
-    runtime: null,
-  };
-}
 
 describe('initializeRepository', () => {
   let fixture: Awaited<ReturnType<typeof openFixture>>;
@@ -58,7 +35,7 @@ describe('initializeRepository', () => {
       })
       .run();
 
-    const createWorkspace = vi.fn(async () => ok(hostRecord('host-repository', '/repo')));
+    const createWorkspace = vi.fn(async () => ok(workspaceRecord('host-repository', '/repo')));
     const runtimes = {
       client: vi.fn(async () =>
         ok({

@@ -60,10 +60,6 @@ export class WorkspaceStore {
     this.stores.activate();
   }
 
-  initialize(): void {
-    this.activate();
-  }
-
   dispose(): void {
     this.stores.dispose();
   }

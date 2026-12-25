@@ -53,7 +53,8 @@ function availabilityModel(
 function attachmentModel(
   state: ProjectAttachmentState | ReturnType<typeof cell<ProjectAttachmentState>> = {
     kind: 'absent',
-  }
+  },
+  onRelease: () => void = () => {}
 ): RemoteModel<typeof projectsWireContract.attachments> {
   const attachment = 'set' in state ? state : cell(state);
   const member = {
@@ -61,10 +62,33 @@ function attachmentModel(
     mutations: {},
   };
   return Object.assign(() => member, {
-    retain: vi.fn(() => vi.fn()),
+    retain: vi.fn(() => onRelease),
     peekMember: vi.fn(() => member),
     dispose: vi.fn(async () => {}),
   }) as unknown as RemoteModel<typeof projectsWireContract.attachments>;
+}
+
+function localProjectRecord() {
+  return {
+    type: 'local',
+    id: 'project-id',
+    name: 'Project',
+    path: '/project',
+    baseRef: 'main',
+    repositoryWorkspaceId: null,
+    createdAt: '2026-08-13T00:00:00.000Z',
+    updatedAt: '2026-08-13T00:00:00.000Z',
+  };
+}
+
+async function hydrateReady() {
+  mocks.mementoSubject.mockReturnValue({
+    ready: Promise.resolve(),
+    release: vi.fn().mockResolvedValue(undefined),
+  });
+  const result = await ProjectContext.hydrate(localProjectRecord());
+  if (!result.success) throw new Error('Expected context hydration to succeed');
+  return result.data;
 }
 
 describe('ProjectContext', () => {
@@ -126,16 +150,7 @@ describe('ProjectContext', () => {
     );
     mocks.mementoSubject.mockReturnValue(space);
 
-    const hydration = ProjectContext.hydrate({
-      type: 'local',
-      id: 'project-id',
-      name: 'Project',
-      path: '/project',
-      baseRef: 'main',
-      repositoryWorkspaceId: null,
-      createdAt: '2026-08-13T00:00:00.000Z',
-      updatedAt: '2026-08-13T00:00:00.000Z',
-    });
+    const hydration = ProjectContext.hydrate(localProjectRecord());
 
     expect(events).toEqual(['store:create']);
     resolveStore();
@@ -159,16 +174,7 @@ describe('ProjectContext', () => {
       release,
     });
 
-    const result = await ProjectContext.hydrate({
-      type: 'local',
-      id: 'project-id',
-      name: 'Project',
-      path: '/project',
-      baseRef: 'main',
-      repositoryWorkspaceId: null,
-      createdAt: '2026-08-13T00:00:00.000Z',
-      updatedAt: '2026-08-13T00:00:00.000Z',
-    });
+    const result = await ProjectContext.hydrate(localProjectRecord());
 
     expect(result).toEqual({
       success: false,
@@ -199,16 +205,7 @@ describe('ProjectContext', () => {
       })
     );
 
-    const result = await ProjectContext.hydrate({
-      type: 'local',
-      id: 'project-id',
-      name: 'Project',
-      path: '/project',
-      baseRef: 'main',
-      repositoryWorkspaceId: null,
-      createdAt: '2026-08-13T00:00:00.000Z',
-      updatedAt: '2026-08-13T00:00:00.000Z',
-    });
+    const result = await ProjectContext.hydrate(localProjectRecord());
 
     expect(result).toEqual({
       success: false,
@@ -238,27 +235,9 @@ describe('ProjectContext', () => {
         dispose: () => events.push('store:dispose'),
       })
     );
-    const result = await ProjectContext.hydrate({
-      type: 'local',
-      id: 'project-id',
-      name: 'Project',
-      path: '/project',
-      baseRef: 'main',
-      repositoryWorkspaceId: null,
-      createdAt: '2026-08-13T00:00:00.000Z',
-      updatedAt: '2026-08-13T00:00:00.000Z',
-    });
+    const result = await ProjectContext.hydrate(localProjectRecord());
     if (!result.success) throw new Error('Expected context hydration to succeed');
-    const attachment = cell<ProjectAttachmentState>({ kind: 'absent' });
-    const member = {
-      states: { state: attachment },
-      mutations: {},
-    };
-    const model = Object.assign(() => member, {
-      retain: vi.fn(() => () => events.push('attachment:release')),
-      peekMember: vi.fn(() => member),
-      dispose: vi.fn(async () => {}),
-    }) as unknown as RemoteModel<typeof projectsWireContract.attachments>;
+    const model = attachmentModel({ kind: 'absent' }, () => events.push('attachment:release'));
 
     result.data.trackHostAccess(
       availabilityModel({ kind: 'ready', generation: 1 }, () =>
@@ -290,28 +269,8 @@ describe('ProjectContext', () => {
   });
 
   it('does not release the old attachment twice when replacement binding fails', async () => {
-    mocks.mementoSubject.mockReturnValue({
-      ready: Promise.resolve(),
-      release: vi.fn().mockResolvedValue(undefined),
-    });
-    const result = await ProjectContext.hydrate({
-      type: 'local',
-      id: 'project-id',
-      name: 'Project',
-      path: '/project',
-      baseRef: 'main',
-      repositoryWorkspaceId: null,
-      createdAt: '2026-08-13T00:00:00.000Z',
-      updatedAt: '2026-08-13T00:00:00.000Z',
-    });
-    if (!result.success) throw new Error('Expected context hydration to succeed');
+    const context = await hydrateReady();
     const firstRelease = vi.fn();
-    const firstState = cell({ kind: 'absent' as const });
-    const firstModel = Object.assign(() => ({ states: { state: firstState }, mutations: {} }), {
-      retain: vi.fn(() => firstRelease),
-      peekMember: vi.fn(),
-      dispose: vi.fn(async () => {}),
-    }) as unknown as RemoteModel<typeof projectsWireContract.attachments>;
     const failedRelease = vi.fn();
     const failedModel = Object.assign(
       () => {
@@ -324,15 +283,15 @@ describe('ProjectContext', () => {
       }
     ) as unknown as RemoteModel<typeof projectsWireContract.attachments>;
 
-    result.data.trackHostAccess(availabilityModel(), firstModel);
-    expect(() => result.data.trackHostAccess(availabilityModel(), failedModel)).toThrow(
+    context.trackHostAccess(availabilityModel(), attachmentModel({ kind: 'absent' }, firstRelease));
+    expect(() => context.trackHostAccess(availabilityModel(), failedModel)).toThrow(
       'binding failed'
     );
-    await result.data.dispose();
+    await context.dispose();
 
     expect(firstRelease).toHaveBeenCalledOnce();
     expect(failedRelease).toHaveBeenCalledOnce();
-    expect(result.data.host.state).toEqual({
+    expect(context.host.state).toEqual({
       kind: 'degraded',
       situation: 'offline',
       recovery: 'automatic',
@@ -340,48 +299,15 @@ describe('ProjectContext', () => {
   });
 
   it('derives live Host access without replacing the Project context', async () => {
-    mocks.mementoSubject.mockReturnValue({
-      ready: Promise.resolve(),
-      release: vi.fn().mockResolvedValue(undefined),
-    });
-    const result = await ProjectContext.hydrate({
-      type: 'local',
-      id: 'project-id',
-      name: 'Project',
-      path: '/project',
-      baseRef: 'main',
-      repositoryWorkspaceId: null,
-      createdAt: '2026-08-13T00:00:00.000Z',
-      updatedAt: '2026-08-13T00:00:00.000Z',
-    });
-    if (!result.success) throw new Error('Expected context hydration to succeed');
+    const context = await hydrateReady();
 
     const availability = cell<HostAvailabilityState>({
       kind: 'unavailable',
       recovery: 'eligible',
     });
-    const availabilityMember = {
-      states: { state: availability },
-      mutations: {},
-    };
-    const availabilityModel = Object.assign(() => availabilityMember, {
-      retain: vi.fn(() => vi.fn()),
-      peekMember: vi.fn(() => availabilityMember),
-      dispose: vi.fn(async () => {}),
-    }) as unknown as RemoteModel<typeof hostsContract.availability>;
     const attachment = cell<ProjectAttachmentState>({ kind: 'absent' });
-    const attachmentMember = {
-      states: { state: attachment },
-      mutations: {},
-    };
-    const attachmentModel = Object.assign(() => attachmentMember, {
-      retain: vi.fn(() => vi.fn()),
-      peekMember: vi.fn(() => attachmentMember),
-      dispose: vi.fn(async () => {}),
-    }) as unknown as RemoteModel<typeof projectsWireContract.attachments>;
-    const context = result.data;
 
-    context.trackHostAccess(availabilityModel, attachmentModel);
+    context.trackHostAccess(availabilityModel(availability), attachmentModel(attachment));
     expect(context.host.state).toEqual({
       kind: 'degraded',
       situation: 'offline',
@@ -407,7 +333,6 @@ describe('ProjectContext', () => {
       value: { linesAdded: 3 },
       observedAt: 123,
     });
-    expect(result.data).toBe(context);
 
     availability.set({ kind: 'suspended', reason: 'user-disconnected' });
     flushStateTurn();
@@ -424,7 +349,6 @@ describe('ProjectContext', () => {
       observedAt: 123,
     });
     expect(context.host.observe({ kind: 'never-observed' })).toEqual({ kind: 'unavailable' });
-    expect(result.data).toBe(context);
 
     availability.set({ kind: 'ready', generation: 3 });
     flushStateTurn();
@@ -436,7 +360,6 @@ describe('ProjectContext', () => {
       value: { linesAdded: 3 },
       observedAt: 123,
     });
-    expect(result.data).toBe(context);
 
     // The display-only slow flag reaches `slow` without notifying stores that react to `state`,
     // and live actions stay enabled.
@@ -457,24 +380,9 @@ describe('ProjectContext', () => {
   });
 
   it('acknowledges and coalesces recovery without claiming Host access is live', async () => {
-    mocks.mementoSubject.mockReturnValue({
-      ready: Promise.resolve(),
-      release: vi.fn().mockResolvedValue(undefined),
-    });
-    const result = await ProjectContext.hydrate({
-      type: 'local',
-      id: 'project-id',
-      name: 'Project',
-      path: '/project',
-      baseRef: 'main',
-      repositoryWorkspaceId: null,
-      createdAt: '2026-08-13T00:00:00.000Z',
-      updatedAt: '2026-08-13T00:00:00.000Z',
-    });
-    if (!result.success) throw new Error('Expected context hydration to succeed');
+    const context = await hydrateReady();
     const request = deferred<ReturnType<typeof ok<void>>>();
     const recover = vi.fn(() => request.promise);
-    const context = result.data;
 
     context.trackHostAccess(
       availabilityModel({ kind: 'unavailable', recovery: 'manual' }),
@@ -511,27 +419,12 @@ describe('ProjectContext', () => {
   });
 
   it('maps retained Host observations to unavailable, stale, and fresh without clearing values', async () => {
-    mocks.mementoSubject.mockReturnValue({
-      ready: Promise.resolve(),
-      release: vi.fn().mockResolvedValue(undefined),
-    });
-    const result = await ProjectContext.hydrate({
-      type: 'local',
-      id: 'project-id',
-      name: 'Project',
-      path: '/project',
-      baseRef: 'main',
-      repositoryWorkspaceId: null,
-      createdAt: '2026-08-13T00:00:00.000Z',
-      updatedAt: '2026-08-13T00:00:00.000Z',
-    });
-    if (!result.success) throw new Error('Expected context hydration to succeed');
+    const context = await hydrateReady();
     const availability = cell<HostAvailabilityState>({
       kind: 'unavailable',
       recovery: 'eligible',
     });
     const attachment = cell<ProjectAttachmentState>({ kind: 'absent' });
-    const context = result.data;
     context.trackHostAccess(availabilityModel(availability), attachmentModel(attachment));
 
     expect(context.host.observe({ kind: 'never-observed' })).toEqual({ kind: 'unavailable' });
@@ -556,41 +449,17 @@ describe('ProjectContext', () => {
   });
 
   it('reports a missing durable Project without publishing a stable banner state', async () => {
-    mocks.mementoSubject.mockReturnValue({
-      ready: Promise.resolve(),
-      release: vi.fn().mockResolvedValue(undefined),
-    });
-    const result = await ProjectContext.hydrate({
-      type: 'local',
-      id: 'project-id',
-      name: 'Project',
-      path: '/project',
-      baseRef: 'main',
-      repositoryWorkspaceId: null,
-      createdAt: '2026-08-13T00:00:00.000Z',
-      updatedAt: '2026-08-13T00:00:00.000Z',
-    });
-    if (!result.success) throw new Error('Expected context hydration to succeed');
+    const context = await hydrateReady();
     const attachment = cell<ProjectAttachmentState>({
       kind: 'attaching',
       hostGeneration: 2,
       attemptId: 'attempt-1',
     });
     const onProjectMissing = vi.fn();
-    const context = result.data;
-    const attachmentMember = {
-      states: { state: attachment },
-      mutations: {},
-    };
-    const projectAttachmentModel = Object.assign(() => attachmentMember, {
-      retain: vi.fn(() => vi.fn()),
-      peekMember: vi.fn(() => attachmentMember),
-      dispose: vi.fn(async () => {}),
-    }) as unknown as RemoteModel<typeof projectsWireContract.attachments>;
 
     context.trackHostAccess(
       availabilityModel({ kind: 'ready', generation: 2 }),
-      projectAttachmentModel,
+      attachmentModel(attachment),
       undefined,
       onProjectMissing
     );

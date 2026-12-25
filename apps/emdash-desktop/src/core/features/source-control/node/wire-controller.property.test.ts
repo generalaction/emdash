@@ -32,10 +32,7 @@ describe('source-control checkout routing', () => {
         const client = vi.fn(async () => ok({ git: { checkout: { getLog } } }));
         const controller = createSourceControlWireController({
           runtimes: { client } as never,
-          workspaceIdentity: {
-            resolve: vi.fn(async () => identity),
-            resolveProject: vi.fn(async () => identity),
-          },
+          workspaceIdentity: { resolve: vi.fn(async () => identity) },
           projects: { requireAttached: vi.fn(() => ok({} as never)) },
           mintOperationCredentials: vi.fn(async () => undefined),
         });

@@ -18,17 +18,6 @@ export function createWorkspaceIdentityService(options: { db: AppDb }): Workspac
       const rows = await loadWorkspaceRows(options.db, eq(workspaces.id, workspaceId));
       return rows[0] ?? null;
     },
-    async findRepositoryForProject(projectId) {
-      const rows = await options.db
-        .select({ workspaceId: projects.repositoryWorkspaceId })
-        .from(projects)
-        .where(and(eq(projects.id, projectId), isNull(projects.deletedAt)))
-        .limit(1);
-      const workspaceId = rows[0]?.workspaceId;
-      if (!workspaceId) return null;
-      const identities = await loadWorkspaceRows(options.db, eq(workspaces.id, workspaceId));
-      return identities[0] ?? null;
-    },
     async findByPath(path) {
       return loadWorkspaceRows(
         options.db,

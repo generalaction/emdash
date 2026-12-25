@@ -11,7 +11,6 @@ import { workspacesWireContract as workspaces } from './wire-contract';
 const longRunningVerbs = {
   reprovision: { workspaceId: 'ws-task' },
   removeAndReprovision: { workspaceId: 'ws-task' },
-  delete: { workspaceId: 'ws-task' },
   cleanArtifacts: { projectId: 'project-1', workspaceId: 'ws-task' },
 } as const;
 
@@ -20,7 +19,6 @@ type LongRunningVerb = keyof typeof longRunningVerbs;
 const longRunningContract = defineContract({
   reprovision: workspaces.reprovision,
   removeAndReprovision: workspaces.removeAndReprovision,
-  delete: workspaces.delete,
   cleanArtifacts: workspaces.cleanArtifacts,
 });
 
@@ -33,7 +31,6 @@ function busyMain() {
   const wire = createTestWire(longRunningContract, {
     reprovision: working,
     removeAndReprovision: working,
-    delete: working,
     cleanArtifacts: working,
   });
   return { wire, started };

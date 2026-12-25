@@ -5,13 +5,7 @@ import type {
   WorkspaceRuntimeOverlay,
 } from './workspace-registry-observations';
 
-export type ProjectWorkspacePathState =
-  | 'measured'
-  | 'missing'
-  | 'not-worktree'
-  | 'remote'
-  | 'no-path'
-  | 'error';
+export type ProjectWorkspacePathState = 'measured' | 'missing' | 'no-path';
 
 export type ProjectWorkspacePathIssue = {
   kind: 'path-gone' | 'prunable';
@@ -91,11 +85,7 @@ export function workspaceRemovalNeedsAttention(
 }
 
 export type ProjectWorkspacesResult = {
-  scannedAt: string;
-  projectId: string;
   rows: ProjectWorkspaceRow[];
-  totalBytes: number;
-  artifactBytes: number;
   warnings: string[];
 };
 
@@ -141,38 +131,12 @@ export type ProjectWorkspaceGitStats = {
   behind: number;
 };
 
-export type GetProjectWorkspaceGitStatsInput = {
-  projectId: string;
-  paths: string[];
-};
-
-export type ProjectWorkspaceGitStatsResult =
-  | {
-      path: string;
-      success: true;
-      stats: ProjectWorkspaceGitStats;
-    }
-  | {
-      path: string;
-      success: false;
-      message: string;
-    };
-
-export type GetProjectWorkspaceGitStatsResult = {
-  scannedAt: string;
-  projectId: string;
-  results: ProjectWorkspaceGitStatsResult[];
-};
-
 export type ProjectWorkspaceActionReason =
   | 'project-missing'
   | 'project-unavailable'
   | 'workspace-not-found'
   | 'unsupported-workspace'
   | 'root-refused'
-  | 'missing-path'
-  | 'clean-failed'
-  | 'archive-failed'
   | 'delete-failed';
 
 export type ProjectWorkspaceActionResult =
@@ -180,7 +144,6 @@ export type ProjectWorkspaceActionResult =
       path: string;
       workspaceId?: string;
       success: true;
-      reclaimedBytes?: number;
     }
   | {
       path: string;

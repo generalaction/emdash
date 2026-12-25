@@ -9,11 +9,10 @@ import {
 } from './settings-provenance-labels';
 
 /**
- * The one provenance → UI rendering layer (spec: github-git-settings §7, §9,
- * prototype Variant A): badges, source lines, broken-setting warnings, and
- * reset affordances for every surface that shows an effective value. Later
- * point-of-need surfaces (identity strips, worktree previews) build on these.
- * Text mappings live in `settings-provenance-labels.ts`.
+ * The one provenance → UI rendering layer (spec: github-git-settings §7, §9):
+ * badges, source lines, broken-setting warnings, and reset affordances for every
+ * surface that shows an effective value. Text mappings live in
+ * `settings-provenance-labels.ts`.
  */
 
 export function ProvenanceBadge({

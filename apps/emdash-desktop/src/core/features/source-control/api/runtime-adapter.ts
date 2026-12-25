@@ -26,5 +26,4 @@ export type SourceControlWorkspaceIdentity = Readonly<{
 
 export type SourceControlWorkspaceIdentityResolver = Readonly<{
   resolve(workspaceId: string): Promise<SourceControlWorkspaceIdentity | null>;
-  resolveProject(projectId: string): Promise<SourceControlWorkspaceIdentity | null>;
 }>;

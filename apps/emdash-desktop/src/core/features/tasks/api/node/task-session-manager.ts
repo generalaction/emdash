@@ -28,7 +28,6 @@ import type { WorkspaceIdentity } from '@core/features/workspaces/api/node/works
 import { workspacePathIdentityKey } from '@core/features/workspaces/api/workspace-path-identity';
 import { HookCore, type Hookable } from '@core/primitives/hooks/api/hookable';
 import { makePtySessionId } from '@core/primitives/pty/api';
-import type { TaskBootstrapStatus } from '@core/primitives/tasks/api';
 import type { WorkspaceType as SharedWorkspaceType } from '@core/primitives/workspaces/api';
 import type { AppDb } from '@core/services/app-db/node/db';
 
@@ -302,39 +301,6 @@ export class TaskSessionManager {
 
   getPersistData(taskId: string): ProvisionResult['persistData'] | undefined {
     return this._lifecycle.get(taskId)?.persistData;
-  }
-
-  getBootstrapStatus(taskId: string): TaskBootstrapStatus {
-    const state = this._lifecycle.state(taskId);
-    switch (state.kind) {
-      case 'ready':
-      case 'stopping':
-      case 'stop-failed':
-        return { status: 'ready' };
-      case 'starting':
-        return { status: 'bootstrapping' };
-      case 'start-failed':
-        return { status: 'error', message: state.error.message };
-      case 'idle':
-      case 'disposed':
-        return { status: 'not-started' };
-    }
-  }
-
-  getTeardownStatus(taskId: string): TaskBootstrapStatus {
-    const state = this._lifecycle.state(taskId);
-    switch (state.kind) {
-      case 'stopping':
-        return { status: 'bootstrapping' };
-      case 'stop-failed':
-        return { status: 'error', message: state.error.message };
-      case 'idle':
-      case 'starting':
-      case 'ready':
-      case 'start-failed':
-      case 'disposed':
-        return { status: 'not-started' };
-    }
   }
 
   private async stopTask(
