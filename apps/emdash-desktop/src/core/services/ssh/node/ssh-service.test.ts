@@ -87,10 +87,10 @@ async function startServer() {
 }
 
 describe('SshService connection intent', () => {
-  it('records explicit connect intent before connecting persisted config', async () => {
+  it('records explicit connect intent', async () => {
     const fixture = createIntentFixture({ shouldConnect: null, now: 1_700_000_000_000 });
 
-    await expect(fixture.service.connect('ssh-1')).resolves.toBe('connected');
+    await fixture.service.control.writeIntent('ssh-1', true);
 
     expect(fixture.updateSets).toEqual([
       {
@@ -98,11 +98,6 @@ describe('SshService connection intent', () => {
         updatedAt: '2023-11-14T22:13:20.000Z',
       },
     ]);
-    expect(fixture.manager.createConnection).toHaveBeenCalledWith('ssh-1', expect.any(Function));
-    expect(fixture.resolveConnectConfig).toHaveBeenCalledWith({
-      kind: 'persisted',
-      row: fixture.row,
-    });
   });
 
   it('records explicit disconnect intent before dropping active connections', async () => {

@@ -26,7 +26,7 @@ vi.mock('@core/features/projects/api/browser/stores/project-selectors', async (i
 }));
 
 vi.mock('@core/features/machines/contributions/app-stores', () => ({
-  getMachinesStore: () => ({ healthFor: vi.fn(() => ({ status: 'ok' })) }),
+  getMachinesStore: () => ({}),
 }));
 
 vi.mock('@core/primitives/telemetry/browser/telemetry-scope', () => ({

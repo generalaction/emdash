@@ -9,7 +9,7 @@ export class SshConnectionNotFoundError extends Error {
 }
 
 /**
- * External surface of the SSH service: connection intent (connect/disconnect),
+ * External surface of the SSH service: disconnecting, implicit connects,
  * config-file host resolution, and transient connection testing. Config
  * parsing, credentials, and transport details stay implementation-private.
  */
@@ -29,9 +29,6 @@ export interface SshService {
   dropConnection(connectionId: string): Promise<void>;
 
   removeRuntimeState(connectionId: string): void;
-
-  /** Ensure a connection is established (no-op if already connected). */
-  connect(connectionId: string): Promise<ConnectionState>;
 
   /**
    * Ensure a connection for background consumers without changing user intent.

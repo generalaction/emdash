@@ -190,13 +190,6 @@ export class SshService implements SshServiceContract {
     this.deps.runtime.remove(connectionId);
   }
 
-  /** Ensure a connection is established (no-op if already connected). */
-  async connect(connectionId: string): Promise<ConnectionState> {
-    if (this.lifecycle) return this.lifecycle.connect(connectionId);
-    await this.updateShouldConnect(connectionId, true);
-    return await this.connectFromPersistedConfig(connectionId);
-  }
-
   /**
    * Ensure a connection for background consumers without changing user intent.
    * Explicitly disconnected machines remain disconnected until a user connects again.
