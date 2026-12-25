@@ -1,9 +1,8 @@
-import { SettingsCard } from '@emdash/ui/react/patterns';
+import { SettingsCard, SettingsRow } from '@emdash/ui/react/patterns';
 import { SeparatedList, Switch } from '@emdash/ui/react/primitives';
 import React from 'react';
 import { useAppSettingsKey } from '@core/features/settings/api/browser/use-app-settings-key';
 import { ResetToDefaultButton } from './ResetToDefaultButton';
-import { SettingRow } from './SettingRow';
 
 const SidebarMetadataSettingsCard: React.FC = () => {
   const {
@@ -23,8 +22,8 @@ const SidebarMetadataSettingsCard: React.FC = () => {
   return (
     <SettingsCard>
       <SeparatedList gap="1rem">
-        <SettingRow
-          title="Left sidebar line changes"
+        <SettingsRow
+          label="Left sidebar line changes"
           description="Show added and removed line counts for tasks in the left sidebar."
           control={
             <>
@@ -43,8 +42,8 @@ const SidebarMetadataSettingsCard: React.FC = () => {
             </>
           }
         />
-        <SettingRow
-          title="Left sidebar PR status"
+        <SettingsRow
+          label="Left sidebar PR status"
           description="Show GitHub PR merge and status icons for tasks in the left sidebar."
           control={
             <>
@@ -63,8 +62,8 @@ const SidebarMetadataSettingsCard: React.FC = () => {
             </>
           }
         />
-        <SettingRow
-          title="Left sidebar timestamps"
+        <SettingsRow
+          label="Left sidebar timestamps"
           description="Show the relative task timestamp in the left sidebar."
           control={
             <>

@@ -119,9 +119,8 @@ Settings pages follow one canonical anatomy, built from the settings pattern fam
   surface — a custom card component, a tile grid — uses the `bare` prop and renders its
   surface itself. Do not compose raw `h3` headings or ad-hoc bordered divs.
 - **Rows**: each setting is a `SettingsRow` (label, optional description, right-aligned
-  control). The desktop app's local `SettingRow` wrapper (settings feature slice) adapts
-  the `title` prop name; either is fine app-side. Controls come from `@emdash/ui`
-  primitives (`Switch`, `Select`, `Input`, `Button`, …).
+  control). Controls come from `@emdash/ui` primitives (`Switch`, `Select`, `Input`,
+  `Button`, …).
 - **Tile pickers**: a small set of visual, mutually exclusive choices rendered as tiles
   (for example the color mode switcher) uses `SelectableCard` per tile inside a `bare`
   section — not hand-rolled `<button>`s.

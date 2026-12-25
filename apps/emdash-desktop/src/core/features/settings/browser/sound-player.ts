@@ -65,10 +65,6 @@ export function initSoundPlayer(): void {
   });
 }
 
-export function configureSoundPlayer(nextSettings: NotificationSettings): void {
-  applySettings(nextSettings);
-}
-
 function getContext(): AudioContext {
   if (!audioCtx) {
     audioCtx = new AudioContext();

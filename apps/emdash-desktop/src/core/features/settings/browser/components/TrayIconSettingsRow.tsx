@@ -1,8 +1,8 @@
+import { SettingsRow } from '@emdash/ui/react/patterns';
 import { Switch } from '@emdash/ui/react/primitives';
 import { useAppSettingsKey } from '@core/features/settings/api/browser/use-app-settings-key';
 import { detectPlatformContext } from '@core/primitives/keybindings/api';
 import { ResetToDefaultButton } from './ResetToDefaultButton';
-import { SettingRow } from './SettingRow';
 
 export function TrayIconSettingsRow() {
   const { value, update, isLoading, isSaving, isFieldOverridden, resetField } =
@@ -12,8 +12,8 @@ export function TrayIconSettingsRow() {
   const disabled = isLoading || isSaving;
 
   return (
-    <SettingRow
-      title={title}
+    <SettingsRow
+      label={title}
       description={`Quick access to Emdash from the ${location}.`}
       control={
         <>
