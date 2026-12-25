@@ -83,4 +83,24 @@ describe('AgentSkillsManager skill reads', () => {
     expect(skills).toHaveLength(SKILL_COUNT);
     expect(skills.map((skill) => skill.installId)).toEqual(names);
   });
+
+  it('skips an unreadable SKILL.md while listing readable skills', async () => {
+    const fs: PluginFs = {
+      list: async (path) => (path === '.agentskills' ? ['broken', 'working'] : []),
+      read: async (path) => {
+        if (path.includes('/broken/'))
+          throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+        return '---\nname: Working\ndescription: okay\n---\n';
+      },
+      exists: async () => false,
+    } as PluginFs;
+    const deps = {
+      agentHost: { fs, homeDir: '/home/test' },
+      logger: noopLogger,
+    } as unknown as AgentConfigRuntimeDeps;
+
+    const skills = await new AgentSkillsManager(deps, createAgentConfigSkillsModel()).refresh();
+
+    expect(skills.map((skill) => skill.installId)).toEqual(['working']);
+  });
 });

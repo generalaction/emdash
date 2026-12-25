@@ -309,7 +309,7 @@ export class TerminalsRuntime {
     if (!this.sessionKeys.has(sessionKey)) {
       return err({ type: 'not-found', message: `Terminal session '${key.id}' is not running` });
     }
-    await this.killSession(sessionKey, 'user');
+    await this.startMutex.runExclusive(sessionKey, () => this.killSession(sessionKey, 'user'));
     return ok(undefined);
   }
 

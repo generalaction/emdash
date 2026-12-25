@@ -124,6 +124,7 @@ export class SessionManager {
   private readonly lifecycle: ConversationSessionLifecycle;
   private readonly listProjector: SessionsListProjector;
   private readonly materializer: SessionMaterializer;
+  private initialReconcilePromise: Promise<void> | null = null;
 
   constructor(
     private readonly deps: AcpRuntimeDeps & { logger: Logger },
@@ -210,6 +211,7 @@ export class SessionManager {
   }
 
   async attach(input: AcpStartInput): Promise<Result<{ sessionId: string | null }, AcpStartError>> {
+    await this.waitForInitialReconcile();
     await this.retained.get(input.conversationId)?.waitForEviction();
     const existing = this.getOrRestoreHandle(input.conversationId);
     const entry =
@@ -235,6 +237,7 @@ export class SessionManager {
       AcpStartError
     >
   > {
+    await this.waitForInitialReconcile();
     await this.retained.get(input.conversationId)?.waitForEviction();
     const existing = this.retained.get(input.conversationId);
     const restored = existing ? null : this.getOrRestoreHandle(input.conversationId);
@@ -316,6 +319,7 @@ export class SessionManager {
 
     const { record, unstarted } = materialized.data;
     const configuredRevision = entry.desiredRevision;
+    let appliedRevision = configuredRevision;
     const committed = await entry.commitMaterialization(record, unstarted);
     if (!committed.success) return committed;
     try {
@@ -323,6 +327,7 @@ export class SessionManager {
         await this.materializer.applyDesiredConfiguration(record, entry);
         if (!entry.isCurrentRecord(record))
           return acpErr.conversationNotFound(entry.conversationId);
+        appliedRevision = entry.desiredRevision;
       }
       const prepared = record.cell.prepareActivation(
         record.input.initialQueue ?? [],
@@ -335,6 +340,12 @@ export class SessionManager {
         if (!committedQueue.success) return committedQueue;
       }
       if (entry.pendingEviction()) return acpErr.invalidState('Session startup was stopped.');
+      while (entry.desiredRevision !== appliedRevision) {
+        await this.materializer.applyDesiredConfiguration(record, entry);
+        if (!entry.isCurrentRecord(record))
+          return acpErr.conversationNotFound(entry.conversationId);
+        appliedRevision = entry.desiredRevision;
+      }
       prepared.data();
     } catch (error) {
       return acpErr.initializeFailed(toSerializedError(error));
@@ -820,6 +831,14 @@ export class SessionManager {
   }
 
   async reconcile(): Promise<void> {
+    if (!this.initialReconcilePromise) {
+      this.initialReconcilePromise = this.reconcileNow();
+      return this.initialReconcilePromise;
+    }
+    return this.reconcileNow();
+  }
+
+  private async reconcileNow(): Promise<void> {
     const listed = await this.deps.intents.list();
     if (listed.success) {
       const suspended = new Map<string, SuspendedIntentEntry>();
@@ -842,6 +861,10 @@ export class SessionManager {
         error: listed.error,
       });
     }
+  }
+
+  private waitForInitialReconcile(): Promise<void> {
+    return this.initialReconcilePromise ?? this.reconcile();
   }
 
   /** Deterministic lifecycle sweep seam used by runtime tests. */

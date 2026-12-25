@@ -1,6 +1,7 @@
 import { basename, dirname, join } from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
 import { createConcurrencyLimiter } from '@emdash/shared/concurrency';
+import type { Logger } from '@emdash/shared/logger';
 import {
   generateSkillMd,
   isSkillFolderName,
@@ -48,6 +49,7 @@ type SkillShInstallRecord = {
 export class AgentSkillsManager {
   private list: CatalogSkill[] = [];
   private refreshQueue: Promise<void> = Promise.resolve();
+  private skillShInstallsQueue: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly deps: AgentConfigRuntimeDeps,
@@ -68,7 +70,11 @@ export class AgentSkillsManager {
   }
 
   private async refreshNow(): Promise<CatalogSkill[]> {
-    const installed = await getInstalledSkills(this.deps.agentHost.fs, this.deps.agentHost.homeDir);
+    const installed = await getInstalledSkills(
+      this.deps.agentHost.fs,
+      this.deps.agentHost.homeDir,
+      this.deps.logger
+    );
     this.publish(installed);
     return installed;
   }
@@ -87,13 +93,13 @@ export class AgentSkillsManager {
         payload.catalogSkillId &&
         payload.skillShPath
       ) {
-        const installs = await readSkillShInstalls(this.deps.agentHost.fs);
-        installs[installId] = {
-          sourceRef: payload.sourceRef,
-          catalogSkillId: payload.catalogSkillId,
-          skillShPath: payload.skillShPath,
-        };
-        await writeSkillShInstalls(this.deps.agentHost.fs, installs);
+        await this.updateSkillShInstalls((installs) => {
+          installs[installId] = {
+            sourceRef: payload.sourceRef!,
+            catalogSkillId: payload.catalogSkillId!,
+            skillShPath: payload.skillShPath!,
+          };
+        });
       }
       return ok(await this.refresh());
     } catch (error) {
@@ -113,11 +119,9 @@ export class AgentSkillsManager {
       const unlinkFailed = realRoot
         ? await removeOrphanLinks(this.deps.agentHost.fs, realRoot, [name])
         : [];
-      const installs = await readSkillShInstalls(this.deps.agentHost.fs);
-      if (installs[name]) {
+      await this.updateSkillShInstalls((installs) => {
         delete installs[name];
-        await writeSkillShInstalls(this.deps.agentHost.fs, installs);
-      }
+      });
       const notice = unlinkFailed.length
         ? `Could not remove its link in ${unlinkFailed.join(' and ')}.`
         : undefined;
@@ -153,6 +157,21 @@ export class AgentSkillsManager {
     const previous = this.list;
     this.list = list;
     publishLiveModelState(this.model.states.list, list, previous);
+  }
+
+  private updateSkillShInstalls(
+    update: (installs: Record<string, SkillShInstallRecord>) => void
+  ): Promise<void> {
+    const run = this.skillShInstallsQueue.then(async () => {
+      const installs = await readSkillShInstalls(this.deps.agentHost.fs);
+      update(installs);
+      await writeSkillShInstalls(this.deps.agentHost.fs, installs);
+    });
+    this.skillShInstallsQueue = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
   }
 }
 
@@ -371,7 +390,11 @@ function toIoError(error: unknown): AgentConfigSkillsError {
   return { type: 'io', message: error instanceof Error ? error.message : String(error) };
 }
 
-async function getInstalledSkills(fs: PluginFs, homeDir: string): Promise<CatalogSkill[]> {
+async function getInstalledSkills(
+  fs: PluginFs,
+  homeDir: string,
+  logger?: Logger
+): Promise<CatalogSkill[]> {
   const entries = await fs.list(SKILLS_ROOT);
   const provenance = await readSkillShInstalls(fs);
   // Listing also adds missing agent links, so skills installed earlier reach the agents too.
@@ -382,11 +405,16 @@ async function getInstalledSkills(fs: PluginFs, homeDir: string): Promise<Catalo
   const records = await Promise.all(
     entries.map(async (entry) => {
       if (!isSkillFolderName(entry)) return null;
-      const content = await SKILL_READ_LIMITER.run(NEVER_ABORTED, () =>
-        fs.read(`${SKILLS_ROOT}/${entry}/SKILL.md`)
-      );
-      if (!content) return null;
-      return { entry, content, parsed: parseFrontmatter(content), record: provenance[entry] };
+      try {
+        const content = await SKILL_READ_LIMITER.run(NEVER_ABORTED, () =>
+          fs.read(`${SKILLS_ROOT}/${entry}/SKILL.md`)
+        );
+        if (!content) return null;
+        return { entry, content, parsed: parseFrontmatter(content), record: provenance[entry] };
+      } catch (error) {
+        logger?.warn('AgentSkillsManager: failed to read skill', { entry, error: String(error) });
+        return null;
+      }
     })
   );
   for (const item of records) {
@@ -420,7 +448,10 @@ async function readSkillShInstalls(fs: PluginFs): Promise<Record<string, SkillSh
   const raw = await fs.read(SKILLSH_INSTALLS_PATH);
   if (!raw) return {};
   try {
-    return JSON.parse(raw) as Record<string, SkillShInstallRecord>;
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, SkillShInstallRecord>)
+      : {};
   } catch {
     return {};
   }
