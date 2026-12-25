@@ -35,10 +35,6 @@ export class Secret<T> {
     return new Secret(fn(this.#value), this.#label);
   }
 
-  get label(): string {
-    return this.#label;
-  }
-
   toString(): string {
     return REDACTED;
   }
@@ -64,12 +60,4 @@ export function isSecret(value: unknown): value is Secret<unknown> {
     value !== null &&
     (value as Record<symbol, unknown>)[SECRET_TAG] === true
   );
-}
-
-/**
- * Unwrap a Secret or pass a plain value through unchanged.
- * Useful at boundaries that accept either form.
- */
-export function reveal<T>(value: Secret<T> | T): T {
-  return isSecret(value) ? (value.expose() as T) : value;
 }

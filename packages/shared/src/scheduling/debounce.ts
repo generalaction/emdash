@@ -16,12 +16,8 @@ export type CreateDebouncedOptions = {
 };
 
 export interface Debounced<T> {
-  /** Whether a trailing flush is currently scheduled. */
-  readonly pending: boolean;
   /** Record the latest value; flush now (leading edge) or coalesce. */
   call(value: T): void;
-  /** Deliver any pending value immediately and clear the timer. */
-  flush(): void;
   /** Drop any pending value and timer without invoking the callback. */
   cancel(): void;
 }
@@ -51,9 +47,6 @@ export function createDebounced<T>(
   };
 
   return {
-    get pending() {
-      return pending !== null;
-    },
     call(value: T) {
       if (leading && timer === null && clock.now() - lastFlushAt >= delayMs) {
         fire(value);
@@ -62,14 +55,6 @@ export function createDebounced<T>(
       pending = { value };
       timer?.dispose();
       timer = clock.schedule(delayMs, fireTrailing);
-    },
-    flush() {
-      if (!pending) return;
-      timer?.dispose();
-      timer = null;
-      const { value } = pending;
-      pending = null;
-      fire(value);
     },
     cancel() {
       timer?.dispose();

@@ -29,7 +29,7 @@ cross-cutting core:
   `toPendingLease`, `once`.
 - `createEmitter` and the `Emitter<T>` interface.
 - `isDeepEqual`.
-- `Secret`: `secret`, `isSecret`, `reveal`, `REDACTED`.
+- `Secret`: `secret`, `isSecret`, `REDACTED`.
 
 Every symbol has exactly one home package-wide: prelude symbols come from the
 root, domain symbols from their subpath. Nothing is exported from both.
