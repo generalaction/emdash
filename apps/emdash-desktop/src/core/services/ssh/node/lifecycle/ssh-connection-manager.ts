@@ -43,11 +43,6 @@ export interface SshConnectionManagerDeps {
   /** Opens the TCP socket for connections without a proxy transport. */
   connectDirectTcp?: (options: DirectTcpOptions) => DirectTcpConnection;
   publishEvent?: (event: SshConnectionEvent) => void;
-  log?: {
-    info(message: string, metadata?: Record<string, unknown>): void;
-    warn(message: string, metadata?: Record<string, unknown>): void;
-    error(message: string, metadata?: Record<string, unknown>): void;
-  };
 }
 type PhysicalConnection = {
   proxy: SshClientProxy;
