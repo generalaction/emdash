@@ -1,11 +1,5 @@
 import type { Result } from '@emdash/shared';
-import {
-  defineContract,
-  liveModel,
-  liveState,
-  mutation,
-  procedure,
-} from '@emdash/wire/rpc';
+import { defineContract, liveModel, liveState, mutation, procedure } from '@emdash/wire/rpc';
 import z from 'zod';
 import type { LinkedIssue } from '@core/primitives/linked-issues/api';
 import type {

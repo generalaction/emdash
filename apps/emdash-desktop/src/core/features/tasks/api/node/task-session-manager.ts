@@ -31,7 +31,7 @@ import type { AppDb } from '@core/services/app-db/node/db';
 const TASK_TIMEOUT_MS = 600_000;
 
 export type ProvisionTaskError = { type: 'error'; message: string };
-export type TeardownTaskError =
+type TeardownTaskError =
   | { type: 'timeout'; message: string; timeout: number }
   | { type: 'error'; message: string };
 
@@ -64,10 +64,7 @@ export type TaskSessionManagerDependencies = {
 };
 
 export type TaskManagerHooks = {
-  'task:provisioned': (info: {
-    projectId: string;
-    taskId: string;
-  }) => void | Promise<void>;
+  'task:provisioned': (info: { projectId: string; taskId: string }) => void | Promise<void>;
 };
 
 /**

@@ -23,9 +23,8 @@ async function openTaskList(service: Record<string, unknown>) {
   });
   const wire = createTestWire(tasksWireContract, controller.impl);
   const scope = createScope({ label: 'tasks-wire-controller-test' });
-  const { states, mutations } = remote(tasksWireContract.taskList, wire.client.taskList, { scope })({
-    projectId: 'project-1',
-  });
+  const taskList = remote(tasksWireContract.taskList, wire.client.taskList, { scope });
+  const { states, mutations } = taskList({ projectId: 'project-1' });
   const acknowledged: string[] = [];
   observe(states.list, (current) => acknowledged.push(...(current.mutationIds ?? [])), { scope });
   await waitFor(() => peek(states.list) !== undefined);
@@ -77,7 +76,9 @@ describe('Tasks Wire controller', () => {
       (m) => m.restore({ taskId: 'task-1' }, { mutationId: 'mutation-1' }),
     ],
   ])('%s refreshes the list with its mutation id', async (_name, method, mutate) => {
-    const operation = vi.fn(async () => (method === 'renameTask' ? ok({ task: makeTask() }) : null));
+    const operation = vi.fn(async () =>
+      method === 'renameTask' ? ok({ task: makeTask() }) : null
+    );
     const list = await openTaskList({ [method]: operation });
     try {
       expect(list.load).toHaveBeenCalledOnce();
