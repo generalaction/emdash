@@ -29,7 +29,6 @@ export {
   type Mutator,
 } from '../api/channel';
 export {
-  type ClientOptions,
   type ContractClient,
   type EventStreamClientHandle,
   type EventStreamSubscribeOptions,
