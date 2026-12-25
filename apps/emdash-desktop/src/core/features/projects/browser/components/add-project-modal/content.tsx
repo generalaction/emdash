@@ -51,8 +51,8 @@ export function PickExistingPanel({
       </Field.Root>
       {untrustedRepositoryNotice}
       {!untrustedRepositoryNotice && inspectionError && (
-        <div className="border-destructive/40 overflow-hidden rounded-md border">
-          <p className="border-destructive/30 bg-destructive/10 text-destructive border-b px-2 py-1 text-xs">
+        <div className="overflow-hidden rounded-md border border-destructive/40">
+          <p className="border-b border-destructive/30 bg-destructive/10 px-2 py-1 text-xs text-destructive">
             Could not inspect this directory.
           </p>
           <p className="p-2 text-xs text-foreground-muted">{inspectionError}</p>
@@ -199,13 +199,13 @@ export function CreateRepositoryPanel({
           </Field.Root>
         </div>
         {nameError && (
-          <p id={`${repositoryNameId}-error`} role="alert" className="text-destructive text-xs">
+          <p id={`${repositoryNameId}-error`} role="alert" className="text-xs text-destructive">
             {nameError}
           </p>
         )}
       </Field.Group>
       {state.repositoryOwnersErrorMessage && (
-        <p role="alert" className="text-destructive text-xs">
+        <p role="alert" className="text-xs text-destructive">
           {state.repositoryOwnersErrorMessage}
         </p>
       )}

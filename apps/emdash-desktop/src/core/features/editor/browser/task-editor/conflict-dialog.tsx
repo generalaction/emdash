@@ -29,7 +29,7 @@ export function ConflictDialog({ filePath, isFileOpen }: ConflictDialogArgs) {
       <Dialog.Header showCloseButton={false}>
         <Dialog.Title>File Modified Externally</Dialog.Title>
         <Dialog.Description>
-          <code className="bg-muted rounded px-1 py-0.5 text-xs">{shortPath}</code> was changed
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">{shortPath}</code> was changed
           outside the editor while you have unsaved edits. What would you like to do?
         </Dialog.Description>
       </Dialog.Header>

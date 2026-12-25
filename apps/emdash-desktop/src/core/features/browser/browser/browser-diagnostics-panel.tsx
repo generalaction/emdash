@@ -43,7 +43,7 @@ export const BrowserDiagnosticsPanel = observer(function BrowserDiagnosticsPanel
 });
 
 function DiagnosticIcon({ level }: { level: 'info' | 'warning' | 'error' }) {
-  if (level === 'error') return <AlertCircle className="text-destructive mt-0.5 size-3.5" />;
+  if (level === 'error') return <AlertCircle className="mt-0.5 size-3.5 text-destructive" />;
   if (level === 'warning') {
     return <TriangleAlert className="mt-0.5 size-3.5 text-yellow-500" />;
   }
