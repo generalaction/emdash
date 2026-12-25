@@ -26,7 +26,60 @@ function makeBuffer(lines: Array<{ text: string; isWrapped?: boolean }>): Termin
   };
 }
 
+/** Rows of cells like xterm's, where a wide character takes two. */
+function makeCellBuffer(rows: string[], cols: number): TerminalSearchBufferLike {
+  const lines = rows.map((text, row) => {
+    const cells = Array.from(text).flatMap((chars) =>
+      /\p{Script=Han}/u.test(chars)
+        ? [
+            { chars, width: 2 },
+            { chars: '', width: 0 },
+          ]
+        : [{ chars, width: 1 }]
+    );
+    while (cells.length < cols) cells.push({ chars: '', width: 1 });
+    return {
+      isWrapped: row > 0,
+      length: cols,
+      getCell: (index: number) => {
+        const cell = cells[index];
+        return cell && { getChars: () => cell.chars, getWidth: () => cell.width };
+      },
+      translateToString: () =>
+        cells
+          .filter((cell) => cell.width > 0)
+          .map((cell) => cell.chars || ' ')
+          .join(''),
+    };
+  });
+  return { length: lines.length, getLine: (index) => lines[index] };
+}
+
 describe('terminal-search', () => {
+  it('match after a wide character is in cell columns', () => {
+    expect(collectTerminalSearchMatches(makeCellBuffer(['中ab'], 10), 'ab')).toEqual([
+      { row: 0, col: 2, length: 2 },
+    ]);
+  });
+
+  it('counts both cells of a wide character inside a match', () => {
+    expect(collectTerminalSearchMatches(makeCellBuffer(['a中b'], 10), 'a中b')).toEqual([
+      { row: 0, col: 0, length: 4 },
+    ]);
+  });
+
+  it('reaches the last column when a wide character comes before the match', () => {
+    expect(collectTerminalSearchMatches(makeCellBuffer(['中ab'], 4), 'ab')).toEqual([
+      { row: 0, col: 2, length: 2 },
+    ]);
+  });
+
+  it('measures a match that wraps onto the next row in cells', () => {
+    expect(collectTerminalSearchMatches(makeCellBuffer(['中ab', '中c'], 4), 'b中c')).toEqual([
+      { row: 0, col: 3, length: 4 },
+    ]);
+  });
+
   it('finds case-insensitive matches on buffer rows', () => {
     const buffer = makeBuffer([{ text: 'Alpha beta' }, { text: 'beta gamma' }]);
 
