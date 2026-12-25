@@ -78,6 +78,15 @@ const APCA_SOLVE_TOLERANCE = 0.5;
 /**
  * APCA targets for the text zone (steps 7–12) per polarity.
  * These are achievable because they are well above the APCA threshold (~8 Lc).
+ *
+ * Calibrated from the Radix Color P3 neutral + jade scales so generated ramps stay
+ * visually close to them. Measured Lc for steps 1–12:
+ *
+ *   Light neutral:  0, 0, 0, -11, -16, -21, -28, -39, -64, -69, -83, -104
+ *   Dark  neutral:  0, 0, 0, 0, 0, 0, 12, 22, 28, 34, 63, 95
+ *
+ * The light targets follow the measured values within 1 Lc; the dark targets were
+ * tuned away from them.
  */
 const TEXT_ZONE_APCA: Record<Polarity, readonly number[]> = {
   light: [-28, -40, -64, -69, -84, -104], // steps 7-12

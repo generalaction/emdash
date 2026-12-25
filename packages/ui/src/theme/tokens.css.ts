@@ -132,8 +132,8 @@ globalStyle(':root', {
 // ── Composite typography role vars ────────────────────────────────────────────
 //
 // These chain var→var so they can't go in the typed contract (VE only accepts
-// static strings in the `vars` map). They keep the same --type-* names for
-// backward compatibility with typography.css.
+// static strings in the `vars` map). textVariants (typography.variants.css.ts)
+// reads them by name.
 
 globalStyle(':root', {
   [nsName('type-body-font-family')]: tokenVars.fontSans,

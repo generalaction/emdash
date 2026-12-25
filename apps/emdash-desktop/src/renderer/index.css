@@ -268,7 +268,7 @@
 
     /* ── Semantic tokens ─────────────────────────────────────── */
     /* Background/selection/status/success values mirror the generated
-       @emdash/theme palette (packages/theme/src/__generated__/semantic.css)
+       @emdash/theme palette (packages/theme/src/__generated__/theme.css)
        so app chrome and @emdash/ui components render identically. */
     --background: color(display-p3 0.9884 0.988 0.9881);
     --background-1: color(display-p3 0.9437 0.9432 0.9433);
@@ -577,7 +577,7 @@
 
     /* ── Semantic tokens ─────────────────────────────────────── */
     /* Background/selection/status/success values mirror the generated
-       @emdash/theme palette (packages/theme/src/__generated__/semantic.css)
+       @emdash/theme palette (packages/theme/src/__generated__/theme.css)
        so app chrome and @emdash/ui components render identically. */
     --background: color(display-p3 0.0671 0.0669 0.067);
     --background-1: color(display-p3 0.0956 0.0952 0.0953);

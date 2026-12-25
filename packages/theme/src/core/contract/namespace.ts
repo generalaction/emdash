@@ -21,11 +21,9 @@ export const TOKEN_NAMESPACE = 'em';
 /**
  * Returns the CSS custom property name with the namespace prefix applied.
  * e.g. nsName('background') → '--em-background'
- *
- * When TOKEN_NAMESPACE is empty, returns '--<name>' (prefix-free mode for tests).
  */
 export function nsName(name: string): `--${string}` {
-  return TOKEN_NAMESPACE ? `--${TOKEN_NAMESPACE}-${name}` : `--${name}`;
+  return `--${TOKEN_NAMESPACE}-${name}`;
 }
 
 /**

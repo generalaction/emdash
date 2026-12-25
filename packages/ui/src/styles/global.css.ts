@@ -7,8 +7,8 @@
  * Layer order (lower → higher priority):
  *   reset < tokens < base < recipes < utilities
  *
- * Plain CSS files (theme.css, semantic.css, theme.base.css, typography,
- * overflow-fade) must still be @imported in the host's CSS pipeline.
+ * Plain CSS files (theme.css, theme.base.css, overflow-fade) must still be
+ * @imported in the host's CSS pipeline.
  *
  * Usage:
  *   import '@emdash/ui/styles/global';  // in app entry or Storybook preview

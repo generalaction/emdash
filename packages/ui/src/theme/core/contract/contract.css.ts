@@ -1,9 +1,9 @@
 /**
  * VE theme contract: maps camelCase TypeScript keys to the stable CSS custom
- * property names emitted by theme/__generated__/theme.css and theme/__generated__/semantic.css.
+ * property names emitted by theme/__generated__/theme.css.
  *
  * This is a REFERENCE-ONLY contract (createGlobalThemeContract only, no
- * createGlobalTheme). Values come from the generated CSS files and .em<id>
+ * createGlobalTheme). Values come from the generated CSS file and .em<id>
  * class selectors. The contract is derived programmatically from the single
  * source of truth: SEMANTIC_TEMPLATE (semantic slots) + allSurfaceVarNames()
  * (surface cascade and elevation vars from roles.ts).
