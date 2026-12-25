@@ -116,7 +116,7 @@ export function IntegrationAccountRows({
                   </Badge>
                 ) : null}
               </div>
-              <p className="text-muted-foreground truncate text-xs">
+              <p className="truncate text-xs text-muted-foreground">
                 {account.displayDetail ?? 'Connected'}
               </p>
             </div>

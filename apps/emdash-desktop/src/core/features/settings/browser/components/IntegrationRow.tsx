@@ -97,7 +97,7 @@ const IntegrationRow: React.FC<IntegrationRowProps> = ({
 
   const defaultMiddle =
     status === 'connected' && accountLabel ? (
-      <span className="text-muted-foreground truncate text-sm">{accountLabel}</span>
+      <span className="truncate text-sm text-muted-foreground">{accountLabel}</span>
     ) : null;
 
   const isSvg = themedLogoSrc?.trimStart().startsWith('<svg');
@@ -155,7 +155,7 @@ const IntegrationRow: React.FC<IntegrationRowProps> = ({
   const showInstallCopy = !!installCommand && status !== 'connected';
 
   return (
-    <div className="group hover:bg-muted/40 relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg px-3 py-2 transition-colors">
+    <div className="group relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg px-3 py-2 transition-colors hover:bg-muted/40">
       <div className="flex items-center gap-3">
         {avatar}
         {onNameClick ? (
@@ -165,7 +165,7 @@ const IntegrationRow: React.FC<IntegrationRowProps> = ({
             className="group focus-visible:ring-ring flex items-center gap-1 text-sm font-medium text-foreground transition focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none"
           >
             <span>{name}</span>
-            <span className="text-muted-foreground text-xs transition group-hover:text-foreground/80">
+            <span className="text-xs text-muted-foreground transition group-hover:text-foreground/80">
               ↗
             </span>
           </button>
@@ -174,7 +174,7 @@ const IntegrationRow: React.FC<IntegrationRowProps> = ({
         )}
       </div>
 
-      <div className="text-muted-foreground flex items-center justify-end gap-2 text-sm">
+      <div className="flex items-center justify-end gap-2 text-sm text-muted-foreground">
         {showInstallCopy ? (
           <Tooltip.Provider>
             <Tooltip.Root>
@@ -193,7 +193,7 @@ const IntegrationRow: React.FC<IntegrationRowProps> = ({
               <Tooltip.Content side="top">
                 <div className="max-w-[240px] space-y-1">
                   <div className="text-xs font-medium text-foreground">Copy install command</div>
-                  <code className="text-muted-foreground block truncate font-mono text-tiny">
+                  <code className="block truncate font-mono text-tiny text-muted-foreground">
                     {installCommand}
                   </code>
                 </div>

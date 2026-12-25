@@ -217,7 +217,7 @@ export const CreatePrModal = observer(function CreatePrModal({
       </Dialog.Header>
       <Dialog.Body className="space-y-4">
         {!hasProviderRemote && (
-          <p className="text-muted-foreground text-sm">
+          <p className="text-sm text-muted-foreground">
             No {providerName} remote detected. Configure a {providerName} remote to create {noun}s.
           </p>
         )}

@@ -1036,7 +1036,7 @@ function HeaderAction({
       type="button"
       aria-label={label}
       title={label}
-      className="text-muted-foreground flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-background-1 hover:text-foreground"
+      className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-background-1 hover:text-foreground"
       disabled={disabled}
       onClick={onClick}
     >

@@ -576,7 +576,7 @@ const ComposerForStore = observer(function ComposerForStore({
     <>
       <input ref={fileInputRef} type="file" multiple hidden onChange={handleFileInputChange} />
       {!disabledReason && store.loadError && (
-        <div className="border-destructive/30 bg-destructive/5 mx-3 mb-1 flex items-center justify-between gap-2 rounded-md border px-2 py-1 text-xs">
+        <div className="mx-3 mb-1 flex items-center justify-between gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-2 py-1 text-xs">
           <span className="truncate text-foreground-muted">{store.loadError.message}</span>
           <Button
             variant="secondary"
