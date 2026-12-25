@@ -4,6 +4,7 @@ import { openFixture } from '@tooling/utils/db';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { projects } from '@core/services/app-db/node/schema';
 import { DesktopProjectSettingsAuthority } from './durable-project-settings';
+import { migrateProjectSettingsOnAttachment } from './migrations/migrate-project-settings-on-attachment';
 import { ProjectSettingsRepository } from './project-settings-storage';
 import { DbProjectSettingsProvider } from './providers/db-project-settings-provider';
 
@@ -72,6 +73,18 @@ describe.each(['{bad', '{"baseRemote":42,"pushRemote":"fork"}'])(
       await provider.finalizeLegacyLifecycleSettings();
 
       expect(await storedJson()).toBe(corrupt);
+    });
+
+    it('survives the attachment of a project that was never migrated', async () => {
+      await storage.mutate('p', () => ({ legacyConfigMigratedAt: null }));
+
+      await migrateProjectSettingsOnAttachment({ repositoryWorkspaceId: 'repo' }, provider, {
+        getProjectConfig: async () => ok({ legacyDesktopSettingsMigrated: true }),
+        importLegacyLifecycleSettings: vi.fn(),
+      } as never);
+
+      expect(await storedJson()).toBe(corrupt);
+      expect((await storage.get('p'))!.legacyConfigMigratedAt).toBeNull();
     });
 
     it('is logged and then replaced by a save', async () => {
