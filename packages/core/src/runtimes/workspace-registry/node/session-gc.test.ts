@@ -69,6 +69,7 @@ describe('WorkspaceSessionGc', () => {
     const errors: unknown[] = [];
     const gc = new WorkspaceSessionGc({
       clients,
+      killSessions: async () => {},
       intervalMs: 60_000,
       onError: (error) => errors.push(error),
     });
