@@ -5,10 +5,53 @@ import type { HistoryEntry } from '../api';
 const MAX_STACK_SIZE = 50;
 
 /** Collapses adjacent identical entries that appear after a prune. */
-function flatten(entries: HistoryEntry[]): HistoryEntry[] {
-  return entries.filter(
-    (entry, index) => index === entries.length - 1 || entry.key !== entries[index + 1]!.key
-  );
+function flattenWithCursor(
+  entries: HistoryEntry[],
+  predicate: (entry: HistoryEntry) => boolean,
+  oldIndex: number
+): { entries: HistoryEntry[]; index: number } {
+  const removed = entries.map(predicate);
+  const oldEntry = entries[oldIndex];
+  const flattened: HistoryEntry[] = [];
+  const sourceIndices: number[] = [];
+  for (let index = 0; index < entries.length; index++) {
+    const entry = entries[index]!;
+    if (removed[index]) continue;
+    if (flattened.at(-1)?.key === entry.key) {
+      flattened[flattened.length - 1] = entry;
+      sourceIndices[sourceIndices.length - 1] = index;
+    } else {
+      flattened.push(entry);
+      sourceIndices.push(index);
+    }
+  }
+
+  if (flattened.length === 0) return { entries: flattened, index: -1 };
+
+  if (oldEntry && !removed[oldIndex]) {
+    const current = sourceIndices.findIndex(
+      (sourceIndex, index) => sourceIndex >= oldIndex && flattened[index]!.key === oldEntry.key
+    );
+    if (current !== -1) return { entries: flattened, index: current };
+  }
+
+  const survivingCursor = sourceIndices.findIndex((sourceIndex) => sourceIndex === oldIndex);
+  if (survivingCursor !== -1) return { entries: flattened, index: survivingCursor };
+
+  let previous = -1;
+  for (let index = sourceIndices.length - 1; index >= 0; index--) {
+    if (sourceIndices[index]! < oldIndex) {
+      previous = index;
+      break;
+    }
+  }
+  if (previous !== -1) return { entries: flattened, index: previous };
+
+  const next = sourceIndices.findIndex((sourceIndex) => sourceIndex > oldIndex);
+  return {
+    entries: flattened,
+    index: next === -1 ? flattened.length - 1 : next,
+  };
 }
 
 /**
@@ -96,16 +139,10 @@ export class NavigationHistoryStore {
    *
    */
   prune(predicate: (entry: HistoryEntry) => boolean): void {
-    const currentEntry = this.current;
     const oldIndex = this.index;
-    this.entries = flatten(this.entries.filter((entry) => !predicate(entry)));
-    const newIndex = currentEntry ? this.entries.indexOf(currentEntry) : -1;
-    this.index =
-      newIndex !== -1
-        ? newIndex
-        : this.entries.length === 0
-          ? -1
-          : Math.min(oldIndex, this.entries.length - 1);
+    const result = flattenWithCursor(this.entries, predicate, oldIndex);
+    this.entries = result.entries;
+    this.index = result.index;
     this.onDidChange.emit(undefined);
   }
 

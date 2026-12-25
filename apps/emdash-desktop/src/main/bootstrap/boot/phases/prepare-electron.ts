@@ -16,6 +16,7 @@ export async function prepareElectron(config: AppConfig, signals: BootSignals): 
 
   app.on('second-instance', () => {
     if (signals.windowPhaseReady) void showMainWindow();
+    else void focusRecoveryWindow();
   });
 
   if (!config.isDev && !app.requestSingleInstanceLock()) {
@@ -33,6 +34,7 @@ export async function prepareElectron(config: AppConfig, signals: BootSignals): 
 
   app.on('activate', () => {
     if (signals.windowPhaseReady) void showMainWindow();
+    else void focusRecoveryWindow();
   });
 
   // Emdash remains available from the tray when its main window is destroyed.
@@ -45,4 +47,9 @@ export async function prepareElectron(config: AppConfig, signals: BootSignals): 
 async function showMainWindow(): Promise<void> {
   const windowModule = await import('@main/host/window');
   windowModule.showMainWindow();
+}
+
+async function focusRecoveryWindow(): Promise<void> {
+  const windowModule = await import('@main/host/recovery/recovery-window');
+  windowModule.focusRecoveryWindow();
 }

@@ -11,7 +11,13 @@ vi.mock('electron', () => ({
     fromPartition: (partition: string) => {
       let value = sessionsByPartition.get(partition);
       if (!value) {
-        value = { partition, getUserAgent: () => 'base-ua', clearData: vi.fn() };
+        value = {
+          partition,
+          getUserAgent: () => 'base-ua',
+          clearData: vi.fn(),
+          clearStorageData: vi.fn(),
+          clearCache: vi.fn(),
+        };
         sessionsByPartition.set(partition, value);
       }
       return value;
@@ -76,7 +82,13 @@ function fakeWebContents(partition: string = PROFILE_PARTITION): FakeWebContents
 function sessionFor(partition: string): object {
   let value = sessionsByPartition.get(partition);
   if (!value) {
-    value = { partition, getUserAgent: () => 'base-ua', clearData: vi.fn() };
+    value = {
+      partition,
+      getUserAgent: () => 'base-ua',
+      clearData: vi.fn(),
+      clearStorageData: vi.fn(),
+      clearCache: vi.fn(),
+    };
     sessionsByPartition.set(partition, value);
   }
   return value;
@@ -394,6 +406,20 @@ describe('BrowserWebContentsRegistry', () => {
       | { clearData: ReturnType<typeof vi.fn> }
       | undefined;
     expect(profileSession?.clearData).toHaveBeenCalled();
+  });
+
+  it('clears both storage and cache for a registered browser', async () => {
+    const registry = new BrowserWebContentsRegistry();
+    registry.registerSession({ browserId: 'browser-1', partition: PROFILE_PARTITION });
+
+    await expect(registry.clearData('browser-1', 'storage')).resolves.toBe(true);
+
+    const profileSession = sessionsByPartition.get(PROFILE_PARTITION) as {
+      clearStorageData: ReturnType<typeof vi.fn>;
+      clearCache: ReturnType<typeof vi.fn>;
+    };
+    expect(profileSession.clearStorageData).toHaveBeenCalledWith();
+    expect(profileSession.clearCache).toHaveBeenCalledWith();
   });
 
   it('clears the requested browsing data category across every passed partition', async () => {
