@@ -4,6 +4,7 @@ import type { ProjectSettingsDomains } from '../../../api/project-settings-page'
 import {
   areFormStatesEqual,
   effectiveAutoRunToggleValue,
+  environmentVariablesError,
   formToProjectSettingsDomainPatch,
   formToStoredGitSettings,
   formToStoredIntegrationAccounts,
@@ -186,6 +187,26 @@ describe('project settings form model', () => {
       gitIdentity: { stored: { baseRemote: null } },
       placement: { stored: { worktreeRoot: '/custom/worktrees' } },
     });
+  });
+
+  it.each([
+    [[{ key: 'A_1', value: 'x' }], null],
+    [[{ key: '', value: '' }], null],
+    [[{ key: ' PADDED ', value: 'x' }], null],
+    [[{ key: 'MY-VAR', value: '' }], '"MY-VAR" is not a valid name'],
+    [[{ key: '1A', value: 'x' }], '"1A" is not a valid name'],
+    [[{ key: ' ', value: 'x' }], 'Enter a name'],
+    [
+      [
+        { key: 'A', value: 'x' },
+        { key: 'A ', value: 'y' },
+      ],
+      '"A" is set more than once',
+    ],
+  ])('explains environment variables that cannot be saved: %j', (variables, message) => {
+    const error = environmentVariablesError({ variables });
+    if (message === null) expect(error).toBeNull();
+    else expect(error).toContain(message);
   });
 
   it('uses touched fields alone when live domains change during an edit', () => {

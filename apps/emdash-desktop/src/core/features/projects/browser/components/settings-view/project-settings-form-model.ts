@@ -215,6 +215,24 @@ export function fileHandlingToPatch(
   };
 }
 
+/** Why the variables cannot be saved as entered, or null. Saving must never drop a row's value. */
+export function environmentVariablesError(form: EnvironmentFormState): string | null {
+  const names = new Set<string>();
+  for (const entry of form.variables) {
+    const name = entry.key.trim();
+    if (!name) {
+      if (entry.value) return 'Enter a name for every variable that has a value.';
+      continue;
+    }
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+      return `"${name}" is not a valid name. Use letters, digits and underscores, and do not start with a digit.`;
+    }
+    if (names.has(name)) return `"${name}" is set more than once.`;
+    names.add(name);
+  }
+  return null;
+}
+
 export function environmentToPatch(
   form: EnvironmentFormState,
   touchedFields?: ReadonlySet<FormFieldPath>
@@ -223,7 +241,7 @@ export function environmentToPatch(
   const env: Record<string, string> = {};
   for (const entry of form.variables) {
     const key = entry.key.trim();
-    if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) env[key] = entry.value;
+    if (key) env[key] = entry.value;
   }
   return { personal: { env: Object.keys(env).length > 0 ? env : null } };
 }
