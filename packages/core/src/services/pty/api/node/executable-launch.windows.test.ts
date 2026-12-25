@@ -69,7 +69,7 @@ describe.skipIf(process.platform !== 'win32')('Windows cmd argv round trips', ()
       `@echo off\r\n"${node}" "%~dp0${output.slice(scratch.length + 1)}" %*\r\n`
     );
     const first = writeFixture('first.cmd', '@echo off\r\ncall "%~dp0second.cmd" %*\r\n');
-    const args = ['plain', 'next'];
+    const args = ['a&b', '(x)', '100%', '%PATH%', '!v!', 'a"b&calc', 'C:\\a b\\'];
     expect(run(first, args)).toEqual(args);
   });
 
