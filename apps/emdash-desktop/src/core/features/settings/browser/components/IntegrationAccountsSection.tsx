@@ -4,9 +4,15 @@ import { IntegrationIcon } from '@core/features/integrations/contributions/brows
 import { useIntegrationsContext } from '@core/features/integrations/contributions/browser/integrations-provider';
 import { getProjectsWireClient } from '@core/features/projects/api/browser/client';
 import { useOpenModal } from '@core/manifests/browser/modal-api';
+import { log } from '@core/primitives/logging/browser/logger';
 import type { ProviderAccountSummary } from '@core/primitives/provider-accounts/api';
 import { providerCredentialSourceLabel } from '@core/primitives/provider-accounts/browser/account-label';
 import type { IntegrationItem } from './IntegrationsCard';
+
+/** A call that never reached the account service, reported like a failed one. */
+function rejectedMutation(error: unknown) {
+  return { success: false as const, error: error instanceof Error ? error.message : undefined };
+}
 
 /**
  * Connected-account rows for one provider — GitHub included: every provider's
@@ -35,7 +41,9 @@ export function IntegrationAccountRows({
       : account.displayName;
 
   const setDefault = async (account: ProviderAccountSummary) => {
-    const result = await setDefaultIntegrationAccount(integration.id, account.accountId);
+    const result = await setDefaultIntegrationAccount(integration.id, account.accountId).catch(
+      rejectedMutation
+    );
     if (!result.success) {
       toast.error('Unable to update default account', { description: result.error });
       return;
@@ -58,7 +66,10 @@ export function IntegrationAccountRows({
         const projectLabel = count === 1 ? '1 project' : `${count} projects`;
         description = `This account is used by ${projectLabel}. Removing it will disable ${integration.name} features for those projects until another account is assigned.`;
       }
-    } catch {}
+    } catch (error) {
+      log.warn('Failed to count projects using an integration account', { error });
+      description += ' Emdash could not check which projects use this account.';
+    }
 
     const outcome = await openConfirmRemove({
       title: `Remove ${accountLabel(account)}?`,
@@ -66,7 +77,9 @@ export function IntegrationAccountRows({
       confirmLabel: 'Remove',
     });
     if (!outcome.success) return;
-    const result = await disconnectIntegration(integration.id, account.accountId);
+    const result = await disconnectIntegration(integration.id, account.accountId).catch(
+      rejectedMutation
+    );
     if (!result.success) {
       toast.error('Unable to remove account', { description: result.error });
       return;
