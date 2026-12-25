@@ -50,6 +50,20 @@ describe('portable relative paths', () => {
     });
   });
 
+  it('accepts a single leading backslash as a literal character', () => {
+    expect(parsePortableRelativePath('\\notes.txt')).toEqual({
+      success: true,
+      data: '\\notes.txt',
+    });
+  });
+
+  it('rejects two leading backslashes as a UNC path', () => {
+    expect(parsePortableRelativePath('\\\\notes.txt')).toMatchObject({
+      success: false,
+      error: { type: 'invalid-path' },
+    });
+  });
+
   it('supports portable path utilities', () => {
     const parsed = parsePortableRelativePath('src/components/Button.tsx');
     expect(parsed.success).toBe(true);

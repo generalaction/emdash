@@ -9,7 +9,7 @@ export function parsePortableRelativePath(input: string): Result<PortableRelativ
   if (input.includes('\0')) return err(invalidPath(input, 'Path contains a null byte'));
   if (input.startsWith('/')) return err(invalidPath(input, 'Path must be relative'));
   if (/^[A-Za-z]:[/\\]/u.test(input)) return err(invalidPath(input, 'Path must be relative'));
-  if (input.startsWith('\\')) {
+  if (input.startsWith('\\\\')) {
     return err(invalidPath(input, 'Path must be relative'));
   }
 
