@@ -294,7 +294,9 @@ A client keys everything it returns by the repository URL it was opened with, pa
 `repositoryUrlKey`: `repositoryUrl`, a same-repository `headRepositoryUrl`, `url`, and the
 `pullRequestUrl` of checks and comments. The provider's own URLs can differ in letter case, owner
 (after a rename), scheme, or port, so they never serve as keys. Put the provider's page in `webUrl`;
-the app opens and copies `pullRequestWebUrl(pr)`, not `pr.url`.
+the app opens and copies `pullRequestWebUrl(pr)`, not `pr.url`. When the provider reports no head
+repository, such as after a fork is deleted, leave `headRepositoryUrl` empty rather than using the
+base: anything other than the base counts as an untrusted fork.
 
 Clients run in the pull-requests worker, not main. `PullRequestHostContext.resolveCredentials`
 calls `gitPlatformAuthContract.resolveAuth` per repository with the client's `integrationId`; the
