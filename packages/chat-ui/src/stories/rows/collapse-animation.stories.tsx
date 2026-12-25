@@ -17,7 +17,7 @@ import { collapseAnimationDefaults } from '@components/engine/create-height-twee
 import { createEffect } from 'solid-js';
 import type { Meta, StoryObj } from 'storybook-solidjs-vite';
 import type { ChatItem } from '@/model';
-import { ChatHost, ChatHostExpanded } from '@/stories/_harness/chat-host';
+import { ChatHost } from '@/stories/_harness/chat-host';
 
 // ── Seed items ────────────────────────────────────────────────────────────────
 
@@ -108,7 +108,7 @@ function CollapsePlayground(args: PlaygroundArgs) {
     collapseAnimationDefaults.durationMs = args.durationMs;
   });
 
-  return <ChatHostExpanded items={ITEMS} expandId="think1" height={900} />;
+  return <ChatHost items={ITEMS} expandId="think1" height={900} />;
 }
 
 const meta: Meta<PlaygroundArgs> = {
@@ -137,7 +137,7 @@ export const Playground: Story = {};
 /** Thinking row — click the "Thought for Xs" header to collapse/expand. */
 export const Thinking: Story = {
   render: () => (
-    <ChatHostExpanded
+    <ChatHost
       items={[
         { kind: 'message', id: 'u1', role: 'user', text: 'Explain the plan' },
         {
@@ -164,7 +164,7 @@ export const Thinking: Story = {
 /** Execute row — click the header to toggle. */
 export const Execute: Story = {
   render: () => (
-    <ChatHostExpanded
+    <ChatHost
       items={[
         { kind: 'message', id: 'u1', role: 'user', text: 'Run the build' },
         {

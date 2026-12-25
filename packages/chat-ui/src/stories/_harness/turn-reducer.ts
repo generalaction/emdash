@@ -3,7 +3,7 @@ import type { ChatItem, TranscriptTurn } from '@/model';
 export type ActiveTurnEvent =
   | { type: 'message_chunk'; id: string; role?: 'user' | 'assistant'; text: string }
   | { type: 'thinking_chunk'; id: string; text: string; startedAt?: number }
-  | { type: 'thinking_done'; id: string; durationMs?: number }
+  | { type: 'thinking_done'; id: string }
   | { type: 'tool_start'; id: string; name: string; inputSummary?: string }
   | {
       type: 'tool_update';
@@ -104,7 +104,6 @@ export function applyTurnEvent(
         kind: 'thinking',
         id: event.id,
         status: 'done',
-        durationMs: event.durationMs,
       } as ChatItem);
     case 'tool_start':
       return upsert({

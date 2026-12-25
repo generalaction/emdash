@@ -6,10 +6,8 @@
  *   after one click    → expanded:     both states show full prose body
  */
 
-import type { TranscriptApi } from '@state/transcript';
 import type { Meta, StoryObj } from 'storybook-solidjs-vite';
-import type { ChatItem, TranscriptTurn } from '@/model';
-import type { ScriptStep } from '@/stories/_harness/chat-host';
+import type { ChatItem } from '@/model';
 import { ChatHost, ScriptedChat } from '@/stories/_harness/chat-host';
 import {
   scenario,
@@ -25,16 +23,6 @@ const meta: Meta = {
 export default meta;
 
 type Story = StoryObj;
-
-function turn(item: ChatItem): TranscriptTurn {
-  return {
-    id: `${item.id}:turn`,
-    seq: 0,
-    initiator: 'agent',
-    items: [{ ...item, seq: 0 } as TranscriptTurn['items'][number]],
-    outcome: { kind: 'done' },
-  };
-}
 
 export const Generating: Story = {
   render: () => (
@@ -82,33 +70,21 @@ export const GeneratingProsePreview: Story = {
 };
 
 export const GeneratingExpanded: Story = {
-  render: () => {
-    const script: ScriptStep[] = [
-      {
-        kind: 'call',
-        fn: (api: TranscriptApi) => {
-          api.history.seed([
-            turn({
-              kind: 'thinking',
-              id: 'th1',
-              status: 'thinking',
-              text: 'Let me analyze the codebase structure first to understand the authentication flow...\n\nLooking at the middleware chain, I can see that session tokens are validated in three different places which creates redundancy.\n\nI will suggest consolidating validation into a single auth middleware.',
-              startedAt: Date.now() - 8000,
-            } as ChatItem),
-          ]);
+  render: () => (
+    <ChatHost
+      expandId="th1"
+      items={[
+        {
+          kind: 'thinking',
+          id: 'th1',
+          status: 'thinking',
+          text: 'Let me analyze the codebase structure first to understand the authentication flow...\n\nLooking at the middleware chain, I can see that session tokens are validated in three different places which creates redundancy.\n\nI will suggest consolidating validation into a single auth middleware.',
+          startedAt: Date.now() - 8000,
         },
-      },
-      { kind: 'wait', ms: 100 },
-      {
-        kind: 'call',
-        fn: () => {
-          const btn = document.querySelector('[data-collapse-id="th1"]') as HTMLElement;
-          btn?.click();
-        },
-      },
-    ];
-    return <ScriptedChat script={script} height={280} />;
-  },
+      ]}
+      height={280}
+    />
+  ),
 };
 
 export const DoneCollapsed: Story = {
@@ -191,65 +167,27 @@ export const GroupedExpanded: Story = {
         durationMs: 7000,
       },
     ];
-    const script: ScriptStep[] = [
-      {
-        kind: 'call',
-        fn: (api: TranscriptApi) => {
-          api.history.seed([
-            {
-              id: 'thinking-group-turn',
-              seq: 0,
-              initiator: 'agent',
-              items: items as TranscriptTurn['items'],
-              outcome: { kind: 'done' },
-            },
-          ]);
-        },
-      },
-      { kind: 'wait', ms: 100 },
-      {
-        kind: 'call',
-        fn: () => {
-          const btn = document.querySelector(
-            '[data-collapse-id="th-group-expanded-1:thinking-group"]'
-          ) as HTMLElement;
-          btn?.click();
-        },
-      },
-    ];
-    return <ScriptedChat script={script} height={360} />;
+    return <ChatHost expandId="th-group-expanded-1:thinking-group" items={items} height={360} />;
   },
 };
 
 export const DoneExpanded: Story = {
-  render: () => {
-    const script: ScriptStep[] = [
-      {
-        kind: 'call',
-        fn: (api: TranscriptApi) => {
-          api.history.seed([
-            turn({
-              kind: 'thinking',
-              id: 'th1',
-              status: 'done',
-              text: 'First I looked at the authentication flow.\n\nThe session store is created in middleware/session.ts and uses Redis as a backend. The JWT approach would eliminate the need for this entirely.\n\nI considered three approaches:\n1. Pure JWT stateless\n2. JWT + Redis blacklist for revocation\n3. Opaque tokens with introspection\n\nOption 2 gives us the best balance of scalability and revocability.',
-              startedAt: Date.now() - 30000,
-              durationMs: 28000,
-            } as ChatItem),
-          ]);
+  render: () => (
+    <ChatHost
+      expandId="th1"
+      items={[
+        {
+          kind: 'thinking',
+          id: 'th1',
+          status: 'done',
+          text: 'First I looked at the authentication flow.\n\nThe session store is created in middleware/session.ts and uses Redis as a backend. The JWT approach would eliminate the need for this entirely.\n\nI considered three approaches:\n1. Pure JWT stateless\n2. JWT + Redis blacklist for revocation\n3. Opaque tokens with introspection\n\nOption 2 gives us the best balance of scalability and revocability.',
+          startedAt: Date.now() - 30000,
+          durationMs: 28000,
         },
-      },
-      { kind: 'wait', ms: 100 },
-      {
-        kind: 'call',
-        fn: () => {
-          const btn = document.querySelector('[data-collapse-id="th1"]') as HTMLElement;
-          btn?.click();
-        },
-      },
-    ];
-    return <ScriptedChat script={script} height={280} />;
-  },
+      ]}
+      height={280}
+    />
+  ),
 };
 
 const TRANSITION_THINKING_TEXT =
@@ -287,47 +225,35 @@ export const ThenProse: Story = {
 };
 
 export const ExpandedProse: Story = {
-  render: () => {
-    const script: ScriptStep[] = [
-      {
-        kind: 'call',
-        fn: (api: TranscriptApi) => {
-          api.history.seed([
-            turn({
-              kind: 'thinking',
-              id: 'th-prose',
-              status: 'done',
-              text: [
-                '## Analysis',
-                '',
-                'The root issue is that `validateToken()` is called in **three** separate places.',
-                'The fix is to consolidate into a single middleware.',
-                '',
-                '```ts',
-                'export function authMiddleware(req, res, next) {',
-                '  const token = req.headers.authorization?.split(" ")[1];',
-                '  if (!validateToken(token)) return res.status(401).end();',
-                '  next();',
-                '}',
-                '```',
-                '',
-                'This approach is both **simpler** and easier to audit.',
-              ].join('\n'),
-              startedAt: Date.now() - 12000,
-              durationMs: 11000,
-            } as ChatItem),
-          ]);
+  render: () => (
+    <ChatHost
+      expandId="th-prose"
+      items={[
+        {
+          kind: 'thinking',
+          id: 'th-prose',
+          status: 'done',
+          text: [
+            '## Analysis',
+            '',
+            'The root issue is that `validateToken()` is called in **three** separate places.',
+            'The fix is to consolidate into a single middleware.',
+            '',
+            '```ts',
+            'export function authMiddleware(req, res, next) {',
+            '  const token = req.headers.authorization?.split(" ")[1];',
+            '  if (!validateToken(token)) return res.status(401).end();',
+            '  next();',
+            '}',
+            '```',
+            '',
+            'This approach is both **simpler** and easier to audit.',
+          ].join('\n'),
+          startedAt: Date.now() - 12000,
+          durationMs: 11000,
         },
-      },
-      { kind: 'wait', ms: 100 },
-      {
-        kind: 'call',
-        fn: () => {
-          const btn = document.querySelector('[data-collapse-id="th-prose"]') as HTMLElement;
-          btn?.click();
-        },
-      },
-    ];
-    return <ScriptedChat script={script} height={380} />;
-  },
+      ]}
+      height={380}
+    />
+  ),
 };

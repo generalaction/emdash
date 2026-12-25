@@ -18,7 +18,7 @@ export type FrameStats = {
   maxMs: number;
 };
 
-function frameStats(deltas: number[]): FrameStats {
+export function frameStats(deltas: number[]): FrameStats {
   if (deltas.length === 0) return { count: 0, avgMs: 0, p50Ms: 0, p95Ms: 0, maxMs: 0 };
   const sorted = [...deltas].sort((a, b) => a - b);
   const avg = sorted.reduce((s, x) => s + x, 0) / sorted.length;

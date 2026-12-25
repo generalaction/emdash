@@ -7,13 +7,9 @@
 
 import type { Meta, StoryObj } from 'storybook-solidjs-vite';
 import type { ToolNode, ToolStatus, TranscriptTurn } from '@/model';
-import {
-  ChatHost,
-  ChatHostExpanded,
-  ScriptedChat,
-  type ScriptStep,
-} from '@/stories/_harness/chat-host';
+import { ChatHost, ScriptedChat, type ScriptStep } from '@/stories/_harness/chat-host';
 import { ToolNodeStateMatrix } from '@/stories/_harness/state-matrix';
+import { setToolNode } from './tool-node-story-helpers';
 
 const meta: Meta = {
   title: 'Rows/Tools/ToolGroup',
@@ -166,21 +162,7 @@ function streamingGroup(childCount: number, status: ToolStatus = 'running'): Too
 }
 
 function setStreamingGroup(childCount: number, status?: ToolStatus): ScriptStep {
-  return {
-    kind: 'call',
-    fn: (api) => {
-      const current = api.activeTurn.get();
-      api.activeTurn.set(
-        {
-          id: current?.id ?? 'story-active-turn',
-          seq: current?.seq ?? 0,
-          initiator: 'agent',
-          items: [streamingGroup(childCount, status)] as TranscriptTurn['items'],
-        },
-        'generating'
-      );
-    },
-  };
+  return setToolNode(streamingGroup(childCount, status));
 }
 
 // ── Committed (static) stories ────────────────────────────────────────────────
@@ -205,7 +187,7 @@ export const CommittedCollapsed: Story = {
 /** Same hierarchy in the expanded state. Click the `refactor` header to collapse. */
 export const CommittedExpanded: Story = {
   render: () => (
-    <ChatHostExpanded
+    <ChatHost
       expandId="p1"
       height={400}
       items={[turn(userMessage('u1', 'Refactor the auth module'), refactorGroup())]}

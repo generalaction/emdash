@@ -2,26 +2,17 @@
  * Shared story host utilities.
  *
  * ChatHost wraps ChatRoot in a Solid component so stories can use Solid's
- * reactive system to feed data. ScriptedChat runs a scripted sequence of
- * TranscriptApi calls and re-runs on every story re-mount. ChatHostExpanded
- * pre-toggles a specific item so expanded-state stories start already opened.
+ * reactive system to feed data; `expandId` starts one item already opened.
+ * ScriptedChat runs a scripted sequence of TranscriptApi calls and re-runs on
+ * every story re-mount.
  *
  * All hosts default onStop to commit the active turn as cancelled so stop-button
- * stories work interactively out of the box. Pass a custom `commands` to
- * override or extend any callback.
+ * stories work interactively out of the box.
  */
 
 import { DEFAULT_THEME } from '@core/theme';
 import type { TranscriptApi } from '@state/transcript';
-import {
-  createEffect,
-  createMemo,
-  getOwner,
-  onCleanup,
-  onMount,
-  runWithOwner,
-  type JSX,
-} from 'solid-js';
+import { createEffect, getOwner, onCleanup, onMount, runWithOwner, type JSX } from 'solid-js';
 import { createChatContext } from '@/chat-context';
 import { ChatRoot } from '@/ChatRoot';
 import type {
@@ -60,11 +51,8 @@ export type ChatHostProps = {
   width?: number;
   /** Viewport height in px (default: 600). */
   height?: number;
-  /**
-   * Command callbacks injected into the chat renderer.
-   * Pass overrides here to replace or extend specific callbacks.
-   */
-  commands?: ChatCommands;
+  /** Id of an item to expand before the first render. */
+  expandId?: string;
   /** Optional mention provider — when supplied, @-token text renders as pills. */
   mentionProvider?: MentionProvider;
   /** Optional command provider — when supplied, /token text renders as chips. */
@@ -72,12 +60,10 @@ export type ChatHostProps = {
 };
 
 /**
- * Build a merged ChatCommands object that defaults to:
- *  - optimistic stop (commit the active turn as cancelled on stop)
- * so stop-button stories work interactively out of the box.
- * Caller-supplied overrides replace any of these defaults.
+ * Build a ChatCommands object with an optimistic stop (commit the active turn as
+ * cancelled on stop) so stop-button stories work interactively out of the box.
  */
-function makeCommands(transcript: TranscriptApi, overrides?: ChatCommands): () => ChatCommands {
+function makeCommands(transcript: TranscriptApi): () => ChatCommands {
   return () => ({
     onStop: () => {
       transcript.activeTurn.commit('cancelled');
@@ -86,46 +72,7 @@ function makeCommands(transcript: TranscriptApi, overrides?: ChatCommands): () =
       // eslint-disable-next-line no-console
       console.log('[story] onViewMermaid', arg);
     },
-    ...overrides,
   });
-}
-
-/**
- * Variant of ChatHost that pre-expands a specific item by id.
- * Used for stories that show the expanded state of collapsible rows.
- */
-export function ChatHostExpanded(props: {
-  items: Array<ChatItem | TranscriptTurn>;
-  expandId: string;
-  height: number;
-  commands?: ChatCommands;
-}) {
-  const ctx = createChatContext({ theme: DEFAULT_THEME });
-  const state = createChatState(ctx);
-  onCleanup(() => {
-    state.dispose();
-    ctx.dispose();
-  });
-
-  createEffect(() => {
-    state.transcript.history.seed(toTurns(props.items));
-  });
-
-  state.viewState.toggleCollapsed(props.expandId);
-
-  const commands = createMemo(() => makeCommands(state.transcript, props.commands)());
-
-  return (
-    <StoryViewport height={props.height}>
-      <ChatRoot
-        context={ctx}
-        state={state}
-        stickToBottom
-        pinUserMessages
-        commands={() => commands()}
-      />
-    </StoryViewport>
-  );
 }
 
 /**
@@ -148,7 +95,7 @@ export function ChatHost(props: ChatHostProps) {
     state.transcript.history.seed(toTurns(props.items ?? []));
   });
 
-  const commands = createMemo(() => makeCommands(state.transcript, props.commands)());
+  if (props.expandId !== undefined) state.viewState.toggleCollapsed(props.expandId);
 
   return (
     <StoryViewport height={props.height} width={props.width}>
@@ -157,7 +104,7 @@ export function ChatHost(props: ChatHostProps) {
         state={state}
         stickToBottom
         pinUserMessages
-        commands={() => commands()}
+        commands={makeCommands(state.transcript)}
       />
     </StoryViewport>
   );
@@ -168,18 +115,7 @@ export type ScriptStep =
   | { kind: 'call'; fn: (api: TranscriptApi) => void }
   | { kind: 'wait'; ms: number };
 
-export function ScriptedChat(props: {
-  script: ScriptStep[];
-  height?: number;
-  width?: number;
-  commands?: ChatCommands;
-  /**
-   * Optional transcript wrapper. Receives the internally-created TranscriptApi
-   * and must return a compatible API. Any `dispose`
-   * method returned by the wrapper is called on cleanup.
-   */
-  wrapTranscript?: (api: TranscriptApi) => TranscriptApi & { dispose?: () => void };
-}) {
+export function ScriptedChat(props: { script: ScriptStep[]; height?: number; width?: number }) {
   const ctx = createChatContext({ theme: DEFAULT_THEME });
   const state = createChatState(ctx);
   onCleanup(() => {
@@ -187,9 +123,7 @@ export function ScriptedChat(props: {
     ctx.dispose();
   });
 
-  // Apply the optional wrapper so the script
-  // drives the wrapper which in turn feeds the real transcript.
-  const api = props.wrapTranscript ? props.wrapTranscript(state.transcript) : state.transcript;
+  const api = state.transcript;
 
   onMount(() => {
     const owner = getOwner();
@@ -218,15 +152,10 @@ export function ScriptedChat(props: {
         clearTimeout(pendingTimer);
         pendingTimer = undefined;
       }
-      if (props.wrapTranscript && 'dispose' in api && typeof api.dispose === 'function') {
-        api.dispose();
-      }
     });
 
     runNext();
   });
-
-  const commands = createMemo(() => makeCommands(state.transcript, props.commands)());
 
   return (
     <StoryViewport height={props.height} width={props.width}>
@@ -235,7 +164,7 @@ export function ScriptedChat(props: {
         state={state}
         stickToBottom
         pinUserMessages
-        commands={() => commands()}
+        commands={makeCommands(state.transcript)}
       />
     </StoryViewport>
   );
