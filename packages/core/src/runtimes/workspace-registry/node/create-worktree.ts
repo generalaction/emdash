@@ -6,7 +6,7 @@ import type { BoundExec } from '#services/exec/api';
 import { isLeadingDashRef, LEADING_DASH_REF_MESSAGE, type WorkspaceGitSetup } from '../api/schemas';
 import type { RegistryGitContext } from './git-context';
 import { retryTransientLock } from './git-schedule';
-import { listRemoteNames } from './remote-names';
+import { parseRemoteRef } from './remote-names';
 import { toWorktreeListEntry, type WorktreeListEntry } from './scan/observe-git';
 import { validateWorktreePath } from './worktree-path-safety';
 
@@ -241,23 +241,6 @@ export async function executeCreateWorktree(
   }
 
   return { status: 'succeeded', finalPath, createdWorktree, createdBranch };
-}
-
-/**
- * Interprets a base ref of the shape `<remote>/<branch>` against the repository's
- * actual remotes. Returns null for refs that are not remote-shaped (plain local
- * branches, SHAs, tags) — those cannot be freshened by a targeted fetch.
- */
-async function parseRemoteRef(
-  exec: BoundExec,
-  baseRef: string
-): Promise<{ remote: string; branch: string } | null> {
-  const separator = baseRef.indexOf('/');
-  if (separator <= 0 || separator === baseRef.length - 1) return null;
-  const remote = baseRef.slice(0, separator);
-  const branch = baseRef.slice(separator + 1);
-  const remotes = await listRemoteNames(exec);
-  return remotes.includes(remote) ? { remote, branch } : null;
 }
 
 async function rollback(

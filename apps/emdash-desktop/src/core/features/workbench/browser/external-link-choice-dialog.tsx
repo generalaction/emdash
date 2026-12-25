@@ -45,7 +45,7 @@ export function ExternalLinkChoiceDialog({
       </Dialog.Header>
       <Dialog.Body className="space-y-4 pt-0 text-sm leading-relaxed">
         <p>Choose where to open this link.</p>
-        <div className="bg-muted/50 relative rounded-md border border-border">
+        <div className="relative rounded-md border border-border bg-muted/50">
           <div className="max-h-32 overflow-y-auto px-3 py-2.5 pr-10 font-mono text-[13px] leading-relaxed break-all text-foreground">
             {url}
           </div>

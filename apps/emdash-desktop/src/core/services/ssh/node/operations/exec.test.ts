@@ -18,6 +18,16 @@ describe('execOnClient', () => {
     await expect(result).resolves.toEqual({ stdout: 'hello', stderr: 'warning', exitCode: 7 });
   });
 
+  it('does not treat a signal-killed command as successful', async () => {
+    const { client, channel } = fakeExecClient();
+    const result = execOnClient(client, 'killed');
+
+    channel.emit('close', undefined, 'SIGTERM');
+
+    const output = await result;
+    expect(output).toMatchObject({ exitCode: 128 + 15, signal: 'SIGTERM' });
+  });
+
   it('rejects and destroys the channel when output exceeds its bound', async () => {
     const { client, channel } = fakeExecClient();
     const destroy = vi.spyOn(channel, 'destroy');

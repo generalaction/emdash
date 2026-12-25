@@ -1,8 +1,9 @@
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
-import { err, ok, type Result } from '@emdash/shared';
+import { ok, type Result } from '@emdash/shared';
 import { recordSpawn } from '@emdash/shared/perf';
+import { createChildProcessTreeTerminator } from '#primitives/exec/node';
 import { SHELL_ENV_CAPTURE_GUARD, type ShellEnvCapture, type ShellEnvCaptureError } from './types';
 
 export type CaptureShellEnvOptions = {
@@ -61,10 +62,8 @@ export async function captureShellEnv(
   }
 
   const shell = resolveLoginShell(baseEnv);
+  const timeoutMs = options.timeoutMs ?? 5_000;
   const shellEnvProbeOptions = {
-    encoding: 'utf8' as const,
-    timeout: options.timeoutMs ?? 5_000,
-    maxBuffer: 1024 * 1024,
     env: {
       ...baseEnv,
       ...SHELL_ENV_CAPTURE_GUARD,
@@ -73,28 +72,94 @@ export async function captureShellEnv(
     stdio: ['ignore', 'pipe', 'pipe'] as ['ignore', 'pipe', 'pipe'],
   };
   recordSpawn('shell', shell);
-  const result = spawnSync(shell, ['-ilc', CAPTURE_COMMAND], shellEnvProbeOptions);
+  const child = spawn(shell, ['-ilc', CAPTURE_COMMAND], shellEnvProbeOptions);
+  const terminator = createChildProcessTreeTerminator(child, {
+    platform: process.platform,
+    processGroup: true,
+  });
 
-  if (result.error) {
-    return err({
-      type: 'capture-failed',
-      shell,
-      message: result.error.message,
+  return await new Promise((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    let failureMessage: string | undefined;
+    let settled = false;
+    const finish = (result: Result<ShellEnvCapture, ShellEnvCaptureError>): void => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+    const timeout = setTimeout(() => {
+      failureMessage = `Timed out after ${timeoutMs}ms`;
+      finish({ success: false, error: { type: 'capture-failed', shell, message: failureMessage } });
+      const shellExited =
+        (child.exitCode !== null && child.exitCode !== undefined) ||
+        (child.signalCode !== null && child.signalCode !== undefined);
+      const stdoutOpen = child.stdout !== null && !child.stdout.readableEnded;
+      const stderrOpen = child.stderr !== null && !child.stderr.readableEnded;
+      if (!shellExited || stdoutOpen || stderrOpen) {
+        // A descendant that calls setsid(2) can still escape this process group.
+        try {
+          if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL');
+        } catch {
+          // The process group can disappear between the timeout and the signal.
+        }
+      }
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+    }, timeoutMs);
+
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => {
+      if (settled || failureMessage) return;
+      stdout += chunk;
+      if (Buffer.byteLength(stdout) > 1024 * 1024) {
+        failureMessage = 'shell env capture exceeded the 1 MB stdout limit';
+        void terminator.terminate('SIGKILL');
+      }
     });
-  }
-
-  if (typeof result.status === 'number' && result.status !== 0) {
-    return err({
-      type: 'capture-failed',
-      shell,
-      message: result.stderr.trim() || `shell env capture exited with status ${result.status}`,
+    child.stderr?.on('data', (chunk: string) => {
+      if (Buffer.byteLength(stderr) <= 1024 * 1024) stderr += chunk;
     });
-  }
-
-  return ok({
-    env: withoutCaptureGuard(parseCaptureOutput(result.stdout)),
-    source: 'login-shell',
-    capturedAt: now(),
+    child.on('error', (error) => {
+      clearTimeout(timeout);
+      finish({ success: false, error: { type: 'capture-failed', shell, message: error.message } });
+    });
+    child.on('close', (status, signal) => {
+      clearTimeout(timeout);
+      if (failureMessage) {
+        finish({
+          success: false,
+          error: { type: 'capture-failed', shell, message: failureMessage },
+        });
+        return;
+      }
+      if (signal) {
+        finish({
+          success: false,
+          error: { type: 'capture-failed', shell, message: `killed by ${signal}` },
+        });
+        return;
+      }
+      if (status !== 0) {
+        finish({
+          success: false,
+          error: {
+            type: 'capture-failed',
+            shell,
+            message: stderr.trim() || `shell env capture exited with status ${status}`,
+          },
+        });
+        return;
+      }
+      finish(
+        ok({
+          env: withoutCaptureGuard(parseCaptureOutput(stdout)),
+          source: 'login-shell',
+          capturedAt: now(),
+        })
+      );
+    });
   });
 }
 

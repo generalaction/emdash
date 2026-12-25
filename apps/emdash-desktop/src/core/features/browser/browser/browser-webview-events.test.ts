@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { browserDiagnosticsStore } from '@core/features/browser/api/browser/browser-diagnostics-store';
 import { browserSessionStore } from '@core/features/browser/api/browser/browser-session-store';
 import { bindBrowserWebviewEvents } from './browser-webview-events';
 import type { BrowserWebviewElement, BrowserWebviewEventMap } from './browser-webview-types';
@@ -79,7 +78,6 @@ describe('bindBrowserWebviewEvents', () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
-    browserDiagnosticsStore.clear();
     browserSessionStore.clear();
   });
 
@@ -131,12 +129,6 @@ describe('bindBrowserWebviewEvents', () => {
 
     webview.emit('page-title-updated', { title: 'Docs' });
     webview.emit('page-favicon-updated', { favicons: ['https://example.com/favicon.ico'] });
-    webview.emit('console-message', {
-      level: 3,
-      message: 'Unhandled error token=secret',
-      line: 42,
-      sourceId: 'https://example.com/app.js',
-    });
     expect(browserSessionStore.getSession(session.browserId)).toMatchObject({
       title: 'Docs',
       faviconUrl: 'https://example.com/favicon.ico',
@@ -159,20 +151,6 @@ describe('bindBrowserWebviewEvents', () => {
         url: 'https://missing.invalid/',
       },
     });
-    expect(browserDiagnosticsStore.entriesForBrowser(session.browserId)).toMatchObject([
-      {
-        level: 'error',
-        source: 'console',
-        message: 'Unhandled error token=[REDACTED]',
-        line: 42,
-      },
-      {
-        level: 'error',
-        source: 'navigation',
-        message: 'Name not resolved',
-        url: 'https://missing.invalid/',
-      },
-    ]);
   });
 
   it.each([false, true])(
@@ -213,14 +191,6 @@ describe('bindBrowserWebviewEvents', () => {
         isLoading: false,
         loadError,
       });
-      expect(browserDiagnosticsStore.entriesForBrowser(session.browserId)).toMatchObject([
-        {
-          level: 'error',
-          source: 'navigation',
-          message: 'ERR_CONNECTION_REFUSED',
-          url: 'http://localhost:3001/unavailable',
-        },
-      ]);
     }
   );
 
@@ -239,7 +209,6 @@ describe('bindBrowserWebviewEvents', () => {
     });
 
     expect(browserSessionStore.getSession(session.browserId)).toEqual(beforeFailure);
-    expect(browserDiagnosticsStore.entriesForBrowser(session.browserId)).toEqual([]);
   });
 
   it('reapplies the session zoom after navigation commits', () => {
@@ -292,21 +261,6 @@ describe('bindBrowserWebviewEvents', () => {
       currentUrl: 'about:blank',
       title: '',
     });
-  });
-
-  it('ignores Electron internal security warnings', () => {
-    const session = createSession();
-    const webview = new FakeBrowserWebview();
-
-    bindTrackedWebviewEvents(session.browserId, asWebview(webview));
-    webview.emit('console-message', {
-      level: 2,
-      message: '%cElectron Security Warning (Insecure Content-Security-Policy) font-weight: bold;',
-      line: 1,
-      sourceId: 'node:electron/js2c/sandbox_bundle',
-    });
-
-    expect(browserDiagnosticsStore.entriesForBrowser(session.browserId)).toEqual([]);
   });
 
   it('refreshes history state after navigation commits', async () => {

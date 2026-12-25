@@ -4,6 +4,7 @@ import type { Scope } from '@emdash/shared/concurrency';
 import { throwIfAborted } from '@emdash/shared/scheduling';
 import { runWithTimeout, systemClock, TimeoutError, type Clock } from '@emdash/shared/scheduling';
 import { cell, derived, snapshot, type Readable } from '@emdash/wire/state';
+import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
 import type { HostServerState } from '../api/contract';
 import type { HostWorkspaceServer } from '../api/node/host-workspace-server';
 import type { HostStateModel } from './state-model';
@@ -247,12 +248,14 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
         this.deps.provision.drop();
         if (error instanceof WorkspaceServerProtocolError) {
           this.publishFailure(connectionId, error, { version, latestVersion });
-        } else {
+        } else if (isMissingWorkspaceServerDialError(error)) {
           this.deps.state.set(connectionId, {
             status: 'stopped',
             version,
             ...latestVersionState(latestVersion, version),
           });
+        } else {
+          this.publishFailure(connectionId, error, { version, latestVersion });
         }
       }
     } catch (error) {
@@ -464,6 +467,14 @@ function operationFailure(error: unknown): { code: string; message: string } {
     code: 'connection-failed',
     message: error instanceof Error ? error.message : String(error),
   };
+}
+
+function isMissingWorkspaceServerDialError(error: unknown): boolean {
+  if (error instanceof SshConnectionFailure) return false;
+  const message = error instanceof Error ? error.message : String(error);
+  return /(?:socket missing|socket not listening|connection refused|ECONNREFUSED|ENOENT|channel open failure:\s*open failed)/i.test(
+    message
+  );
 }
 
 function isProtocolFailure(code: string): boolean {

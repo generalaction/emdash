@@ -31,4 +31,27 @@ describe('createRegistryGitContext environment', () => {
     expect(before.stdout).toBe('before-refresh|C|0');
     expect(after.stdout).toBe('after-refresh|C|0');
   });
+
+  it('registry git env disables GUI and SSH prompts', async () => {
+    temporaryDirectory = await mkdtemp(path.join(os.tmpdir(), 'emdash-registry-git-env-'));
+    const binDirectory = path.join(temporaryDirectory, 'bin');
+    await mkdir(binDirectory);
+    await writeFile(
+      path.join(binDirectory, 'git'),
+      '#!/bin/sh\nprintf "%s|%s|%s|%s|%s" "$GCM_INTERACTIVE" "$SSH_ASKPASS" "$GIT_SSH" "$GIT_SSH_COMMAND" "$GIT_TERMINAL_PROMPT"\n'
+    );
+    await chmod(path.join(binDirectory, 'git'), 0o755);
+
+    const git = createRegistryGitContext({ env: async () => ({ PATH: binDirectory }) });
+    const defaults = await git.exec(temporaryDirectory).exec(['version']);
+    expect(defaults.stdout).toContain('never||');
+    expect(defaults.stdout.endsWith('|0')).toBe(true);
+
+    const configured = createRegistryGitContext({
+      env: async () => ({ PATH: binDirectory, GIT_SSH_COMMAND: 'ssh -F custom-config' }),
+    });
+    const userCommand = await configured.exec(temporaryDirectory).exec(['version']);
+    expect(userCommand.stdout).toContain('never||');
+    expect(userCommand.stdout).toContain('ssh -F custom-config|0');
+  });
 });
