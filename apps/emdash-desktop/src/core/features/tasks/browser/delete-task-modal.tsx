@@ -43,24 +43,24 @@ export const DeleteTaskModal = observer(function DeleteTaskModal({
         projectAvailabilityUi.defaultLiveActionDisabledReason)
       : undefined;
 
-  const { data: preflight = null } = useQuery({
+  // The stakes must be current: a cached answer could hide changes made since the last opening.
+  const preflightQuery = useQuery({
     queryKey: ['deleteTaskPreflight', projectId, taskIds],
     enabled: !hostActionDisabledReason,
-    staleTime: Infinity,
-    queryFn: async () => {
-      try {
-        return (await (await getTasksWireClient()).getDeletePreflight({ projectId, taskIds }))
-          .tasks;
-      } catch {
-        return [];
-      }
-    },
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+    queryFn: async () =>
+      (await (await getTasksWireClient()).getDeletePreflight({ projectId, taskIds })).tasks,
   });
+  const preflightFailed = !hostActionDisabledReason && preflightQuery.isError;
+  const preflight = preflightFailed ? undefined : preflightQuery.data;
 
-  const isLoading = !hostActionDisabledReason && preflight === null;
+  const isLoading = !hostActionDisabledReason && preflightQuery.isPending;
 
   const worktreeTasks = preflight?.filter((t) => t.hasWorktree) ?? [];
-  const dirtyTasks = preflight?.filter((t) => t.hasUncommittedChanges) ?? [];
+  const dirtyTasks = worktreeTasks.filter((t) => t.hasUncommittedChanges === true);
+  const unknownTasks = worktreeTasks.filter((t) => t.hasUncommittedChanges === null);
   const branchTasks = preflight?.filter((t) => t.hasDeletableBranch) ?? [];
   // Nothing is queued for an unreachable host (ADR 0006): artifact deletion is
   // disabled with the reason shown, never silently deferred.
@@ -106,6 +106,17 @@ export const DeleteTaskModal = observer(function DeleteTaskModal({
       .map((t) => `"${tasks.find((task) => task.taskId === t.taskId)?.taskName ?? t.taskId}"`)
       .join(', ');
     return `${dirtyTasks.length} ${dirtyTasks.length === 1 ? 'task has' : 'tasks have'} uncommitted changes that will be lost: ${names}`;
+  })();
+
+  const unknownWarning = (() => {
+    if (unknownTasks.length === 0) return null;
+    if (!isBulk) {
+      return `Could not check "${tasks[0]!.taskName}" for uncommitted changes. Any it has will be lost.`;
+    }
+    const names = unknownTasks
+      .map((t) => `"${tasks.find((task) => task.taskId === t.taskId)?.taskName ?? t.taskId}"`)
+      .join(', ');
+    return `Could not check ${unknownTasks.length} ${unknownTasks.length === 1 ? 'task' : 'tasks'} for uncommitted changes. Any they have will be lost: ${names}`;
   })();
 
   const unpushedWarning = (() => {
@@ -157,6 +168,12 @@ export const DeleteTaskModal = observer(function DeleteTaskModal({
                     <span>{dirtyWarning}</span>
                   </div>
                 )}
+                {effectiveDeleteWorktree && unknownWarning && (
+                  <div className="flex items-start gap-1.5 rounded-md bg-background-warning px-3 py-2 text-xs text-foreground-warning">
+                    <TriangleAlert className="mt-px size-3.5 shrink-0" />
+                    <span>{unknownWarning}</span>
+                  </div>
+                )}
                 {effectiveDeleteWorktree && unpushedWarning && (
                   <div className="flex items-start gap-1.5 rounded-md bg-background-warning px-3 py-2 text-xs text-foreground-warning">
                     <TriangleAlert className="mt-px size-3.5 shrink-0" />
@@ -179,6 +196,28 @@ export const DeleteTaskModal = observer(function DeleteTaskModal({
                 {branchLabel}
               </label>
             )}
+          </div>
+        )}
+
+        {preflightFailed && (
+          <div
+            role="alert"
+            className="flex items-start gap-1.5 rounded-md bg-background-warning px-3 py-2 text-xs text-foreground-warning"
+          >
+            <TriangleAlert className="mt-px size-3.5 shrink-0" />
+            <span>
+              Could not check {isBulk ? 'these tasks' : 'this task'} for a worktree or uncommitted
+              changes. If you delete now, any worktree will be kept.
+            </span>
+            <Button
+              type="button"
+              variant="link"
+              size="sm"
+              disabled={preflightQuery.isFetching}
+              onClick={() => void preflightQuery.refetch()}
+            >
+              Retry
+            </Button>
           </div>
         )}
 

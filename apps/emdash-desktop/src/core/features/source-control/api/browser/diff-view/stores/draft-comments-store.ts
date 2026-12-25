@@ -6,7 +6,7 @@ import {
   type DraftCommentTarget,
 } from '@core/primitives/line-comments/api';
 
-const MAX_COMMENTS_PER_TASK = 200;
+export const MAX_COMMENTS_PER_TASK = 200;
 
 export type DraftComment = {
   id: string;
@@ -59,13 +59,9 @@ export class DraftCommentsStore {
       .sort((a, b) => a.lineNumber - b.lineNumber || a.createdAt.localeCompare(b.createdAt));
   }
 
-  addComment(input: CreateDraftCommentInput): string {
-    if (this.commentsById.size >= MAX_COMMENTS_PER_TASK) {
-      console.warn(
-        `DraftCommentsStore: reached ${MAX_COMMENTS_PER_TASK} comment limit for task ${this.taskId}`
-      );
-      return crypto.randomUUID();
-    }
+  /** Adds a comment and returns its id, or null when the task is at its comment limit. */
+  addComment(input: CreateDraftCommentInput): string | null {
+    if (this.commentsById.size >= MAX_COMMENTS_PER_TASK) return null;
 
     const now = new Date().toISOString();
     const id = crypto.randomUUID();

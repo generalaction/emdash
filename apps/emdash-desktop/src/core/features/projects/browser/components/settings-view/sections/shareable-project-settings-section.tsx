@@ -29,6 +29,7 @@ type ShareableSettingsSectionProps = {
   lifecycleForm: LifecycleFormState;
   fileHandlingForm: FileHandlingFormState;
   environmentForm: EnvironmentFormState;
+  environmentError: string | null;
   updateLifecycle: FormUpdate<LifecycleFormState>;
   updateFileHandling: FormUpdate<FileHandlingFormState>;
   updateEnvironment: FormUpdate<EnvironmentFormState>;
@@ -132,9 +133,11 @@ function AutoRunToggle({
 
 function ProjectEnvironmentVariables({
   form,
+  error,
   update,
 }: {
   form: EnvironmentFormState;
+  error: string | null;
   update: FormUpdate<EnvironmentFormState>;
 }) {
   return (
@@ -149,6 +152,7 @@ function ProjectEnvironmentVariables({
         entries={form.variables}
         onChange={(variables) => update('variables', variables)}
       />
+      {error ? <Field.Error match>{error}</Field.Error> : null}
     </Field.Root>
   );
 }
@@ -157,6 +161,7 @@ export function ShareableSettingsSection({
   lifecycleForm,
   fileHandlingForm,
   environmentForm,
+  environmentError,
   updateLifecycle,
   updateFileHandling,
   updateEnvironment,
@@ -207,7 +212,11 @@ export function ShareableSettingsSection({
         </p>
       ) : null}
 
-      <ProjectEnvironmentVariables form={environmentForm} update={updateEnvironment} />
+      <ProjectEnvironmentVariables
+        form={environmentForm}
+        error={environmentError}
+        update={updateEnvironment}
+      />
 
       <Separator />
 

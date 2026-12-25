@@ -71,7 +71,6 @@ const AgentDetailSheetContent = observer(function AgentDetailSheetContent({
               agentPayload={agentPayload}
               installOptions={agentPayload.installOptions}
               installDocs={agentPayload.installDocs}
-              hideOverrideOptions={!isInstalled || isRemote}
             />
             {isInstalled && <AgentHooksSection agent={agentPayload} host={host} />}
             {isInstalled && <AgentTrustSection agent={agentPayload} />}
