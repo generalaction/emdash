@@ -1,3 +1,4 @@
+import { IconShieldAlert } from '@components/primitives/icons';
 import { clsx } from 'clsx';
 import { createSignal, onCleanup, onMount, Show } from 'solid-js';
 import type { ChatSubagentToolCall, SubagentPhase } from '@/model';
@@ -14,6 +15,7 @@ import {
   subagentStatusRow,
   subagentStatusRowCollapsible,
 } from './subagent.css';
+import { collapseStatusPermission } from '@components/primitives/collapse-header.css';
 import { textShimmer } from '@styles/effects.css';
 
 const SPINNER_FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
@@ -71,11 +73,23 @@ export function SubagentHeader(props: {
       <div class={subagentNameRow}>
         <SubagentProgressIndicator phase={props.item.phase} />
         <span
-          class={clsx(subagentName, props.item.status === 'running' && textShimmer)}
+          class={clsx(
+            subagentName,
+            props.item.status === 'running' && !props.item.awaitingPermission && textShimmer
+          )}
           title={name()}
         >
           {name()}
         </span>
+        <Show when={props.item.awaitingPermission}>
+          <span
+            class={collapseStatusPermission}
+            title="Awaiting permission"
+            aria-label="awaiting permission"
+          >
+            <IconShieldAlert />
+          </span>
+        </Show>
       </div>
       <div
         class={clsx(subagentStatusRow, props.collapsible && subagentStatusRowCollapsible)}

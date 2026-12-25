@@ -857,12 +857,16 @@ export class TaskManagerStore {
       }
     });
 
+    // Until the host answers, any of them may still exist.
+    let notDeleted = new Map(removed);
     try {
-      const { worktreeErrors, removedWorktreeTaskIds } = await tasksClient.deleteTasks({
+      const { worktreeErrors, removedWorktreeTaskIds, failures } = await tasksClient.deleteTasks({
         projectId: this.projectId,
         taskIds,
         options: opts,
       });
+      const failedIds = new Set(failures.map(({ taskId }) => taskId));
+      notDeleted = new Map([...removed].filter(([id]) => failedIds.has(id)));
       for (const description of worktreeErrors) {
         toast.error('Worktree not removed', { description });
       }
@@ -875,18 +879,22 @@ export class TaskManagerStore {
           hostFileRefFromNativePath(task.workspacePath, task.workspaceSshConnectionId)
         );
       }
-      removed.forEach((task) => task.dispose());
-      for (const id of removed.keys()) {
+      for (const [id, task] of removed) {
+        if (failedIds.has(id)) continue;
+        task.dispose();
         this.failedCreateParams.delete(id);
         getNavigation().invalidateSubject(taskSubject({ taskId: id }));
       }
+      if (failures.length > 0) {
+        throw new Error([...new Set(failures.map(({ message }) => message))].join('\n'));
+      }
     } catch (e) {
       runInAction(() => {
-        removed.forEach((t, id) => {
+        notDeleted.forEach((t, id) => {
           this.tasks.set(id, t);
         });
       });
-      toast.error(`Could not delete ${taskIds.length === 1 ? 'task' : 'tasks'}`, {
+      toast.error(`Could not delete ${notDeleted.size === 1 ? 'task' : 'tasks'}`, {
         description: formatErrorMessage(e),
       });
       throw e;

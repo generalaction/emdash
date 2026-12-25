@@ -3,6 +3,7 @@ import { openFixture } from '@tooling/utils/db';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createConversationRegistry } from '@core/features/conversations/api/node/registry';
+import { TaskService } from '@core/features/tasks/api/node/task-service';
 import {
   createWorkspaceRegistry,
   workspaceRegistryTable as workspaces,
@@ -290,6 +291,64 @@ describe('deleteTask', () => {
     expect(telemetry.capture).toHaveBeenCalledWith('task_deleted', expect.anything());
     // The workspace row stays live, so the removal can be retried from the workspaces view.
     expect(createWorkspaceRegistry(fixture.db).getLive('workspace-1')).toBeDefined();
+  });
+
+  it('thrown worktree removal returns WORKTREE_NOT_REMOVED', async () => {
+    await seedTask();
+    const { registry, runtimes } = makeRuntimes();
+    registry.deleteWorktree.mockRejectedValueOnce(new Error('connection lost'));
+    const { dependencies, mementos } = makeDependencies(runtimes);
+
+    const result = await deleteTask(dependencies, { taskId: 'task-1' });
+
+    expect(result).toMatchObject({ success: false, error: { type: WORKTREE_NOT_REMOVED } });
+    if (!result.success) expect(result.error.message).toContain('connection lost');
+    expect(await fixture.db.select().from(tasks).where(eq(tasks.id, 'task-1'))).toHaveLength(0);
+    expect(mementos.deleteBySubject).toHaveBeenCalled();
+    // The workspace row stays live, so the removal can be retried from the workspaces view.
+    expect(createWorkspaceRegistry(fixture.db).getLive('workspace-1')).toBeDefined();
+  });
+
+  it('memento cleanup failure still reports deletion', async () => {
+    await seedTask();
+    const { runtimes } = makeRuntimes();
+    const { dependencies, mementos } = makeDependencies(runtimes);
+    mementos.deleteBySubject.mockResolvedValueOnce({
+      success: false,
+      error: { message: 'store locked' },
+    } as never);
+
+    const result = await deleteTask(dependencies, { taskId: 'task-1' });
+
+    expect(result).toEqual({ success: true, data: { worktreeRemoved: true } });
+    expect(await fixture.db.select().from(tasks).where(eq(tasks.id, 'task-1'))).toHaveLength(0);
+  });
+
+  it('file-search eviction failure still reports deletion and clears saved task state', async () => {
+    await seedTask();
+    const { runtimes } = makeRuntimes();
+    const { dependencies, mementos, evictFileSearchRoot } = makeDependencies(runtimes);
+    evictFileSearchRoot.mockRejectedValueOnce(new Error('file search gone'));
+
+    const result = await deleteTask(dependencies, { taskId: 'task-1' });
+
+    expect(result).toEqual({ success: true, data: { worktreeRemoved: true } });
+    expect(mementos.deleteBySubject).toHaveBeenCalled();
+  });
+
+  it('fires task:deleted when worktree removal throws', async () => {
+    await seedTask();
+    const { registry, runtimes } = makeRuntimes();
+    registry.deleteWorktree.mockRejectedValueOnce(new Error('connection lost'));
+    const { dependencies } = makeDependencies(runtimes);
+    const service = new TaskService({ db: fixture.db, deletion: dependencies } as never);
+    const deleted = vi.fn();
+    service.on('task:deleted', deleted);
+
+    const result = await service.deleteTasks('project-1', ['task-1']);
+
+    expect(result.worktreeErrors).toEqual([expect.stringContaining('connection lost')]);
+    expect(deleted).toHaveBeenCalledExactlyOnceWith('task-1', 'project-1');
   });
 
   it('cascades accepted conversation deletion as conversation-registry tombstones', async () => {

@@ -12,7 +12,11 @@ vi.mock('electron', () => ({
   },
 }));
 
-type FakeResponse = { status: number; body?: string };
+type FakeResponse = {
+  status: number;
+  body?: string | Buffer[];
+  headers?: Record<string, string>;
+};
 let httpRoutes: ((url: string) => FakeResponse) | null = null;
 
 vi.mock('node:https', async (importOriginal) => {
@@ -21,10 +25,14 @@ vi.mock('node:https', async (importOriginal) => {
     if (!httpRoutes) return actual.get(url, _options as never, callback as never);
     const route = httpRoutes(url);
     const req = Object.assign(new EventEmitter(), { destroy: vi.fn(), setTimeout: vi.fn() });
-    const res = Object.assign(new EventEmitter(), { statusCode: route.status, headers: {} });
+    const res = Object.assign(new EventEmitter(), {
+      statusCode: route.status,
+      headers: route.headers ?? {},
+    });
     queueMicrotask(() => {
       callback(res);
-      if (route.body !== undefined) res.emit('data', Buffer.from(route.body));
+      const chunks = typeof route.body === 'string' ? [Buffer.from(route.body)] : route.body;
+      for (const chunk of chunks ?? []) res.emit('data', chunk);
       res.emit('end');
     });
     return req;
@@ -102,6 +110,118 @@ describe('CatalogService', () => {
     expect(catalog.find((entry) => entry.key === 'playwright')).toMatchObject({
       name: 'Playwright',
       defaultConfig: { command: 'npx' },
+    });
+  });
+
+  describe('fetching a skill file', () => {
+    const skillUrl =
+      'https://raw.githubusercontent.com/openai/skills/main/skills/.curated/figma/SKILL.md';
+    const document = '---\nname: figma\ndescription: d\n---\n中文 🎨\n';
+
+    async function fetchFigma(respond: (url: string) => FakeResponse) {
+      httpRoutes = respond;
+      const { CatalogService } = await import('./catalog-service');
+      return new CatalogService().getSkillContent('figma');
+    }
+
+    it('multi-byte character split across chunks', async () => {
+      const bytes = Buffer.from(document);
+      const skill = await fetchFigma((url) => ({
+        status: url === skillUrl ? 200 : 404,
+        body: [...bytes].map((byte) => Buffer.from([byte])),
+      }));
+
+      expect(skill.skillMdContent).toBe(document);
+    });
+
+    it.each([301, 302, 303, 307, 308])('follows %i redirects', async (status) => {
+      const skill = await fetchFigma((url) =>
+        url === skillUrl
+          ? { status, headers: { location: '/moved' }, body: 'Moved' }
+          : url === 'https://raw.githubusercontent.com/moved'
+            ? { status: 200, body: document }
+            : { status: 404 }
+      );
+
+      expect(skill.skillMdContent).toBe(document);
+    });
+
+    it('stops after too many redirects', async () => {
+      const requested: string[] = [];
+      const skill = await fetchFigma((url) => {
+        requested.push(url);
+        return { status: 308, headers: { location: url } };
+      });
+
+      expect(skill.skillMdContent).toBeUndefined();
+      expect(requested).toHaveLength(5);
+    });
+
+    it('invalid Location rejects', async () => {
+      const skill = await fetchFigma(() => ({
+        status: 302,
+        headers: { location: 'http://[bad' },
+      }));
+
+      // getSkillContent reports the failed fetch as a skill without content.
+      expect(skill.id).toBe('figma');
+      expect(skill.skillMdContent).toBeUndefined();
+    });
+  });
+
+  describe('refreshing the skills catalog', () => {
+    const listing = (names: string[]) =>
+      JSON.stringify(names.map((name) => ({ name, type: 'dir' })));
+    const openai = 'https://api.github.com/repos/openai/skills/contents/skills/.curated';
+    const openaiSystem = 'https://api.github.com/repos/openai/skills/contents/skills/.system';
+    const anthropic = 'https://api.github.com/repos/anthropics/skills/contents/skills';
+    const serve = (listings: Record<string, string[]>) => {
+      httpRoutes = (url) =>
+        listings[url] ? { status: 200, body: listing(listings[url]) } : { status: 503 };
+    };
+    const ids = (catalog: { skills: { id: string }[] }) => catalog.skills.map(({ id }) => id);
+
+    it('partial refresh keeps the failed source', async () => {
+      const { CatalogService } = await import('./catalog-service');
+      const service = new CatalogService();
+      serve({ [openai]: ['one'], [openaiSystem]: [], [anthropic]: ['two'] });
+      expect(ids(await service.refreshSkillsCatalog())).toEqual(['one', 'two']);
+
+      serve({ [openai]: ['one', 'three'], [openaiSystem]: [] });
+      expect(ids(await service.refreshSkillsCatalog())).toEqual(['one', 'three', 'two']);
+      // Also after a restart, from the copy on disk.
+      expect(ids(await new CatalogService().getSkillsCatalog())).toEqual(['one', 'three', 'two']);
+    });
+
+    it('keeps the system skills when only their listing fails', async () => {
+      const { CatalogService } = await import('./catalog-service');
+      const service = new CatalogService();
+      serve({ [openai]: ['one'], [openaiSystem]: ['installer'], [anthropic]: ['two'] });
+      await service.refreshSkillsCatalog();
+
+      serve({ [openai]: ['one'], [anthropic]: ['two'] });
+      expect(ids(await service.refreshSkillsCatalog())).toEqual(['one', 'installer', 'two']);
+    });
+
+    it('refreshes without system skills when their folder does not exist', async () => {
+      const { CatalogService } = await import('./catalog-service');
+      httpRoutes = (url) =>
+        url === openai ? { status: 200, body: listing(['one']) } : { status: 404 };
+
+      const catalog = await new CatalogService().refreshSkillsCatalog();
+      expect(catalog.skills.filter(({ source }) => source === 'openai')).toMatchObject([
+        { id: 'one' },
+      ]);
+    });
+
+    it('keeps the whole catalog when both sources fail', async () => {
+      const { CatalogService } = await import('./catalog-service');
+      const service = new CatalogService();
+      serve({ [openai]: ['one'], [openaiSystem]: [], [anthropic]: ['two'] });
+      const before = await service.refreshSkillsCatalog();
+
+      serve({});
+      expect(await service.refreshSkillsCatalog()).toBe(before);
     });
   });
 

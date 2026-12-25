@@ -159,8 +159,25 @@ describe('TaskService offline desktop mutations', () => {
       worktreeErrors: ['worktree stayed'],
       // Only task-2's worktree was removed from disk.
       removedWorktreeTaskIds: ['task-2'],
+      failures: [],
     });
     expect(deleted).toHaveBeenCalledTimes(2);
+  });
+
+  it('deleteTasks reports each task that was not deleted alongside the ones that were', async () => {
+    const { service } = makeService();
+    const deleted = vi.fn();
+    service.on('task:deleted', deleted);
+    operationMocks.deleteTask.mockResolvedValueOnce(
+      err({ type: 'project-deleting', message: 'Project is being deleted.' })
+    );
+
+    await expect(service.deleteTasks('project-1', ['task-1', 'task-2'])).resolves.toEqual({
+      worktreeErrors: [],
+      removedWorktreeTaskIds: ['task-2'],
+      failures: [{ taskId: 'task-1', message: 'Project is being deleted.' }],
+    });
+    expect(deleted).toHaveBeenCalledExactlyOnceWith('task-2', 'project-1');
   });
 
   it('deleteTask throws when only the worktree stayed, after announcing the deletion', async () => {

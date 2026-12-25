@@ -69,6 +69,13 @@ export interface TabHandle {
    */
   close(opts?: { force?: boolean }): Promise<boolean>;
   /**
+   * Replace this tab's serializable state after its resource changed what it shows, so that
+   * dedup, list selection and restore follow. When a single-mount kind already has another tab
+   * open for the new state's resourceKey, this tab closes and, if it was active, that one
+   * becomes active in its pane.
+   */
+  updateState(state: unknown): void;
+  /**
    * Open a tab in the view that owns this handle.
    * `kind` selects the provider; `args` are the domain open-args (the "searchParams");
    * `config` carries engine routing flags (target pane, preview, overrideState).

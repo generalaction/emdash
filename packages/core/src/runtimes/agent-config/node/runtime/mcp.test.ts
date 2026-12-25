@@ -80,6 +80,8 @@ function setup(initial: Partial<Record<ProviderId, string>> = {}) {
     /** Names of the servers stored in a provider's config file. */
     stored: (id: ProviderId) =>
       Object.keys(JSON.parse(files.get(`${id}.json`) ?? '{}').mcpServers ?? {}),
+    /** The servers as published to Settings. */
+    servers: () => peek(model.states.list),
     /** Server name → providers, as published to Settings. */
     published: () => Object.fromEntries(peek(model.states.list).map((s) => [s.name, s.providers])),
   };
@@ -221,6 +223,36 @@ describe('AgentMcpConfigManager partial failures', () => {
       expect(result).toEqual(ioError('alpha: EACCES.*', 'beta: EACCES.*'));
       expect(t.published()).toEqual({ docs: ['alpha', 'beta'], other: [...IDS] });
     });
+  });
+
+  it('does not hand a removed server its env and headers on to the next one', async () => {
+    const t = setup({
+      alpha: config({
+        first: { command: 'first', env: { TOKEN: 'secret' } },
+        second: { command: 'second' },
+        third: { url: 'https://third.example', headers: { Authorization: 'secret' } },
+        fourth: { url: 'https://fourth.example' },
+      }),
+    });
+    await t.manager.refresh();
+
+    for (const name of ['first', 'third']) {
+      expect(await t.manager.removeServer(name)).toEqual({ success: true });
+    }
+
+    expect(t.servers()).toMatchObject([
+      { name: 'second', env: undefined, headers: undefined },
+      { name: 'fourth', env: undefined, headers: undefined },
+    ]);
+  });
+
+  it('clears the env of a server that no longer has one', async () => {
+    const t = setup({ alpha: config({ docs: { command: 'npx', env: { TOKEN: 'secret' } } }) });
+    await t.manager.refresh();
+
+    await t.manager.saveServer({ ...docs, providers: ['alpha'] });
+
+    expect(t.servers()).toMatchObject([{ name: 'docs', env: undefined }]);
   });
 
   it('removeServerForAgent publishes the canonical removal when a legacy file fails', async () => {

@@ -175,6 +175,26 @@ describe('deleteAutomation', () => {
     expect(row?.deletedAt).not.toBeNull();
   });
 
+  it('sweep keeps a tombstone whose project is gone and never uses the local host for it', async () => {
+    await seedAutomation();
+    const offline = makeDependencies(async () => {
+      throw new Error('host unreachable');
+    });
+    await deleteAutomation(offline, 'automation-1');
+    fixture.sqlite.prepare(`DELETE FROM projects WHERE id = 'project-1'`).run();
+
+    const client = makeClient();
+    const resolveClient = vi.fn(async () => client as unknown as AutomationsClient);
+    await sweepAutomationDeletionTombstones(makeDependencies(resolveClient));
+
+    expect(resolveClient).not.toHaveBeenCalled();
+    const [row] = await fixture.db
+      .select()
+      .from(automations)
+      .where(eq(automations.id, 'automation-1'));
+    expect(row).toMatchObject({ projectId: null, deletedAt: expect.any(Number) });
+  });
+
   it('surfaces a reachable-host cleanup failure and leaves the rows intact', async () => {
     await seedAutomation();
     const client = makeClient();

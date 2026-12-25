@@ -1,4 +1,9 @@
-import { hostRefKey, isLocalHostRef, type HostRef } from '@emdash/core/primitives/host/api';
+import {
+  hostRef,
+  hostRefKey,
+  isLocalHostRef,
+  type HostRef,
+} from '@emdash/core/primitives/host/api';
 import {
   formatAbsolute,
   joinAbsolute,
@@ -21,6 +26,7 @@ import {
   type Project,
   type ProjectPlacementError,
 } from '@core/primitives/projects/api';
+import type { HostInvalidation } from '@core/services/hosts/api';
 import { hostSettingsDefaults } from '@core/services/runtime-broker/node/host-settings';
 import type { AppSettingsService } from '@core/services/settings/node';
 import { defaultRepositoriesRoot, deriveWorktreePoolPath } from './placement-defaults';
@@ -177,12 +183,10 @@ export class WorkspacePlacementResolver {
     }
   }
 
-  clearHostCache(host?: HostRef): void {
-    if (host) {
-      this.homeDirectories.delete(hostRefKey(host));
-      return;
-    }
-    this.homeDirectories.clear();
+  /** Editing a machine can change its login or address; a reconnect alone cannot. */
+  handleHostInvalidation(event: HostInvalidation): void {
+    if (event.reason !== 'machine-mutation') return;
+    this.homeDirectories.delete(hostRefKey(hostRef('remote', event.connectionId)));
   }
 
   private getHomeDirectory(host: HostRef): Promise<Result<HostPathInfo, WorkspacePlacementError>> {

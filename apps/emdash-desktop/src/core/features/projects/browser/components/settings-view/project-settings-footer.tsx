@@ -6,6 +6,8 @@ export type ProjectSettingsSaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 
 export interface ProjectSettingsFooterProps {
   dirty: boolean;
+  /** An entry cannot be saved; its field says why. */
+  invalid?: boolean;
   saveStatus: ProjectSettingsSaveStatus;
   canShareConfig: boolean;
   shareDisabled: boolean;
@@ -17,6 +19,7 @@ export interface ProjectSettingsFooterProps {
 
 export function ProjectSettingsFooter({
   dirty,
+  invalid = false,
   saveStatus,
   canShareConfig,
   shareDisabled,
@@ -27,7 +30,7 @@ export function ProjectSettingsFooter({
 }: ProjectSettingsFooterProps) {
   const saving = saveStatus === 'saving';
   const saved = saveStatus === 'saved' && !dirty;
-  const saveDisabled = saving || !dirty;
+  const saveDisabled = saving || !dirty || invalid;
 
   return (
     <div className="sticky bottom-0 z-10 flex items-center gap-2 bg-background py-3">

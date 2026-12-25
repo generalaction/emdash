@@ -1,6 +1,6 @@
 import type { GitObjectRef } from '@emdash/core/runtimes/git/api';
 import { Markdown } from '@emdash/ui/react/components';
-import { Spinner } from '@emdash/ui/react/primitives';
+import { Spinner, toast } from '@emdash/ui/react/primitives';
 import { observer } from 'mobx-react-lite';
 import type * as monaco from 'monaco-editor';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -12,6 +12,7 @@ import {
   type DiffSideModel,
 } from '@core/features/editor/contributions/browser/monaco/sticky-diff-editor';
 import { HtmlContentRenderer } from '@core/features/editor/contributions/browser/renderers/html-renderer';
+import { MAX_COMMENTS_PER_TASK } from '@core/features/source-control/api/browser/diff-view/stores/draft-comments-store';
 import { draftCommentsStoreToken } from '@core/features/source-control/contributions/browser/task-stores';
 import { getTaskStore } from '@core/features/tasks/api/browser/task-state/task-selectors';
 import { useTaskViewContext } from '@core/features/tasks/contributions/browser/task-view-context';
@@ -84,12 +85,17 @@ const TextDiffRenderer = observer(function TextDiffRenderer({ tab }: DiffFileRen
         getComments: () =>
           draftComments.getCommentsForTarget(getDraftCommentTargetKey(diffTabToCommentTarget(tab))),
         onAddComment: (lineNumber, content, lineContent) => {
-          draftComments.addComment({
+          const id = draftComments.addComment({
             target: diffTabToCommentTarget(tab),
             lineNumber,
             lineContent: lineContent ?? null,
             content,
           });
+          if (id !== null) return true;
+          toast.error('Comment limit reached', {
+            description: `A task can hold ${MAX_COMMENTS_PER_TASK} draft comments. Send or delete some first.`,
+          });
+          return false;
         },
         onEditComment: (id, content) => {
           draftComments.updateComment(id, content);

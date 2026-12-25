@@ -19,6 +19,7 @@ import {
   type BranchSelectionInitial,
   type BranchSelectionState,
 } from '../../../browser/create-task-modal/use-branch-selection';
+import { isSameBranch } from './branch-conflict';
 import { type ProjectWorkspaceOption } from './project-workspace-options';
 import { useProjectWorkspaceOptions } from './use-project-workspace-options';
 
@@ -34,6 +35,7 @@ import { useProjectWorkspaceOptions } from './use-project-workspace-options';
 export const MISSING_BRANCH_REASON = 'Select a branch in Workspace Settings.';
 export const MISSING_PUSH_REMOTE_REASON =
   'This project has no Git remote to push to. Add a remote, or turn off publishing in Workspace Settings.';
+export const BRANCH_EXISTS_REASON = 'This branch already exists — choose another name.';
 export const CHECKING_PUSH_REMOTE_REASON = 'Checking repository remotes…';
 
 /** Top-level workspace creation mode — drives which detail panel is shown. */
@@ -75,6 +77,11 @@ export type WorkspaceConfigState = {
    */
   missingBranch: boolean;
   /**
+   * The preset creates a branch and the chosen name is an existing local branch.
+   * `isValid` is false; surfaces show `BRANCH_EXISTS_REASON`.
+   */
+  branchNameTaken: boolean;
+  /**
    * True when the branch is set to be pushed but the project has no push remote.
    * `isValid` is false; surfaces show `MISSING_PUSH_REMOTE_REASON`.
    */
@@ -96,15 +103,6 @@ export type WorkspaceConfigState = {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-/**
- * Strips a leading "remote/" prefix from a branch name, normalizing legacy rows
- * where the remote name was included (e.g. "origin/main" → "main").
- */
-function stripRemotePrefix(name: string): string {
-  const slash = name.indexOf('/');
-  return slash !== -1 ? name.slice(slash + 1) : name;
-}
 
 function defaultPresetForMode(mode: WorkspaceMode, hasPR: boolean): WorkspacePresetId {
   switch (mode) {
@@ -388,19 +386,17 @@ export function useWorkspaceConfig(opts: {
   const { data: workspaceOptions, isLoading: workspaceOptionsLoading } =
     useProjectWorkspaceOptions(projectId);
 
+  const remotes = repo?.remotes;
   const branchConflict = useMemo((): ProjectWorkspaceOption | null => {
     if (presetId !== 'new-worktree' || branchSelection.createBranchAndWorktree) return null;
     const selectedName = branchSelection.selectedBranch?.branch;
     if (!selectedName) return null;
+    const remoteNames = remotes?.map((remote) => remote.name) ?? [];
 
     return (
       workspaceOptions.find((ws) => {
         if (ws.kind === 'repository' || ws.disabledReason) return false;
-        const effective = ws.branchName;
-        if (!effective) return false;
-        // Normalize away a possible "remote/" prefix (e.g. "origin/main" → "main")
-        // that may appear in legacy workspace rows.
-        return effective === selectedName || stripRemotePrefix(effective) === selectedName;
+        return !!ws.branchName && isSameBranch(ws.branchName, selectedName, remoteNames);
       }) ?? null
     );
   }, [
@@ -408,6 +404,7 @@ export function useWorkspaceConfig(opts: {
     branchSelection.createBranchAndWorktree,
     branchSelection.selectedBranch,
     workspaceOptions,
+    remotes,
   ]);
 
   // ── Validity ─────────────────────────────────────────────────────────────
@@ -420,10 +417,11 @@ export function useWorkspaceConfig(opts: {
     canPublish && remotesKnown && pushRemote === null && git.pushBranch === true;
   const remotesLoading = !!projectId && !remotesKnown;
   // While remotes load, the push default is unsettled; wait unless the user turned publishing off.
-  const publishingPreset =
+  const createsBranch =
     presetId === 'pr-new-branch' ||
     (presetId === 'new-worktree' && branchSelection.createBranchAndWorktree);
-  const pushRemotePending = remotesLoading && publishingPreset && branchSelection.pushBranch;
+  const pushRemotePending = remotesLoading && createsBranch && branchSelection.pushBranch;
+  const branchNameTaken = createsBranch && branchNameState.branchAlreadyExists;
 
   const presetValid = useMemo((): boolean => {
     if (mode === 'existing') {
@@ -493,6 +491,7 @@ export function useWorkspaceConfig(opts: {
     setupSteps,
     isValid,
     missingBranch,
+    branchNameTaken,
     missingPushRemote,
     stalePushRemote,
     remotesLoading,

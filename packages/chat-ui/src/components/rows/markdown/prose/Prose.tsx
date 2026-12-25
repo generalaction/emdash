@@ -26,6 +26,8 @@ import {
   pline,
   pquoteRail,
   quoteRailBar,
+  strikeFragment,
+  strikeLinkFragment,
 } from './prose.css';
 import { streamWord } from '@styles/effects.css';
 
@@ -157,7 +159,8 @@ function fragKey(run: CompactRun, variant: string): string {
 }
 
 function fragVisualClass(run: CompactRun, variant: string): string {
-  if (['h1', 'h2', 'h3', 'h4', 'h5', 'h6'].includes(variant)) return '';
+  const strike = run.kind === 'text' && run.strike ? strikeFragment : '';
+  if (['h1', 'h2', 'h3', 'h4', 'h5', 'h6'].includes(variant)) return strike;
   if (run.kind === 'code') return run.href ? `${inlineCodeChip} ${linkFragment}` : inlineCodeChip;
   if (run.kind === 'mention') {
     const mention = run;
@@ -168,8 +171,10 @@ function fragVisualClass(run: CompactRun, variant: string): string {
     if (mention.mentionKind) return mentionChipByKind[mention.mentionKind] ?? mentionChip;
     return mentionPlain;
   }
-  if (run.kind === 'text' && run.href) return linkFragment;
-  return '';
+  if (run.kind === 'text' && run.href) {
+    return strike ? `${linkFragment} ${strikeLinkFragment}` : linkFragment;
+  }
+  return strike;
 }
 
 // ── Word-splitting for streaming animation ────────────────────────────────────

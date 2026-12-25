@@ -94,7 +94,7 @@ describe('getDeletePreflight', () => {
     ]);
   });
 
-  it('treats a workspace without observations as clean and surfaces unavailable attachment', async () => {
+  it('reports unknown changes for a workspace without observations and surfaces unavailable attachment', async () => {
     await seedTask();
 
     const result = await getDeletePreflight(
@@ -114,7 +114,7 @@ describe('getDeletePreflight', () => {
 
     expect(result.tasks[0]).toMatchObject({
       hasWorktree: true,
-      hasUncommittedChanges: false,
+      hasUncommittedChanges: null,
       changedLines: null,
       unpushedCommits: null,
       observedAt: null,
