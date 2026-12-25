@@ -439,6 +439,68 @@ describe('PullRequestsRegistration', () => {
     registration.dispose();
   });
 
+  it('resets failed remotes backoff after a successful read', async () => {
+    const clock = createManualClock();
+    let fail = true;
+    const resolve = vi.fn(async () => {
+      if (fail) throw new Error('git unavailable');
+      return ['https://github.com/acme/repo'];
+    });
+    const registration = createRegistration(createClient(), {
+      resolveProjectRepositoryUrls: resolve,
+      clock,
+    });
+
+    await registration.onProjectOpened('project-1');
+    expect(resolve).toHaveBeenCalledOnce();
+
+    fail = false;
+    await clock.advanceBy(1_000);
+    expect(resolve).toHaveBeenCalledTimes(2);
+
+    fail = true;
+    await registration.refreshProject('project-1');
+    expect(resolve).toHaveBeenCalledTimes(3);
+    await clock.advanceBy(999);
+    expect(resolve).toHaveBeenCalledTimes(3);
+    await clock.advanceBy(1);
+    expect(resolve).toHaveBeenCalledTimes(4);
+    registration.dispose();
+  });
+
+  it('cancels a failed remotes retry when the project closes', async () => {
+    const clock = createManualClock();
+    const resolve = vi.fn(async () => {
+      throw new Error('git unavailable');
+    });
+    const registration = createRegistration(createClient(), {
+      resolveProjectRepositoryUrls: resolve,
+      clock,
+    });
+
+    await registration.onProjectOpened('project-1');
+    await registration.onProjectClosed('project-1');
+    await clock.advanceBy(60_000);
+    expect(resolve).toHaveBeenCalledOnce();
+    registration.dispose();
+  });
+
+  it('cancels failed remotes retries when disposed', async () => {
+    const clock = createManualClock();
+    const resolve = vi.fn(async () => {
+      throw new Error('git unavailable');
+    });
+    const registration = createRegistration(createClient(), {
+      resolveProjectRepositoryUrls: resolve,
+      clock,
+    });
+
+    await registration.onProjectOpened('project-1');
+    registration.dispose();
+    await clock.advanceBy(60_000);
+    expect(resolve).toHaveBeenCalledOnce();
+  });
+
   it('replays only current shared repository interest after every worker restart', async () => {
     const shared = 'https://github.com/acme/shared';
     const closed = 'https://github.com/acme/closed';
