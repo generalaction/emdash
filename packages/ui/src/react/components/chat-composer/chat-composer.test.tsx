@@ -9,10 +9,51 @@ vi.mock('../prompt-editor/prompt-editor', () => ({
 }));
 
 import { ChatComposer } from './index';
+import * as styles from './chat-composer.css';
 
 afterEach(cleanup);
 
 describe('ChatComposer', () => {
+  it('model detail bars reflect a 1-5 rating', async () => {
+    const { container, findByRole, findByText } = render(
+      <ChatComposer
+        modelOptions={{ m: { name: 'Model M', modelFeatures: { speed: 2, intelligence: 4 } } }}
+        selectedModel="m"
+        onModelChange={() => {}}
+        onSubmit={() => {}}
+      />
+    );
+    fireEvent.click(container.querySelector('[data-slot="combobox-trigger"]')!);
+    fireEvent.mouseEnter(await findByRole('option', { name: 'Model M' }));
+    const filled = (label: HTMLElement) =>
+      label.parentElement!.querySelectorAll(`.${styles.barDotFilled}`).length;
+    expect(filled(await findByText('Speed'))).toBe(2);
+    expect(filled(await findByText('Intelligence'))).toBe(4);
+  });
+
+  it('agent search filters the list', async () => {
+    const { findByPlaceholderText, getByRole, getAllByRole, queryByText } = render(
+      <ChatComposer
+        agentOptions={[
+          { id: 'claude', name: 'Claude', groupLabel: 'Installed' },
+          { id: 'codex', name: 'Codex', groupLabel: 'Installed' },
+          { id: 'gemini', name: 'Gemini', groupLabel: 'Not installed', disabled: true },
+        ]}
+        onAgentChange={() => {}}
+        onSubmit={() => {}}
+      />
+    );
+    fireEvent.click(getByRole('combobox', { name: 'Select agent' }));
+    const search = await findByPlaceholderText('Search agents…');
+    expect(getAllByRole('option')).toHaveLength(3);
+    fireEvent.change(search, { target: { value: 'cla' } });
+    await waitFor(() =>
+      expect(getAllByRole('option').map((option) => option.textContent)).toEqual(['Claude'])
+    );
+    expect(queryByText('Installed')).not.toBeNull();
+    expect(queryByText('Not installed')).toBeNull();
+  });
+
   it('identifies send and delete by queue position, not by repeated prompt text', () => {
     const send = vi.fn();
     const remove = vi.fn();

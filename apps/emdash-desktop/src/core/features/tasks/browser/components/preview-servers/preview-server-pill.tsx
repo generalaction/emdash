@@ -1,4 +1,4 @@
-import { DropdownMenu, MicroLabel } from '@emdash/ui/react/primitives';
+import { DropdownMenu, MicroLabel, toast } from '@emdash/ui/react/primitives';
 import {
   ChevronDown,
   Clipboard,
@@ -26,6 +26,11 @@ import {
   previewServerStatusClasses,
   previewServerStatusLabel,
 } from './preview-server-format';
+
+function reportFailure(title: string): (error: unknown) => void {
+  return (error) =>
+    toast.error(title, { description: error instanceof Error ? error.message : String(error) });
+}
 
 export const PreviewServerPill = observer(function PreviewServerPill({
   server,
@@ -123,7 +128,9 @@ export const PreviewServerPill = observer(function PreviewServerPill({
         {server.kind === 'forwarded' ? (
           <DropdownMenu.Item
             disabled={Boolean(liveActionDisabledReason)}
-            onClick={() => void previews.restart(server.id)}
+            onClick={() =>
+              void previews.restart(server.id).catch(reportFailure('Could not restart forward'))
+            }
           >
             <RefreshCcw className="size-3.5" />
             Restart Forward
@@ -132,7 +139,9 @@ export const PreviewServerPill = observer(function PreviewServerPill({
         <DropdownMenu.Item
           disabled={Boolean(liveActionDisabledReason)}
           variant="destructive"
-          onClick={() => void previews.stop(server.id)}
+          onClick={() =>
+            void previews.stop(server.id).catch(reportFailure('Could not stop preview'))
+          }
         >
           <Square className="size-3.5" />
           Stop

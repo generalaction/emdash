@@ -10,7 +10,6 @@ export type AccountSignInError =
   | AccountInvalidAuthResponseError
   | AccountOAuthError
   | AccountSessionPersistenceError
-  | AccountProviderTokenPersistenceError
   | AccountUnsupportedProviderError;
 
 export type AccountLinkProviderError =

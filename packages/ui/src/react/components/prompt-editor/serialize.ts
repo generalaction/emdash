@@ -73,9 +73,10 @@ export function serializeNode(node: Node): string {
 
 /**
  * Serialize the whole editor document to a plain-text string.
- * Paragraphs are joined by a single newline; trailing newline is trimmed.
+ * Paragraphs are joined by a single newline. Trailing newlines are trimmed
+ * unless `trimTrailing` is false, which offsets into the text need.
  */
-export function serializeDoc(doc: Node): string {
+export function serializeDoc(doc: Node, { trimTrailing = true } = {}): string {
   const paragraphs: string[] = [];
 
   doc.forEach((block) => {
@@ -86,6 +87,6 @@ export function serializeDoc(doc: Node): string {
     paragraphs.push(parts.join(''));
   });
 
-  // Join paragraphs with newlines, collapse trailing blank lines
-  return paragraphs.join('\n').replace(/\n+$/, '');
+  const text = paragraphs.join('\n');
+  return trimTrailing ? text.replace(/\n+$/, '') : text;
 }

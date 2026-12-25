@@ -35,6 +35,7 @@ import type {
   ProviderAccountSummary,
 } from '@core/primitives/provider-accounts/api';
 import {
+  accountsForRemoteUrl,
   ensureForgeRepository,
   linkRemoteAndPublish,
   type CreatedForgeRepository,
@@ -91,9 +92,42 @@ export const AddRemoteModal = observer(function AddRemoteModal({
   const resolvedAccount = useProjectAccount(projectId, provider, {
     repository: { kind: 'project' },
   });
-  const { data: accounts } = useAccounts(provider);
-  const actingAccount = accountOverride ?? resolvedAccount?.value ?? null;
-  const accountId = actingAccount?.accountId ?? null;
+  const { data: githubAccounts } = useAccounts('github');
+  const { data: gitlabAccounts } = useAccounts('gitlab');
+  const createOverride = accountOverride?.providerId === provider ? accountOverride : null;
+  const accountId = (createOverride ?? resolvedAccount?.value)?.accountId ?? null;
+
+  // Link Existing goes by the pasted URL's host, not by the Create tab's provider.
+  const linkAccounts = accountsForRemoteUrl(
+    [...(githubAccounts ?? []), ...(gitlabAccounts ?? [])],
+    url
+  );
+  const linkProvider = linkAccounts[0]?.providerId === 'gitlab' ? 'gitlab' : 'github';
+  const linkResolvedAccount = useProjectAccount(projectId, linkProvider, {
+    repository: { kind: 'url', url },
+  });
+  const linkOverride =
+    linkAccounts.find(
+      (account) =>
+        account.providerId === accountOverride?.providerId &&
+        account.accountId === accountOverride.accountId
+    ) ?? null;
+
+  const strip =
+    tab === 'create'
+      ? {
+          provider,
+          resolved: resolvedAccount,
+          accounts: provider === 'github' ? githubAccounts : gitlabAccounts,
+          override: createOverride,
+        }
+      : {
+          provider: linkProvider,
+          resolved: linkResolvedAccount,
+          accounts: linkAccounts.length > 0 ? linkAccounts : undefined,
+          override: linkOverride,
+        };
+  const stripProviderName = strip.provider === 'github' ? 'GitHub' : 'GitLab';
 
   const handleSelectAccount = async (
     account: ProviderAccountSummary,
@@ -110,7 +144,7 @@ export const AddRemoteModal = observer(function AddRemoteModal({
       if (!settings) throw new Error('Project settings are unavailable.');
       const result = await settings.save({
         integrationAccounts: {
-          stored: { [provider]: { kind: 'account', accountId: account.accountId } },
+          stored: { [account.providerId]: { kind: 'account', accountId: account.accountId } },
         },
       });
       if (!result.success) throw new Error('Could not remember the selected account.');
@@ -159,7 +193,13 @@ export const AddRemoteModal = observer(function AddRemoteModal({
       if (!repositoryStore) throw new Error('Git repository is unavailable');
       if (!checkoutStore) throw new Error('Git checkout is unavailable');
       const credentialAccount: ProviderAccountRef | undefined =
-        tab === 'create' && accountId ? { providerId: provider, accountId } : undefined;
+        tab === 'create'
+          ? accountId
+            ? { providerId: provider, accountId }
+            : undefined
+          : linkOverride
+            ? { providerId: linkOverride.providerId, accountId: linkOverride.accountId }
+            : undefined;
       let remoteUrl = url.trim();
       if (tab === 'create') {
         if (!accountId) return;
@@ -380,11 +420,11 @@ export const AddRemoteModal = observer(function AddRemoteModal({
           />
         ) : null}
 
-        {resolvedAccount && accounts ? (
+        {strip.resolved && strip.accounts ? (
           <ProviderIdentityStrip
-            providerName={provider === 'github' ? 'GitHub' : 'GitLab'}
+            providerName={stripProviderName}
             providerIcon={
-              provider === 'github' ? (
+              strip.provider === 'github' ? (
                 <Github className="size-4 text-foreground-muted" />
               ) : (
                 <Gitlab className="size-4 text-foreground-muted" />
@@ -394,22 +434,22 @@ export const AddRemoteModal = observer(function AddRemoteModal({
             emptyState={{
               connect:
                 tab === 'create'
-                  ? `Connect a ${provider === 'github' ? 'GitHub' : 'GitLab'} account to continue.`
+                  ? `Connect a ${stripProviderName} account to continue.`
                   : 'Git operations will use your system credentials.',
               unavailable:
                 tab === 'create'
-                  ? `Choose a ${provider === 'github' ? 'GitHub' : 'GitLab'} account to continue.`
+                  ? `Choose a ${stripProviderName} account to continue.`
                   : 'Pick an account, or continue with system git credentials.',
               noMatch: 'No connected account matches this repository.',
             }}
-            resolved={resolvedAccount}
-            accounts={accounts}
-            override={accountOverride}
+            resolved={strip.resolved}
+            accounts={strip.accounts}
+            override={strip.override}
             persistence="per-action"
             accountRequired={tab === 'create'}
             disabled={isSavingAccount || isSubmitting}
             onSelect={(account, options) => void handleSelectAccount(account, options)}
-            onConnect={() => void openIntegrationSetup({ integration: provider })}
+            onConnect={() => void openIntegrationSetup({ integration: strip.provider })}
           />
         ) : null}
 

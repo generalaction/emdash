@@ -1,3 +1,4 @@
+import { observable, reaction } from 'mobx';
 import type * as React from 'react';
 import { describe, expect, it } from 'vitest';
 import type { ProjectViewState } from '@core/features/projects/contributions/mementos';
@@ -26,6 +27,33 @@ describe('TaskViewStore selection', () => {
     store.toggle('2');
     expect(store.isSelected('2')).toBe(false);
     expect(store.count).toBe(1);
+  });
+
+  it('selection counts only visible tasks', () => {
+    const visible = observable.box(ids);
+    const store = new ProjectViewStore(createHandle()).taskView;
+    const counts: number[] = [];
+    const stop = reaction(
+      () => store.count,
+      (count) => counts.push(count)
+    );
+    store.toggle('1');
+    store.toggle('2');
+    // The list attaches after the bar may have rendered.
+    store.attachOrderedIds(() => visible.get());
+
+    visible.set(['2', '3']);
+    expect(store.count).toBe(1);
+    expect(store.visibleSelectedIds).toEqual(['2']);
+
+    visible.set(['9']);
+    expect(store.count).toBe(0);
+    expect(store.visibleSelectedIds).toEqual([]);
+
+    visible.set(ids);
+    expect(store.visibleSelectedIds).toEqual(['1', '2']);
+    expect(counts).toEqual([1, 2, 1, 0, 2]);
+    stop();
   });
 
   it('keeps the non-shift click as the range anchor across shift-clicks', () => {

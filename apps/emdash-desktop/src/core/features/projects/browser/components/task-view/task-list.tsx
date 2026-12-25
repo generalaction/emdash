@@ -25,6 +25,7 @@ import {
 } from '@core/primitives/navigation/browser/navigation-hooks';
 import { disabled, enabled, type ViewScopeImpl } from '@core/primitives/view-scopes/api';
 import { useViewScope, ViewScopeInstanceProvider } from '@core/primitives/view-scopes/react';
+import { archiveTasks, restoreTasks } from './task-list-actions';
 import { TaskListEmptyState } from './task-list-empty-state';
 import {
   createTaskListView,
@@ -141,8 +142,8 @@ const TasksSelectionBar = observer(function TasksSelectionBar({
 }) {
   if (taskView.count === 0) return null;
 
-  const bulkApply = (apply: (id: string) => void) => {
-    [...taskView.selectedIds].forEach(apply);
+  const bulkApply = (apply: typeof archiveTasks) => {
+    void apply(taskManager, taskView.visibleSelectedIds);
     taskView.clear();
   };
 
@@ -155,18 +156,14 @@ const TasksSelectionBar = observer(function TasksSelectionBar({
             variant="secondary"
             size="sm"
             aria-label="Archive"
-            onClick={() => bulkApply((id) => void taskManager.archiveTask(id))}
+            onClick={() => bulkApply(archiveTasks)}
           >
             <Archive className="size-3.5" />
             Archive
           </Button>
         )}
         {taskView.tab === 'archived' && (
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => bulkApply((id) => void taskManager.restoreTask(id))}
-          >
+          <Button variant="secondary" size="sm" onClick={() => bulkApply(restoreTasks)}>
             <RotateCcw className="size-3.5" />
             Restore
           </Button>

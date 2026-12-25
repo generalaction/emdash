@@ -417,11 +417,14 @@ export class ProjectAttachmentManagerService implements ProjectAttachmentManager
         !ready.success ||
         ready.data.generation !== attempt.hostGeneration
       ) {
-        if (entry.attempt === attempt) {
+        uncommittedProvider = undefined;
+        try {
+          // Disposal stops the project's tasks and previews, so it must end before a new attempt
+          // can attach and start others.
+          await opened.data.dispose();
+        } finally {
           this.rejectStaleAttempt(entry, attempt, currentProject);
         }
-        uncommittedProvider = undefined;
-        await opened.data.dispose();
         return;
       }
       entry.attempt = undefined;
@@ -485,10 +488,8 @@ export class ProjectAttachmentManagerService implements ProjectAttachmentManager
     if (entry.attempt !== attempt) return;
     entry.attempt = undefined;
     entry.project = currentProject;
-    entry.state.set({
-      kind: 'absent',
-      attemptedHostGeneration: attempt.hostGeneration,
-    });
+    // The attempt used an outdated record, so this generation stays open for the current one.
+    entry.state.set({ kind: 'absent' });
     void attempt.scope.dispose();
     if (currentProject) this.bindHost(entry, currentProject);
   }

@@ -38,6 +38,11 @@ export type OpenPortForwardTunnelOptions = {
   remotePort: number;
   signal?: AbortSignal;
   preferredLocalPort?: number;
+  /**
+   * True when nobody chose `preferredLocalPort`, so another port will do if this machine may
+   * not bind it (ports below 1024 on macOS and Linux). A chosen port reports the error instead.
+   */
+  localPortIsDefault?: boolean;
   onConnectionError?: (error: Error) => void;
   probe?: PortForwardProbe;
   onProbeResult?: (result: PortForwardProbeResult) => void;
@@ -73,7 +78,8 @@ export async function openPortForwardTunnel(
       if (
         !scope.signal.aborted &&
         options.preferredLocalPort !== undefined &&
-        isAddressInUse(error)
+        (hasErrorCode(error, 'EADDRINUSE') ||
+          (options.localPortIsDefault && hasErrorCode(error, 'EACCES')))
       ) {
         return await bindTunnel(ownedOptions, 0, dialOrder, scope);
       }
@@ -219,11 +225,11 @@ function closeServer(server: net.Server): Promise<void> {
   });
 }
 
-function isAddressInUse(error: unknown): boolean {
+function hasErrorCode(error: unknown, code: string): boolean {
   return (
     typeof error === 'object' &&
     error !== null &&
     'code' in error &&
-    (error as { code?: string }).code === 'EADDRINUSE'
+    (error as { code?: string }).code === code
   );
 }

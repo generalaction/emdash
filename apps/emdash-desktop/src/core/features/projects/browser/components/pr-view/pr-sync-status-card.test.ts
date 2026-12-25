@@ -167,4 +167,34 @@ describe('PrSyncStatusCard', () => {
       kind === 'history' ? mocks.refreshRepository : mocks.refreshHistory
     ).not.toHaveBeenCalled();
   });
+
+  it('shows a repeated error after a new run', async () => {
+    const render = () =>
+      act(async () =>
+        root.render(React.createElement(PrSyncStatusCard, { repositoryUrl: REPOSITORY_URL }))
+      );
+    const failed: SyncState = {
+      phase: 'error',
+      kind: 'repository',
+      error: { type: 'sync_failed', message: 'GitHub unavailable' },
+    };
+    mocks.syncState = failed;
+    await render();
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('[aria-label="Dismiss"]')?.click()
+    );
+    expect(container.textContent).toBe('');
+
+    mocks.syncState = { phase: 'running', kind: 'repository' };
+    // The mocked store is not observable, so a changed prop makes the card render again.
+    await act(async () =>
+      root.render(
+        React.createElement(PrSyncStatusCard, { repositoryUrl: REPOSITORY_URL, manualError: null })
+      )
+    );
+    mocks.syncState = { ...failed };
+    await render();
+
+    expect(container.textContent).toContain('GitHub unavailable');
+  });
 });

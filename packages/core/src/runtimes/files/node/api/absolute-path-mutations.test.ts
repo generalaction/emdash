@@ -133,6 +133,70 @@ describe('files runtime fs mutations', () => {
     }
   });
 
+  it('concurrent moves to one destination do not overwrite', async () => {
+    const dir = await makeDir();
+    await writeFile(path.join(dir, 'first.txt'), 'first\n');
+    await writeFile(path.join(dir, 'second.txt'), 'second\n');
+    const { connection, dispose } = await makeRuntime();
+
+    try {
+      const [first, second] = await Promise.all([
+        connection.api.fs.move({
+          from: runtimeRoot(path.join(dir, 'first.txt')),
+          to: runtimeRoot(path.join(dir, 'destination.txt')),
+        }),
+        connection.api.fs.move({
+          from: runtimeRoot(path.join(dir, 'second.txt')),
+          to: runtimeRoot(path.join(dir, 'destination.txt')),
+        }),
+      ]);
+
+      expect([first, second].filter((result) => result.success)).toHaveLength(1);
+      const failures = [first, second].filter((result) => !result.success);
+      expect(failures).toHaveLength(1);
+      expect(failures[0]).toMatchObject({ success: false, error: { type: 'already-exists' } });
+      const survivingData = await Promise.all([
+        readFile(path.join(dir, 'first.txt'), 'utf8').catch(() => null),
+        readFile(path.join(dir, 'second.txt'), 'utf8').catch(() => null),
+        readFile(path.join(dir, 'destination.txt'), 'utf8'),
+      ]);
+      expect(survivingData.filter((value): value is string => value !== null).sort()).toEqual([
+        'first\n',
+        'second\n',
+      ]);
+    } finally {
+      await dispose();
+    }
+  });
+
+  it('orders concurrent moves with Unicode-equivalent paths without deadlocking', async () => {
+    const dir = await makeDir();
+    const composed = path.join(dir, 'café.txt');
+    const decomposed = path.join(dir, 'cafe\u0301.txt');
+    await writeFile(composed, 'composed\n');
+    await writeFile(decomposed, 'decomposed\n');
+    const { connection, dispose } = await makeRuntime();
+
+    try {
+      const moves = Array.from({ length: 6 }, (_, index) =>
+        connection.api.fs.move(
+          index % 2 === 0
+            ? { from: runtimeRoot(composed), to: runtimeRoot(decomposed) }
+            : { from: runtimeRoot(decomposed), to: runtimeRoot(composed) }
+        )
+      );
+      const results = await settlesWithin(Promise.all(moves), 1_000);
+
+      expect(results).toHaveLength(6);
+      expect(results.every((result) => !result.success)).toBe(true);
+      expect(
+        results.every((result) => !result.success && result.error.type === 'already-exists')
+      ).toBe(true);
+    } finally {
+      await dispose();
+    }
+  });
+
   it.skipIf(!NAMES_FOLD_CASE)('renames when only the letter case changes', async () => {
     const dir = await makeDir();
     await writeFile(path.join(dir, 'Readme.md'), 'hello\n');
@@ -413,6 +477,23 @@ async function makeDir(): Promise<string> {
   const dir = await realpath(await mkdtemp(path.join(tmpdir(), 'emdash-files-mutations-')));
   roots.push(dir);
   return dir;
+}
+
+async function settlesWithin<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`Operation did not settle within ${timeoutMs}ms`)),
+          timeoutMs
+        );
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 /** Accepts watch registrations but never reports any filesystem events. */

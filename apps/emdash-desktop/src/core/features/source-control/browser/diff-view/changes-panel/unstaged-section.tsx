@@ -1,10 +1,9 @@
 import type { GitChange } from '@emdash/core/runtimes/git/api';
 import { EmptyState } from '@emdash/ui/react/components';
-import { Button, toast } from '@emdash/ui/react/primitives';
+import { Button } from '@emdash/ui/react/primitives';
 import { Plus, Undo2 } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import { gitCheckoutStoreToken } from '@core/features/source-control/contributions/browser/workspace-store-tokens';
-import { formatErrorType } from '@core/features/tasks/api/browser/utils';
 import {
   useTaskComposition,
   useWorkspace,
@@ -12,12 +11,13 @@ import {
 import { useOpenModal } from '@core/manifests/browser/modal-api';
 import { HEAD_REF } from '@core/primitives/git/api';
 import { commitRef } from '@core/primitives/git/api';
-import { activeDiffEntry } from '../pane-selectors';
+import { activeDiffResource } from '../pane-selectors';
 import { ActionCard } from './components/action-card';
 import { ChangesListOrTree } from './components/changes-list-or-tree';
 import { ChangesViewModeToggle } from './components/changes-view-mode-toggle';
 import { CommitCard } from './components/commit-card';
 import { SectionHeader } from './components/section-header';
+import { runGitAction } from './git-action';
 import { useChangesViewMode } from './hooks/use-changes-view-mode';
 import { usePrefetchDiffModels } from './hooks/use-prefetch-diff-models';
 
@@ -56,7 +56,7 @@ export const UnstagedSectionBody = observer(function UnstagedSectionBody() {
   const hasChanges = changes.length > 0;
   const hasStagedChanges = git.stagedFileChanges.length > 0;
 
-  const _activeDiff = activeDiffEntry(taskView.activePane);
+  const _activeDiff = activeDiffResource(taskView.activePane);
   const activePath = _activeDiff?.diffGroup === 'disk' ? _activeDiff.path : undefined;
 
   const prefetch = usePrefetchDiffModels('disk', HEAD_REF);
@@ -110,12 +110,9 @@ export const UnstagedSectionBody = observer(function UnstagedSectionBody() {
       });
       if (!outcome.success) return;
 
-      const result = await git.discardFiles(paths);
-      if (!result.success) {
-        toast.error(`Failed to discard changes: ${formatErrorType(result.error)} `);
-        return;
+      if (await runGitAction(() => git.discardFiles(paths), 'Failed to discard changes')) {
+        changesView.removeUnstagedSelection(paths);
       }
-      changesView.removeUnstagedSelection(paths);
     })();
   };
 
@@ -128,30 +125,21 @@ export const UnstagedSectionBody = observer(function UnstagedSectionBody() {
       });
       if (!outcome.success) return;
 
-      const result = await git.discardAllFiles();
-      if (!result.success) {
-        toast.error(`Failed to discard changes: ${formatErrorType(result.error)} `);
-      }
+      await runGitAction(() => git.discardAllFiles(), 'Failed to discard changes');
     })();
   };
 
   const handleStageSelection = () => {
     const paths = [...changesView.unstagedSelection];
-    void git.stageFiles(paths).then((result) => {
-      if (!result.success) {
-        toast.error(`Failed to stage changes: ${formatErrorType(result.error)} `);
-        return;
+    void (async () => {
+      if (await runGitAction(() => git.stageFiles(paths), 'Failed to stage changes')) {
+        changesView.removeUnstagedSelection(paths);
       }
-      changesView.removeUnstagedSelection(paths);
-    });
+    })();
   };
 
   const handleStageAll = () => {
-    void git.stageAllFiles().then((result) => {
-      if (!result.success) {
-        toast.error(`Failed to stage changes: ${formatErrorType(result.error)} `);
-      }
-    });
+    void runGitAction(() => git.stageAllFiles(), 'Failed to stage changes');
   };
 
   return (

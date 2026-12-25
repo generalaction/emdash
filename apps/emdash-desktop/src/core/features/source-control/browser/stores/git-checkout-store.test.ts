@@ -7,7 +7,7 @@ import { localBranchRefSchema, remoteBranchRefSchema } from '@emdash/core/runtim
 import { err, ok } from '@emdash/shared';
 import { createScope } from '@emdash/shared/concurrency';
 import { createManualClock } from '@emdash/shared/testing';
-import { cell, expose, flushStateTurn, query, type Query } from '@emdash/wire/state';
+import { cell, expose, flushStateTurn, query, type Cell, type Query } from '@emdash/wire/state';
 import { createTestWire } from '@emdash/wire/testing';
 import { autorun } from 'mobx';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -208,6 +208,36 @@ describe('GitCheckoutStore', () => {
     await waitFor(() => mocks.getChangedFiles.mock.calls.length === 6);
 
     hung.resolve();
+    store.dispose();
+  });
+
+  it('reports live status errors after startup', async () => {
+    const { store, live } = await startedStore();
+    expect(store.error).toBeUndefined();
+
+    live('status').set(status(), { status: 'error', error: new Error('too large to send') });
+    await waitFor(() => store.error === 'too large to send');
+    expect(store.statusIssue).toBe('Git status unavailable');
+
+    // Loading again proves nothing yet; the next good value does.
+    live('status').set(status(), { status: 'loading' });
+    flushStateTurn();
+    expect(store.error).toBe('too large to send');
+    live('status').set(status('src/index.ts'), { status: 'live' });
+    await waitFor(() => store.error === undefined);
+    expect(store.statusIssue).toBeUndefined();
+    store.dispose();
+  });
+
+  it('reports live head errors after startup without calling status unavailable', async () => {
+    const { store, live } = await startedStore();
+
+    live('head').set(head('main'), { status: 'error', error: new Error('head failed') });
+    await waitFor(() => store.error === 'head failed');
+    expect(store.statusIssue).toBeUndefined();
+
+    live('head').set(head('main'), { status: 'live' });
+    await waitFor(() => store.error === undefined);
     store.dispose();
   });
 
@@ -617,6 +647,19 @@ describe('GitCheckoutStore', () => {
     }
   });
 });
+
+/** A started store, and the live states its remote model feeds it. */
+async function startedStore() {
+  const store = new GitCheckoutStore('project-1', 'workspace-1', '/repo');
+  store.start();
+  await waitFor(() => store.hasData);
+  const live = (name: 'status' | 'head') => {
+    const model = store['model'];
+    if (!model) throw new Error('checkout model is not bound');
+    return model.states[name] as unknown as Cell<unknown>;
+  };
+  return { store, live };
+}
 
 function createSourceControlWire(statusQuery?: Query<CheckoutStatusState>) {
   const repositoryProvider = expose(sourceControlContract.repository.model, {

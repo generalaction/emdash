@@ -804,8 +804,10 @@ export class GitHubPullRequestClient implements PullRequestClient {
     const { repositoryUrl, host } = repository;
     const canonicalBase = repositoryUrlKey(node.baseRepository?.url, { aliasOf: host });
     const canonicalHead = repositoryUrlKey(node.headRepository?.url, { aliasOf: host });
+    // GitHub reports no head repository once a fork is deleted. Empty never equals the base, so the
+    // PR stays an untrusted fork.
     const headRepositoryUrl =
-      canonicalHead === null || canonicalHead === canonicalBase ? repositoryUrl : canonicalHead;
+      canonicalHead === null ? '' : canonicalHead === canonicalBase ? repositoryUrl : canonicalHead;
     return {
       url: pullRequestKey(repository, node.number),
       webUrl: node.url,
