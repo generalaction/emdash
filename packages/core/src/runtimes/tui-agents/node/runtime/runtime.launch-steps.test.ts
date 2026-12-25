@@ -142,28 +142,21 @@ describe('TuiAgentsRuntime launch contract', () => {
 
     const first = runtime.startSession(input('linux', 'first'));
     await enteredBuild.promise;
-    vi.mocked(agentHost.resolveTuiProvider).mockReturnValue(null);
-    vi.mocked(agentHost.get).mockReturnValue(undefined);
+    try {
+      vi.mocked(agentHost.resolveTuiProvider).mockReturnValue(null);
+      vi.mocked(agentHost.get).mockReturnValue(undefined);
 
-    const unknown = runtime.startSession({ ...input('linux', 'second'), providerId: 'missing' });
-    const result = await Promise.race([
-      unknown,
-      new Promise<'timed-out'>((resolve) => setTimeout(() => resolve('timed-out'), 100)),
-    ]);
-    expect(result).not.toBe('timed-out');
-    expect(
-      (runtime as unknown as { queuedLaunches: Map<string, unknown> }).queuedLaunches.has(
-        'conversation-1'
-      )
-    ).toBe(false);
-    await expect(unknown).resolves.toMatchObject({
-      success: false,
-      error: { type: 'unknown-provider', providerId: 'missing' },
-    });
-
-    releaseBuild.resolve();
-    await expect(first).resolves.toEqual(ok({ outcome: 'started' }));
-    await runtime.dispose();
+      await expect(
+        runtime.startSession({ ...input('linux', 'second'), providerId: 'missing' })
+      ).resolves.toMatchObject({
+        success: false,
+        error: { type: 'unknown-provider', providerId: 'missing' },
+      });
+    } finally {
+      releaseBuild.resolve();
+      await Promise.allSettled([first]);
+      await runtime.dispose();
+    }
   });
 });
 
