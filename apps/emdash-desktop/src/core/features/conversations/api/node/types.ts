@@ -29,9 +29,3 @@ export interface ConversationProvider {
   destroyAll(): Promise<void>;
   detachAll(): Promise<void>;
 }
-
-export type ConversationConfig = {
-  autoApprove?: boolean;
-  /** Provider-native session id (e.g. Codex rollout UUID) used when resuming. */
-  providerSessionId?: string;
-};

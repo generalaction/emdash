@@ -164,7 +164,7 @@ export async function createConversation(
 
   // ACP sessions start when chat calls startSession — no PTY session here.
   if (conversationType !== 'acp') {
-    const launched = await withCompensation({
+    conversation = await withCompensation({
       action: () =>
         launchTuiConversation({
           projectId: params.projectId,
@@ -187,7 +187,6 @@ export async function createConversation(
         });
       },
     });
-    conversation = launched.conversation;
   }
 
   conversationEvents._emit('conversation:created', conversation);

@@ -113,10 +113,7 @@ export async function executeConversationRemoval(
   }
 
   const deleted = await client.data.conversations.delete({ conversationId });
-  if (!deleted.success) {
-    if (deleted.error.type === 'host-unreachable') return 'unreachable';
-    return { failed: deleteVerbFailure(deleted.error) };
-  }
+  if (!deleted.success) return { failed: deleteVerbFailure(deleted.error) };
 
   return 'ok';
 }

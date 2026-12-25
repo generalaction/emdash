@@ -69,7 +69,6 @@ type Props = {
 type TerminalInputHelpers = Parameters<PasteFromClipboardHandler>[0];
 
 type AttachmentTarget = TerminalInputHelpers & {
-  workspaceId: string;
   attachments: TerminalAttachmentTarget;
   signal: AbortSignal;
   isCurrent: () => boolean;
@@ -229,13 +228,12 @@ const PtyPaneInner = forwardRef<{ focus: () => void }, Props>(
         if (readOnly || !signal || signal.aborted) return null;
         return {
           ...helpers,
-          workspaceId,
           attachments,
           signal,
           isCurrent: () => !signal.aborted && FrontendPty.all.has(pty),
         };
       },
-      [pty, readOnly, attachments, workspaceId]
+      [pty, readOnly, attachments]
     );
 
     const theme: SessionTheme = { override: themeOverride, paddingBottom };
@@ -386,7 +384,7 @@ const PtyPaneInner = forwardRef<{ focus: () => void }, Props>(
 
     return (
       <div
-        className={cn('terminal-pane flex h-full w-full min-w-0 bg', className)}
+        className={cn('flex h-full w-full min-w-0', className)}
         style={{
           width: '100%',
           height: '100%',

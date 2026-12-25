@@ -163,8 +163,6 @@ export const terminalsContract = defineContract({
   }),
 });
 
-export type TerminalsContract = typeof terminalsContract;
 export type TerminalCreateResult = z.infer<typeof terminalCreateResultSchema>;
 export type TerminalHydrateResult = z.infer<typeof terminalHydrateResultSchema>;
 export type TerminalRuntimeKey = z.infer<typeof terminalRuntimeKeySchema>;
-export type TerminalSliceError = z.infer<typeof terminalSliceErrorSchema>;

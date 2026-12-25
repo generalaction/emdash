@@ -26,7 +26,7 @@ import {
   PtySession,
 } from '@core/features/terminals/api/browser/pty/pty-session';
 import { createXtermLogSink } from '@core/features/terminals/api/browser/pty/xterm-log-sink';
-import { type AgentStatus, type NotificationType } from '@core/primitives/agents/api';
+import { type AgentStatus } from '@core/primitives/agents/api';
 import { Resource } from '@core/primitives/async-resource/browser/resource';
 import {
   type Conversation,
@@ -233,9 +233,6 @@ export class ConversationManagerStore implements Disposable {
       runInAction(() => {
         conversationStore.status = payload.status;
         conversationStore.seen = payload.seen;
-        if (payload.status !== 'awaiting-input') {
-          conversationStore.lastNotificationType = null;
-        }
       });
     });
   }
@@ -740,7 +737,6 @@ export class ConversationStore {
   data: Conversation;
   status: AgentStatus;
   seen: boolean;
-  lastNotificationType: NotificationType | null = null;
 
   constructor(conversation: Conversation) {
     this.data = conversation;
@@ -750,10 +746,7 @@ export class ConversationStore {
       data: observable,
       status: observable,
       seen: observable,
-      lastNotificationType: observable,
       setStatus: action,
-      setAwaitingInput: action,
-      setWorking: action,
       clearWorking: action,
       markSeen: action,
       isInitialConversation: computed,
@@ -777,22 +770,6 @@ export class ConversationStore {
   setStatus(status: AgentStatus) {
     this.status = status;
     this.seen = status === 'idle' || status === 'working';
-    if (status !== 'awaiting-input') {
-      this.lastNotificationType = null;
-    }
-  }
-
-  setAwaitingInput(notificationType: NotificationType) {
-    this.lastNotificationType = notificationType;
-    this.setStatus('awaiting-input');
-  }
-
-  setWorking() {
-    if (this.status === 'awaiting-input' && this.lastNotificationType === 'permission_prompt') {
-      return;
-    }
-    this.lastNotificationType = null;
-    this.setStatus('working');
   }
 
   clearWorking() {

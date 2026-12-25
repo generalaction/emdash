@@ -50,7 +50,6 @@ export const TerminalPtyContent = observer(function TerminalPtyContent({
   const activeSessionId = activeSession?.sessionId ?? null;
 
   const containerRef = useRef<HTMLDivElement>(null);
-  const terminalContainerRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<{ focus: () => void }>(null);
   const focusPendingRef = useRef(false);
 
@@ -133,7 +132,7 @@ export const TerminalPtyContent = observer(function TerminalPtyContent({
           ) : (
             <div className="flex min-h-0 flex-1 flex-col">
               {paneMeasured && activeSessionId && terminalShown && activeSession.pty ? (
-                <div ref={terminalContainerRef} className="relative flex h-full min-h-0 flex-1">
+                <div className="relative flex h-full min-h-0 flex-1">
                   <RetainTerminalFocus container={containerRef} focusPending={focusPendingRef} />
                   <div className="flex h-full min-h-0 flex-1">
                     <TerminalSearchOverlay

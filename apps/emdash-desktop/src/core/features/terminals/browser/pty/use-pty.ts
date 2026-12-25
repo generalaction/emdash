@@ -62,7 +62,6 @@ export interface UsePtyOptions {
 
 export interface UseTerminalReturn {
   focus: () => void;
-  setTheme: (theme: SessionTheme) => void;
   sendInput: (data: string, options?: { track?: boolean }) => void;
 }
 
@@ -206,13 +205,6 @@ export function usePty(
       pty.setTheme(t);
     },
     [pty]
-  );
-
-  const setTheme = useCallback(
-    (t: SessionTheme) => {
-      applyTheme(t);
-    },
-    [applyTheme]
   );
 
   const focus = useCallback(() => {
@@ -683,5 +675,5 @@ export function usePty(
     applyTheme(theme);
   }, [theme, applyTheme]);
 
-  return { focus, setTheme, sendInput };
+  return { focus, sendInput };
 }

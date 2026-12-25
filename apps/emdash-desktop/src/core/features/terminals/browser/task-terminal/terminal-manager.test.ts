@@ -60,18 +60,6 @@ vi.mock('@core/features/terminals/api/browser/pty/pty', () => ({
   },
 }));
 
-vi.mock('@core/features/conversations/browser/acp/acp-chat-store', () => ({
-  AcpChatStore: class {
-    conversationId = '';
-    dispose() {}
-    bootstrap() {}
-  },
-}));
-
-vi.mock('@core/features/conversations/browser/acp/acp-chat-panel', () => ({
-  AcpChatPanel: () => null,
-}));
-
 describe('TerminalManagerStore session hydration', () => {
   beforeEach(() => {
     createTerminal.mockReset();
