@@ -143,8 +143,6 @@ export type WorkspaceRegistryRuntimeOptions = {
    * always builds the real scanner from the same landing and deps.
    */
   createScanner?: (landing: ScanLanding, deps: RegistryScannerDeps) => RegistryScanner;
-  /** Invoked after every records change; the component points the scheduler at it. */
-  onRecordsChanged?: () => void;
   /** deactivateWorkspace's session-plane step; the component builds it from the session runtimes. */
   killSessions?: SessionKiller;
   /** updateWorktree's "active" guard probe; the component builds it from the same runtimes. */
@@ -253,7 +251,6 @@ export class WorkspaceRegistryRuntime {
     this.usage = new WorkspaceUsageCache({ clock: this.clock });
     this.inspector = options.inspector ?? ((path) => inspectWorkspacePath(path, env));
     this.gitContext = options.gitContext ?? createRegistryGitContext({ env });
-    this.onRecordsChanged = options.onRecordsChanged;
     this.store = new WorkspaceRecordStore(options.handle, options.pathProfile);
     this.attachments = new OwnedAttachments({
       kind: 'workspace',
@@ -1225,7 +1222,6 @@ export class WorkspaceRegistryRuntime {
     return inspection.kind === 'worktree' ? inspection.repositoryPath : null;
   }
 
-  /** Scheduler entry point; the pass bodies live on the scanner. */
   /** The scheduler's view of the registry: present paths to watch, staleness to bound. */
   scanTargets(): ScanTarget[] {
     return this.store.list().map((record) => ({

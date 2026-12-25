@@ -155,7 +155,7 @@ describe('deleting a worktree left behind by a failed removal', () => {
       ).resolves.toMatchObject({
         status: 'failed',
         class: 'transient',
-        message: expect.stringContaining('lstat'),
+        message: expect.stringContaining('EACCES'),
       });
       expect(await exists(worktree)).toBe(true);
     }

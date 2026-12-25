@@ -57,6 +57,5 @@ export const automationRunSchema = z.object({
 export type AutomationRunId = z.infer<typeof automationRunIdSchema>;
 export type AutomationRunStatus = z.infer<typeof automationRunStatusSchema>;
 export type AutomationRunTriggerKind = z.infer<typeof automationRunTriggerKindSchema>;
-export type AutomationRunErrorStep = z.infer<typeof automationRunErrorStepSchema>;
 export type AutomationRunError = z.infer<typeof automationRunErrorSchema>;
 export type AutomationRun = z.infer<typeof automationRunSchema>;

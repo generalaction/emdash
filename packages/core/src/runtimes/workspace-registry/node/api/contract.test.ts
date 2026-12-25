@@ -1060,6 +1060,31 @@ describe('workspace registry contract', () => {
       success: false,
       error: { type: 'immutable-field-mismatch', workspaceId: 'ws-retry' },
     });
+
+    const orderedGitSetup = {
+      breadcrumb: { prUrl: 'https://github.com/acme/repo/pull/10' },
+      followRef: true,
+    };
+    const orderedInput = {
+      ...input,
+      workspaceId: 'ws-ordered-git-setup',
+      branch: 'feature/ordered-git-setup',
+      path: path.join(root, 'ordered-git-setup-wt'),
+      gitSetup: orderedGitSetup,
+    };
+    const ordered = await wire.client.createWorktree(orderedInput);
+    expect(ordered).toMatchObject({
+      success: true,
+      data: { lastCreateOutcome: { status: 'succeeded' } },
+    });
+    const reordered = await wire.client.createWorktree({
+      ...orderedInput,
+      gitSetup: { followRef: true, breadcrumb: orderedGitSetup.breadcrumb },
+    });
+    expect(reordered).toMatchObject({
+      success: true,
+      data: { lastCreateOutcome: { status: 'succeeded' } },
+    });
   });
 
   it('an interrupted creation reads as started with no overlay and retries to success', async () => {

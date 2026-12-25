@@ -66,34 +66,27 @@ describe('AutomationsRuntime', () => {
       triggerKind: 'cron',
     });
   });
-  it('drops run events when no subscriber is attached', () => {
-    const source = runtime.runEventsHost.resolve({});
-    expect(() =>
-      runtime.runEventsHost.emit(
-        {},
-        {
-          run: {
-            id: 'run-1',
-            automationId: 'auto-1',
-            seq: 1,
-            status: 'scheduled',
-            triggerKind: 'manual',
-            configSnapshot,
-            generatedName: 'emdash-test',
-            scheduledAt: START,
-            deadlineAt: null,
-            startedAt: null,
-            finishedAt: null,
-            workspace: null,
-            branchName: null,
-            conversationId: null,
-            sessionId: null,
-            error: null,
-          },
-        }
-      )
-    ).not.toThrow();
-    expect(source.subscriberCount).toBe(0);
+  it('emits run changes through the global and automation event streams', async () => {
+    await runtime.deploy(deployment());
+    const globalEvents: unknown[] = [];
+    const automationEvents: unknown[] = [];
+    const stopGlobal = runtime.runEventsHost.resolve({}).subscribe((update) => {
+      globalEvents.push(update);
+    });
+    const stopAutomation = runtime.runEventsHost.resolve({ automationId: 'auto-1' }).subscribe(
+      (update) => {
+        automationEvents.push(update);
+      }
+    );
+    try {
+      const result = await runtime.startRun({ automationId: 'auto-1' });
+      expect(result.success).toBe(true);
+      expect(globalEvents.length).toBeGreaterThan(0);
+      expect(automationEvents).toHaveLength(globalEvents.length);
+    } finally {
+      stopGlobal();
+      stopAutomation();
+    }
   });
   it('deploy rejects an invalid schedule without persisting or scheduling it', async () => {
     const result = await runtime.deploy(deployment({ schedule: { expr: '0 9 * *', tz: 'UTC' } }));

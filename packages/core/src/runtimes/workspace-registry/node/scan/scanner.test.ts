@@ -39,6 +39,7 @@ function record(overrides: Partial<DurableWorkspaceRecord> = {}): DurableWorkspa
 
 type LandingLog = {
   observations: string[];
+  observationPatches: Map<string, Partial<DurableWorkspaceRecord>[]>;
   vanished: string[];
   refreshed: string[];
   events: string[];
@@ -46,12 +47,21 @@ type LandingLog = {
 
 function fakeLanding(records: DurableWorkspaceRecord[]): { landing: ScanLanding; log: LandingLog } {
   const byId = new Map(records.map((entry) => [entry.id, entry]));
-  const log: LandingLog = { observations: [], vanished: [], refreshed: [], events: [] };
+  const log: LandingLog = {
+    observations: [],
+    observationPatches: new Map(),
+    vanished: [],
+    refreshed: [],
+    events: [],
+  };
   const landing: ScanLanding = {
     get: (id) => byId.get(id),
     list: () => [...byId.values()],
-    observation: async (id) => {
+    observation: async (id, patch) => {
       log.observations.push(id);
+      const patches = log.observationPatches.get(id) ?? [];
+      patches.push(patch);
+      log.observationPatches.set(id, patches);
       log.events.push(`observation:${id}`);
     },
     vanished: async (id) => {
@@ -141,6 +151,37 @@ describe('RegistryScanner', () => {
     await scanner.executeScanRequest({ kind: 'repository', id: repository.id });
 
     expect(remoteUrlLookups).toBe(1);
+  });
+
+  it('reuses unchanged untracked line counts through the default observe seam', async () => {
+    const workspacePath = path.join(root, 'cached-workspace');
+    await fs.mkdir(workspacePath, { recursive: true });
+    await git(workspacePath, 'init', '--initial-branch=main');
+    await git(workspacePath, 'config', 'user.email', 'test@example.com');
+    await git(workspacePath, 'config', 'user.name', 'Test');
+    await fs.writeFile(path.join(workspacePath, 'tracked.txt'), 'tracked\n');
+    await git(workspacePath, 'add', '.');
+    await git(workspacePath, 'commit', '-m', 'init');
+    const untrackedPath = path.join(workspacePath, 'untracked.txt');
+    await fs.writeFile(untrackedPath, 'one\ntwo\n');
+
+    const target = record({ id: 'ws-cache', path: workspacePath });
+    const { landing, log } = fakeLanding([target]);
+    const scanner = new RegistryScanner(landing, { git: createRegistryGitContext() });
+
+    await scanner.scanRecord(target.id);
+    const mode = (await fs.stat(untrackedPath)).mode & 0o777;
+    await fs.chmod(untrackedPath, 0o000);
+    try {
+      await scanner.scanRecord(target.id);
+    } finally {
+      await fs.chmod(untrackedPath, mode);
+    }
+
+    const observations = log.observationPatches.get(target.id) ?? [];
+    expect(observations).toHaveLength(2);
+    expect(observations[0]?.git?.diffStats?.added).toBe(2);
+    expect(observations[1]?.git?.diffStats?.added).toBe(2);
   });
 
   it('loads config before publishing a present standalone scan observation', async () => {
