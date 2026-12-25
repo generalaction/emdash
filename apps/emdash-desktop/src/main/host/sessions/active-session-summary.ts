@@ -57,9 +57,10 @@ async function readHostSessionSummary(
       `${key} ACP`,
       async () => {
         const snapshot = await (await client).acp.sessions.state(undefined, 'list').snapshot();
-        return Object.values(snapshot.data).filter(
+        return countValues(
+          snapshot.data,
           (session) => session.lifecycle === 'working' || session.isGenerating
-        ).length;
+        );
       },
       0
     ),
@@ -71,8 +72,7 @@ async function readHostSessionSummary(
         ).tuiAgents.sessions
           .state(undefined, 'list')
           .snapshot();
-        return Object.values(snapshot.data).filter((session) => session.status === 'running')
-          .length;
+        return countValues(snapshot.data, (session) => session.status === 'running');
       },
       0
     ),
@@ -85,8 +85,7 @@ async function readHostSessionSummary(
             ).terminals.sessions
               .state(undefined, 'list')
               .snapshot();
-            return Object.values(snapshot.data).filter((session) => session.status === 'running')
-              .length;
+            return countValues(snapshot.data, (session) => session.status === 'running');
           },
           0
         )
@@ -99,6 +98,14 @@ async function readHostSessionSummary(
     terminals: terminals.value,
     incomplete: acpSessions.incomplete || tuiSessions.incomplete || terminals.incomplete,
   };
+}
+
+function countValues<T>(record: Record<string, T>, predicate: (value: T) => boolean): number {
+  let count = 0;
+  for (const key in record) {
+    if (Object.hasOwn(record, key) && predicate(record[key])) count += 1;
+  }
+  return count;
 }
 
 interface DeadlineRead<T> {
