@@ -3,6 +3,5 @@ export {
   createNodeTerminalShellResolver,
   getLocalTerminalShellAvailability,
   resolveTerminalShell,
-  resolveTerminalShellWithSystemFallback,
   ShellUnavailableError,
 } from './shell-resolver';
