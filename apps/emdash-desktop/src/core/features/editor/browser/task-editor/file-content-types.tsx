@@ -27,24 +27,6 @@ export interface FileContentTypeDef {
   Preview?: ComponentType<{ tab: FileTabResource }>;
 }
 
-// Stable wrapper components so React never sees a new reference on re-render.
-
-function CsvPreview({ tab }: { tab: FileTabResource }) {
-  return <CsvRenderer tab={tab} />;
-}
-
-function MarkdownPreview({ tab }: { tab: FileTabResource }) {
-  return <MarkdownEditorRenderer tab={tab} />;
-}
-
-function HtmlPreview({ tab }: { tab: FileTabResource }) {
-  return <HtmlRenderer tab={tab} />;
-}
-
-function SvgPreview({ tab }: { tab: FileTabResource }) {
-  return <SvgRenderer tab={tab} />;
-}
-
 /**
  * Raster images bypass the text-content stack: the preview reads the bytes
  * itself as a data URL (the store classifies binary content as an error).
@@ -102,10 +84,10 @@ function BinaryPreview({ tab }: { tab: FileTabResource }) {
 
 export const FILE_CONTENT_TYPES: Record<ManagedFileKind, FileContentTypeDef> = {
   text: { editable: true },
-  csv: { editable: true, Preview: CsvPreview },
-  markdown: { editable: true, Preview: MarkdownPreview },
-  html: { editable: true, Preview: HtmlPreview },
-  svg: { editable: true, Preview: SvgPreview },
+  csv: { editable: true, Preview: CsvRenderer },
+  markdown: { editable: true, Preview: MarkdownEditorRenderer },
+  html: { editable: true, Preview: HtmlRenderer },
+  svg: { editable: true, Preview: SvgRenderer },
   image: { editable: false, Preview: ImagePreview },
   binary: { editable: false, Preview: BinaryPreview },
 };

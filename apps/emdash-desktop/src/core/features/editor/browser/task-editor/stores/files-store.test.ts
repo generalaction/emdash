@@ -1,6 +1,6 @@
 import { encodeResourceUri } from '@emdash/core/primitives/path/api';
 import { listingEntryKey, type FolderListing, type FsError } from '@emdash/core/runtimes/files/api';
-import { ok, type Result } from '@emdash/shared';
+import { type Result, err, ok } from '@emdash/shared';
 import { deferred, waitFor } from '@emdash/shared/testing';
 import { defineContract } from '@emdash/wire/rpc';
 import { cell, expose, type Cell } from '@emdash/wire/state';
@@ -611,10 +611,12 @@ describe('FilesStore', () => {
 
     expect(store.observation.kind).toBe('stale');
     expect(store.rootNodes.map((node) => node.path)).toEqual(['/repo/src', '/repo/README.md']);
-    await expect(store.createFile('/repo/offline.ts')).resolves.toMatchObject({
-      success: false,
-      error: { type: 'unavailable' },
+    const unavailable = err({
+      type: 'unavailable',
+      message: 'Live actions are unavailable for this Project.',
     });
+    await expect(store.createFile('/repo/offline.ts')).resolves.toEqual(unavailable);
+    await expect(store.revealFile('/repo/src/index.ts')).resolves.toEqual(unavailable);
     expect(fsCalls).toEqual([]);
 
     runInAction(() => state.set({ kind: 'ready', hostGeneration: 2 }));

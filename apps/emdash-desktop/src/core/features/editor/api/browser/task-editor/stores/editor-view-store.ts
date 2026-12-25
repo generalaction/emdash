@@ -5,9 +5,9 @@ import {
 } from '@emdash/core/primitives/path/api';
 import { type Result } from '@emdash/shared';
 import { createScope, type Run, type Scope } from '@emdash/shared/concurrency';
+import { normalizeFileTreePath } from '@emdash/ui/react/components';
 import { toast } from '@emdash/ui/react/primitives';
 import { action, computed, makeObservable, observable, reaction, runInAction } from 'mobx';
-import { normalizeFileTreePath } from '@core/features/editor/api/browser/file-tree/tree-utils';
 import {
   openFileStore,
   type OpenFileEntry,

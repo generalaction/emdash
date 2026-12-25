@@ -195,11 +195,10 @@ function getExtension(filename: string): string {
 
 interface FileIconProps {
   filename: string;
-  className?: string;
   size?: number;
 }
 
-export function FileIcon({ filename, className, size = 12 }: FileIconProps) {
+export function FileIcon({ filename, size = 12 }: FileIconProps) {
   const extension = getExtension(filename);
   const deviconClass = FILENAME_MAP[filename] ?? EXTENSION_MAP[extension];
 
@@ -218,22 +217,17 @@ export function FileIcon({ filename, className, size = 12 }: FileIconProps) {
         title={`${imageMeta.label} image`}
       >
         <FileImage
-          className={className ?? `shrink-0 ${imageMeta.className}`}
+          className={`shrink-0 ${imageMeta.className}`}
           style={{ width: size, height: size }}
           aria-hidden="true"
         />
-        {size >= 16 && (
-          <span className="absolute -bottom-1 rounded-[2px] bg-background px-0.5 font-mono text-[6px] leading-none text-foreground-muted">
-            {imageMeta.label.slice(0, 3)}
-          </span>
-        )}
       </span>
     );
   }
 
   return (
     <File
-      className={className ?? 'shrink-0 text-foreground-passive'}
+      className="shrink-0 text-foreground-passive"
       style={{ width: size, height: size }}
       aria-hidden="true"
     />

@@ -1,8 +1,6 @@
+import { normalizeFileTreePath } from '@emdash/ui/react/components';
 import { describe, expect, it } from 'vitest';
-import {
-  normalizeFileTreePath,
-  toRenderableFileNode,
-} from '@core/features/editor/api/browser/file-tree/tree-utils';
+import { toRenderableFileNode } from '@core/features/editor/api/browser/file-tree/tree-utils';
 
 describe('listed file identity', () => {
   it.each(['/', '/repo', '/work\\space'])('keeps POSIX names below %s', (root) => {

@@ -99,8 +99,6 @@ const ORPHANED: ContentStatus = { kind: 'orphaned' };
 
 type ContentRemote = RemoteModel<typeof filesWireContract.content>;
 type ContentMember = ReturnType<ContentRemote>;
-type WriteInvocation = Awaited<ReturnType<ContentMember['mutations']['write']>>;
-type WriteFailure = Extract<WriteInvocation['result'], { success: false }>['error'];
 
 type SourceBinding = {
   scope: Scope;
@@ -411,7 +409,7 @@ export class OpenFileStore {
           });
           return err({ type: 'conflict' as const });
         }
-        return err({ type: 'write-failed' as const, message: describeWriteError(failure) });
+        return err({ type: 'write-failed' as const, message: JSON.stringify(failure) });
       }
       await invocation.settled;
 
@@ -1286,10 +1284,6 @@ export class OpenFileStore {
     slot.handle?.dispose();
     slot.handle = null;
   }
-}
-
-function describeWriteError(failure: WriteFailure): string {
-  return JSON.stringify(failure);
 }
 
 /** Stores `content` as the backup, or removes the backup when it is over the size cap. */

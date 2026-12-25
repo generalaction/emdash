@@ -78,7 +78,6 @@ export const HtmlContentRenderer = observer(function HtmlContentRenderer({
   const fileName = filePath.split('/').pop() ?? filePath;
 
   const [preview, setPreview] = useState<ProcessedPreview | null>(null);
-  const [isProcessing, setIsProcessing] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const lastRunRef = useRef<{
     filePath: string;
@@ -92,7 +91,6 @@ export const HtmlContentRenderer = observer(function HtmlContentRenderer({
   useEffect(() => {
     if (!rawContent) {
       setPreview(null);
-      setIsProcessing(false);
       lastRunRef.current = null;
       return;
     }
@@ -113,7 +111,6 @@ export const HtmlContentRenderer = observer(function HtmlContentRenderer({
     const controller = new AbortController();
     const run = () => {
       if (controller.signal.aborted) return;
-      setIsProcessing(true);
       void buildHtmlPreview(
         rawContent,
         filePath,
@@ -126,9 +123,6 @@ export const HtmlContentRenderer = observer(function HtmlContentRenderer({
         })
         .catch(() => {
           if (!controller.signal.aborted) setPreview({ html: rawContent, warnings: [] });
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setIsProcessing(false);
         });
     };
 
@@ -192,7 +186,7 @@ export const HtmlContentRenderer = observer(function HtmlContentRenderer({
         />
       ) : (
         <div className="flex h-full items-center justify-center text-xs text-foreground-passive">
-          {isProcessing ? 'Loading preview…' : 'Empty file'}
+          {rawContent ? 'Loading preview…' : 'Empty file'}
         </div>
       )}
     </div>
@@ -246,7 +240,6 @@ export async function buildHtmlPreview(
   signal?: AbortSignal
 ): Promise<ProcessedPreview> {
   const doc = new DOMParser().parseFromString(rawHtml, 'text/html');
-  if (!doc.documentElement) return { html: rawHtml, warnings: [] };
 
   const reader = createWorkspaceResourceReader(workspacePath, sshConnectionId);
   const imageCache = new Map<string, Promise<string | null>>();

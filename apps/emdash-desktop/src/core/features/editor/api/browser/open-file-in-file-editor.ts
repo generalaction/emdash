@@ -50,21 +50,11 @@ function resolveTaskFileRef(
  * the store's not-found placeholder, which auto-recovers once the file is
  * created.
  */
-export function openFileInTaskEditor(
+export async function openFileInTaskEditor(
   projectId: string,
   taskId: string,
   filePath: string,
-  options: { target?: 'active' | 'right'; line?: number } = {}
-): Promise<void> {
-  return openTaskFile(projectId, taskId, filePath, options);
-}
-
-async function openTaskFile(
-  projectId: string,
-  taskId: string,
-  filePath: string,
-  options: { target?: 'active' | 'right'; line?: number },
-  literalBackslash?: true
+  options: { target?: 'active' | 'right'; line?: number; literalBackslash?: true } = {}
 ): Promise<void> {
   const provisioned = asProvisioned(getTaskStore(projectId, taskId));
   if (!provisioned) return;
@@ -74,7 +64,7 @@ async function openTaskFile(
     workspace.path,
     workspace.sshConnectionId,
     filePath,
-    literalBackslash
+    options.literalBackslash
   );
   if (ref === null) {
     log.warn('[openFileInTaskEditor] Unresolvable file path:', filePath);
@@ -111,13 +101,7 @@ export async function openFileInAdjacentPane(
   filePath: string,
   options: { line?: number; literalBackslash?: true } = {}
 ): Promise<void> {
-  return openTaskFile(
-    projectId,
-    taskId,
-    filePath,
-    { line: options.line, target: 'right' },
-    options.literalBackslash
-  );
+  return openFileInTaskEditor(projectId, taskId, filePath, { ...options, target: 'right' });
 }
 
 /**
