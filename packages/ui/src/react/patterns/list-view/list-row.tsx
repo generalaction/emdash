@@ -20,9 +20,8 @@ export interface RowProps extends React.HTMLAttributes<HTMLDivElement> {
 /**
  * ListView.Row — a bordered, optionally interactive list row.
  *
- * Generalizes the `MultiLineListItem` pattern used throughout the desktop app:
- * border-bottom divider, hover state, selected state, and optional bare mode
- * for custom inner layout.
+ * A row with a border-bottom divider, hover state, selected state, and an
+ * optional bare mode for custom inner layout.
  *
  * Usage:
  *   <ListView.Row interactive onClick={...}>
@@ -63,7 +62,7 @@ export interface SectionHeaderProps extends React.HTMLAttributes<HTMLDivElement>
 /**
  * ListView.SectionHeader — a styled section label with an optional item count.
  *
- * Mirrors the `SectionLabel` pattern from `CliAgentsList.tsx`:
+ * Example:
  *   <SectionHeader label="Recommended" count={4} />
  *   → "Recommended (4)"
  */

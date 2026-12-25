@@ -33,9 +33,9 @@ function ResizablePanel(props: ResizablePanelProps) {
  * Restores keyboard focus to the previously-focused element after a pointer
  * drag: the separator receives focus on pointerdown, and without this it
  * would keep focus after the drag, silently stealing it from whatever the
- * user was working in (deliberate behavior carried over from the legacy app
- * kit). Capture-phase focus is used because react-resizable-panels overrides
- * a plain `onFocus` prop with its own internal handler.
+ * user was working in. Capture-phase focus is used because
+ * react-resizable-panels overrides a plain `onFocus` prop with its own
+ * internal handler.
  */
 function ResizableHandle({
   className,

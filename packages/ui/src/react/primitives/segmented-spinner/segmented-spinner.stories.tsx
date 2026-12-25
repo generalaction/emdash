@@ -106,9 +106,6 @@ export const Colors: Story = {
 };
 
 // ── Comparison with Loader2Icon ────────────────────────────────────────────────
-//
-// Inline keyframes for the rotating Loader2 so the story doesn't depend on the
-// stepped-loader's internal CSS class. We only want a visual comparison.
 
 const spinStyle: React.CSSProperties = {
   animation: 'spin 1s linear infinite',

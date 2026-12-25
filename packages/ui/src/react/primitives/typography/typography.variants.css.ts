@@ -1,7 +1,7 @@
 /**
- * textVariants — Vanilla Extract recipe replacing the CVA textVariants.
- * Each variant applies the role's type tokens directly via the --type-* CSS vars
- * from theme.base.css, replacing the text-role-* class indirection.
+ * textVariants — Vanilla Extract recipe for the text roles.
+ * Each variant applies the role's type tokens directly via the --em-type-* CSS vars
+ * emitted by theme/tokens.css.ts.
  */
 
 import { nsVar } from '@emdash/theme';

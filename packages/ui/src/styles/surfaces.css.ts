@@ -1,9 +1,6 @@
 /**
  * surfaces.css.ts — VE surface cascade system.
  *
- * Replaces the hand-written surfaces.css with typed Vanilla Extract globalStyle
- * calls driven by the same contract vars that all component styles use.
- *
  * Two concerns handled here:
  *  1. Default cascade binding — emitted on :root AND every .em<id> theme selector
  *     so the generic --surface vars resolve correctly regardless of where the theme
@@ -11,7 +8,7 @@
  *  2. Scope classes — .surface-<level>, .surface-emphasis, status rooms — rebind
  *     the generic vars to the appropriate level tokens.
  *
- * Elevation hierarchy (darkest → lightest in both modes):
+ * Elevation hierarchy (lowest → highest; lightness rises monotonically in dark mode only):
  *   surface-sunken  → surface-base → surface-base-emphasis
  *   → surface-elevated → surface-elevated-emphasis
  *
