@@ -11,8 +11,7 @@ export function toIssueData(issue: GitLabIssue, projectName: string | null): Iss
     url: issue.web_url,
     description: issue.description || undefined,
     status: issue.state,
-    assignees:
-      assigneeName || assignee?.username ? [assigneeName ?? assignee?.username ?? ''] : undefined,
+    assignees: assigneeName ? [assigneeName] : undefined,
     project: projectName ?? undefined,
     updatedAt: issue.updated_at,
   };

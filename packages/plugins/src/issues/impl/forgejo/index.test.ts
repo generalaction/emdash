@@ -1,4 +1,4 @@
-import type { Logger } from '@emdash/shared/logger';
+import { noopLogger } from '@emdash/shared/logger';
 import { issueListIssues } from '@llamaduck/forgejo-ts';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConnectedIntegrationHostContext } from '../../../integrations/host';
@@ -32,16 +32,8 @@ function makeHost(
     apiToken: 'token',
   }
 ): ConnectedIntegrationHostContext {
-  const log: Logger = {
-    level: 'info',
-    debug: () => {},
-    info: () => {},
-    warn: () => {},
-    error: () => {},
-    child: () => log,
-  };
   return {
-    log,
+    log: noopLogger,
     credentials,
   };
 }

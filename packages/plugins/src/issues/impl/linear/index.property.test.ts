@@ -14,7 +14,7 @@
  * - d50923d342 fix(linear): fetch up to 50 (#142): with no limit, 50 issues are requested; any
  *   given limit is clamped to 1..200.
  */
-import type { Logger } from '@emdash/shared/logger';
+import { noopLogger } from '@emdash/shared/logger';
 import type * as LinearSdk from '@linear/sdk';
 import fc from 'fast-check';
 import { describe, expect, it, vi } from 'vitest';
@@ -32,15 +32,6 @@ vi.mock('@linear/sdk', async (importOriginal) => {
     },
   };
 });
-
-const log: Logger = {
-  level: 'info',
-  debug: () => {},
-  info: () => {},
-  warn: () => {},
-  error: () => {},
-  child: () => log,
-};
 const host: ConnectedIntegrationHostContext = { log, credentials: { apiKey: 'lin_api_test' } };
 
 type Node = ReturnType<typeof node>;

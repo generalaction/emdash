@@ -1,4 +1,3 @@
-// Verbatim source of the Pi emdash extension, embedded as a string constant.
 export const PI_EXTENSION_CONTENT = `\
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 

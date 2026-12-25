@@ -9,7 +9,7 @@
  * - 2c862813c7 fix(jira): migrate issue search to enhanced jql (#2313): backslashes were not
  *   escaped, so a term ending in `\` broke out of its string literal.
  */
-import type { Logger } from '@emdash/shared/logger';
+import { noopLogger } from '@emdash/shared/logger';
 import fc from 'fast-check';
 import { describe, expect, it, vi } from 'vitest';
 import type { ConnectedIntegrationHostContext } from '../../../integrations/host';
@@ -26,15 +26,6 @@ const search = vi.fn(async (_input: { jql: string }) => ({ issues: [] }));
 vi.mocked(jiraClient.createJiraClient).mockReturnValue({
   issueSearch: { searchForIssuesUsingJqlEnhancedSearchPost: search },
 } as unknown as JiraClient);
-
-const log: Logger = {
-  level: 'info',
-  debug: () => {},
-  info: () => {},
-  warn: () => {},
-  error: () => {},
-  child: () => log,
-};
 const host: ConnectedIntegrationHostContext = {
   log,
   credentials: { siteUrl: 'https://example.atlassian.net', email: 'u@example.com', apiToken: 't' },

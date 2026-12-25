@@ -35,16 +35,7 @@ export const plugin = definePlugin(
           },
         ],
       },
-      updates: {
-        kind: 'supported',
-        releaseSource: {
-          kind: 'none',
-        },
-        update: {
-          kind: 'package-manager',
-        },
       },
-    },
     prompt: {
       kind: 'argv',
       flag: '--task',

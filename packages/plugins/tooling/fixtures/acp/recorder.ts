@@ -137,10 +137,8 @@ export interface TranscriptMeta {
   cwd: string;
   sessionId: string;
   generatedAt: string;
-  agentCapabilities: unknown;
   initialModes: unknown;
   initialConfigOptions: unknown;
-  initialAvailableCommands: unknown;
 }
 
 export class Recorder {

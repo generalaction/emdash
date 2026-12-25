@@ -1,21 +1,12 @@
-import type { Logger } from '@emdash/shared/logger';
+import { noopLogger } from '@emdash/shared/logger';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IntegrationHostContext } from '../../host';
 import { provider } from './index';
 
-const logger: Logger = {
-  level: 'error',
-  debug: () => {},
-  info: () => {},
-  warn: () => {},
-  error: () => {},
-  child: () => logger,
-};
-
 const auth = provider.behavior.auth;
 if (!auth) throw new Error('Trello auth behavior is not registered.');
 
-const host: IntegrationHostContext = { log: logger };
+const host: IntegrationHostContext = { log: noopLogger };
 
 const MEMBER = { id: 'member-1', fullName: 'Jan', username: 'jan' };
 

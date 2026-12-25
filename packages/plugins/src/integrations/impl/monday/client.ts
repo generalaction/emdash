@@ -1,3 +1,4 @@
+import type { VerifiedConnection } from '../../capabilities/auth';
 import { err, ok, type Result } from '@emdash/shared';
 import { ApiClient } from '@mondaydotcomorg/api';
 import { parseCredentials } from '../../helpers/credentials';
@@ -9,7 +10,6 @@ import {
   type MondayClient,
   type MondayCredentials,
   mondayCredentialsSchema,
-  type MondayVerifiedConnection,
   type MondayViewerQuery,
 } from './types';
 
@@ -25,7 +25,7 @@ export function createMondayClient(credentials: MondayCredentials): MondayClient
 
 export async function verifyMondayCredentials(
   rawCredentials: IntegrationCredentials
-): Promise<Result<MondayVerifiedConnection, IntegrationError>> {
+): Promise<Result<VerifiedConnection<MondayCredentials>, IntegrationError>> {
   const credentials = readMondayCredentials(rawCredentials);
   if (!credentials.success) return err(credentials.error);
 

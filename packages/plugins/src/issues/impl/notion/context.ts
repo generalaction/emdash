@@ -97,65 +97,58 @@ function blockToMarkdown(block: NotionBlock): string | undefined {
 
   switch (block.type) {
     case 'paragraph':
-      return richTextPlainText('paragraph' in block ? block.paragraph?.rich_text : undefined);
+      return richTextPlainText(block.paragraph?.rich_text);
     case 'heading_1':
       return heading(
         '#',
-        richTextPlainText('heading_1' in block ? block.heading_1?.rich_text : undefined)
+        richTextPlainText(block.heading_1?.rich_text)
       );
     case 'heading_2':
       return heading(
         '##',
-        richTextPlainText('heading_2' in block ? block.heading_2?.rich_text : undefined)
+        richTextPlainText(block.heading_2?.rich_text)
       );
     case 'heading_3':
       return heading(
         '###',
-        richTextPlainText('heading_3' in block ? block.heading_3?.rich_text : undefined)
+        richTextPlainText(block.heading_3?.rich_text)
       );
     case 'heading_4':
       return heading(
         '####',
-        richTextPlainText('heading_4' in block ? block.heading_4?.rich_text : undefined)
+        richTextPlainText(block.heading_4?.rich_text)
       );
     case 'bulleted_list_item':
       return listItem(
         '-',
-        richTextPlainText(
-          'bulleted_list_item' in block ? block.bulleted_list_item?.rich_text : undefined
-        )
+        richTextPlainText(block.bulleted_list_item?.rich_text)
       );
     case 'numbered_list_item':
       return listItem(
         '1.',
-        richTextPlainText(
-          'numbered_list_item' in block ? block.numbered_list_item?.rich_text : undefined
-        )
+        richTextPlainText(block.numbered_list_item?.rich_text)
       );
     case 'to_do':
-      if (!('to_do' in block)) return undefined;
       return listItem(
         `[${block.to_do?.checked ? 'x' : ' '}]`,
         richTextPlainText(block.to_do?.rich_text)
       );
     case 'quote':
-      return quote(richTextPlainText('quote' in block ? block.quote?.rich_text : undefined));
+      return quote(richTextPlainText(block.quote?.rich_text));
     case 'callout':
-      return quote(richTextPlainText('callout' in block ? block.callout?.rich_text : undefined));
+      return quote(richTextPlainText(block.callout?.rich_text));
     case 'toggle':
-      return toggle(richTextPlainText('toggle' in block ? block.toggle?.rich_text : undefined));
+      return toggle(richTextPlainText(block.toggle?.rich_text));
     case 'code':
-      if (!('code' in block)) return undefined;
       return codeBlock(block.code?.language ?? '', richTextPlainText(block.code?.rich_text));
     case 'table_row':
-      if (!('table_row' in block)) return undefined;
       return tableRow(block.table_row?.cells);
     case 'child_page':
-      return 'child_page' in block && block.child_page?.title
+      return block.child_page?.title
         ? `Child page: ${block.child_page.title}`
         : undefined;
     case 'child_database':
-      return 'child_database' in block && block.child_database?.title
+      return block.child_database?.title
         ? `Child database: ${block.child_database.title}`
         : undefined;
     default:

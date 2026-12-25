@@ -1,4 +1,4 @@
-import type { Logger } from '@emdash/shared/logger';
+import { noopLogger } from '@emdash/shared/logger';
 import type * as PlainSdk from '@team-plain/graphql';
 import { AuthenticationError } from '@team-plain/graphql';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -24,19 +24,10 @@ vi.mock('@team-plain/graphql', async (importOriginal) => {
   };
 });
 
-const logger: Logger = {
-  level: 'error',
-  debug: () => {},
-  info: () => {},
-  warn: () => {},
-  error: () => {},
-  child: () => logger,
-};
-
 const auth = provider.behavior.auth;
 if (!auth) throw new Error('Plain auth behavior is not registered.');
 
-const host: IntegrationHostContext = { log: logger };
+const host: IntegrationHostContext = { log: noopLogger };
 
 afterEach(() => {
   plainSdk.constructor.mockReset();

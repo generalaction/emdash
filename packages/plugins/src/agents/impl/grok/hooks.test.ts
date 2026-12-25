@@ -1,23 +1,7 @@
 import { spawnSync } from 'node:child_process';
-import type { PluginFs } from '@emdash/core/services/agent-plugins/api/plugins';
+import { createMemoryFs } from '../../testing/memory-fs';
 import { describe, expect, it } from 'vitest';
 import { GROK_HOOKS_PATH, buildGrokHookConfig } from './hooks';
-
-function createMemoryFs(): PluginFs & { files: Map<string, string> } {
-  const files = new Map<string, string>();
-  return {
-    files,
-    read: async (path) => files.get(path) ?? null,
-    write: async (path, content) => {
-      files.set(path, content);
-    },
-    delete: async (path) => {
-      files.delete(path);
-    },
-    exists: async (path) => files.has(path),
-    list: async () => [],
-  };
-}
 
 describe('Grok hook config', () => {
   it.skipIf(process.platform === 'win32')(

@@ -1,5 +1,5 @@
-import type { PluginFs } from '@emdash/core/services/agent-plugins/api/plugins';
 import { makeStdinHookCommand } from '@emdash/core/services/agent-plugins/api/plugins/helpers';
+import { createMemoryFs } from '../../testing/memory-fs';
 import { describe, expect, it } from 'vitest';
 import { QWEN_HOOKS_PATH } from './hooks';
 import { provider } from './index';
@@ -13,20 +13,6 @@ const baseContext = {
   isResuming: false,
   model: '',
 };
-
-function createMemoryFs(files = new Map<string, string>()): PluginFs {
-  return {
-    read: async (path) => files.get(path) ?? null,
-    write: async (path, content) => {
-      files.set(path, content);
-    },
-    delete: async (path) => {
-      files.delete(path);
-    },
-    exists: async (path) => files.has(path),
-    list: async () => [],
-  };
-}
 
 describe('qwen provider', () => {
   it('installs hooks globally because Qwen ignores project hooks in untrusted workspaces', () => {

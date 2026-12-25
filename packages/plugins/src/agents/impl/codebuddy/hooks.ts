@@ -1,8 +1,4 @@
-import type {
-  CanonicalHookEvent,
-  HookRegistration,
-  PluginFs,
-} from '@emdash/core/services/agent-plugins/api/plugins';
+import type { CanonicalHookEvent } from '@emdash/core/services/agent-plugins/api/plugins';
 import {
   buildNestedJsonHookConfig,
   configRoots,
@@ -12,32 +8,6 @@ import {
 } from '@emdash/core/services/agent-plugins/api/plugins/helpers';
 
 export const CODEBUDDY_SETTINGS_PATH = 'settings.json';
-
-function validateCodeBuddySettings(content: string | null): void {
-  if (content === null) return;
-
-  let settings: unknown;
-  try {
-    settings = JSON.parse(content);
-  } catch {
-    throw new Error(`Cannot update ${CODEBUDDY_SETTINGS_PATH}: file contains invalid JSON`);
-  }
-
-  if (typeof settings !== 'object' || settings === null || Array.isArray(settings)) {
-    throw new Error(`Cannot update ${CODEBUDDY_SETTINGS_PATH}: expected a JSON object`);
-  }
-}
-
-function createStrictCodeBuddySettingsFs(fs: PluginFs): PluginFs {
-  return {
-    ...fs,
-    async read(path: string): Promise<string | null> {
-      const content = await fs.read(path);
-      if (path === CODEBUDDY_SETTINGS_PATH) validateCodeBuddySettings(content);
-      return content;
-    },
-  };
-}
 
 function parseCodeBuddyHookEvent(
   eventType: string,
@@ -76,12 +46,6 @@ export function buildCodeBuddyHookConfig() {
   return {
     ...hooks,
     resolveConfigRoots: configRoots(homeConfigRoot('.codebuddy')),
-    async writeHooks(fs: PluginFs, registrations: HookRegistration[]): Promise<string[]> {
-      return hooks.writeHooks(createStrictCodeBuddySettingsFs(fs), registrations);
-    },
-    async deleteHooks(fs: PluginFs): Promise<void> {
-      return hooks.deleteHooks(createStrictCodeBuddySettingsFs(fs));
-    },
     parseHookEvent: parseCodeBuddyHookEvent,
   };
 }

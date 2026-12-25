@@ -1,7 +1,7 @@
 import type { IssueData, IssueDetail } from '../../types';
 import type { LinearIssueSearchNode, LinearIssueSummaryNode } from './queries';
 
-function toIssueBaseData(raw: LinearIssueSearchNode): IssueData {
+export function toIssueBaseData(raw: LinearIssueSearchNode | LinearIssueSummaryNode): IssueData {
   return {
     identifier: raw.identifier,
     title: raw.title,

@@ -60,7 +60,7 @@ vi.mock('@core/features/integrations/contributions/browser/integrations-provider
         auth: {
           methods: [
             { kind: 'oauth', providerId: 'github' },
-            { kind: 'oauth-device', clientId: 'test', scopes: ['repo'] },
+            { kind: 'oauth-device' },
             { kind: 'cli-import', cli: 'gh' },
           ],
         },

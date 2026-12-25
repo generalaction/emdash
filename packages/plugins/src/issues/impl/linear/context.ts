@@ -83,8 +83,6 @@ function formatTransition(
   from?: string | number | null,
   to?: string | number | null
 ) {
-  if (from === undefined && to === undefined) return undefined;
-  if (from === null && to === null) return undefined;
   if (from === to) return undefined;
   return `${label}: ${from ?? 'none'} -> ${to ?? 'none'}`;
 }

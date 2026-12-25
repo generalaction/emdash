@@ -26,10 +26,10 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { pluginRegistry } from '../registry';
 
-/** Prompt text as a user can type it: any length, quotes, newlines, dashes, unicode, `$()`. */
 /** In every generated prompt, so "is the prompt anywhere in argv" has no false positives. */
 const MARK = '\u24c5\u24c5';
 
+/** Prompt text as a user can type it: any length, quotes, newlines, dashes, unicode, `$()`. */
 const promptPart = fc
   .array(
     fc.oneof(

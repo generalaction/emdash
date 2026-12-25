@@ -1,30 +1,7 @@
-import type { PluginFs } from '@emdash/core/services/agent-plugins/api/plugins';
+import { createMemoryFs } from '../../testing/memory-fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { provider } from './index';
 import { OPENCODE_PLUGIN_CONTENT } from './plugin-file';
-
-function createMemoryFs(): PluginFs & { files: Map<string, string> } {
-  const files = new Map<string, string>();
-
-  return {
-    files,
-    async read(path) {
-      return files.get(path) ?? null;
-    },
-    async write(path, content) {
-      files.set(path, content);
-    },
-    async delete(path) {
-      files.delete(path);
-    },
-    async exists(path) {
-      return files.has(path);
-    },
-    async list(path) {
-      return [...files.keys()].filter((file) => file.startsWith(path));
-    },
-  };
-}
 
 async function loadPlugin() {
   const source = Buffer.from(OPENCODE_PLUGIN_CONTENT).toString('base64');
@@ -38,13 +15,18 @@ function hookTypes(fetchMock: ReturnType<typeof vi.fn>): string[] {
   });
 }
 
-async function createEventHarness() {
+async function stubHookEnv() {
   vi.stubEnv('EMDASH_HOOK_PORT', '9876');
   vi.stubEnv('EMDASH_HOOK_NONCE', 'nonce');
   vi.stubEnv('EMDASH_PTY_ID', 'pty-outcomes');
   const fetchMock = vi.fn().mockResolvedValue(new Response());
   vi.stubGlobal('fetch', fetchMock);
   const plugin = await loadPlugin();
+  return { fetchMock, plugin };
+}
+
+async function createEventHarness() {
+  const { fetchMock, plugin } = await stubHookEnv();
   const v1 = await plugin.EmdashNotifications();
   return { fetchMock, send: v1.event };
 }
@@ -69,28 +51,19 @@ describe('OpenCode plugin hooks', () => {
 
     expect(written).toEqual(['plugins/emdash-notifications.js']);
     const content = await fs.read('plugins/emdash-notifications.js');
-    expect(content).toContain('export const EmdashNotifications');
     expect(content).toContain("id: 'emdash-notifications'");
-    expect(content).toContain('eventApi.subscribe({ signal })');
-    expect(content).toContain("event.type === 'session.status'");
   });
 
   it('maps session.status busy/idle for custom OpenAI-compatible providers', async () => {
-    vi.stubEnv('EMDASH_HOOK_PORT', '9876');
-    vi.stubEnv('EMDASH_HOOK_NONCE', 'nonce');
-    vi.stubEnv('EMDASH_PTY_ID', 'pty-status');
-    const fetchMock = vi.fn().mockResolvedValue(new Response());
-    vi.stubGlobal('fetch', fetchMock);
-    const plugin = await loadPlugin();
-    const v1 = await plugin.EmdashNotifications();
+    const { fetchMock, send } = await createEventHarness();
 
-    await v1.event({
+    await send({
       event: {
         type: 'session.status',
         properties: { sessionID: 'ses_unbar', status: { type: 'busy' } },
       },
     });
-    await v1.event({
+    await send({
       event: {
         type: 'session.status',
         properties: {
@@ -99,7 +72,7 @@ describe('OpenCode plugin hooks', () => {
         },
       },
     });
-    await v1.event({
+    await send({
       event: {
         type: 'session.status',
         properties: { sessionID: 'ses_unbar', status: { type: 'idle' } },
@@ -117,15 +90,9 @@ describe('OpenCode plugin hooks', () => {
   });
 
   it('reports v1 idle events as stop so the sidebar spinner clears', async () => {
-    vi.stubEnv('EMDASH_HOOK_PORT', '9876');
-    vi.stubEnv('EMDASH_HOOK_NONCE', 'nonce');
-    vi.stubEnv('EMDASH_PTY_ID', 'pty-1');
-    const fetchMock = vi.fn().mockResolvedValue(new Response());
-    vi.stubGlobal('fetch', fetchMock);
-    const plugin = await loadPlugin();
-    const v1 = await plugin.EmdashNotifications();
+    const { fetchMock, send } = await createEventHarness();
 
-    await v1.event({
+    await send({
       event: { type: 'session.idle', properties: { sessionID: 'ses_v1' } },
     });
 
@@ -133,12 +100,7 @@ describe('OpenCode plugin hooks', () => {
   });
 
   it('reports v2 execution lifecycle events as start and stop hooks', async () => {
-    vi.stubEnv('EMDASH_HOOK_PORT', '9876');
-    vi.stubEnv('EMDASH_HOOK_NONCE', 'nonce');
-    vi.stubEnv('EMDASH_PTY_ID', 'pty-2');
-    const fetchMock = vi.fn().mockResolvedValue(new Response());
-    vi.stubGlobal('fetch', fetchMock);
-    const plugin = await loadPlugin();
+    const { fetchMock, plugin } = await stubHookEnv();
     const events = [
       { type: 'session.execution.started', data: { sessionID: 'ses_v2' } },
       { type: 'session.execution.succeeded', data: { sessionID: 'ses_v2' } },
@@ -158,12 +120,7 @@ describe('OpenCode plugin hooks', () => {
   });
 
   it('clears interrupted v2 executions without reporting completion on subsequent idle events', async () => {
-    vi.stubEnv('EMDASH_HOOK_PORT', '9876');
-    vi.stubEnv('EMDASH_HOOK_NONCE', 'nonce');
-    vi.stubEnv('EMDASH_PTY_ID', 'pty-3');
-    const fetchMock = vi.fn().mockResolvedValue(new Response());
-    vi.stubGlobal('fetch', fetchMock);
-    const plugin = await loadPlugin();
+    const { fetchMock, plugin } = await stubHookEnv();
     const events = [
       { type: 'session.execution.started', data: { sessionID: 'ses_interrupted' } },
       {

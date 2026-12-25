@@ -1,16 +1,7 @@
-import type { Logger } from '@emdash/shared/logger';
+import { noopLogger } from '@emdash/shared/logger';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConnectedIntegrationHostContext } from '../../../integrations/host';
 import { provider } from './index';
-
-const logger: Logger = {
-  level: 'error',
-  debug: () => {},
-  info: () => {},
-  warn: () => {},
-  error: () => {},
-  child: () => logger,
-};
 
 const issues = provider.behavior.issues;
 if (!issues?.getIssue) throw new Error('Trello issues behavior is not registered.');
@@ -21,7 +12,7 @@ const CREDENTIALS = { apiKey: 'key', apiToken: 'tok' };
 function host(
   credentials: ConnectedIntegrationHostContext['credentials']
 ): ConnectedIntegrationHostContext {
-  return { log: logger, credentials };
+  return { log: noopLogger, credentials };
 }
 
 const CARD = {
@@ -256,7 +247,6 @@ describe('trello issues plugin', () => {
 
       const searchUrl = requestedUrls().find((url) => url.pathname === '/1/search');
       expect(searchUrl).toBeDefined();
-      expect(searchUrl!.pathname).toBe('/1/search');
       expect(searchUrl!.searchParams.get('query')).toBe('login');
       expect(searchUrl!.searchParams.get('modelTypes')).toBe('cards');
       expect(searchUrl!.searchParams.get('idBoards')).toBe('member-board,org-board');

@@ -1,3 +1,4 @@
+import type { VerifiedConnection } from '../../capabilities/auth';
 import { err, ok, type Result } from '@emdash/shared';
 import { userGetCurrent } from '@llamaduck/forgejo-ts';
 import { createClient } from '@llamaduck/forgejo-ts/client';
@@ -9,7 +10,6 @@ import {
   type ForgejoClient,
   type ForgejoCredentials,
   forgejoCredentialsSchema,
-  type ForgejoVerifiedConnection,
 } from './types';
 
 export function readForgejoCredentials(
@@ -27,7 +27,7 @@ export function createForgejoClient(credentials: ForgejoCredentials): ForgejoCli
 
 export async function verifyForgejoCredentials(
   rawCredentials: IntegrationCredentials
-): Promise<Result<ForgejoVerifiedConnection, IntegrationError>> {
+): Promise<Result<VerifiedConnection<ForgejoCredentials>, IntegrationError>> {
   const credentials = readForgejoCredentials(rawCredentials);
   if (!credentials.success) return err(credentials.error);
 

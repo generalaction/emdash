@@ -2,7 +2,10 @@ import {
   definePlugin,
   registerPluginBehavior,
 } from '@emdash/core/services/agent-plugins/api/plugins';
-import { buildStandardCommand } from '@emdash/core/services/agent-plugins/api/plugins/helpers';
+import {
+  buildStandardCommand,
+  npmDependency,
+} from '@emdash/core/services/agent-plugins/api/plugins/helpers';
 import { icon } from './icon';
 
 export const plugin = definePlugin(
@@ -18,31 +21,7 @@ export const plugin = definePlugin(
       kind: 'supported',
     },
     hostDependency: {
-      id: 'continue',
-      binaryNames: ['cn'],
-      installCommands: {
-        macos: [
-          {
-            method: 'npm',
-            command: 'npm i -g @continuedev/cli',
-            elevation: 'on-failure',
-          },
-        ],
-        linux: [
-          {
-            method: 'npm',
-            command: 'npm i -g @continuedev/cli',
-            elevation: 'on-failure',
-          },
-        ],
-        windows: [
-          {
-            method: 'npm',
-            command: 'npm i -g @continuedev/cli',
-            elevation: 'on-failure',
-          },
-        ],
-      },
+      ...npmDependency({ id: 'continue', package: '@continuedev/cli', binaryNames: ['cn'] }),
       updates: {
         kind: 'supported',
         releaseSource: {

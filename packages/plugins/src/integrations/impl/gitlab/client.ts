@@ -1,3 +1,4 @@
+import type { VerifiedConnection } from '../../capabilities/auth';
 import { err, ok, type Result } from '@emdash/shared';
 import { Gitlab } from '@gitbeaker/rest';
 import { parseCredentials } from '../../helpers/credentials';
@@ -8,7 +9,6 @@ import {
   type GitLabClient,
   type GitLabCredentials,
   gitLabCredentialsSchema,
-  type GitLabVerifiedConnection,
 } from './types';
 
 export function readGitLabCredentials(
@@ -30,19 +30,9 @@ export function gitLabAuthHeaders(credentials: GitLabCredentials): Record<string
     : { 'PRIVATE-TOKEN': credentials.apiToken };
 }
 
-/** Username and password for Git over HTTPS; OAuth tokens require the `oauth2` username. */
-export function gitLabGitCredential(
-  credentials: GitLabCredentials,
-  login: string | undefined
-): { username: string; password: string } {
-  return 'accessToken' in credentials
-    ? { username: 'oauth2', password: credentials.accessToken }
-    : { username: login || 'oauth2', password: credentials.apiToken };
-}
-
 export async function verifyGitLabCredentials(
   rawCredentials: IntegrationCredentials
-): Promise<Result<GitLabVerifiedConnection, IntegrationError>> {
+): Promise<Result<VerifiedConnection<GitLabCredentials>, IntegrationError>> {
   const credentials = readGitLabCredentials(rawCredentials);
   if (!credentials.success) return err(credentials.error);
 

@@ -67,6 +67,10 @@ type BaseWorkItemFields = Pick<
   'name' | 'description_stripped' | 'description_html' | 'updated_at' | 'created_at'
 >;
 
+export function planeDescription(item: Pick<WorkItem, 'description_stripped' | 'description_html'>): string | undefined {
+  return item.description_stripped?.trim() || stripHtml(item.description_html) || undefined;
+}
+
 function toBaseIssueData(
   identifier: string,
   browseable: boolean,
@@ -77,7 +81,7 @@ function toBaseIssueData(
     identifier,
     title: item.name ?? identifier,
     url: browseable ? buildWorkItemUrl(credentials, identifier) : undefined,
-    description: item.description_stripped?.trim() || stripHtml(item.description_html) || undefined,
+    description: planeDescription(item),
     updatedAt: formatPlaneDate(item.updated_at ?? item.created_at),
   };
 }

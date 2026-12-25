@@ -1,8 +1,8 @@
-import type { PluginFs } from '@emdash/core/services/agent-plugins/api/plugins';
 import {
   buildNestedEntry,
   makeStdinHookCommand,
 } from '@emdash/core/services/agent-plugins/api/plugins/helpers';
+import { createMemoryFs } from '../../testing/memory-fs';
 import { describe, expect, it } from 'vitest';
 import { withDecodedHookScripts } from '../../testing/decode-hook-text';
 import { QODER_SETTINGS_PATH } from './hooks';
@@ -17,20 +17,6 @@ const baseContext = {
   isResuming: false,
   model: '',
 };
-
-function createMemoryFs(files = new Map<string, string>()): PluginFs {
-  return {
-    read: async (path) => files.get(path) ?? null,
-    write: async (path, content) => {
-      files.set(path, content);
-    },
-    delete: async (path) => {
-      files.delete(path);
-    },
-    exists: async (path) => files.has(path),
-    list: async () => [],
-  };
-}
 
 describe('qoder provider', () => {
   it('continues the latest session before Qoder reports its session id', () => {

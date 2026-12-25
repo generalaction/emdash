@@ -44,14 +44,11 @@ import type { Recorder } from './recorder';
  *
  * @param recorder   - Recorder instance to append events to.
  * @param host       - AcpProcessHost used to spawn terminals.
- * @param sessionId  - The ACP sessionId for the session this client handles.
- *                     Populated once from the first sessionUpdate notification.
  * @returns          - An ACP Client + a dispose function to release terminals.
  */
 export function buildRecordingClient(
   recorder: Recorder,
   host: AcpProcessHost,
-  getSessionId: () => string | null,
   terminalCommand?: IAcpBehavior['terminalCommand']
 ): { client: Client; dispose: () => void } {
   const CONV_ID = 'recording-session';

@@ -1,19 +1,7 @@
 import { mcpServerToRegistration, registrationToMcpServer } from '@emdash/core/primitives/mcp/api';
-import type { CommandContext, PluginFs } from '@emdash/core/services/agent-plugins/api/plugins';
+import { createMemoryFs } from '../../testing/memory-fs';
 import { describe, expect, it } from 'vitest';
 import { provider } from './index';
-
-function memoryFs(initial: Record<string, string> = {}) {
-  const store = new Map(Object.entries(initial));
-  const fs: PluginFs = {
-    read: async (path) => store.get(path) ?? null,
-    write: async (path, content) => void store.set(path, content),
-    delete: async (path) => void store.delete(path),
-    exists: async (path) => store.has(path),
-    list: async () => [],
-  };
-  return { fs, store };
-}
 
 function ctx(overrides: Partial<CommandContext> = {}): CommandContext {
   return {
@@ -95,7 +83,7 @@ describe('Rovo MCP config', () => {
   });
 
   it('writes ~/.rovo/mcp.json with the transport on every server', async () => {
-    const { fs, store } = memoryFs();
+    const { fs, files: store } = createMemoryFs();
 
     await provider.behavior.mcp!.writeServers(fs, [
       {
@@ -133,7 +121,7 @@ describe('Rovo MCP config', () => {
   });
 
   it('keeps an SSE server on SSE, and its Rovo-only settings, when it is edited', async () => {
-    const { fs, store } = memoryFs({
+    const { fs, files: store } = createMemoryFs({
       '.rovo/mcp.json': JSON.stringify({
         mcpServers: {
           legacy: {

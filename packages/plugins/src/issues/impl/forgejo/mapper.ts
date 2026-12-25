@@ -12,7 +12,7 @@ export function toIssueData(issue: ForgejoIssue, repoName: string): IssueData {
     url: issue.html_url ?? '',
     description: issue.body ?? undefined,
     status: issue.state ?? undefined,
-    assignees: assigneeName || assigneeLogin ? [assigneeName ?? assigneeLogin ?? ''] : undefined,
+    assignees: assigneeName ? [assigneeName] : undefined,
     project: repoName,
     updatedAt: issue.updated_at ?? undefined,
   };

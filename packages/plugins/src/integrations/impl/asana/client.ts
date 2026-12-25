@@ -1,3 +1,4 @@
+import type { VerifiedConnection } from '../../capabilities/auth';
 import { err, ok, type Result } from '@emdash/shared';
 import { ApiClient, TasksApi, UsersApi } from 'asana';
 import { parseCredentials } from '../../helpers/credentials';
@@ -10,7 +11,6 @@ import {
   asanaCredentialsSchema,
   type AsanaResponse,
   type AsanaUser,
-  type AsanaVerifiedConnection,
 } from './types';
 
 export const USER_OPT_FIELDS = 'gid,name,workspaces.gid,workspaces.name';
@@ -36,7 +36,7 @@ export function createAsanaClient(credentials: AsanaCredentials): AsanaClient {
 
 export async function verifyAsanaCredentials(
   rawCredentials: IntegrationCredentials
-): Promise<Result<AsanaVerifiedConnection, IntegrationError>> {
+): Promise<Result<VerifiedConnection<AsanaCredentials>, IntegrationError>> {
   const credentials = readAsanaCredentials(rawCredentials);
   if (!credentials.success) return err(credentials.error);
 
@@ -59,9 +59,7 @@ export async function verifyAsanaCredentials(
       ...(user.gid ? { account: { id: user.gid } } : {}),
       displayName,
       displayDetail,
-      credentials: {
-        accessToken: credentials.data.accessToken,
-      },
+      credentials: credentials.data,
     });
   } catch (error) {
     return err(toIntegrationError(error, 'Asana'));

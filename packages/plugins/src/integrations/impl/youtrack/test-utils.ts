@@ -1,16 +1,8 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach } from 'vitest';
+import { noopLogger } from '@emdash/shared/logger';
 import type { ConnectedIntegrationHostContext } from '../../host';
-
-const log: ConnectedIntegrationHostContext['log'] = {
-  level: 'error',
-  debug: () => {},
-  info: () => {},
-  warn: () => {},
-  error: () => {},
-  child: () => log,
-};
 
 export function json(response: ServerResponse, body: unknown, status = 200): void {
   response.writeHead(status, { 'Content-Type': 'application/json' });
@@ -26,7 +18,10 @@ export function createYouTrackTestServer() {
     requests,
     handler: defaultHandler,
     host(): ConnectedIntegrationHostContext {
-      return { credentials: { instanceUrl: http.instanceUrl, apiToken: 'test-token' }, log };
+      return {
+        credentials: { instanceUrl: http.instanceUrl, apiToken: 'test-token' },
+        log: noopLogger,
+      };
     },
   };
   const server = createServer((request, response) => {

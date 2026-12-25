@@ -67,17 +67,7 @@ export const plugin = definePlugin(
           },
         ],
       },
-      updates: {
-        kind: 'supported',
-        releaseSource: {
-          kind: 'github',
-          repo: 'moonshotai/kimi-cli',
-        },
-        update: {
-          kind: 'package-manager',
-        },
       },
-    },
     prompt: {
       kind: 'pty-only',
     },
@@ -96,7 +86,4 @@ export const provider = registerPluginBehavior(plugin, {
     buildCommand: buildKimiCommand,
   },
   hooks: buildKimiHookConfig(),
-  sessions: {
-    validateSessionId: undefined,
-  },
 });

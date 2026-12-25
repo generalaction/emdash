@@ -24,9 +24,7 @@ export function normalizeHostedInstanceUrl(instanceUrl: string): string | null {
     }
 
     const pathname = parsed.pathname.replace(/\/+$/, '');
-    return pathname && pathname !== '/'
-      ? `${parsed.protocol}//${parsed.host}${pathname}`
-      : `${parsed.protocol}//${parsed.host}`;
+    return `${parsed.protocol}//${parsed.host}${pathname}`;
   } catch {
     return null;
   }

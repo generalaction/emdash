@@ -1,3 +1,4 @@
+import type { VerifiedConnection } from '../../capabilities/auth';
 import { err, ok, type Result } from '@emdash/shared';
 import { PlaneClient as PlaneSdkClient } from '@makeplane/plane-node-sdk';
 import { parseCredentials } from '../../helpers/credentials';
@@ -8,7 +9,6 @@ import {
   type PlaneClient,
   type PlaneCredentials,
   planeCredentialsSchema,
-  type PlaneVerifiedConnection,
 } from './types';
 
 export function readPlaneCredentials(
@@ -26,7 +26,7 @@ export function createPlaneClient(credentials: PlaneCredentials): PlaneClient {
 
 export async function verifyPlaneCredentials(
   rawCredentials: IntegrationCredentials
-): Promise<Result<PlaneVerifiedConnection, IntegrationError>> {
+): Promise<Result<VerifiedConnection<PlaneCredentials>, IntegrationError>> {
   const credentials = readPlaneCredentials(rawCredentials);
   if (!credentials.success) return err(credentials.error);
 

@@ -36,7 +36,6 @@ describe('droid provider', () => {
       initialPrompt: 'Fix the bug',
     });
 
-    expect(command.args).not.toContain('--auto');
     expect(command.args).toEqual(['Fix the bug']);
   });
 

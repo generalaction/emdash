@@ -2,11 +2,8 @@ import { toIntegrationError } from '../../helpers/error';
 import type { IntegrationError } from '../../types';
 
 export const GITHUB_API_ERROR_MESSAGES = {
-  AUTH_FAILED: 'GitHub authentication failed. Check your credentials.',
-  MISSING_PERMISSIONS: 'GitHub credentials were accepted but are missing required permissions.',
   SSO_REQUIRED: 'GitHub requires single sign-on authorization for this organization.',
   RATE_LIMITED: 'GitHub API rate limit exceeded. Please try again shortly.',
-  NOT_FOUND: 'GitHub resource was not found or you do not have access.',
 } as const;
 
 /**
@@ -20,10 +17,6 @@ export function toGitHubIntegrationError(
 ): IntegrationError {
   const status = getStatus(error);
   const headers = getResponseHeaders(error);
-
-  if (status === 401) {
-    return { type: 'auth_failed', message: GITHUB_API_ERROR_MESSAGES.AUTH_FAILED };
-  }
 
   if (status === 403 && typeof headers['x-github-sso'] === 'string') {
     const ssoUrl = /url=([^;]+)/i.exec(headers['x-github-sso'])?.[1];
@@ -41,14 +34,6 @@ export function toGitHubIntegrationError(
       message: GITHUB_API_ERROR_MESSAGES.RATE_LIMITED,
       ...(resetAt ? { resetAt } : {}),
     };
-  }
-
-  if (status === 403) {
-    return { type: 'auth_failed', message: GITHUB_API_ERROR_MESSAGES.MISSING_PERMISSIONS };
-  }
-
-  if (status === 404) {
-    return { type: 'not_found_or_no_access', message: GITHUB_API_ERROR_MESSAGES.NOT_FOUND };
   }
 
   return toIntegrationError(error, 'GitHub', fallback);

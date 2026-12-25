@@ -1,3 +1,4 @@
+import type { VerifiedConnection } from '../../capabilities/auth';
 import { err, ok, type Result } from '@emdash/shared';
 import { createTrelloClient as createClient } from 'trello.js';
 import { parseCredentials } from '../../helpers/credentials';
@@ -8,7 +9,6 @@ import {
   type TrelloClient,
   type TrelloCredentials,
   trelloCredentialsSchema,
-  type TrelloVerifiedConnection,
 } from './types';
 
 export function readTrelloCredentials(
@@ -27,7 +27,7 @@ export function createTrelloClient(credentials: TrelloCredentials): TrelloClient
 
 export async function verifyTrelloCredentials(
   rawCredentials: IntegrationCredentials
-): Promise<Result<TrelloVerifiedConnection, IntegrationError>> {
+): Promise<Result<VerifiedConnection<TrelloCredentials>, IntegrationError>> {
   const credentials = readTrelloCredentials(rawCredentials);
   if (!credentials.success) return err(credentials.error);
   const client = createTrelloClient(credentials.data);

@@ -82,17 +82,7 @@ export const plugin = definePlugin(
         ],
       },
       installDocs: 'https://docs.x.ai/build/overview',
-      updates: {
-        kind: 'supported',
-        releaseSource: {
-          kind: 'npm',
-          package: '@xai-official/grok',
-        },
-        update: {
-          kind: 'package-manager',
-        },
       },
-    },
     mcp: {
       kind: 'supported',
       scope: 'global',

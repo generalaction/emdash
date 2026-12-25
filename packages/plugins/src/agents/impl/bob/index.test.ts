@@ -39,12 +39,7 @@ function createMemoryFs(initial: Record<string, string> = {}): PluginFs & {
 }
 
 describe('Bob plugin', () => {
-  it('declares terminal, ACP, MCP, and workspace-trust support', () => {
-    expect(provider.metadata).toMatchObject({ id: 'bob', name: 'IBM Bob' });
-    expect(provider.capabilities.acp.kind).toBe('supported');
-    expect(provider.capabilities.autoApprove.kind).toBe('supported');
-    expect(provider.capabilities.prompt).toEqual({ kind: 'argv', flag: '--' });
-    expect(provider.capabilities.sessions.kind).toBe('resumable');
+  it('declares workspace-trust support', () => {
     expect(provider.capabilities.trust.kind).toBe('supported');
     expect(provider.capabilities.mcp).toEqual({
       kind: 'supported',

@@ -65,7 +65,6 @@ function statusPropertyLabel(property: NotionPageProperty | undefined): string |
 
 function peopleProperty(page: PageObjectResponse): string[] | undefined {
   const people = Object.values(page.properties)
-    .filter((property) => property.type === 'people')
     .flatMap((property) => (property.type === 'people' ? property.people : []))
     .map((person) => ('name' in person ? person.name : undefined))
     .filter((name): name is string => !!name);

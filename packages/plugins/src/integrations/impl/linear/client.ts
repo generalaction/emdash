@@ -1,3 +1,4 @@
+import type { VerifiedConnection } from '../../capabilities/auth';
 import { err, ok, type Result } from '@emdash/shared';
 import { LinearClient as LinearSdkClient } from '@linear/sdk';
 import { parseCredentials } from '../../helpers/credentials';
@@ -8,7 +9,6 @@ import {
   type LinearClient,
   type LinearCredentials,
   linearCredentialsSchema,
-  type LinearVerifiedConnection,
 } from './types';
 
 export function readLinearCredentials(
@@ -23,7 +23,7 @@ export function createLinearClient(credentials: LinearCredentials): LinearClient
 
 export async function verifyLinearCredentials(
   rawCredentials: IntegrationCredentials
-): Promise<Result<LinearVerifiedConnection, IntegrationError>> {
+): Promise<Result<VerifiedConnection<LinearCredentials>, IntegrationError>> {
   const credentials = readLinearCredentials(rawCredentials);
   if (!credentials.success) return err(credentials.error);
 

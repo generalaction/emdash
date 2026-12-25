@@ -58,9 +58,7 @@ export function codexUsageWindows(raw: unknown): { accountId?: string; windows: 
         usedPercent: percent(window.usedPercent),
         durationMinutes: minutes,
         resetsAt:
-          typeof window.resetsAt === 'number' &&
-          Number.isFinite(window.resetsAt) &&
-          window.resetsAt > 0
+          typeof window.resetsAt === 'number' && window.resetsAt > 0
             ? window.resetsAt * 1000
             : null,
       });
