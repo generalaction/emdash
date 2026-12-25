@@ -173,7 +173,11 @@ describe('deleting a worktree left behind by a failed removal', () => {
 
       await expect(
         executeDeleteWorktree(execution(worktree, { git: context }))
-      ).resolves.toMatchObject({ status: 'failed', class: 'transient' });
+      ).resolves.toMatchObject({
+        status: 'failed',
+        class: 'transient',
+        message: expect.stringContaining('EACCES'),
+      });
       expect(await exists(worktree)).toBe(true);
     }
   );
