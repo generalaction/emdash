@@ -1,10 +1,12 @@
 import { PROTOCOL_VERSION, type WireInitializeResult } from '@emdash/core/workspace-server';
 import { createScope } from '@emdash/shared/concurrency';
+import { TimeoutError } from '@emdash/shared/scheduling';
 import { deferred } from '@emdash/shared/testing';
 import { defineContract } from '@emdash/wire/rpc';
 import { peek } from '@emdash/wire/state';
 import { createTestWire } from '@emdash/wire/testing';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
 import { hostsContract } from '../api/contract';
 import { RemoteHostWorkspaceServer } from './remote-host-workspace-server';
 import { HostStateModel } from './state-model';
@@ -107,7 +109,9 @@ describe('RemoteHostWorkspaceServer', () => {
 
   it('reports an installed but unreachable workspace server as stopped', async () => {
     const fixture = createFixture();
-    fixture.wire.dialOnce.mockRejectedValueOnce(new Error('socket missing'));
+    fixture.wire.dialOnce.mockRejectedValueOnce(
+      new Error('(SSH) Channel open failure: open failed')
+    );
 
     await fixture.operations.refresh();
 
@@ -117,6 +121,20 @@ describe('RemoteHostWorkspaceServer', () => {
       latestVersion: '1.2.4',
       updateAvailable: true,
     });
+    await fixture.dispose();
+  });
+
+  it.each([
+    ['a dial timeout', new TimeoutError(5_000)],
+    ['an SSH disconnect', new SshConnectionFailure('transport', 'SSH connection dropped')],
+  ])('%s as a failed refresh instead of stopped', async (_name, error) => {
+    const fixture = createFixture();
+    fixture.wire.dialOnce.mockRejectedValueOnce(error);
+
+    await expect(fixture.operations.refresh()).resolves.toBeUndefined();
+
+    expect(fixture.status('ssh-1')).toMatchObject({ status: 'failed' });
+    expect(fixture.status('ssh-1')?.status).not.toBe('stopped');
     await fixture.dispose();
   });
 

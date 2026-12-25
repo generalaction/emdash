@@ -3,6 +3,7 @@ import {
   normalizeRepositoryHost,
   parseRepositoryRef,
 } from '@emdash/core/primitives/repository/api';
+import { integrationPluginRegistry } from '@emdash/plugins/integrations';
 import type { PullRequestAuthError } from '@emdash/plugins/pull-requests/schemas';
 import { err, ok, type Result } from '@emdash/shared';
 import { createScope, KeyedMutex, type Disposable } from '@emdash/shared/concurrency';
@@ -139,6 +140,8 @@ export function projectHostReadiness(
 
 /** Upper bound of the random delay before deferred refreshes resume after a Host returns. */
 export const DEFERRED_REFRESH_JITTER_MS = 2_000;
+const FAILED_REMOTE_REFRESH_RETRY_BASE_MS = 1_000;
+const FAILED_REMOTE_REFRESH_RETRY_CAP_MS = 30_000;
 
 type DeferredRefresh = {
   /** The Host the episode waits for. */
@@ -194,6 +197,8 @@ export class PullRequestsRegistration implements Disposable {
   private readonly repositoryUnsubscribes = new Map<string, () => void>();
   private readonly repositoryLifecycle = new KeyedMutex();
   private readonly deferred = new Map<string, DeferredRefresh>();
+  private readonly failedRemoteRefreshRetries = new Map<string, TimerHandle>();
+  private readonly failedRemoteRefreshAttempts = new Map<string, number>();
   private unsubscribes: Array<() => void> = [];
   private replayGeneration = 0;
 
@@ -217,10 +222,20 @@ export class PullRequestsRegistration implements Disposable {
         });
       }),
       this.options.onProjectOpened((projectId) => {
-        void this.onProjectOpened(projectId);
+        void this.onProjectOpened(projectId).catch((error) => {
+          log.warn('PullRequestsRegistration: failed to handle project open', {
+            projectId,
+            error: String(error),
+          });
+        });
       }),
       this.options.onProjectClosed((projectId) => {
-        void this.onProjectClosed(projectId);
+        void this.onProjectClosed(projectId).catch((error) => {
+          log.warn('PullRequestsRegistration: failed to handle project close', {
+            projectId,
+            error: String(error),
+          });
+        });
       }),
       ...(this.options.onHostInvalidated
         ? [this.options.onHostInvalidated((key) => this.hostInvalidated(key))]
@@ -246,6 +261,9 @@ export class PullRequestsRegistration implements Disposable {
     for (const unsubscribe of this.repositoryUnsubscribes.values()) unsubscribe();
     this.repositoryUnsubscribes.clear();
     for (const projectId of [...this.deferred.keys()]) this.cancelDeferred(projectId);
+    for (const timer of this.failedRemoteRefreshRetries.values()) void timer.dispose();
+    this.failedRemoteRefreshRetries.clear();
+    this.failedRemoteRefreshAttempts.clear();
     this.openProjects.clear();
     this.resolvingProjects.clear();
     this.pendingAccountRefresh.clear();
@@ -322,6 +340,7 @@ export class PullRequestsRegistration implements Disposable {
     this.resolvingProjects.delete(projectId);
     this.pendingAccountRefresh.delete(projectId);
     this.cancelDeferred(projectId);
+    this.clearFailedRemoteRefreshRetry(projectId);
     this.repositoryUnsubscribes.get(projectId)?.();
     this.repositoryUnsubscribes.delete(projectId);
     const removedUrls = this.projectRepositoryUrls.get(projectId);
@@ -417,7 +436,7 @@ export class PullRequestsRegistration implements Disposable {
       }
       failure ??= resolved.error;
     }
-    return err(mapProjectAccountError(host, failure));
+    return err(mapProjectAccountError(host, integrationId, failure));
   }
 
   async deleteProjectData(projectId: string): Promise<void> {
@@ -462,16 +481,49 @@ export class PullRequestsRegistration implements Disposable {
     try {
       // Keyed like the worker, so clones that differ only in spelling share one registration.
       const urls = await this.options.resolveProjectRepositoryUrls(projectId);
+      if (!isCurrent || isCurrent()) this.clearFailedRemoteRefreshRetry(projectId);
       return [...new Set(urls.map((url) => normalizeRepositoryUrl(url) ?? url))];
     } catch (error) {
       if (isCurrent && (!isCurrent() || this.deferWhileHostUnavailable(projectId)))
         return undefined;
-      log.warn('PullRequestsRegistration: failed to resolve project remotes', {
-        projectId,
-        error: String(error),
-      });
-      return [];
+      if (!this.failedRemoteRefreshAttempts.has(projectId))
+        log.warn('PullRequestsRegistration: failed to resolve project remotes', {
+          projectId,
+          error: String(error),
+        });
+      this.scheduleFailedRemoteRefreshRetry(projectId);
+      return undefined;
     }
+  }
+
+  private scheduleFailedRemoteRefreshRetry(projectId: string): void {
+    if (this.failedRemoteRefreshRetries.has(projectId)) return;
+    const attempt = (this.failedRemoteRefreshAttempts.get(projectId) ?? 0) + 1;
+    this.failedRemoteRefreshAttempts.set(projectId, attempt);
+    const clock = this.options.clock ?? systemClock;
+    const delay = Math.min(
+      FAILED_REMOTE_REFRESH_RETRY_CAP_MS,
+      FAILED_REMOTE_REFRESH_RETRY_BASE_MS * 2 ** (attempt - 1)
+    );
+    const timer = clock.schedule(
+      delay,
+      () => {
+        this.failedRemoteRefreshRetries.delete(projectId);
+        if (!this.openProjects.has(projectId)) return;
+        void this.refreshProject(projectId).catch(() => {});
+      },
+      { unref: true }
+    );
+    this.failedRemoteRefreshRetries.set(projectId, timer);
+  }
+
+  private clearFailedRemoteRefreshRetry(projectId: string): void {
+    const timer = this.failedRemoteRefreshRetries.get(projectId);
+    if (timer) {
+      this.failedRemoteRefreshRetries.delete(projectId);
+      void timer.dispose();
+    }
+    this.failedRemoteRefreshAttempts.delete(projectId);
   }
 
   /**
@@ -582,15 +634,17 @@ export class PullRequestsRegistration implements Disposable {
 
 function mapProjectAccountError(
   host: string,
+  integrationId: string,
   failure: { type?: string; message: string } | undefined
 ): PullRequestAuthError {
+  const providerName = integrationPluginRegistry.get(integrationId)?.metadata.name ?? integrationId;
   switch (failure?.type) {
     case 'unconfigured':
       return {
         type: 'auth_required',
         host,
         message: failure.message,
-        hint: 'Connect a GitHub account from settings.',
+        hint: `Connect a ${providerName} account from settings.`,
       };
     case 'disabled':
       return { type: 'integration_disabled', host, message: failure.message };
@@ -598,7 +652,7 @@ function mapProjectAccountError(
       return {
         type: 'account_unresolvable',
         host,
-        message: failure?.message ?? 'No GitHub account resolved for this repository.',
+        message: failure?.message ?? `No ${providerName} account resolved for this repository.`,
       };
   }
 }
