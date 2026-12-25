@@ -929,13 +929,32 @@ describe('automation auto-save with the real branch name hook', () => {
     it("says why nothing is saved when the host's agents cannot be loaded", async () => {
       mocks.agentsLoaded = false;
       await openWith(automation);
-      expect(latest!.saveError).toBeNull();
+      expect(latest!.saveError).toContain("once the host's agents have loaded");
 
       mocks.agentsFailed = true;
       await rerender();
 
       expect(form().canSave).toBe(false);
       expect(latest!.saveError).toContain('agents could not be loaded');
+
+      mocks.agentsFailed = false;
+      mocks.agentsLoaded = true;
+      await rerender();
+
+      expect(form().canSave).toBe(true);
+      expect(latest!.saveError).toBeNull();
+    });
+
+    it('renames an automation while its project is not loaded', async () => {
+      mocks.unavailableProjects.add('project-1');
+      mocks.firstAvailableProjectId = 'project-2';
+      await openWith(automation);
+      expect(form().canSave).toBe(false);
+
+      await act(async () => form().setName('Renamed'));
+      await act(async () => latest!.handleNameBlur());
+
+      expect(saved()).toEqual([{ name: 'Renamed' }]);
     });
 
     it('says why an automation whose agent no longer exists is not saved', async () => {

@@ -268,7 +268,7 @@ export function useAutomationFormState(
       : !agents
         ? agentsFailed
           ? "Changes are not saved because the host's agents could not be loaded."
-          : undefined
+          : "Changes are saved once the host's agents have loaded."
         : provider && !selectedAgent
           ? "This automation's agent is no longer available. Select another agent."
           : undefined;
