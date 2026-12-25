@@ -79,8 +79,7 @@ export type RoleName =
   | 'h3'
   | 'inline-code'
   | 'mention'
-  | 'code'
-  | 'code-lang';
+  | 'code';
 
 export type TypeRole = {
   family: 'sans' | 'mono';
@@ -97,12 +96,8 @@ export type TypeRole = {
 export type ChipConfig = {
   /** Horizontal padding inside the inline-code chip (px). */
   inlineCodePadX: number;
-  /** Vertical padding inside the inline-code chip (px). */
-  inlineCodePadY: number;
   /** Horizontal padding inside the mention chip (px). */
   mentionPadX: number;
-  /** Vertical padding inside the mention chip (px). */
-  mentionPadY: number;
   /** Width reserved for the resolved-mention icon container (px). */
   mentionIconW: number;
   /** Gap between mention icon and mention label text (px). */
@@ -161,13 +156,10 @@ export const DEFAULT_CONFIG: ChatConfig = {
     'inline-code': { family: 'mono', size: 12, weight: 400, lineHeight: 20 },
     mention: { family: 'sans', size: 12, weight: 400, lineHeight: 20 },
     code: { family: 'mono', size: 13, weight: 400, lineHeight: 20 },
-    'code-lang': { family: 'sans', size: 11, weight: 500, lineHeight: 16 },
   },
   chips: {
     inlineCodePadX: 6,
-    inlineCodePadY: 2,
     mentionPadX: 4,
-    mentionPadY: 2,
     mentionIconW: 12,
     mentionIconGap: 4,
   },
@@ -235,50 +227,29 @@ export type ThemeVarKey =
   | 'typeBodyFontSize'
   | 'typeBodyFontWeight'
   | 'typeBodyLineHeight'
-  | 'typeBodyBoldFontFamily'
-  | 'typeBodyBoldFontSize'
   | 'typeBodyBoldFontWeight'
-  | 'typeBodyBoldLineHeight'
-  | 'typeBodyItalicFontFamily'
-  | 'typeBodyItalicFontSize'
-  | 'typeBodyItalicFontWeight'
-  | 'typeBodyItalicFontStyle'
-  | 'typeBodyItalicLineHeight'
-  | 'typeBodyLinkFontFamily'
-  | 'typeBodyLinkFontSize'
   | 'typeBodyLinkFontWeight'
-  | 'typeBodyLinkLineHeight'
   | 'typeH1FontFamily'
   | 'typeH1FontSize'
   | 'typeH1FontWeight'
-  | 'typeH1LineHeight'
   | 'typeH2FontFamily'
   | 'typeH2FontSize'
   | 'typeH2FontWeight'
-  | 'typeH2LineHeight'
   | 'typeH3FontFamily'
   | 'typeH3FontSize'
   | 'typeH3FontWeight'
-  | 'typeH3LineHeight'
   | 'typeInlineCodeFontFamily'
   | 'typeInlineCodeFontSize'
   | 'typeInlineCodeFontWeight'
-  | 'typeInlineCodeLineHeight'
   | 'typeCodeFontFamily'
   | 'typeCodeFontSize'
   | 'typeCodeFontWeight'
   | 'typeCodeLineHeight'
-  | 'typeCodeLangFontFamily'
-  | 'typeCodeLangFontSize'
-  | 'typeCodeLangFontWeight'
-  | 'typeCodeLangLineHeight'
   | 'typeMentionFontFamily'
   | 'typeMentionFontSize'
   | 'typeMentionFontWeight'
   | 'icPadX'
-  | 'icPadY'
-  | 'mentionPadX'
-  | 'mentionPadY';
+  | 'mentionPadX';
 
 /**
  * Map a ChatConfig to the measurement-coupled CSS contract values
@@ -311,61 +282,38 @@ export function toThemeVars(config: ChatConfig): Record<ThemeVarKey, string> {
     typeBodyFontWeight: String(r.body.weight),
     typeBodyLineHeight: px(r.body.lineHeight),
 
-    typeBodyBoldFontFamily: sans,
-    typeBodyBoldFontSize: px(r['body-bold'].size),
     typeBodyBoldFontWeight: String(r['body-bold'].weight),
-    typeBodyBoldLineHeight: px(r['body-bold'].lineHeight),
 
-    typeBodyItalicFontFamily: sans,
-    typeBodyItalicFontSize: px(r['body-italic'].size),
-    typeBodyItalicFontWeight: String(r['body-italic'].weight),
-    typeBodyItalicFontStyle: r['body-italic'].style ?? 'normal',
-    typeBodyItalicLineHeight: px(r['body-italic'].lineHeight),
-
-    typeBodyLinkFontFamily: sans,
-    typeBodyLinkFontSize: px(r['body-link'].size),
     typeBodyLinkFontWeight: String(r['body-link'].weight),
-    typeBodyLinkLineHeight: px(r['body-link'].lineHeight),
 
     typeH1FontFamily: sans,
     typeH1FontSize: px(r.h1.size),
     typeH1FontWeight: String(r.h1.weight),
-    typeH1LineHeight: px(r.h1.lineHeight),
 
     typeH2FontFamily: sans,
     typeH2FontSize: px(r.h2.size),
     typeH2FontWeight: String(r.h2.weight),
-    typeH2LineHeight: px(r.h2.lineHeight),
 
     typeH3FontFamily: sans,
     typeH3FontSize: px(r.h3.size),
     typeH3FontWeight: String(r.h3.weight),
-    typeH3LineHeight: px(r.h3.lineHeight),
 
     typeInlineCodeFontFamily: mono,
     typeInlineCodeFontSize: px(r['inline-code'].size),
     typeInlineCodeFontWeight: String(r['inline-code'].weight),
-    typeInlineCodeLineHeight: px(r['inline-code'].lineHeight),
 
     typeCodeFontFamily: mono,
     typeCodeFontSize: px(r.code.size),
     typeCodeFontWeight: String(r.code.weight),
     typeCodeLineHeight: px(r.code.lineHeight),
 
-    typeCodeLangFontFamily: sans,
-    typeCodeLangFontSize: px(r['code-lang'].size),
-    typeCodeLangFontWeight: String(r['code-lang'].weight),
-    typeCodeLangLineHeight: px(r['code-lang'].lineHeight),
-
     typeMentionFontFamily: sans,
     typeMentionFontSize: px(r.mention.size),
     typeMentionFontWeight: String(r.mention.weight),
 
     icPadX: px(c.inlineCodePadX),
-    icPadY: px(c.inlineCodePadY),
 
     mentionPadX: px(c.mentionPadX),
-    mentionPadY: px(c.mentionPadY),
   };
 }
 
