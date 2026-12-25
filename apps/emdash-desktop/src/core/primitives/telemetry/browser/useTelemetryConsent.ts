@@ -26,18 +26,14 @@ const initialState: TelemetryState = {
 export function useTelemetryConsent() {
   const [state, setState] = useState<TelemetryState>(initialState);
 
-  const applyStatus = useCallback((res: TelemetryStatusResponse | null) => {
-    if (res?.status) {
-      const { envDisabled: envOff, userOptOut, hasKeyAndHost } = res.status;
-      setState({
-        prefEnabled: !envOff && userOptOut !== true,
-        envDisabled: !!envOff,
-        hasKeyAndHost: !!hasKeyAndHost,
-        loading: false,
-      });
-    } else {
-      setState((prev) => ({ ...prev, loading: false }));
-    }
+  const applyStatus = useCallback((res: TelemetryStatusResponse) => {
+    const { envDisabled: envOff, userOptOut, hasKeyAndHost } = res.status;
+    setState({
+      prefEnabled: !envOff && userOptOut !== true,
+      envDisabled: !!envOff,
+      hasKeyAndHost: !!hasKeyAndHost,
+      loading: false,
+    });
   }, []);
 
   const refresh = useCallback(async () => {

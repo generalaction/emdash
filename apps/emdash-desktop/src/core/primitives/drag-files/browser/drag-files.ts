@@ -25,13 +25,6 @@ export type DraggedWorkspaceFile = {
   targetPlatform?: NodePlatform;
 };
 
-type DraggedWorkspaceFileInput = {
-  workspaceId: string;
-  /** Absolute paths in the workspace environment where the target agent runs. */
-  targetPaths: string[];
-  targetPlatform?: NodePlatform;
-};
-
 // Electron/Chromium can mangle custom-MIME payloads on drop (getData returns
 // whitespace), so the payload also travels through this module-level store —
 // drag source and same-window drop targets share the renderer. Consumers still
@@ -41,14 +34,8 @@ let draggedWorkspaceFile: DraggedWorkspaceFile | null = null;
 
 export function setDraggedWorkspaceFile(
   dataTransfer: DataTransfer,
-  input: DraggedWorkspaceFileInput
+  payload: DraggedWorkspaceFile
 ): void {
-  const payload: DraggedWorkspaceFile = {
-    workspaceId: input.workspaceId,
-    targetPaths: input.targetPaths,
-    targetPlatform: input.targetPlatform,
-  };
-
   draggedWorkspaceFile = payload;
   dataTransfer.setData(WORKSPACE_FILE_DRAG_TYPE, JSON.stringify(payload));
   dataTransfer.setData('text/plain', payload.targetPaths.join(' '));

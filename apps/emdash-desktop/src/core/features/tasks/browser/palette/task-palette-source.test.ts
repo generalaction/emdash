@@ -58,7 +58,6 @@ describe('task palette source', () => {
           projectId: 'project-1',
           taskId: 'task-active',
           conversationId: 'conversation-unseen',
-          keepCurrentTask: true,
         },
       },
       {

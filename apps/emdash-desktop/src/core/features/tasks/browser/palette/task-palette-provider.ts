@@ -23,7 +23,6 @@ export type TaskPaletteTarget =
       readonly projectId: string;
       readonly taskId: string;
       readonly conversationId: string;
-      readonly keepCurrentTask: boolean;
     };
 
 export interface TaskPaletteMatch extends PaletteProviderMatch {
@@ -33,7 +32,6 @@ export interface TaskPaletteMatch extends PaletteProviderMatch {
 export interface TaskPaletteNotification {
   readonly id: string;
   readonly title: string;
-  readonly subtitle?: string;
   readonly target: TaskPaletteTarget;
 }
 
@@ -58,7 +56,6 @@ export function createTaskPaletteProviderDef({
       const notifications = source.notifications(context).map((notification): TaskPaletteMatch => ({
         id: `notification:${notification.id}`,
         title: notification.title,
-        subtitle: notification.subtitle,
         section: 'Notifications',
         relevance: { band: 'exact', score: 1 },
         target: notification.target,

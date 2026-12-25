@@ -90,16 +90,12 @@ export function ThemeProvider({
     }
   }, [theme, isLoading]);
 
-  const setTheme = (newTheme: Theme) => {
-    onThemeChange(newTheme);
-  };
-
   useEffect(() => {
     if (!isLoading) onThemeApplied?.(effectiveTheme);
   }, [effectiveTheme, isLoading, onThemeApplied]);
 
   return (
-    <ThemeContext.Provider value={{ theme, setTheme, effectiveTheme }}>
+    <ThemeContext.Provider value={{ theme, setTheme: onThemeChange, effectiveTheme }}>
       {/* Context-only @emdash/ui provider: the app's applyTheme above stays the
           sole DOM class writer; this makes @emdash/ui's useTheme() (needed by
           theme-aware components like markdown/shiki) work app-wide. */}

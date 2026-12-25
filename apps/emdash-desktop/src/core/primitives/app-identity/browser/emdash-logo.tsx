@@ -14,11 +14,9 @@ export const EMDASH_PATHS = [
 export function EmdashLogo({
   className,
   height = NATURAL_HEIGHT,
-  color = 'currentColor',
 }: {
   className?: string;
   height?: number;
-  color?: string;
 }) {
   const width = (height / NATURAL_HEIGHT) * NATURAL_WIDTH;
 
@@ -27,7 +25,7 @@ export function EmdashLogo({
       width={width}
       height={height}
       viewBox="0 0 499 70"
-      fill={color}
+      fill="currentColor"
       className={className}
       xmlns="http://www.w3.org/2000/svg"
     >

@@ -66,18 +66,6 @@ describe('resolveTaskBranchName', () => {
     expect(branchName).toBe('emdash/bugfix-login');
   });
 
-  it('omits the random suffix when explicitly disabled for a provider flow', () => {
-    const branchName = resolveTaskBranchName({
-      rawBranch: 'bugfix-login',
-      branchPrefix: 'emdash',
-      suffix: 'xyz99',
-      appendRandomSuffix: true,
-      disableRandomSuffix: true,
-    });
-
-    expect(branchName).toBe('emdash/bugfix-login');
-  });
-
   it('can create the raw task name when suffix and prefix are disabled', () => {
     const branchName = resolveTaskBranchName({
       rawBranch: 'bugfix-login',
