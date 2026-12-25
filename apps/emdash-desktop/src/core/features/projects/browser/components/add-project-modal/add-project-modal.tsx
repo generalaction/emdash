@@ -157,7 +157,6 @@ export const AddProjectModal = observer(function AddProjectModal({
     () => createRequiredProviderAccountSelectState(undefined, githubAccounts ?? []),
     [githubAccounts]
   );
-  const selectedGitHubAccountId = githubAccountSelect.selectedAccountId;
   const defaultGitHubAccountId = defaultGitHubAccountSelect.selectedAccountId;
   const gitlabAccountSelect = useMemo(
     () => createRequiredProviderAccountSelectState(gitlabAccountOverride, gitlabAccounts ?? []),
@@ -310,8 +309,6 @@ export const AddProjectModal = observer(function AddProjectModal({
           repositoryVisibility: createRepositoryState.repositoryVisibility,
           repositoryProvider,
           repositoryAccountId: repositoryAccountSelect.selectedAccountId ?? undefined,
-          githubAccountId:
-            repositoryProvider === 'github' ? (selectedGitHubAccountId ?? undefined) : undefined,
         };
         break;
       case 'clone':

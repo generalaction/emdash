@@ -2,7 +2,7 @@ import { DropdownMenu, toast } from '@emdash/ui/react/primitives';
 import { Check, Loader2, MoreHorizontal, X } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import type { HostDependencyInstallation } from '@core/features/agents/api/browser/use-agent-installation-statuses';
-import type { AgentPayload, InstallOption, SelectedSource } from '@core/primitives/agents/api';
+import type { InstallOption, SelectedSource } from '@core/primitives/agents/api';
 import { resolveActiveInstallation, sourceKey } from '@core/primitives/agents/api';
 import { InstalledBadge, RecommendedBadge, UsedBadge } from './agent-status-badge';
 import { buildSourceRows, provenanceLabel } from './installation-sources';
@@ -11,8 +11,6 @@ export type InstallationState = 'found' | 'not-found' | 'uninstalled' | 'checkin
 
 export type DependencyInstallationStatusCardProps = {
   vm: HostDependencyInstallation;
-  /** Full agent payload; used to detect when automatic updates are unavailable. */
-  agentPayload?: AgentPayload;
   /** Platform-specific install options from the agent. */
   installOptions: InstallOption[];
   /** The currently selected source (renderer-local intent). */
@@ -25,28 +23,16 @@ export type DependencyInstallationStatusCardProps = {
 
 export const DependencyInstallationStatusCard = observer(function DependencyInstallationStatusCard({
   vm,
-  agentPayload,
   installOptions,
   selectedSource,
   state,
   onSelectSource,
 }: DependencyInstallationStatusCardProps) {
-  const { installations, refresh, fetchLatestVersion, uninstall, isUninstalling } = vm;
+  const { installations, refresh } = vm;
 
   const selectedInstall = resolveActiveInstallation(installations, selectedSource);
   const versionText =
     state === 'found' && selectedInstall?.version ? `v${selectedInstall.version}` : null;
-
-  // Show the "no automatic updates" hint when the used installation is not manageable
-  // for a package-manager strategy (i.e., we can't determine which PM to call).
-  const updates = agentPayload?.capabilities.hostDependency.updates;
-  const strategyKind = updates?.kind === 'supported' ? updates.update.kind : 'none';
-  const showNoAutoUpdateHint =
-    state === 'found' && !selectedInstall?.manageable && strategyKind === 'package-manager';
-
-  const uninstallDescriptor = agentPayload?.capabilities.hostDependency.uninstall;
-  const canUninstall =
-    !!uninstallDescriptor && uninstallDescriptor.kind !== 'none' && state === 'found';
 
   const sourceRows = buildSourceRows(installOptions, installations);
   const selectedKey = sourceKey(selectedSource);
@@ -162,44 +148,9 @@ export const DependencyInstallationStatusCard = observer(function DependencyInst
             >
               Refresh
             </DropdownMenu.Item>
-            <DropdownMenu.Item
-              onClick={() => {
-                void toast.promise(fetchLatestVersion(), {
-                  loading: 'Checking for updates...',
-                  success: 'Checked for updates',
-                  error: 'Failed to check for updates',
-                });
-              }}
-            >
-              Check for updates
-            </DropdownMenu.Item>
-            {canUninstall && (
-              <>
-                <DropdownMenu.Separator />
-                <DropdownMenu.Item
-                  variant="destructive"
-                  disabled={isUninstalling}
-                  onClick={() => {
-                    const name = agentPayload?.name ?? 'Agent';
-                    void toast.promise(uninstall(), {
-                      loading: `Uninstalling ${name}...`,
-                      success: `${name} successfully uninstalled`,
-                      error: `Failed to uninstall ${name}`,
-                    });
-                  }}
-                >
-                  Uninstall
-                </DropdownMenu.Item>
-              </>
-            )}
           </DropdownMenu.Content>
         </DropdownMenu.Root>
       </div>
-      {showNoAutoUpdateHint && (
-        <p className="px-1 text-xs text-foreground-muted">
-          Automatic updates are not available for this installation.
-        </p>
-      )}
     </div>
   );
 });

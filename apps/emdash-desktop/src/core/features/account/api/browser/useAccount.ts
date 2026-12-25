@@ -11,6 +11,8 @@ export function useAccountSession() {
     queryFn: async () => (await getAccountClient()).getSession(),
     staleTime: 30_000,
     refetchOnWindowFocus: true,
+    // App startup waits for this query, so a failing read must settle quickly.
+    retry: 1,
   });
 }
 

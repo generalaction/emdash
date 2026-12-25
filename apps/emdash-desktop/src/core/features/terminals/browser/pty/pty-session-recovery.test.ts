@@ -862,6 +862,32 @@ describe('input while the session cannot send', () => {
 });
 
 describe('retained terminal attachment recovery', () => {
+  it('resize during outage is sent when the host returns on the same generation', async () => {
+    let hostReady = true;
+    const resize = vi.fn();
+    const session = new PtySession(
+      'terminal',
+      undefined,
+      undefined,
+      undefined,
+      { connect: () => () => {}, resize },
+      () => hostReady
+    );
+    await session.connect();
+    const pty = session.pty as unknown as { connector: FrontendPtyConnector };
+
+    hostReady = false;
+    pty.connector.resize?.(100, 40);
+    session.resumeIfRequested();
+    expect(resize).not.toHaveBeenCalled();
+
+    hostReady = true;
+    session.resumeIfRequested();
+    session.resumeIfRequested();
+    expect(resize.mock.calls).toEqual([[100, 40]]);
+    session.dispose();
+  });
+
   it('retries failed reconciliation without replacing the displayed terminal', async () => {
     const prepare = vi.fn(async () => {});
     const session = new PtySession('terminal', prepare);

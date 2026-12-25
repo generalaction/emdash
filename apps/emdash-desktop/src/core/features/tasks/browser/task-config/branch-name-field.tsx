@@ -1,4 +1,5 @@
 import { Input, Label, Switch } from '@emdash/ui/react/primitives';
+import { BRANCH_EXISTS_REASON } from '@core/features/tasks/api/browser/create-task-modal/use-workspace-config';
 import type { BranchNameState } from '@core/features/tasks/browser/create-task-modal/use-branch-name';
 import { useTaskConfig } from '@core/features/tasks/contributions/browser/task-config/task-config-context';
 
@@ -31,13 +32,14 @@ export function BranchNameField({
           <Input
             bare
             value={branchName}
+            aria-invalid={branchAlreadyExists}
             onChange={(e) => setBranchName(e.target.value)}
             placeholder="branch-name"
             className="px-0"
           />
           {branchAlreadyExists && (
-            <p className="text-muted-foreground mt-1 text-xs">
-              This branch already exists — the task will check it out instead of creating a new one.
+            <p role="alert" className="mt-1 text-xs text-foreground-destructive">
+              {BRANCH_EXISTS_REASON}
             </p>
           )}
         </>

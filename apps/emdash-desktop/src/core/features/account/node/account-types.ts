@@ -20,6 +20,8 @@ export interface CachedProfile {
 
 export interface SignInResult {
   user: AccountUser;
+  /** Why the provider token could not be stored. The Emdash session was saved. */
+  providerTokenWarning?: string;
 }
 
 export interface LinkProviderAccountResult {

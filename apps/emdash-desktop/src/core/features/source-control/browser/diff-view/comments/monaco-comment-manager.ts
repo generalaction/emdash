@@ -11,7 +11,8 @@ const COMMENT_ZONE_HEIGHT_PX = 140 + 24;
 
 interface MonacoCommentManagerOptions {
   getComments: () => DraftComment[];
-  onAddComment: (lineNumber: number, content: string, lineContent?: string) => void | Promise<void>;
+  /** Returns false when the comment was refused; its text then stays in the open input. */
+  onAddComment: (lineNumber: number, content: string, lineContent?: string) => boolean;
   onEditComment: (id: string, content: string) => void | Promise<void>;
   onDeleteComment: (id: string) => void | Promise<void>;
 }
@@ -275,9 +276,8 @@ export class MonacoCommentManager {
     this.inputRoot.render(
       React.createElement(CommentInput, {
         lineNumber,
-        onSubmit: async (content) => {
-          await this.options.onAddComment(lineNumber, content, lineContent);
-          this.hideInput();
+        onSubmit: (content) => {
+          if (this.options.onAddComment(lineNumber, content, lineContent)) this.hideInput();
         },
         onCancel: () => this.hideInput(),
       })

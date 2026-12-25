@@ -5,6 +5,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { describe, expect, it, vi } from 'vitest';
 import { Markdown } from './markdown';
 import { sanitizeSchema } from './sanitize-schema';
+import * as styles from './markdown.css';
 
 describe('Markdown', () => {
   describe('sanitize-before-KaTeX pipeline', () => {
@@ -169,6 +170,28 @@ describe('Markdown', () => {
   });
 
   describe('code blocks', () => {
+    it.each(['full', 'compact'] as const)('mermaid fence is not wrapped in pre (%s)', (variant) => {
+      const { container } = render(
+        <Markdown variant={variant} content={'```mermaid\ngraph TD\n  A --> B\n```'} />
+      );
+      const preview = container.querySelector('[aria-label="Expand Mermaid diagram preview"]');
+      expect(preview).not.toBeNull();
+      expect(preview!.closest('pre')).toBeNull();
+    });
+
+    it.each([
+      ['full', styles.codeBlockFull, styles.inlineCodeFull],
+      ['compact', styles.codeBlockCompact, styles.inlineCodeCompact],
+    ] as const)('fence without language renders as a block (%s)', (variant, block, inline) => {
+      const { container } = render(
+        <Markdown variant={variant} content={'```\nfoo\nbar\n```\n\nand `inline`'} />
+      );
+      const fenced = container.querySelector('pre > code');
+      expect(fenced?.className).toBe(block);
+      expect(fenced?.textContent?.trimEnd()).toBe('foo\nbar');
+      expect(container.querySelector('p > code')?.className).toBe(inline);
+    });
+
     it('highlights fenced code asynchronously with CSS-var token colors', async () => {
       const { container } = render(
         <Markdown variant="full" content={'```ts\nconst answer = 42;\n```'} />

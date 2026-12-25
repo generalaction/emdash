@@ -1,4 +1,4 @@
-import { MicroLabel, Sheet } from '@emdash/ui/react/primitives';
+import { Button, MicroLabel, Sheet } from '@emdash/ui/react/primitives';
 import { observer } from 'mobx-react-lite';
 import { hostRefFromConnectionId } from '@core/features/agents/api/browser/client';
 import { useAgentSettings } from '@core/features/agents/api/browser/use-agent-settings';
@@ -40,7 +40,8 @@ const AgentDetailSheetContent = observer(function AgentDetailSheetContent({
   const {
     value: storedConfig,
     isOverridden,
-    isLoading,
+    isError,
+    refetch,
     update,
     reset,
   } = useAgentSettings(agentId, host);
@@ -71,7 +72,6 @@ const AgentDetailSheetContent = observer(function AgentDetailSheetContent({
               agentPayload={agentPayload}
               installOptions={agentPayload.installOptions}
               installDocs={agentPayload.installDocs}
-              hideOverrideOptions={!isInstalled || isRemote}
             />
             {isInstalled && <AgentHooksSection agent={agentPayload} host={host} />}
             {isInstalled && <AgentTrustSection agent={agentPayload} />}
@@ -81,11 +81,19 @@ const AgentDetailSheetContent = observer(function AgentDetailSheetContent({
           </div>
         )}
       </div>
-      {agentPayload && isInstalled && (
+      {/* Saving replaces the whole config, so nothing may be edited before it has been read. */}
+      {isInstalled && !storedConfig && isError && (
+        <div className="flex items-center justify-between gap-2 px-4 pt-4 text-xs text-foreground-muted">
+          Could not load the advanced settings.
+          <Button type="button" variant="secondary" size="xs" onClick={() => void refetch()}>
+            Try again
+          </Button>
+        </div>
+      )}
+      {isInstalled && storedConfig && (
         <InstalledAgentContent
           storedConfig={storedConfig}
           isOverridden={isOverridden}
-          isLoading={isLoading}
           update={update}
           reset={reset}
         />

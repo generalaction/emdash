@@ -39,6 +39,7 @@ export class PreviewServerStore implements Disposable {
   private started = false;
   private hasObserved = false;
   private unsubscribeEvents: (() => void) | undefined;
+  private subscribing = false;
   private readonly disposeHostReaction: () => void;
 
   constructor({ projectId, workspaceId, connectionId, hostAccess }: PreviewServerStoreOptions) {
@@ -165,9 +166,29 @@ export class PreviewServerStore implements Disposable {
   }
 
   private async subscribeEvents(): Promise<void> {
-    if (this.hostAccess?.liveAction.kind === 'disabled') return;
+    // A pending subscription is checked against the current state when it resolves, so a host
+    // change meanwhile needs no second one.
+    if (this.subscribing || this.isHostUnavailable()) return;
+    this.subscribing = true;
+    try {
+      const unsubscribe = await this.openEventSubscription();
+      if (!this.started || this.isHostUnavailable()) {
+        unsubscribe();
+        return;
+      }
+      this.unsubscribeEvents = unsubscribe;
+    } finally {
+      this.subscribing = false;
+    }
+  }
+
+  private isHostUnavailable(): boolean {
+    return this.hostAccess?.liveAction.kind === 'disabled';
+  }
+
+  private async openEventSubscription(): Promise<() => void> {
     const client = await getPreviewServersClient();
-    const unsubscribe = await client.events.subscribe(undefined, {
+    return client.events.subscribe(undefined, {
       onEvent: (event) => {
         runInAction(() => {
           this.hasObserved = true;
@@ -188,11 +209,6 @@ export class PreviewServerStore implements Disposable {
       },
       onGap: () => this.serversResource.invalidate(),
     });
-    if (!this.started) {
-      unsubscribe();
-      return;
-    }
-    this.unsubscribeEvents = unsubscribe;
   }
 }
 

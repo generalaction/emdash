@@ -1,6 +1,10 @@
 import type { HostDependencyView } from '@emdash/core/services/host-dependencies/node';
 import { describe, expect, it } from 'vitest';
-import { buildAgentMetadataList, toAgentInstallationStatus } from './agent-payload-builder';
+import {
+  buildAgentMetadataList,
+  buildAgentPayload,
+  toAgentInstallationStatus,
+} from './agent-payload-builder';
 
 describe('toAgentInstallationStatus', () => {
   it('maps host install options into the renderer status payload', () => {
@@ -31,6 +35,37 @@ describe('toAgentInstallationStatus', () => {
     expect(toAgentInstallationStatus('fake-agent', 'ssh-1', view).installOptions).toEqual(
       view.installOptions
     );
+  });
+});
+
+describe('install options in the renderer payload', () => {
+  it('leaves out the update and uninstall commands the host runtime runs', async () => {
+    const option = { method: 'npm', command: 'npm i -g claude', elevation: 'on-failure' } as const;
+    const view: HostDependencyView = {
+      hostId: 'host-1',
+      definition: {
+        id: 'claude',
+        name: 'Claude',
+        category: 'agent',
+        binaryNames: ['claude'],
+        status: 'active',
+      },
+      installOptions: [
+        { ...option, updateCommand: 'npm update -g claude', uninstallCommand: 'npm rm -g claude' },
+      ],
+      selection: null,
+      candidates: [],
+      resolved: null,
+      status: 'missing',
+      checkedAt: 1,
+    };
+    const settings = { getItemWithMeta: async () => ({}) } as never;
+    const snapshot = { dependencies: { claude: view } } as never;
+
+    expect(toAgentInstallationStatus('claude', undefined, view).installOptions).toEqual([option]);
+    expect((await buildAgentPayload(settings, 'claude', snapshot))?.installOptions).toEqual([
+      option,
+    ]);
   });
 });
 

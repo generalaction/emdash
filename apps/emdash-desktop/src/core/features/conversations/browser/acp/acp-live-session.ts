@@ -103,6 +103,7 @@ export class AcpLiveSession {
   private readonly usableState = observable.box(false);
   private validation = 0;
   private readonly refreshStates: () => Promise<void>;
+  private readonly refreshSessionState: () => Promise<void>;
 
   get usable(): boolean {
     return this.usableState.get();
@@ -157,6 +158,7 @@ export class AcpLiveSession {
     this.plan = plan;
     this.terminals = terminals;
     this.mcpServers = mcpServers;
+    this.refreshSessionState = () => state.refresh();
     this.refreshStates = async () => {
       for (const ancillary of [config, usage, plan, terminals, mcpServers]) {
         void ancillary.refresh().catch(() => {});
@@ -217,6 +219,11 @@ export class AcpLiveSession {
     );
     if (result.success) this.startMode = 'resume';
     return result;
+  }
+
+  /** Reads the session state from the host again: a pushed update may still be on its way. */
+  refreshState(): Promise<void> {
+    return withTimeout(this.refreshSessionState(), 'Timed out refreshing ACP session state');
   }
 
   loadHistory(before?: number, limit = 50) {
@@ -296,7 +303,16 @@ export class AcpLiveSession {
       onFlush: (listener) => store.onFlush(listener),
     };
     this.terminalLogs.set(terminalId, { replica, output });
-    await replica.ready;
+    try {
+      await replica.ready;
+    } catch (error) {
+      // Its log catches up only if more output arrives. Let the next caller load it afresh.
+      if (this.terminalLogs.get(terminalId)?.replica === replica) {
+        this.terminalLogs.delete(terminalId);
+      }
+      void replica.dispose();
+      throw error;
+    }
     if (this.disposed) void replica.dispose();
     return output;
   }

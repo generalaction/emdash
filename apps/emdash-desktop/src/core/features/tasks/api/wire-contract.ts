@@ -64,11 +64,12 @@ export const tasksWireContract = defineContract({
       taskIds: z.array(z.string()),
       options: z.custom<DeleteTaskOptions>().optional(),
     }),
-    // Tasks that were deleted while their worktree stayed on the host, one message each, and
-    // the tasks whose worktree this deletion removed from disk.
+    // Tasks that were deleted while their worktree stayed on the host, one message each, the
+    // tasks whose worktree this deletion removed from disk, and the tasks that were not deleted.
     output: z.object({
       worktreeErrors: z.array(z.string()),
       removedWorktreeTaskIds: z.array(z.string()),
+      failures: z.array(z.object({ taskId: z.string(), message: z.string() })),
     }),
     callTimeoutMs: 0,
   }),

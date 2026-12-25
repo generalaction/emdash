@@ -17,15 +17,17 @@ function InfoTooltip({ children }: { children: React.ReactNode }) {
   return (
     <Tooltip.Provider>
       <Tooltip.Root>
-        <Tooltip.Trigger>
-          <button
-            type="button"
-            className="text-foreground-muted hover:text-foreground"
-            aria-label="More information"
-          >
-            <Info className="size-3.5" aria-hidden="true" />
-          </button>
-        </Tooltip.Trigger>
+        <Tooltip.Trigger
+          render={
+            <button
+              type="button"
+              className="text-foreground-muted hover:text-foreground"
+              aria-label="More information"
+            >
+              <Info className="size-3.5" aria-hidden="true" />
+            </button>
+          }
+        />
         <Tooltip.Content side="top" className="max-w-[260px] text-xs">
           {children}
         </Tooltip.Content>

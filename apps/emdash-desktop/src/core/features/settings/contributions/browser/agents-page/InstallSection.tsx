@@ -6,7 +6,6 @@ import { hostRefFromConnectionId } from '@core/features/agents/api/browser/clien
 import { useAgentInstallationStatus } from '@core/features/agents/api/browser/use-agent-installation-statuses';
 import { DependencyInstallationStatusCard } from '@core/features/settings/browser/agents-page/DependencyInstallationStatusCard';
 import type { InstallationState } from '@core/features/settings/browser/agents-page/DependencyInstallationStatusCard';
-import { DependencyInstallationUpdateCard } from '@core/features/settings/browser/agents-page/DependencyInstallationUpdateCard';
 import {
   findInstallation,
   refFromUsed,
@@ -23,7 +22,7 @@ import type {
 
 export type InstallSectionProps = {
   agentId: string;
-  /** SSH connection id; when provided, install/update/status operate on the remote host. */
+  /** SSH connection id; when provided, install/status operate on the remote host. */
   connectionId?: string;
   /** Full agent payload used to hydrate the hook before the first probe. */
   agentPayload: AgentPayload | undefined;
@@ -31,8 +30,6 @@ export type InstallSectionProps = {
   installOptions: InstallOption[];
   /** Link to installation documentation, null if not set. */
   installDocs?: string | null;
-  /** @deprecated No-op; override options are always visible in the source menu. */
-  hideOverrideOptions?: boolean;
   compact?: boolean;
 };
 
@@ -73,7 +70,6 @@ export const InstallSection = observer(function InstallSection({
   agentPayload,
   installOptions,
   installDocs,
-  hideOverrideOptions,
   compact,
 }: InstallSectionProps) {
   const installationGuide = installDocs ? (
@@ -94,7 +90,6 @@ export const InstallSection = observer(function InstallSection({
       connectionId={connectionId}
       agentPayload={agentPayload}
       installOptions={installOptions}
-      hideOverrideOptions={hideOverrideOptions}
       compact={compact}
     />
   );
@@ -124,7 +119,6 @@ const LocalInstallSection = observer(function LocalInstallSection({
   connectionId,
   agentPayload,
   installOptions,
-  hideOverrideOptions: _hideOverrideOptions,
   compact = false,
 }: InstallSectionProps) {
   const vm = useAgentInstallationStatus(
@@ -139,10 +133,10 @@ const LocalInstallSection = observer(function LocalInstallSection({
 
   // A completed install returns to the active source; background probes leave override drafts alone.
   useEffect(() => {
-    if (vm.status === 'available' && !vm.isInstalling && !vm.isUpdating) {
+    if (vm.status === 'available' && !vm.isInstalling) {
       setSourceDraft((draft) => (draft?.kind === 'method' ? null : draft));
     }
-  }, [vm.used, vm.status, vm.isInstalling, vm.isUpdating]);
+  }, [vm.used, vm.status, vm.isInstalling]);
 
   // Persisted override values used as initial inputs for the override card.
   const initialPath = useMemo(() => {
@@ -214,20 +208,11 @@ const LocalInstallSection = observer(function LocalInstallSection({
     <div className="space-y-2">
       <DependencyInstallationStatusCard
         vm={vm}
-        agentPayload={agentPayload}
         installOptions={installOptions}
         selectedSource={selectedSource}
         state={state}
         onSelectSource={onSelectSource}
       />
-
-      {state === 'found' && (
-        <DependencyInstallationUpdateCard
-          agentId={agentId}
-          agentPayload={agentPayload}
-          compact={compact}
-        />
-      )}
 
       {state !== 'found' && !isOverrideRef(selectedSource) && (
         <InstallDependencyCard

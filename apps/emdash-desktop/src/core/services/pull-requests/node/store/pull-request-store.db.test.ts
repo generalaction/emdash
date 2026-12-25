@@ -34,13 +34,17 @@ describe('pull request schema', () => {
     expect(columnNames('sync_cursors')).not.toContain('account_key');
   });
 
-  it('rebuilds derived data when the fingerprint changes', async () => {
+  it.each([
+    ['the schema changes', schemaFingerprint - 1],
+    // Builds with #3869 alone cached deleted-fork heads as the base repository at this version.
+    ['the same schema was cached by an older data revision', schemaFingerprint],
+  ])('rebuilds derived data when %s', async (_case, cachedVersion) => {
     const directory = await mkdtemp(join(tmpdir(), 'emdash-pr-store-'));
     cleanups.push(async () => await rm(directory, { recursive: true, force: true }));
     const path = join(directory, 'pull-requests.db');
     const first = pullRequestSqliteStore.open(path);
     new PullRequestStore(first).registerRepository('https://github.com/emdash/emdash');
-    first.connection.exec(`PRAGMA user_version = ${schemaFingerprint - 1}`);
+    first.connection.exec(`PRAGMA user_version = ${cachedVersion}`);
     first.close();
 
     const reopened = pullRequestSqliteStore.open(path);

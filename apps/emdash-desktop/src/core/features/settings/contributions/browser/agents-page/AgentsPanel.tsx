@@ -1,4 +1,5 @@
 import { PageLayout } from '@emdash/ui/react/patterns';
+import { toast } from '@emdash/ui/react/primitives';
 import React, { useCallback, useMemo, useState } from 'react';
 import { hostRefFromConnectionId } from '@core/features/agents/api/browser/client';
 import { useAgentInstallationStatuses } from '@core/features/agents/api/browser/use-agent-installation-statuses';
@@ -29,9 +30,9 @@ export function AgentsPanel({
 
   const handleRefresh = useCallback(() => {
     setRefreshing(true);
-    probeAll(undefined, {
-      onSettled: () => setRefreshing(false),
-    });
+    void probeAll()
+      .catch(() => toast.error('Failed to refresh installations'))
+      .finally(() => setRefreshing(false));
   }, [probeAll]);
 
   const list = (

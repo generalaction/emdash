@@ -454,6 +454,62 @@ describe('ProjectSettingsService personal lifecycle writes', () => {
   });
 });
 
+describe('ProjectSettingsService change events', () => {
+  const save = {
+    gitIdentity: { stored: { baseRemote: 'origin' } },
+    environment: { personal: { env: { TOKEN: 'x' } } },
+    placement: { stored: { worktreeRoot: '/tmp/worktrees' } },
+  };
+
+  function observed() {
+    const context = fixture();
+    const changed = vi.fn();
+    context.service.on('project-settings:changed', changed);
+    return { ...context, changed };
+  }
+
+  it('emits settings-changed once after a full save', async () => {
+    const { service, changed } = observed();
+
+    expect((await service.updateProjectSettings('project-1', save)).success).toBe(true);
+
+    expect(changed).toHaveBeenCalledExactlyOnceWith({ projectId: 'project-1' });
+  });
+
+  it('emits settings-changed after a partial save', async () => {
+    const { service, changed, patch, hostPatch, patchPersonalProjectConfig } = observed();
+    patchPersonalProjectConfig.mockResolvedValueOnce(err({ type: 'io' }) as never);
+
+    await expect(service.updateProjectSettings('project-1', save)).resolves.toEqual(
+      err({ type: 'error' })
+    );
+
+    expect(patch).toHaveBeenCalledOnce();
+    expect(hostPatch).not.toHaveBeenCalled();
+    expect(changed).toHaveBeenCalledExactlyOnceWith({ projectId: 'project-1' });
+  });
+
+  it('emits settings-changed when a later write throws', async () => {
+    const { service, changed, hostPatch } = observed();
+    hostPatch.mockRejectedValueOnce(new Error('connection lost'));
+
+    await expect(service.updateProjectSettings('project-1', save)).rejects.toThrow(
+      'connection lost'
+    );
+
+    expect(changed).toHaveBeenCalledExactlyOnceWith({ projectId: 'project-1' });
+  });
+
+  it('stays quiet when nothing was stored', async () => {
+    const { service, changed, patch } = observed();
+    patch.mockResolvedValueOnce(err({ type: 'error' }) as never);
+
+    expect((await service.updateProjectSettings('project-1', save)).success).toBe(false);
+
+    expect(changed).not.toHaveBeenCalled();
+  });
+});
+
 describe('ProjectSettingsService sharing orchestration', () => {
   it('writes, refreshes, then clears exactly the fields that were written', async () => {
     const { service, refreshProjectConfig, patchPersonalProjectConfig } = fixture();

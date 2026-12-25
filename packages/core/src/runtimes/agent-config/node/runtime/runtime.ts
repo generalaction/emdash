@@ -55,7 +55,9 @@ export class AgentConfigRuntime {
     });
     this.install.initialize();
     void this.mcp.initialize();
-    void this.skills.initialize();
+    void this.skills.initialize().catch((error) => {
+      this.deps.logger.error('AgentConfigRuntime: failed to initialize skills', { error });
+    });
   }
 
   agentsLiveHost(): AgentConfigAgentsLiveHost {

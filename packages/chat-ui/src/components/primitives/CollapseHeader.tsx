@@ -1,7 +1,7 @@
 /**
  * CollapseHeader — shared collapsible-row header primitive.
  *
- * Renders a `role="button"` container with:
+ * Renders a `<button>` with:
  *   - `data-collapse-id` for the ChatRoot click-delegation handler
  *   - `aria-expanded` reflecting the current expanded state
  *   - `text-shimmer` class while the row is active/running
@@ -47,10 +47,10 @@ export type CollapseHeaderProps = {
 
 export function CollapseHeader(props: CollapseHeaderProps) {
   return (
-    <div
+    <button
+      type="button"
       class={collapseHeader}
       style={{ height: `${props.height}px` }}
-      role="button"
       aria-expanded={props.expanded ? 'true' : 'false'}
       data-collapse-id={props.id}
     >
@@ -80,6 +80,6 @@ export function CollapseHeader(props: CollapseHeaderProps) {
           <IconShieldAlert />
         </span>
       </Show>
-    </div>
+    </button>
   );
 }

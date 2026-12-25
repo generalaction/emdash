@@ -227,6 +227,23 @@ describe('message content visibility', () => {
     expect(lineRect.bottom).toBeLessThanOrEqual(cardRect.bottom);
   });
 
+  it('strikethrough text is drawn with a line through', async () => {
+    const text = 'keep ~~old~~ and [~~gone~~](https://example.com/)\n\n# ~~title~~';
+    const h = mount([turn(text, 'assistant')]);
+    await paint();
+    const decoration = (content: string) => {
+      const fragment = prose(h.host)
+        .flatMap((block) => Array.from(block.querySelectorAll('span, a')))
+        .find((el) => el.childElementCount === 0 && el.textContent?.trim() === content);
+      expect(fragment, content).toBeDefined();
+      return getComputedStyle(fragment!).textDecorationLine;
+    };
+    expect(decoration('keep')).toBe('none');
+    expect(decoration('old')).toBe('line-through');
+    expect(decoration('gone')).toBe('underline line-through');
+    expect(decoration('title')).toBe('line-through');
+  });
+
   it('keeps an attachment-only user message visible without inventing prose', async () => {
     const transcript = turn('');
     transcript.items = [

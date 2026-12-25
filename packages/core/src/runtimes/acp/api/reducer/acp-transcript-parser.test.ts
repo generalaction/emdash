@@ -408,6 +408,26 @@ describe('AcpTranscriptParser', () => {
     });
   });
 
+  it('completed tool_call with text content shows output', () => {
+    const p = new AcpTranscriptParser(deps());
+    p.push(userChunk('u1', 'run it'));
+    p.push({
+      sessionUpdate: 'tool_call',
+      sessionId: 'sess-1',
+      toolCallId: 'exec-1',
+      title: 'printf "hello"',
+      kind: 'execute',
+      status: 'completed',
+      content: [{ type: 'content', content: { type: 'text', text: 'hello' } }],
+    } as unknown as SessionUpdate);
+
+    expect(p.activeTurn?.items.find((i) => i.kind === 'execute-tool-call')).toMatchObject({
+      command: 'printf "hello"',
+      outputText: 'hello',
+      status: 'done',
+    });
+  });
+
   it('preserves provider execute descriptions as inputSummary', () => {
     const p = new AcpTranscriptParser(deps());
     p.push(userChunk('u1', 'install dependencies'));
