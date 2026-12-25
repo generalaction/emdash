@@ -1,3 +1,4 @@
+import '@emdash/ui/style.css';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, render } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
@@ -17,6 +18,7 @@ vi.mock('@core/features/settings/browser/use-installed-fonts', () => ({
   useInstalledFonts: () => ({ fonts: [], isLoading: false }),
 }));
 vi.mock('@core/features/terminals/api/browser/use-terminal-shell-availability', () => ({
+  DEFAULT_TERMINAL_SHELL_AVAILABILITY: [],
   useTerminalShellAvailability: () => ({
     data: [
       { id: 'zsh', label: 'Z shell', isSystemDefault: false, available: true },
