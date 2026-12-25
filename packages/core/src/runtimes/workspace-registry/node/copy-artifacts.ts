@@ -224,17 +224,16 @@ async function filterUnsafeCandidates(
         info = await lstat(current);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') break;
-        throw error;
+        // Keep the candidate so its copy reports the unreadable path while other
+        // preserve matches continue through the per-entry failure handling.
+        break;
       }
       if (!isFinal && info.isSymbolicLink()) {
         reason = `behind symlinked directory "${current}"`;
         break;
       }
-      if (!isFinal && info.isDirectory() && (await hasGitEntry(current))) {
-        reason = `inside submodule "${current}"`;
-        break;
-      }
-      if (isFinal && info.isDirectory() && (await hasGitEntry(current))) {
+      const gitEntry = info.isDirectory() ? await hasGitEntry(current) : false;
+      if (!isFinal && info.isDirectory() && gitEntry === true) {
         reason = `inside submodule "${current}"`;
         break;
       }
@@ -242,19 +241,21 @@ async function filterUnsafeCandidates(
     if (reason) {
       warnings.push(`Skipped preserved entry "${candidate}" ${reason}`);
     } else {
+      // An unreadable path remains eligible. cloneEntry will record its failure,
+      // while readable entries in the same preserve batch are still copied.
       entries.push(candidate);
     }
   }
   return { entries, warnings };
 }
 
-async function hasGitEntry(directory: string): Promise<boolean> {
+async function hasGitEntry(directory: string): Promise<boolean | null> {
   try {
     await lstat(path.join(directory, '.git'));
     return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
-    throw error;
+    return null;
   }
 }
 

@@ -1,6 +1,6 @@
 import { and, desc, eq, gt, inArray, isNotNull, lt, lte, ne, sql } from 'drizzle-orm';
 import type { StoreHandle } from '#primitives/sqlite-store/api';
-import type { AutomationId } from '../../api/deployment';
+import type { AutomationId, AutomationSchedule } from '../../api/deployment';
 import {
   automationRunSchema,
   automationRunStatusSchema,
@@ -262,7 +262,10 @@ export class AutomationRunStore {
     return row ? parseRunPayload(row.payload) : null;
   }
 
-  getLatestCronScheduledAt(automationId: AutomationId): number | null {
+  getLatestCronScheduledAt(
+    automationId: AutomationId,
+    schedule: AutomationSchedule
+  ): number | null {
     const rows = this.handle.db
       .select({ payload: automationRuns.payload })
       .from(automationRuns)
@@ -271,7 +274,15 @@ export class AutomationRunStore {
     let latest: number | null = null;
     for (const { payload } of rows) {
       const run = parseRunPayload(payload);
-      if (run.triggerKind !== 'cron' || run.scheduledAt === null) continue;
+      if (
+        run.triggerKind !== 'cron' ||
+        run.scheduledAt === null ||
+        run.error?.code !== 'cancelled' ||
+        run.configSnapshot.schedule.expr !== schedule.expr ||
+        run.configSnapshot.schedule.tz !== schedule.tz
+      ) {
+        continue;
+      }
       if (latest === null || run.scheduledAt > latest) latest = run.scheduledAt;
     }
     return latest;

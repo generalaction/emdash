@@ -225,6 +225,7 @@ describe('executeCreateWorktree resolve-base', () => {
   it('does not remove a worktree created while base fetch fails', async () => {
     const repoPath = await makeRepo(root, 'fetch-race-repo');
     const worktreePath = path.join(root, 'fetch-race-wt');
+    git(repoPath, 'remote', 'add', 'origin', path.join(root, 'missing.git'));
     const context = contextWithGitHook(repoPath, async (args) => {
       if (args[0] !== 'fetch') return;
       git(repoPath, 'worktree', 'add', '-b', 'feature/fetch-race', worktreePath, 'main');

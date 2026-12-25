@@ -109,15 +109,27 @@ export async function executeDeleteWorktree(
             message: error instanceof Error ? error.message : String(error),
           };
         }
-      } else if (await pathExists(execution.worktreePath)) {
+      } else {
+        let present: boolean;
         try {
-          await exec.exec(['worktree', 'remove', '--force', execution.worktreePath]);
+          present = await pathExists(execution.worktreePath);
         } catch (error) {
           return {
             status: 'failed',
             class: 'transient',
             message: error instanceof Error ? error.message : String(error),
           };
+        }
+        if (present) {
+          try {
+            await exec.exec(['worktree', 'remove', '--force', execution.worktreePath]);
+          } catch (error) {
+            return {
+              status: 'failed',
+              class: 'transient',
+              message: error instanceof Error ? error.message : String(error),
+            };
+          }
         }
       }
       // Clears leftover admin data for worktrees whose directory vanished out-of-band.

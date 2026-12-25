@@ -54,8 +54,7 @@ export async function executeCreateWorktree(
   let existing = false;
   let createdWorktree = false;
   let createdBranch = false;
-  let pathExistedBefore = false;
-  let branchExistedBefore = false;
+  let pathExistedBefore: boolean | 'unknown' = 'unknown';
   let branchOidForRollback: string | null = null;
 
   const fail = async (stage: string, error: unknown): Promise<CreateWorktreeExecutionResult> => {
@@ -63,7 +62,6 @@ export async function executeCreateWorktree(
       createdWorktree,
       createdBranch,
       pathExistedBefore,
-      branchExistedBefore,
       branchOidForRollback,
     });
     return {
@@ -119,7 +117,7 @@ export async function executeCreateWorktree(
     // the fetch is skipped entirely and the branch reused. The destination is always
     // host-constructed from the verb's own branch, with a plain (never force) refspec.
     const fetchBranch = execution.gitSetup?.fetchBranch;
-    branchExistedBefore = await branchExists(exec, execution.branch);
+    const branchExistedBefore = await branchExists(exec, execution.branch);
     if (fetchBranch && !(await branchExists(exec, execution.branch))) {
       execution.onStage('fetch-branch');
       try {
@@ -175,6 +173,18 @@ export async function executeCreateWorktree(
 
     execution.onStage('add-worktree');
     try {
+      // The inspect snapshot can be stale by the time Git mutates the repository.
+      // Refresh both observations immediately before add so an unknown or newly
+      // occupied path is treated as user-owned during rollback.
+      pathExistedBefore = 'unknown';
+      pathExistedBefore = await pathExistsStrict(execution.worktreePath);
+      const addTarget = await pathIdentity(execution.worktreePath);
+      const addWorktrees = await listWorktrees(exec);
+      if (
+        addWorktrees.some((worktree) => !worktree.prunable && worktree.identity === addTarget)
+      ) {
+        pathExistedBefore = true;
+      }
       if (!branchExistedBefore && branchOidForRollback === null && execution.baseRef !== null) {
         branchOidForRollback = await refOid(exec, execution.baseRef);
       }
@@ -186,6 +196,7 @@ export async function executeCreateWorktree(
           exec.exec([
             'worktree',
             'add',
+            '--no-checkout',
             '--end-of-options',
             execution.worktreePath,
             execution.branch,
@@ -197,6 +208,7 @@ export async function executeCreateWorktree(
           exec.exec([
             'worktree',
             'add',
+            '--no-checkout',
             '--no-track',
             '-b',
             execution.branch,
@@ -212,6 +224,9 @@ export async function executeCreateWorktree(
         throw new Error(`Branch ${execution.branch} does not exist and no base ref was given`);
       }
       createdWorktree = true;
+      await execution.git
+        .exec(execution.worktreePath, { tier: 'creation', repository: execution.repositoryPath })
+        .exec(['checkout', '--end-of-options', execution.branch]);
     } catch (error) {
       return await fail('add-worktree', error);
     }
@@ -264,14 +279,16 @@ async function rollback(
   created: {
     createdWorktree: boolean;
     createdBranch: boolean;
-    pathExistedBefore: boolean;
-    branchExistedBefore: boolean;
+    pathExistedBefore: boolean | 'unknown';
     branchOidForRollback: string | null;
   }
 ): Promise<void> {
   let listed: RegisteredWorktree[] | null = null;
   try {
-    if (!created.pathExistedBefore) {
+    // A path is removable only when this attempt completed its own `worktree add`.
+    // A failed add may have raced with another creator, and an unknown path state
+    // is conservatively treated as pre-existing.
+    if (created.createdWorktree && created.pathExistedBefore === false) {
       listed = await listWorktrees(exec);
       const target = await pathIdentity(execution.worktreePath);
       const registered = listed.find(
@@ -284,7 +301,7 @@ async function rollback(
       }
     }
     if (
-      !created.branchExistedBefore &&
+      created.createdBranch &&
       created.branchOidForRollback !== null &&
       (listed ?? (await listWorktrees(exec))).every(
         (worktree) => worktree.branch !== execution.branch
@@ -296,6 +313,13 @@ async function rollback(
         `refs/heads/${execution.branch}`,
         created.branchOidForRollback,
       ]);
+      for (const key of [
+        `branch.${execution.branch}.remote`,
+        `branch.${execution.branch}.merge`,
+        `branch.${execution.branch}.emdash-pr-url`,
+      ]) {
+        await exec.exec(['config', '--unset-all', key]).catch(() => undefined);
+      }
     }
   } catch {
     // Best-effort only: leftover debris is surfaced by adoption, never hidden.

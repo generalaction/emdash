@@ -219,7 +219,10 @@ export class AutomationScheduler {
     const existing = this.runStore.getScheduledRun(deployment.automationId);
     if (existing) return existing;
 
-    const latestCronScheduledAt = this.runStore.getLatestCronScheduledAt(deployment.automationId);
+    const latestCronScheduledAt = this.runStore.getLatestCronScheduledAt(
+      deployment.automationId,
+      deployment.schedule
+    );
     const times = nextRunTimes(
       deployment.schedule,
       Math.max(now, latestCronScheduledAt ?? Number.NEGATIVE_INFINITY)
