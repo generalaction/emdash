@@ -11,16 +11,21 @@ import {
 describe('PaneDimensionProvider', () => {
   let host: HTMLDivElement;
   let root: Root;
+  let style: HTMLStyleElement;
 
   beforeEach(() => {
     host = document.createElement('div');
     document.body.append(host);
+    style = document.createElement('style');
+    style.textContent = '.h-full { height: 100%; }';
+    document.head.append(style);
     root = createRoot(host);
   });
 
   afterEach(async () => {
     await act(async () => root.unmount());
     host.remove();
+    style.remove();
     vi.restoreAllMocks();
   });
 
