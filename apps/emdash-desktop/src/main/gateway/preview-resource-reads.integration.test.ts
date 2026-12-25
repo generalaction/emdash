@@ -391,7 +391,6 @@ function decodeDataUrl(url: string): string {
   return match ? Buffer.from(match[1] ?? '', 'base64').toString('utf8') : url;
 }
 
-
 class NoopWatcher implements IWatchService {
   watch() {
     return { ready: async () => ok(undefined), release: async () => {} };

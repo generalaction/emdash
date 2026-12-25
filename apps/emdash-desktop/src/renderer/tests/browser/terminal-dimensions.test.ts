@@ -97,7 +97,6 @@ describe('measureDimensions', () => {
     expect(dims).not.toBeNull();
     expect(dims!.rows).toBe(1);
   });
-
 });
 
 // ── measureTerminalCell — real canvas measurements ───────────────────────────
