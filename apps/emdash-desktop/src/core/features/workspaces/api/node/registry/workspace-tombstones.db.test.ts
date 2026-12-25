@@ -13,7 +13,6 @@ import type { WorkspaceRow } from '@core/services/app-db/node/schema';
 /**
  * The tombstone-write seam (ADR 0006): atomicity, duplicate suppression (zero rows
  * updated), frozen options fidelity, and the tombstone-aware creation admission check.
- * The retired enqueue-tombstoned tests are prior art for the surviving write half.
  */
 describe('workspace deletion tombstones', () => {
   let fixture: Awaited<ReturnType<typeof openFixture>>;

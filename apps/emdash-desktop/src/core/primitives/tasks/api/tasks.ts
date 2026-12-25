@@ -8,14 +8,7 @@ import type { LinkedIssue } from '@core/primitives/linked-issues/api';
 import type { TaskConfig } from '@core/primitives/tasks/api';
 import type { WorkspaceConfig } from '@core/primitives/workspaces/api';
 
-// ---------------------------------------------------------------------------
-// Workspace intent types — stored on the task row as JSON in `workspace_intent`
-// ---------------------------------------------------------------------------
-
-/**
- * Describes the git operations to perform when setting up a workspace.
- * Stored in `tasks.workspace_intent` as part of a `WorkspaceIntent` JSON blob.
- */
+/** Describes the git operations to perform when setting up a workspace. */
 export type GitSetup =
   | { kind: 'none' }
   | { kind: 'use-branch'; branchName: string }

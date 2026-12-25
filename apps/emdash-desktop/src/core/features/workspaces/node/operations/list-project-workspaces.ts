@@ -78,10 +78,10 @@ type RowCandidate = {
 };
 
 /**
- * A pure mirror read (planning ticket 09): the host registry sync keeps the mirror's
- * observation columns fresh, so listing never scans the host. Callers wanting an
- * eager re-observation use the registry `refresh` verb; staleness is displayed from
- * `lastObservedAt`, not hidden behind a scan.
+ * A pure mirror read: the host registry sync keeps the mirror's observation columns
+ * fresh, so listing never scans the host. Callers wanting an eager re-observation use
+ * the registry `refresh` verb; staleness is displayed from `lastObservedAt`, not
+ * hidden behind a scan.
  */
 export async function listProjectWorkspaces(
   dependencies: ListProjectWorkspacesDependencies,

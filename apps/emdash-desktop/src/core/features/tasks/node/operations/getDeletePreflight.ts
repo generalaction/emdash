@@ -7,10 +7,10 @@ import type { AppDb } from '@core/services/app-db/node/db';
 import { tasks } from '@core/services/app-db/node/schema';
 
 /**
- * Informed confirmation from the mirror alone (spec §7, planning ticket 09): dirty
- * state, changed lines, unpushed commits, and the observation stamp come straight
- * from the synced registry columns — no host round-trip. Effective Project attachment
- * gates the artifact-deletion option; offline deletion stays desktop-only.
+ * Informed confirmation from the mirror alone (spec §7): dirty state, changed lines,
+ * unpushed commits, and the observation stamp come straight from the synced registry
+ * columns — no host round-trip. Effective Project attachment gates the
+ * artifact-deletion option; offline deletion stays desktop-only.
  */
 async function getTaskPreflight(
   db: AppDb,
