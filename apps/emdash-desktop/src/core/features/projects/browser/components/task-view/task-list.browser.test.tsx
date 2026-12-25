@@ -1,3 +1,4 @@
+import { deferred } from '@emdash/shared/testing';
 import { observable, runInAction } from 'mobx';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -141,6 +142,33 @@ describe('TaskList selection bar', () => {
     });
     expect(mocks.manager.deleteTasks).toHaveBeenCalledExactlyOnceWith(
       ['task-2'],
+      expect.objectContaining({ deleteWorktree: true })
+    );
+  });
+
+  it('deletes exactly the confirmed tasks when the selection changes meanwhile', async () => {
+    const confirmation = deferred<unknown>();
+    mocks.openModal.mockReturnValue(confirmation.promise);
+    await click('Delete');
+
+    await act(async () => {
+      taskView.toggle('task-2');
+      runInAction(() => tasks.set('task-4', task('task-4')));
+      taskView.toggle('task-4');
+    });
+    await act(async () =>
+      confirmation.resolve({
+        success: true,
+        data: { deleteWorktree: true, deleteBranch: false, deleteConversations: false },
+      })
+    );
+
+    const confirmed = mocks.openModal.mock.calls[0]![1].tasks.map(
+      (entry: { taskId: string }) => entry.taskId
+    );
+    expect(confirmed).toEqual(['task-1', 'task-2']);
+    expect(mocks.manager.deleteTasks).toHaveBeenCalledExactlyOnceWith(
+      confirmed,
       expect.objectContaining({ deleteWorktree: true })
     );
   });
