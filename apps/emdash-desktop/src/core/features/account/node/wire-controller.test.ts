@@ -1,4 +1,4 @@
-import { err } from '@emdash/shared';
+import { err, ok } from '@emdash/shared';
 import type { Logger } from '@emdash/shared/logger';
 import { createTestWire } from '@emdash/wire/testing';
 import { expect, it, onTestFinished, vi } from 'vitest';
@@ -28,4 +28,19 @@ it('reports a failed session read instead of a signed-out session', async () => 
 
   await expect(client.getSession()).rejects.toThrow();
   expect(logger.error).toHaveBeenCalled();
+});
+
+it('passes on that the provider account was not connected during sign-in', async () => {
+  const user = { userId: 'u1', username: 'test', avatarUrl: '', email: '' };
+  const { client, logger, capture } = setup({
+    signIn: async () => ok({ user, providerTokenWarning: 'secure storage failed' }),
+  });
+
+  await expect(client.signIn({})).resolves.toEqual({
+    success: true,
+    user,
+    providerTokenWarning: 'secure storage failed',
+  });
+  expect(capture).toHaveBeenCalledWith('user_signed_in');
+  expect(logger.warn).toHaveBeenCalled();
 });

@@ -61,6 +61,8 @@ the same identity whichever method connected it), checks that it belongs to the 
 server named, and saves it through `connectVerified` with credential source `emdash_oauth`.
 Reconnecting an account passes its `accountId` through sign-in or linking, so a token for another
 identity is not saved. GitHub and GitLab use this path; there is no per-provider adapter.
+Signing in saves the Emdash session before the GitHub token. When that token cannot be verified or
+saved, the user stays signed in and `signIn` returns the reason as `providerTokenWarning`.
 
 ### Renewing expiring credentials
 

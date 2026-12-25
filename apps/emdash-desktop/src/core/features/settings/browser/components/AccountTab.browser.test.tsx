@@ -56,3 +56,22 @@ it('offers a retry instead of account creation when the session cannot be read',
   await retry.click();
   await expect.element(page.getByText('ada')).toBeVisible();
 });
+
+it('warns when sign-in succeeded but GitHub was not connected', async () => {
+  mocks.getSession.mockResolvedValue({ user: null, isSignedIn: false, hasAccount: false });
+  mocks.signIn.mockResolvedValue({
+    success: true,
+    user,
+    providerTokenWarning: 'secure storage failed',
+  });
+  await renderTab();
+
+  await page.getByRole('button', { name: 'Create Account' }).click();
+
+  await expect
+    .poll(() => mocks.toast.warning.mock.calls)
+    .toEqual([
+      ['Signed in, but GitHub was not connected', { description: 'secure storage failed' }],
+    ]);
+  expect(mocks.toast.error).not.toHaveBeenCalled();
+});

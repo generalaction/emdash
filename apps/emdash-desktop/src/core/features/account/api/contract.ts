@@ -22,6 +22,8 @@ type AccountResult = {
   provider?: string;
   providerAccountStatus?: string;
   providerAccount?: ProviderAccountIdentity;
+  /** Signed in to Emdash, but the provider account was not connected, for this reason. */
+  providerTokenWarning?: string;
   code?: string;
   error?: string;
 };

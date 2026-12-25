@@ -34,6 +34,12 @@ export function AccountTab() {
         toast.error('Sign in failed', { description: message });
         return;
       }
+      if (result.providerTokenWarning) {
+        toast.warning('Signed in, but GitHub was not connected', {
+          description: result.providerTokenWarning,
+        });
+        return;
+      }
       toast('Signed in to Emdash', {
         description: result.user
           ? `Connected as ${result.user.name?.trim() || result.user.username}`

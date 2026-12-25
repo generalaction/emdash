@@ -172,6 +172,10 @@ function useEmdashOAuthMethod({
         setError(result.error ?? 'Connection failed. Please try again.');
         return;
       }
+      if (result.providerTokenWarning) {
+        setError(result.providerTokenWarning);
+        return;
+      }
 
       const { providerAccount, providerAccountStatus } = result;
       const alreadyConnected = providerAccountStatus === 'updated';

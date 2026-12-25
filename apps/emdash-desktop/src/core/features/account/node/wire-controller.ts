@@ -49,7 +49,13 @@ async function signIn(
   }
 
   dependencies.telemetry.capture('user_signed_in');
-  return { success: true, user: result.data.user };
+  const { user, providerTokenWarning } = result.data;
+  if (providerTokenWarning) {
+    dependencies.logger.warn('Signed in, but the provider account was not connected', {
+      reason: providerTokenWarning,
+    });
+  }
+  return { success: true, user, ...(providerTokenWarning ? { providerTokenWarning } : {}) };
 }
 
 async function linkProviderAccount(

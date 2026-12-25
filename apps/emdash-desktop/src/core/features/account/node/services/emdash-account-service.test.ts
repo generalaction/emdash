@@ -277,22 +277,22 @@ describe('EmdashAccountService', () => {
       );
     });
 
-    it('returns a typed error when provider token persistence fails', async () => {
-      const oauthResponse = {
+    it('provider token failure still signs in', async () => {
+      const accountChanged = vi.fn();
+      service.on('accountChanged', accountChanged);
+      const user = { userId: 'u1', username: 'test', avatarUrl: '', email: 'a@b.com' };
+      mockExecuteOAuthFlow.mockResolvedValue({
         sessionToken: 'session-abc',
         accessToken: 'ghp_123',
         providerId: 'github',
-        user: { userId: 'u1', username: 'test', avatarUrl: '', email: '' },
-      };
-      mockExecuteOAuthFlow.mockResolvedValue(oauthResponse);
+        user,
+      });
       mockDispatch.mockRejectedValueOnce(new Error('secure storage failed'));
 
-      const error = unwrapError(await service.signIn());
-      expect(error).toMatchObject({
-        type: 'provider_token_persistence_failed',
-        provider: 'github',
-        message: 'secure storage failed',
-      });
+      const result = unwrapResult(await service.signIn());
+
+      expect(result).toEqual({ user, providerTokenWarning: 'secure storage failed' });
+      expect(accountChanged).toHaveBeenCalledExactlyOnceWith('test', 'u1', 'a@b.com');
     });
 
     it('signs in only with GitHub: other providers can only be linked', async () => {
