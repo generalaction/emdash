@@ -54,7 +54,6 @@ export type DevServerBridgeDependencies = {
         projectId: string;
         workspaceId: string;
         terminalId: string;
-        reason: 'local-probe-failed' | 'source-detached';
         server: DetectedPreviewUrl;
       }
     ): Promise<void>;
@@ -179,7 +178,7 @@ export async function createDevServerBridge(
       await scope.dispose();
       await syncChain;
       try {
-        await syncDevServers(dependencies, previous, {}, hostContext, 'source-detached');
+        await syncDevServers(dependencies, previous, {}, hostContext);
       } finally {
         previous = new Map();
         unregisterStopHandler();
@@ -192,15 +191,14 @@ async function syncDevServers(
   dependencies: DevServerBridgeDependencies,
   previous: Map<string, TerminalDevServer>,
   nextList: TerminalDevServerList,
-  hostContext: DevServerHostContext,
-  removalReason: 'local-probe-failed' | 'source-detached' = 'local-probe-failed'
+  hostContext: DevServerHostContext
 ): Promise<void> {
   const next = new Map(Object.entries(nextList));
 
   for (const [id, server] of previous) {
     const current = next.get(id);
     if (current && sameDevServer(server, current)) continue;
-    await handleDevServerRemoved(dependencies, server, hostContext, removalReason);
+    await handleDevServerRemoved(dependencies, server, hostContext);
   }
 
   for (const [id, server] of next) {
@@ -232,8 +230,7 @@ async function handleDevServerAdded(
 async function handleDevServerRemoved(
   dependencies: DevServerBridgeDependencies,
   server: TerminalDevServer,
-  hostContext: DevServerHostContext,
-  reason: 'local-probe-failed' | 'source-detached'
+  hostContext: DevServerHostContext
 ): Promise<void> {
   const context = await resolveServerContext(dependencies, server);
   if (!context) return;
@@ -242,7 +239,6 @@ async function handleDevServerRemoved(
     workspaceId: context.workspaceId,
     terminalId: context.terminalId,
     ...hostContext,
-    reason,
     server: detectedPreviewUrl(server),
   });
 }

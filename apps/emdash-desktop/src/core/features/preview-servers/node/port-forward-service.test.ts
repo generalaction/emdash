@@ -22,12 +22,10 @@ describe('PortForwardService', () => {
       return pending.promise;
     });
     const errors = vi.fn();
-    const service = new PortForwardService({ openTunnel, onConnectionError: errors });
+    const service = new PortForwardService({ openTunnel });
+    service.onConnectionError(errors);
     const request = {
       id: 'pending',
-      projectId: 'p',
-      workspaceId: 'w',
-      connectionId: 'ssh',
       proxy: fakeProxy(),
       remotePort: 5173,
     };
@@ -65,17 +63,11 @@ describe('PortForwardService', () => {
 
     const first = await service.open({
       id: 'forward-1',
-      projectId: 'project-1',
-      workspaceId: 'workspace-1',
-      connectionId: 'ssh-1',
       proxy: fakeProxy(),
       remotePort: 5173,
     });
     const second = await service.open({
       id: 'forward-1',
-      projectId: 'project-1',
-      workspaceId: 'workspace-1',
-      connectionId: 'ssh-1',
       proxy: fakeProxy(),
       remotePort: 5173,
     });

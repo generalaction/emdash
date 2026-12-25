@@ -28,7 +28,6 @@ const proxy: Pick<SshClientProxy, 'openTcpChannel' | 'isConnected'> = {
 
 const forwardIds = ['f1', 'f2'] as const;
 type ForwardId = (typeof forwardIds)[number];
-const workspaceOf = (id: ForwardId) => (id === 'f1' ? 'w1' : 'w2');
 
 /** One `openTunnel` call made by the service, in call order (`n` counts from 1). */
 type Attempt = {
@@ -130,9 +129,6 @@ class OpenCommand implements Cmd {
       real.service
         .open({
           id: this.id,
-          projectId: 'p',
-          workspaceId: workspaceOf(this.id),
-          connectionId: 'ssh',
           proxy,
           remotePort: 5000 + Number(this.id.slice(1)),
           // Carries this open's outcome to the fake tunnel adapter.
@@ -221,10 +217,8 @@ describe('PortForwardService (property)', () => {
             };
           });
         };
-        const service = new PortForwardService({
-          openTunnel,
-          onConnectionError: (id) => events.push(`error ${id}`),
-        });
+        const service = new PortForwardService({ openTunnel });
+        service.onConnectionError((id) => events.push(`error ${id}`));
         service.onProbeResult((id) => events.push(`probe ${id}`));
         service.onConnectionEstablished((id) => events.push(`established ${id}`));
 
