@@ -114,3 +114,26 @@ describe('AcpLiveSession.loadHistory', () => {
     });
   });
 });
+
+describe('AcpLiveSession.terminalOutput', () => {
+  it('reads a new snapshot after the first one failed', async () => {
+    const snapshot = vi
+      .fn(async () => ({
+        generation: 1,
+        sequence: 0,
+        timestamp: 0,
+        data: { baseOffset: 0, text: 'finished\n', truncated: false },
+      }))
+      .mockRejectedValueOnce(new Error('Connection lost'));
+    const handle = () => ({ topic: 'terminal', snapshot, attach: async () => () => {} });
+    const session = Object.assign(Object.create(AcpLiveSession.prototype), {
+      conversationId: 'conversation-1',
+      terminalLogs: new Map(),
+      client: { terminalOutput: { handle } },
+    }) as AcpLiveSession;
+
+    await expect(session.terminalOutput('terminal-1')).rejects.toThrow('Connection lost');
+    const output = await session.terminalOutput('terminal-1');
+    await vi.waitFor(() => expect(output.lines()).toContain('finished'));
+  });
+});

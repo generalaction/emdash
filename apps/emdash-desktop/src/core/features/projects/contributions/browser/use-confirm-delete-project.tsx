@@ -1,16 +1,29 @@
+import { toast } from '@emdash/ui/react/primitives';
 import { getAutomationsClient } from '@core/features/automations/api/browser/client';
 import { getProjectManagerStore } from '@core/features/projects/api/browser/stores/project-selectors';
 import { useOpenModal } from '@core/manifests/browser/modal-api';
 import type { Automation } from '@core/primitives/automations/api';
 
-async function listProjectAutomations(projectId: string): Promise<Automation[]> {
+/** `null` when the automations could not be listed. */
+async function listProjectAutomations(projectId: string): Promise<Automation[] | null> {
   return getAutomationsClient()
     .then((client) => client.list({ projectId }))
-    .catch(() => []);
+    .catch(() => null);
 }
 
-function deleteProjectDescription(projectLabel: string, automations: Automation[]) {
+function deleteProjectDescription(projectLabel: string, automations: Automation[] | null) {
   const summary = `"${projectLabel}" will be deleted from Emdash. The project folder stays on disk. Worktrees Emdash created for this project's tasks are deleted, including any uncommitted changes in them.`;
+  if (automations === null) {
+    return (
+      <div className="space-y-3">
+        <p>{summary}</p>
+        <p className="text-foreground-muted">
+          Emdash could not check automations for this project. Any that use it will be detached and
+          will not run until attached to another project.
+        </p>
+      </div>
+    );
+  }
   if (automations.length === 0) {
     return summary;
   }
@@ -55,7 +68,14 @@ export function useConfirmDeleteProject() {
       confirmLabel: 'Delete',
     });
     if (!outcome.success) return;
-    void getProjectManagerStore().deleteProject(projectId);
+    try {
+      await getProjectManagerStore().deleteProject(projectId);
+    } catch (error) {
+      toast.error(`Could not delete "${projectLabel}"`, {
+        description: error instanceof Error ? error.message : String(error),
+      });
+      return;
+    }
     onDeleted?.();
   };
 }

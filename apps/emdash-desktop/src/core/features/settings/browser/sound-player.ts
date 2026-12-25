@@ -225,7 +225,7 @@ export const soundPlayer = {
             },
             { once: true }
           );
-          void audio.play();
+          return audio.play();
         })
         .catch(() => {
           if (generation === previewGeneration) {

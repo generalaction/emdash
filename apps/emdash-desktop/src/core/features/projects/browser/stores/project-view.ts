@@ -1,5 +1,5 @@
 import type { ExternalSelectionStore } from '@emdash/ui/react/patterns';
-import { makeAutoObservable } from 'mobx';
+import { makeAutoObservable, observable } from 'mobx';
 import type * as React from 'react';
 import type {
   ProjectTaskSortBy,
@@ -54,7 +54,7 @@ export class TaskViewStore implements ExternalSelectionStore {
   constructor(private readonly handle: MementoHandle<ProjectViewState>) {
     makeAutoObservable<TaskViewStore, 'handle' | 'getOrderedIds'>(this, {
       handle: false,
-      getOrderedIds: false,
+      getOrderedIds: observable.ref,
     });
   }
 
@@ -74,13 +74,19 @@ export class TaskViewStore implements ExternalSelectionStore {
     this.handle.update((current) => ({ ...current, taskSortBy: sortBy }));
   }
 
-  /** Wires in the list view's visible row order; shift-ranges follow it. */
+  /** Wires in the list view's visible row order; shift-ranges, the count and bulk actions follow it. */
   attachOrderedIds(getOrderedIds: () => string[]) {
     this.getOrderedIds = getOrderedIds;
   }
 
+  /** The selected tasks the list shows. Tab switches, search and deletion can hide the others. */
+  get visibleSelectedIds(): string[] {
+    if (!this.getOrderedIds) return [...this.selectedIds];
+    return this.getOrderedIds().filter((id) => this.selectedIds.has(id));
+  }
+
   get count(): number {
-    return this.selectedIds.size;
+    return this.visibleSelectedIds.length;
   }
 
   isSelected(id: string): boolean {

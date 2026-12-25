@@ -21,7 +21,6 @@ function makeInstall(opts: {
   realpath?: string;
   pathEntry?: string;
   isActive?: boolean;
-  manageable?: boolean;
   provenanceKind?: Provenance['kind'];
   provenanceConfidence?: 'confirmed' | 'inferred';
   id?: string;
@@ -36,15 +35,12 @@ function makeInstall(opts: {
     realpath,
     pathEntry: opts.pathEntry ?? (opts.id ? (opts.realpath ?? realpath) : realpath),
     isActive: opts.isActive ?? false,
-    manageable: opts.manageable ?? status === 'available',
     provenance: {
       kind: opts.provenanceKind ?? 'unknown',
       confidence: opts.provenanceConfidence ?? 'inferred',
     },
     status,
     version: opts.version !== undefined ? opts.version : status === 'available' ? '1.0.0' : null,
-    latestVersion: null,
-    updateAvailable: false,
   };
 }
 
@@ -78,7 +74,6 @@ describe('findInstallation', () => {
   const npmInstall = makeInstall({
     realpath: '/usr/local/lib/node_modules/.bin/tool',
     isActive: true,
-    manageable: true,
     provenanceKind: 'npm',
     provenanceConfidence: 'confirmed',
   });
@@ -87,7 +82,6 @@ describe('findInstallation', () => {
     realpath: '/custom/tool',
     pathEntry: '/custom/tool',
     isActive: false,
-    manageable: false,
     status: 'missing',
   });
 
@@ -97,10 +91,8 @@ describe('findInstallation', () => {
     expect(findInstallation(installs, { kind: 'auto' })?.isActive).toBe(true);
   });
 
-  it('finds by method ref (manageable + provenance match)', () => {
-    expect(findInstallation(installs, { kind: 'method', method: 'npm' })?.provenance.kind).toBe(
-      'npm'
-    );
+  it('returns undefined for a method ref, which names a way to install', () => {
+    expect(findInstallation(installs, { kind: 'method', method: 'npm' })).toBeUndefined();
   });
 
   it('finds by pinned ref (realpath match)', () => {
@@ -194,7 +186,6 @@ describe('buildSourceRows', () => {
     const npmInst = makeInstall({
       realpath: '/usr/local/lib/node_modules/mytool/bin/mytool',
       isActive: true,
-      manageable: true,
       provenanceKind: 'npm',
       provenanceConfidence: 'confirmed',
     });
