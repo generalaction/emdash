@@ -100,7 +100,7 @@ export class EventStreamSource<Event = unknown, Resourced extends boolean = fals
     };
 
     if (!this.activate) {
-      if (wasEmpty && this.emitter.size > 0) this.onFirst?.();
+      if (wasEmpty) this.onFirst?.();
       return unsubscribe as EventStreamSourceSubscribeResult<Resourced>;
     }
 

@@ -14,25 +14,33 @@ import { createController } from '../../rpc/controller';
 import { LiveStateSource } from '../state';
 import type { LeasedLiveModelProvider } from './leased-provider';
 
+const contract = defineContract({
+  item: liveModel({
+    key: z.object({ path: z.string() }),
+    states: { value: liveState({ data: z.object({ count: z.number() }) }) },
+  }),
+});
+
+function leasedProvider(
+  ready: () => Promise<LiveStateSource<{ count: number }>>,
+  release: () => Promise<void>
+): LeasedLiveModelProvider<typeof contract.item> {
+  return {
+    kind: 'leasedLiveModelProvider',
+    contract: contract.item,
+    acquireState: () => ({ ready, release }),
+    runMutation: async () => {
+      throw new Error('no mutations');
+    },
+    dispose: async () => {},
+  };
+}
+
 describe('LeasedLiveModelProvider', () => {
   it('acquires and releases a live source through the controller seam', async () => {
-    const contract = defineContract({
-      item: liveModel({
-        key: z.object({ path: z.string() }),
-        states: { value: liveState({ data: z.object({ count: z.number() }) }) },
-      }),
-    });
     const state = new LiveStateSource({ count: 1 }, 1000);
     const release = vi.fn(async () => {});
-    const provider: LeasedLiveModelProvider<typeof contract.item> = {
-      kind: 'leasedLiveModelProvider',
-      contract: contract.item,
-      acquireState: () => ({ ready: async () => state, release }),
-      runMutation: async () => {
-        throw new Error('no mutations');
-      },
-      dispose: async () => {},
-    };
+    const provider = leasedProvider(async () => state, release);
     const controller = createController(contract, { item: provider });
     const topic = encodeTopic(contract.item.states.value.id, { path: '/repo' });
 
@@ -45,25 +53,8 @@ describe('LeasedLiveModelProvider', () => {
   });
 
   it('releases snapshot leases after the response', async () => {
-    const contract = defineContract({
-      item: liveModel({
-        key: z.object({ path: z.string() }),
-        states: { value: liveState({ data: z.object({ count: z.number() }) }) },
-      }),
-    });
     const release = vi.fn(async () => {});
-    const provider: LeasedLiveModelProvider<typeof contract.item> = {
-      kind: 'leasedLiveModelProvider',
-      contract: contract.item,
-      acquireState: () => ({
-        ready: async () => new LiveStateSource({ count: 1 }),
-        release,
-      }),
-      runMutation: async () => {
-        throw new Error('no mutations');
-      },
-      dispose: async () => {},
-    };
+    const provider = leasedProvider(async () => new LiveStateSource({ count: 1 }), release);
     const pair = memoryTransportPair();
     const stop = serve(pair.right, createController(contract, { item: provider }));
     const remote = client(contract, connect(pair.left));
@@ -81,23 +72,9 @@ describe('LeasedLiveModelProvider', () => {
   });
 
   it('retains attachment leases until detach', async () => {
-    const contract = defineContract({
-      item: liveModel({
-        key: z.object({ path: z.string() }),
-        states: { value: liveState({ data: z.object({ count: z.number() }) }) },
-      }),
-    });
     const release = vi.fn(async () => {});
     const state = new LiveStateSource({ count: 1 });
-    const provider: LeasedLiveModelProvider<typeof contract.item> = {
-      kind: 'leasedLiveModelProvider',
-      contract: contract.item,
-      acquireState: () => ({ ready: async () => state, release }),
-      runMutation: async () => {
-        throw new Error('no mutations');
-      },
-      dispose: async () => {},
-    };
+    const provider = leasedProvider(async () => state, release);
     const pair = memoryTransportPair();
     const stop = serve(pair.right, createController(contract, { item: provider }));
     const remote = client(contract, connect(pair.left));

@@ -21,15 +21,7 @@ import type {
 import type { WireInstrumentation } from '../../api/instrumentation';
 import type { LeasedLiveModelProvider } from '../../live/replica/leased-provider';
 import { LiveStateSource, type LiveStateDiff } from '../../live/state/source';
-import {
-  StateNode,
-  observe,
-  snapshot,
-  type Readable,
-  type Revision,
-  type StateInstrumentation,
-  type Snapshot,
-} from '../core';
+import { StateNode, observe, snapshot, type Readable, type Revision, type Snapshot } from '../core';
 import { keyedRetention } from '../core/keyed-retention';
 import { assignDraft } from './assign-draft';
 import { MutationResultCache, type MutationResultCacheOptions } from './result-cache';
@@ -176,7 +168,6 @@ export function expose<Group extends LiveModelDef>(
       if (disposed) return;
       disposed = true;
       mutationCache?.clear();
-      await records.dispose();
       await scope.dispose();
     },
   };
@@ -201,7 +192,7 @@ export function expose<Group extends LiveModelDef>(
     const entry: ExposedStateEntry<Group, Name> = states[name];
     const resolved = typeof entry === 'function' ? entry(key, stateScope) : entry;
     const node: Readable<Value | undefined> = isPromiseLike(resolved)
-      ? asyncReadable(resolved, stateScope, undefined)
+      ? new AsyncReadableNode(resolved, stateScope)
       : resolved;
     const strategy = publishStrategy(name);
     let source: LiveStateSource<Value | undefined> | undefined;
@@ -423,12 +414,8 @@ class AsyncReadableNode<T> extends StateNode<T | undefined> implements Readable<
   private disposed = false;
   sourceRevision: Revision | undefined;
 
-  constructor(
-    source: Promise<Readable<T | undefined>>,
-    scope: Scope,
-    instrumentation: StateInstrumentation | undefined
-  ) {
-    super(undefined, { instrumentation });
+  constructor(source: Promise<Readable<T | undefined>>, scope: Scope) {
+    super(undefined);
     this.commit(undefined, { status: 'loading' });
     scope.add(() => {
       this.disposed = true;
@@ -453,14 +440,6 @@ class AsyncReadableNode<T> extends StateNode<T | undefined> implements Readable<
       }
     );
   }
-}
-
-function asyncReadable<T>(
-  source: Promise<Readable<T | undefined>>,
-  scope: Scope,
-  instrumentation: StateInstrumentation | undefined
-): Readable<T | undefined> {
-  return new AsyncReadableNode(source, scope, instrumentation);
 }
 
 function isPromiseLike<T>(value: T | Promise<T>): value is Promise<T> {

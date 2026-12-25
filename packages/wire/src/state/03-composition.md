@@ -40,7 +40,12 @@ const repository = family((key: RepositoryIdentity, scope) => {
   const lane = repositoryLane(key, scope);
   const channels = gitWatchChannels(key, scope);   // classifier → named pokeChannels
   const q = <T>(fetch: () => Promise<T>, on: PokeSubscription[]) =>
-    query({ fetch, pokes: on, lane, debounceMs: 100, revalidateEveryMs: 5 * 60_000 });
+    query({
+      fetch: () => lane.run(fetch), // serialized against git commands
+      pokes: on,
+      debounceMs: 100,
+      revalidateEveryMs: 5 * 60_000,
+    });
 
   return {
     refs:      q(() => git.getRefs(key), [channels.refs.subscription()]),

@@ -21,7 +21,6 @@ export {
   LiveJobSource,
   type LiveJobContext,
   type LiveJobHandler,
-  type LiveJobListEntry,
   type LiveJobSourceOptions,
 } from './job/source';
 export { createLineLogStore, type LineLogStore, type LineLogStoreOptions } from './log/line-store';

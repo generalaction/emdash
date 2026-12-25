@@ -1,4 +1,5 @@
 import { createScope } from '@emdash/shared/concurrency';
+import { runWithTimeout } from '@emdash/shared/scheduling';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import type { Controller } from '../../api/controller';
@@ -69,7 +70,9 @@ describe('defineWireComponent', () => {
       config: { prefix: 'hello' },
     });
 
-    await expect(withTimeout(scope.dispose(), 100)).resolves.toBeUndefined();
+    await expect(
+      runWithTimeout(() => scope.dispose(), { timeoutMs: 100 })
+    ).resolves.toBeUndefined();
     expect(disposed).toBe(true);
   });
 
@@ -199,13 +202,4 @@ function greeterController(): Controller {
   return createController(greetingContract, {
     greet: ({ name }) => `hello ${name}`,
   });
-}
-
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<never>((_, reject) => {
-      setTimeout(() => reject(new Error(`Timed out after ${ms}ms`)), ms);
-    }),
-  ]);
 }

@@ -1,8 +1,8 @@
 import { systemClock } from '@emdash/shared/scheduling';
 import type { ContractClient } from '../api/client';
 import type { ContractDefinitions } from '../api/define';
-import type { WireComponentDefinition, WireComponentRequirements } from './component';
 import { setupComponentWorkerGeneration } from './component-bridge';
+import type { WireComponentDefinition, WireComponentRequirements } from './component/types';
 import type {
   WireWorker,
   WireComponentWorkerCreateOptions,
@@ -37,9 +37,7 @@ class WireWorkerHostImpl implements WireWorkerHost {
       processSpawner: this.options.processSpawner,
       clock: this.options.clock ?? systemClock,
       logger,
-      defaultSupervision: this.options.defaults?.supervision,
       defaultReadyTimeoutMs: this.options.defaults?.readyTimeoutMs,
-      defaultShutdownGraceMs: this.options.defaults?.shutdownGraceMs,
     });
 
     this.workers.set(definition.name, slot as WireWorker<ContractDefinitions>);
@@ -66,12 +64,10 @@ class WireWorkerHostImpl implements WireWorkerHost {
       contract: component.contract,
       process: () => ({
         entry: options.executable,
-        args: options.args,
         env: {
           ...options.env,
           [WORKER_NAME_ENV_VAR]: name,
         },
-        cwd: options.cwd,
       }),
       setup: ({ process, scope }) => {
         setupComponentWorkerGeneration({
@@ -85,7 +81,6 @@ class WireWorkerHostImpl implements WireWorkerHost {
       supervision: options.supervision,
       readyTimeoutMs: options.readyTimeoutMs,
       shutdownGraceMs: options.shutdownGraceMs,
-      instrumentation: options.instrumentation,
     });
   }
 

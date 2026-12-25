@@ -166,8 +166,8 @@ kinds of change notification (the TanStack Query split —
   (debounced, demand-gated) refetch; publishes only if the result differs.
 - **`settle(update, { mutationIds })` → write-through**: "I performed the
   change, and here is the result (or a reducer producing it)." Publishes
-  immediately without touching the external source; lane-ordered against
-  fetches; wins over any fetch that started earlier (stale-fetch guard).
+  immediately without touching the external source; wins over any fetch that
+  started earlier (stale-fetch guard).
 
 Echoes of your own writes (an fs watcher firing for a file you just created)
 arrive later as pokes; the resulting refetch is a *confirmation* that the

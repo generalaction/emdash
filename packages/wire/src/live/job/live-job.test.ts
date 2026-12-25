@@ -264,41 +264,4 @@ describe('LiveJobSource and LiveJobClient', () => {
       vi.useRealTimers();
     }
   });
-
-  it('reports run lifecycle hooks for optional listing', async () => {
-    const events: unknown[] = [];
-    const server = new LiveJobSource<Input, Progress, Result, ErrorState>(
-      async () => ok({ ok: true }),
-      {
-        toError,
-        idFactory: () => 'listed-job',
-        clock: () => 100,
-        terminalRetainMs: 0,
-        onRunStarted: (entry) => events.push({ kind: 'started', entry }),
-        onRunChanged: (entry) => events.push({ kind: 'changed', entry }),
-        onRunEvicted: (jobId) => events.push({ kind: 'evicted', jobId }),
-      }
-    );
-
-    const { jobId } = server.start({ name: 'listed' });
-    await vi.waitFor(() =>
-      expect(events).toContainEqual({
-        kind: 'changed',
-        entry: { jobId, status: 'succeeded', startedAt: 100, finishedAt: 100 },
-      })
-    );
-    await vi.waitFor(() => expect(events).toContainEqual({ kind: 'evicted', jobId }));
-
-    expect(events).toEqual([
-      {
-        kind: 'started',
-        entry: { jobId, status: 'running', startedAt: 100, finishedAt: undefined },
-      },
-      {
-        kind: 'changed',
-        entry: { jobId, status: 'succeeded', startedAt: 100, finishedAt: 100 },
-      },
-      { kind: 'evicted', jobId },
-    ]);
-  });
 });

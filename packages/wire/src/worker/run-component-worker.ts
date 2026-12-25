@@ -5,11 +5,6 @@ import type { ContractDefinitions } from '../api/define';
 import { serve } from '../api/serve';
 import { client } from '../rpc/client';
 import {
-  type ResolvedWireComponentRequirements,
-  type WireComponentDefinition,
-  type WireComponentRequirements,
-} from './component';
-import {
   isWireComponentBootstrapResponse,
   parentPortChannelTransport,
   RUNTIME_CHANNEL,
@@ -20,6 +15,11 @@ import {
   componentControllerSymbol,
   type InternalWireComponentInstance,
 } from './component/internal';
+import {
+  type ResolvedWireComponentRequirements,
+  type WireComponentDefinition,
+  type WireComponentRequirements,
+} from './component/types';
 import { WORKER_READY_SIGNAL, isWorkerSignal } from './protocol';
 import type { WorkerParentPort } from './types';
 
@@ -40,7 +40,6 @@ declare const process: {
 export type RunWireComponentWorkerOptions = {
   port?: WorkerParentPort;
   logger?: Logger;
-  env?: Record<string, string | undefined>;
   exit?: (code: number) => void;
 };
 

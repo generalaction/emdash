@@ -1,4 +1,3 @@
-import { EventEmitter } from 'node:events';
 import { err, ok } from '@emdash/shared';
 import { createManualClock } from '@emdash/shared/testing';
 import { describe, expect, it } from 'vitest';
@@ -14,6 +13,7 @@ import type { LiveSource } from './channel';
 import { connect } from './connect';
 import type { Controller, LiveTopicKind } from './controller';
 import { defineContract, downloadFile, uploadFile } from './define';
+import { bytesSource, handleFor, MiB, pipe, settle } from './oversized-test-link';
 import { WireError } from './protocol';
 import { serve } from './serve';
 import { replaceableTransport } from './transports/replaceable';
@@ -27,7 +27,6 @@ import { streamTransport } from './transports/stream';
  * without bound; only injected disconnects happen; nothing is left registered at the end.
  */
 
-const MiB = 1024 * 1024;
 const PLAIN_OVER = 'x'.repeat(16 * MiB + 16);
 const QUOTES_OVER = '"'.repeat(8 * MiB + 16); // 16 MiB + 32 bytes once escaped
 const HUGE_ERROR = 'E'.repeat(17 * MiB);
@@ -43,14 +42,6 @@ function rng(seed: number) {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-}
-
-async function settle(rounds = 30) {
-  for (let i = 0; i < rounds; i += 1) await new Promise((resolve) => setImmediate(resolve));
-}
-
-async function* bytes(data: Uint8Array): AsyncIterable<Uint8Array> {
-  yield data;
 }
 
 async function* failing(): AsyncIterable<Uint8Array> {
@@ -115,7 +106,7 @@ function world(seed: number, maxHeldCalls: number) {
     download: ({ fail }) =>
       ok({
         meta: { name: 'f', mimeType: 'application/octet-stream' },
-        source: fail ? failing() : bytes(new Uint8Array(3)),
+        source: fail ? failing() : bytesSource(new Uint8Array(3)),
       }),
     upload: async (_input, file) => {
       try {
@@ -163,23 +154,16 @@ function world(seed: number, maxHeldCalls: number) {
   transport.onDisconnect(() => (observedDisconnects += 1));
   let channel: { close(): void } | undefined;
   function open() {
-    const toClient = new EventEmitter();
-    const toServer = new EventEmitter();
-    const writer = (target: EventEmitter) => ({
-      write(chunk: string | Uint8Array) {
-        queueMicrotask(() => target.emit('data', chunk));
-        return true;
-      },
-      on() {},
-    });
-    const serverTransport = streamTransport(toServer as never, writer(toClient));
-    const clientTransport = streamTransport(toClient as never, writer(toServer));
+    const toClient = pipe();
+    const toServer = pipe();
+    const serverTransport = streamTransport(toServer.input as never, toClient.output);
+    const clientTransport = streamTransport(toClient.input as never, toServer.output);
     const stop = serve(serverTransport, controller, { clock });
     transport.install(clientTransport);
     channel = {
       close() {
-        toClient.emit('close');
-        toServer.emit('close');
+        toClient.input.emit('close');
+        toServer.input.emit('close');
         stop();
       },
     };
@@ -244,16 +228,12 @@ async function run(seed: number, maxHeldCalls: number) {
       }
     );
   };
-  const handle = (topic: string) =>
-    ({
-      topic,
-      snapshot: () => w.connection.snapshot(topic),
-      attach: (push: never, options?: never) => w.connection.attach(topic, push, options),
-    }) as never;
-  const replica = new ReplicaState<{ text: string }>(handle('model'), { clock: w.clock });
+  const replica = new ReplicaState<{ text: string }>(handleFor(w.connection, 'model'), {
+    clock: w.clock,
+  });
   const modelErrors: WireError[] = [];
   replica.onError((error) => modelErrors.push(error));
-  const logReplica = new ReplicaLog(handle('log'));
+  const logReplica = new ReplicaLog(handleFor(w.connection, 'log'));
   await Promise.all([replica.ready, logReplica.ready]);
   const jobReplicas: ReplicaJob[] = [];
   const jobDef = { progress: z.unknown(), result: z.unknown(), error: z.unknown() };
@@ -286,7 +266,11 @@ async function run(seed: number, maxHeldCalls: number) {
         new LiveStateSource({ status: 'running', startedAt: 1, progress: [], progressCount: 0 }, 1)
       );
       const job = new ReplicaJob(
-        { def: jobDef, handle: () => handle(topic), cancel: async () => {} } as never,
+        {
+          def: jobDef,
+          handle: () => handleFor(w.connection, topic),
+          cancel: async () => {},
+        } as never,
         topic
       );
       jobReplicas.push(job);

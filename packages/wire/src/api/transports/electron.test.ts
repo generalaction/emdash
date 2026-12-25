@@ -1,10 +1,16 @@
+import { deferred } from '@emdash/shared/testing';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { connect, defineContract, liveModel, liveState, procedure } from '..';
 import { client } from '../../rpc/client';
 import { createController } from '../../rpc/controller';
 import { domPortTransport } from './dom-port';
-import { awaitWirePort, exposeWireToWindows, requestWirePort } from './electron';
+import {
+  awaitWirePort,
+  exposeWireToWindows,
+  requestWirePort,
+  type ExposeWireOptions,
+} from './electron';
 
 const api = defineContract({
   ping: procedure({ input: z.object({ value: z.string() }), output: z.string() }),
@@ -150,33 +156,39 @@ class FakeWindow {
   }
 }
 
+function setup(options?: ExposeWireOptions) {
+  const ipcMain = new FakeIpcMain();
+  const sender = new FakeWebContents();
+  const ipcRenderer = new FakeIpcRenderer(ipcMain, sender);
+  sender.renderer = ipcRenderer;
+  const windowLike = new FakeWindow();
+  const mainPorts: FakeMessagePort[] = [];
+  const controller = createController(api, {
+    ping: ({ value }) => `pong:${value}`,
+    state: fakeStateProvider(),
+  });
+
+  const dispose = exposeWireToWindows(
+    {
+      ipcMain,
+      createMessageChannel: () => {
+        const port1 = new FakeMessagePort();
+        const port2 = new FakeMessagePort();
+        mainPorts.push(port1);
+        port1.pair(port2);
+        port2.pair(port1);
+        return { port1, port2 };
+      },
+    },
+    controller,
+    options
+  );
+  return { ipcRenderer, windowLike, mainPorts, ipcMain, dispose };
+}
+
 describe('Electron wire helpers', () => {
   it('connects a renderer port to a controller and replaces sessions on reload', async () => {
-    const ipcMain = new FakeIpcMain();
-    const sender = new FakeWebContents();
-    const ipcRenderer = new FakeIpcRenderer(ipcMain, sender);
-    sender.renderer = ipcRenderer;
-    const windowLike = new FakeWindow();
-    const mainPorts: FakeMessagePort[] = [];
-    const controller = createController(api, {
-      ping: ({ value }) => `pong:${value}`,
-      state: fakeStateProvider(),
-    });
-
-    const dispose = exposeWireToWindows(
-      {
-        ipcMain,
-        createMessageChannel: () => {
-          const port1 = new FakeMessagePort();
-          const port2 = new FakeMessagePort();
-          mainPorts.push(port1);
-          port1.pair(port2);
-          port2.pair(port1);
-          return { port1, port2 };
-        },
-      },
-      controller
-    );
+    const { ipcRenderer, windowLike, mainPorts, ipcMain, dispose } = setup();
 
     const firstPort = await requestAndAwaitPort(ipcRenderer, windowLike);
     const firstClient = client(api, connect(domPortTransport(firstPort)));
@@ -194,31 +206,7 @@ describe('Electron wire helpers', () => {
   });
 
   it('removes naturally closed ports from the session map', async () => {
-    const ipcMain = new FakeIpcMain();
-    const sender = new FakeWebContents();
-    const ipcRenderer = new FakeIpcRenderer(ipcMain, sender);
-    sender.renderer = ipcRenderer;
-    const windowLike = new FakeWindow();
-    const mainPorts: FakeMessagePort[] = [];
-    const controller = createController(api, {
-      ping: ({ value }) => `pong:${value}`,
-      state: fakeStateProvider(),
-    });
-
-    const dispose = exposeWireToWindows(
-      {
-        ipcMain,
-        createMessageChannel: () => {
-          const port1 = new FakeMessagePort();
-          const port2 = new FakeMessagePort();
-          mainPorts.push(port1);
-          port1.pair(port2);
-          port2.pair(port1);
-          return { port1, port2 };
-        },
-      },
-      controller
-    );
+    const { ipcRenderer, windowLike, mainPorts, dispose } = setup();
 
     const firstPort = await requestAndAwaitPort(ipcRenderer, windowLike);
     firstPort.close();
@@ -232,33 +220,10 @@ describe('Electron wire helpers', () => {
   });
 
   it('awaits beforeOpen before creating a renderer port', async () => {
-    const ipcMain = new FakeIpcMain();
-    const sender = new FakeWebContents();
-    const ipcRenderer = new FakeIpcRenderer(ipcMain, sender);
-    sender.renderer = ipcRenderer;
-    const windowLike = new FakeWindow();
-    const mainPorts: FakeMessagePort[] = [];
-    const beforeOpen = createDeferred<void>();
-    const controller = createController(api, {
-      ping: ({ value }) => `pong:${value}`,
-      state: fakeStateProvider(),
+    const beforeOpen = deferred<void>();
+    const { ipcRenderer, windowLike, mainPorts, dispose } = setup({
+      beforeOpen: () => beforeOpen.promise,
     });
-
-    const dispose = exposeWireToWindows(
-      {
-        ipcMain,
-        createMessageChannel: () => {
-          const port1 = new FakeMessagePort();
-          const port2 = new FakeMessagePort();
-          mainPorts.push(port1);
-          port1.pair(port2);
-          port2.pair(port1);
-          return { port1, port2 };
-        },
-      },
-      controller,
-      { beforeOpen: () => beforeOpen.promise }
-    );
 
     const portPromise = requestAndAwaitPort(ipcRenderer, windowLike);
     await flush();
@@ -302,17 +267,6 @@ function fakeStateProvider() {
       throw new Error('No mutations');
     },
   };
-}
-
-function createDeferred<T>(): {
-  promise: Promise<T>;
-  resolve(value: T): void;
-} {
-  let resolve: (value: T) => void = () => {};
-  const promise = new Promise<T>((promiseResolve) => {
-    resolve = promiseResolve;
-  });
-  return { promise, resolve };
 }
 
 async function flush(): Promise<void> {

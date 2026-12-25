@@ -104,7 +104,6 @@ function query<T>(options: {
   initial?: T;                            // makes the snapshot value T instead of T | undefined
   debounceMs?: number;                    // poke → refetch coalescing window (default 0)
   revalidateEveryMs?: number;             // periodic freshness while observed
-  lane?: Lane;                            // serialize fetch/settle against other work
   name?: string;
   onError?: (error: unknown) => void;
   scope?: Scope;                         // optional owner for dispose()
@@ -145,9 +144,8 @@ The two write channels ([01-concepts.md §8](./01-concepts.md#8-two-write-channe
   supersede the in-flight result. That result publishes with the mutation
   acknowledgements captured before the read started.
 - `settle()`: "truth changed; here is the result" — publish now, without IO.
-  Ordering rules: refreshes run on the query's `lane`; `settle` is a
-  synchronous write-through, and any fetch *started before* the settle is
-  discarded when it resolves, even if the settled value is equal to the
+  Ordering rules: `settle` is a synchronous write-through, and any fetch
+  *started before* the settle is discarded when it resolves, even if the settled value is equal to the
   current value. Freshness-only revision changes do not trigger this guard. A
   reducer-style `settle(prev => ...)` on a cold query (no `prev`) is dropped —
   there is nothing to patch, and the next observation fetches anyway.
@@ -339,11 +337,3 @@ needs; scope disposal releases them (they linger, then GC). The anti-spinner
 stack is three independent layers: persistent-store seeding (render `'stale'`
 immediately), pin-at-intent (fetch before render), and linger (instant
 back-navigation).
-
-## `lane`
-
-Not a new abstraction — `query` accepts a `Lane` compatible with the existing
-keyed-lane machinery (`KeyedLanes`, `RepositoryFamilyLane`) so fetches and
-settles serialize against mutation commands hitting the same external
-resource (git's object-store lock, per-file mutation mutexes). The kernel
-only *awaits* lanes; it does not own them.

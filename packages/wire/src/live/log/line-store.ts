@@ -1,6 +1,6 @@
 import type { Unsubscribe } from '@emdash/shared';
 import type { LiveLogSnapshotData } from '../../api/channel';
-import { LIVE_LOG_DEFAULT_MAX_BUFFER_BYTES } from './source';
+import { byteLength, LIVE_LOG_DEFAULT_MAX_BUFFER_BYTES } from './source';
 
 /**
  * Guard against pathological single lines (e.g. progress bars rewriting one
@@ -44,8 +44,6 @@ export type LineLogStore = {
   version(): number;
   onFlush(listener: () => void): Unsubscribe;
 };
-
-const encoder = new TextEncoder();
 
 export function createLineLogStore(options: LineLogStoreOptions = {}): LineLogStore {
   const maxBufferBytes = Math.max(0, options.maxBufferBytes ?? LIVE_LOG_DEFAULT_MAX_BUFFER_BYTES);
@@ -171,8 +169,4 @@ function defaultScheduleFlush(flush: () => void): void {
     return;
   }
   setTimeout(flush, 16);
-}
-
-function byteLength(text: string): number {
-  return encoder.encode(text).byteLength;
 }

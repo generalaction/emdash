@@ -40,18 +40,24 @@ function counting<T>(source: LiveStateSource<T>) {
   };
 }
 
+/** A followed model whose source counts its snapshots; both ends run on one manual clock. */
+async function countedModel() {
+  const clock = createManualClock();
+  const state = new LiveStateSource<{ text: string }>({ text: 'small' }, 1);
+  const counted = counting(state);
+  const h = link(
+    liveController(new Map([['model', { source: counted.source, kind: 'liveModel' }]])),
+    undefined,
+    { clock }
+  );
+  const replica = new ReplicaState<{ text: string }>(handleFor(h.connection, 'model'), { clock });
+  await replica.ready;
+  return { clock, state, counted, h, replica };
+}
+
 describe('live values too large to send: recovery', () => {
   it('rechecks at most once per interval, with a trailing check that still recovers', async () => {
-    const clock = createManualClock();
-    const state = new LiveStateSource<{ text: string }>({ text: 'small' }, 1);
-    const counted = counting(state);
-    const h = link(
-      liveController(new Map([['model', { source: counted.source, kind: 'liveModel' }]])),
-      undefined,
-      { clock }
-    );
-    const replica = new ReplicaState<{ text: string }>(handleFor(h.connection, 'model'), { clock });
-    await replica.ready;
+    const { clock, state, counted, h, replica } = await countedModel();
     state.replace({ text: OVER });
     await settle();
     const before = counted.snapshots;
@@ -174,16 +180,7 @@ describe('live values too large to send: recovery', () => {
   });
 
   it('a value that shrinks while a recheck of it is out gets a trailing check', async () => {
-    const clock = createManualClock();
-    const state = new LiveStateSource<{ text: string }>({ text: 'small' }, 1);
-    const counted = counting(state);
-    const h = link(
-      liveController(new Map([['model', { source: counted.source, kind: 'liveModel' }]])),
-      undefined,
-      { clock }
-    );
-    const replica = new ReplicaState<{ text: string }>(handleFor(h.connection, 'model'), { clock });
-    await replica.ready;
+    const { clock, state, counted, h, replica } = await countedModel();
     state.replace({ text: OVER });
     await settle();
     await clock.advanceBy(1_000);
@@ -204,16 +201,7 @@ describe('live values too large to send: recovery', () => {
   });
 
   it('never runs a pending recheck early or again after a refused refresh', async () => {
-    const clock = createManualClock();
-    const state = new LiveStateSource<{ text: string }>({ text: 'small' }, 1);
-    const counted = counting(state);
-    const h = link(
-      liveController(new Map([['model', { source: counted.source, kind: 'liveModel' }]])),
-      undefined,
-      { clock }
-    );
-    const replica = new ReplicaState<{ text: string }>(handleFor(h.connection, 'model'), { clock });
-    await replica.ready;
+    const { clock, state, counted, h, replica } = await countedModel();
     state.replace({ text: OVER }); // t=0: too large; no check before t=1000
     await settle();
     await clock.advanceBy(100);

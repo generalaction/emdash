@@ -28,6 +28,10 @@ class FakeDomPort {
     this.listeners.get(event)?.delete(cb);
   }
 
+  listenerCount(event: string): number {
+    return this.listeners.get(event)?.size ?? 0;
+  }
+
   emit(event: string, data?: unknown): void {
     for (const cb of this.listeners.get(event) ?? []) cb({ data });
   }
@@ -53,5 +57,21 @@ describe('domPortTransport', () => {
     expect(port.posted).toEqual([{ kind: 'detach', topic: 'topic' }]);
     expect(messages).toEqual([{ kind: 'cancel', id: 'call-1' }]);
     expect(disconnected).toBe(true);
+  });
+
+  it('ignores error events and removes its listeners on close', () => {
+    const port = new FakeDomPort();
+    const transport = domPortTransport(port);
+    let disconnects = 0;
+    transport.onMessage(() => {});
+    transport.onDisconnect(() => (disconnects += 1));
+    expect([port.listenerCount('message'), port.listenerCount('close')]).toEqual([1, 1]);
+
+    port.emit('error');
+    port.emit('exit');
+    expect(disconnects).toBe(0);
+
+    transport.close?.();
+    expect([port.listenerCount('message'), port.listenerCount('close')]).toEqual([0, 0]);
   });
 });

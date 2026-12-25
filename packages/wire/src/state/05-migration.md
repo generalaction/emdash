@@ -88,8 +88,8 @@ breakage):
    folding, `cell`/`derived`/`family`/`observe`/`peek`. Sync-only,
    exhaustively tested with fake clocks.
 2. **`query` + `pokeChannel`** (`state/`): port
-   `ComputedLiveState` semantics as options; add settle with lane ordering and
-   the stale-fetch guard.
+   `ComputedLiveState` semantics as options; add settle with the
+   stale-fetch guard.
 3. **Bridges** (`state/bridge/`): `expose` (over `LiveStateSource` +
    `MutationResultCache`), `remote` (over `createLiveModelReplicaCache`). Contract
    tests: a round-trip expose→transport→remote harness. Alongside:
@@ -117,7 +117,7 @@ packages/wire/src/state/
     scheduler.ts             — turn scheduling
     cell.ts  derived.ts  family.ts  observe.ts
     kernel.test.ts family.test.ts
-  query.ts                   — query node (pokes, settle, lanes, timers)
+  query.ts                   — query node (pokes, settle, timers)
   query.test.ts
   poke.ts                    — pokeChannel
   optimistic.ts              — optimistic overlay (cell + derived + snapshot metadata)

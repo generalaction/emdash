@@ -3,8 +3,7 @@ import type { Unsubscribe } from '@emdash/shared';
 import type { Scope } from '@emdash/shared/concurrency';
 import { recordSpawn } from '@emdash/shared/perf';
 import { WireError } from '../../api/protocol';
-import { listen, type EventEmitterLike } from '../events';
-import type { ProcessExit, WorkerProcess, WorkerProcessSpawner, WorkerProcessSpec } from '../types';
+import type { WorkerProcess, WorkerProcessSpawner, WorkerProcessSpec } from '../types';
 
 export function childProcessSpawner(): WorkerProcessSpawner {
   return {
@@ -29,6 +28,10 @@ async function spawnChildProcess(spec: WorkerProcessSpec): Promise<WorkerProcess
     // arrays, and Dates across the IPC channel, matching Wire payload semantics.
     serialization: 'advanced',
   });
+
+  // Decoded by the stream, so a character split across two chunks stays whole.
+  child.stdout?.setEncoding('utf8');
+  child.stderr?.setEncoding('utf8');
 
   await new Promise<void>((resolve, reject) => {
     const onSpawn = (): void => {
@@ -72,51 +75,31 @@ async function spawnChildProcess(spec: WorkerProcessSpec): Promise<WorkerProcess
       });
     },
     onMessage(cb): Unsubscribe {
-      return listen(child as unknown as EventEmitterLike, 'message', (message) => cb(message));
+      const listener = (message: unknown): void => cb(message);
+      child.on('message', listener);
+      return () => {
+        child.off('message', listener);
+      };
     },
     onExit(cb): Unsubscribe {
-      return listen(child as unknown as EventEmitterLike, 'exit', (code, signal) =>
-        cb(toProcessExit(code, signal))
-      );
+      const listener = (code: number | null, signal: string | null): void => cb({ code, signal });
+      child.on('exit', listener);
+      return () => {
+        child.off('exit', listener);
+      };
     },
     onStdio(cb): Unsubscribe {
-      return listenToStdio(child, cb);
+      const onStdout = (chunk: string): void => cb('stdout', chunk);
+      const onStderr = (chunk: string): void => cb('stderr', chunk);
+      child.stdout?.on('data', onStdout);
+      child.stderr?.on('data', onStderr);
+      return () => {
+        child.stdout?.off('data', onStdout);
+        child.stderr?.off('data', onStderr);
+      };
     },
     kill(): void {
       child.kill('SIGKILL');
     },
   };
-}
-
-function listenToStdio(
-  child: ChildProcess,
-  cb: (stream: 'stdout' | 'stderr', chunk: string) => void
-): Unsubscribe {
-  const unsubscribeStdout = listen(
-    child.stdout as unknown as EventEmitterLike | undefined,
-    'data',
-    (chunk) => cb('stdout', stringifyChunk(chunk))
-  );
-  const unsubscribeStderr = listen(
-    child.stderr as unknown as EventEmitterLike | undefined,
-    'data',
-    (chunk) => cb('stderr', stringifyChunk(chunk))
-  );
-  return () => {
-    unsubscribeStdout();
-    unsubscribeStderr();
-  };
-}
-
-function toProcessExit(code: unknown, signal: unknown): ProcessExit {
-  return {
-    code: typeof code === 'number' ? code : null,
-    signal: typeof signal === 'string' ? signal : null,
-  };
-}
-
-function stringifyChunk(chunk: unknown): string {
-  if (typeof chunk === 'string') return chunk;
-  if (Buffer.isBuffer(chunk)) return chunk.toString('utf8');
-  return String(chunk);
 }

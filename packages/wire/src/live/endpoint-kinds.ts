@@ -183,14 +183,7 @@ function bindLiveJob(
       ],
       procedures: [
         { path: `${fullPath}.start`, handler: (input) => impl.start(input as never) },
-        {
-          path: `${fullPath}.cancel`,
-          handler: async (input) => {
-            const parsed = jobKeySchema.parse(input);
-            await impl.cancel(parsed.jobId);
-            return undefined;
-          },
-        },
+        cancelProcedure(fullPath, (jobId) => impl.cancel(jobId)),
       ],
     };
   }
@@ -216,14 +209,7 @@ function bindLiveJob(
             }
           },
         },
-        {
-          path: `${fullPath}.cancel`,
-          handler: async (input) => {
-            const parsed = jobKeySchema.parse(input);
-            await impl.cancel(parsed.jobId);
-            return undefined;
-          },
-        },
+        cancelProcedure(fullPath, (jobId) => impl.cancel(jobId)),
       ],
     };
   }
@@ -232,16 +218,23 @@ function bindLiveJob(
     topics: [{ id: def.id, resolve: (key) => server.source((key as { jobId: string }).jobId) }],
     procedures: [
       { path: `${fullPath}.start`, handler: async (input) => server.start(input) },
-      {
-        path: `${fullPath}.cancel`,
-        handler: async (input) => {
-          const parsed = jobKeySchema.parse(input);
-          server.cancel(parsed.jobId);
-          return undefined;
-        },
-      },
+      cancelProcedure(fullPath, (jobId) => server.cancel(jobId)),
     ],
     dispose: () => server.dispose(),
+  };
+}
+
+function cancelProcedure(
+  fullPath: string,
+  cancel: (jobId: string) => unknown
+): NonNullable<LiveEndpointBinding['procedures']>[number] {
+  return {
+    path: `${fullPath}.cancel`,
+    handler: async (input) => {
+      const parsed = jobKeySchema.parse(input);
+      await cancel(parsed.jobId);
+      return undefined;
+    },
   };
 }
 
@@ -356,13 +349,7 @@ function createLiveJob(
   impl: JobImpl<LiveJobEndpointDef>
 ): LiveJobSource<unknown, unknown, unknown, unknown> {
   return new LiveJobSource<unknown, unknown, unknown, unknown>(
-    async (input, ctx) => {
-      return await impl.run(input, {
-        jobId: ctx.jobId,
-        signal: ctx.signal,
-        progress: (progress) => ctx.progress(progress),
-      });
-    },
+    (input, ctx) => impl.run(input, ctx),
     {
       toError: impl.toError,
     }

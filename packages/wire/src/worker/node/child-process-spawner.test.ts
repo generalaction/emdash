@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createScope } from '@emdash/shared/concurrency';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProcessExit, WorkerProcess } from '../types';
 import { childProcessSpawner } from './child-process-spawner';
 
@@ -69,6 +69,49 @@ describe('childProcessSpawner', () => {
       }
     }
     await expect(exited).resolves.toEqual({ code: null, signal: 'SIGKILL' });
+  });
+});
+
+describe('childProcessSpawner output', () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), 'emdash-spawner-'));
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('keeps a character that a worker writes in two chunks whole', async () => {
+    const entry = path.join(dir, 'worker.mjs');
+    await writeFile(
+      entry,
+      "const euro = Buffer.from('\u20ac');\n" +
+        "process.on('message', (stream) => {\n" +
+        '  process[stream].write(euro.subarray(0, 1));\n' +
+        '  setTimeout(() => process[stream].write(euro.subarray(1)), 100);\n' +
+        '});\n'
+    );
+    const child = await childProcessSpawner().spawn({ entry }, createScope());
+    const exited = waitForExit(child);
+    const output = { stdout: '', stderr: '' };
+    const unsubscribe = child.onStdio((stream, chunk) => (output[stream] += chunk));
+    // A second subscriber gets the same text, and leaving it does not end the first one.
+    const second: string[] = [];
+    const unsubscribeSecond = child.onStdio((_stream, chunk) => second.push(chunk));
+
+    child.send('stdout');
+    await vi.waitFor(() => expect(output.stdout).toBe('\u20ac'), { timeout: 5_000 });
+    expect(second.join('')).toBe('\u20ac');
+    unsubscribeSecond();
+    child.send('stderr');
+    await vi.waitFor(() => expect(output.stderr).toBe('\u20ac'), { timeout: 5_000 });
+    expect(second.join('')).toBe('\u20ac');
+
+    unsubscribe();
+    child.kill();
+    await exited;
   });
 });
 

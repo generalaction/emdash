@@ -2,16 +2,13 @@ import { describe, expect, it } from 'vitest';
 import type { LiveSnapshot, LiveUpdate } from '../api/channel';
 import type { WireResyncEvent } from '../api/instrumentation';
 import { resyncMarkStale, resyncRetry } from './follower';
+import { turns } from './follower-test-support';
 import { LiveStateClient, LiveStateSource } from './state';
 
 // #3498: updates that arrive before the owner's first seed are held and replayed by that seed,
 // not answered with a resync.
 
 type State = { log: number[] };
-
-async function turns(count = 20): Promise<void> {
-  for (let i = 0; i < count; i += 1) await Promise.resolve();
-}
 
 function setup() {
   const source = new LiveStateSource<State>({ log: [] }, 7);

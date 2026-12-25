@@ -6,9 +6,10 @@ import { defineContract, procedure } from '../api/define';
 import { client } from '../rpc/client';
 import { createController } from '../rpc/controller';
 import { FakeWorkerProcess } from '../testing';
-import { defineWireComponent, requireContract } from './component';
 import { setupComponentWorkerGeneration } from './component-bridge';
 import { parentPortChannelTransport } from './component-protocol';
+import { defineWireComponent } from './component/define';
+import { requireContract } from './component/requirements';
 
 const api = defineContract({
   ping: procedure({ input: z.string(), output: z.string() }),

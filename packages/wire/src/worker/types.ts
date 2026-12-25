@@ -4,12 +4,11 @@ import type { Logger } from '@emdash/shared/logger';
 import type { Clock, RetrySchedule } from '@emdash/shared/scheduling';
 import type { ContractClient } from '../api/client';
 import type { Contract, ContractDefinitions } from '../api/define';
-import type { WireInstrumentation } from '../api/instrumentation';
 import type {
   ProvidedWireComponentRequirements,
   WireComponentDefinition,
   WireComponentRequirements,
-} from './component';
+} from './component/types';
 
 export const WORKER_NAME_ENV_VAR = 'EMDASH_WORKER_NAME';
 
@@ -78,7 +77,6 @@ export type WireWorkerDefinition<Defs extends ContractDefinitions> = {
   supervision?: WorkerSupervision;
   readyTimeoutMs?: number;
   shutdownGraceMs?: number;
-  instrumentation?: WireInstrumentation;
 };
 
 export type WireComponentWorkerCreateOptions<
@@ -87,15 +85,12 @@ export type WireComponentWorkerCreateOptions<
 > = {
   name?: string;
   executable: string;
-  args?: readonly string[];
   env?: Record<string, string | undefined>;
-  cwd?: string;
   dependencies: ProvidedWireComponentRequirements<Requirements>;
   config: Config;
   supervision?: WorkerSupervision;
   readyTimeoutMs?: number;
   shutdownGraceMs?: number;
-  instrumentation?: WireInstrumentation;
 };
 
 export type WireWorkerHostOptions = {
@@ -105,8 +100,6 @@ export type WireWorkerHostOptions = {
   logger?: Logger;
   defaults?: {
     readyTimeoutMs?: number;
-    shutdownGraceMs?: number;
-    supervision?: WorkerSupervision;
   };
 };
 
