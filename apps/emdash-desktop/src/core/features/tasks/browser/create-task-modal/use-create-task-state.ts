@@ -143,7 +143,6 @@ export function useCreateTaskState(
       : undefined,
   });
 
-  // Switching linked type clears the selection for the previous type.
   const setLinkedType = (type: LinkedType) => {
     setLinkedTypeRaw(type);
   };

@@ -25,10 +25,10 @@ import { LIFECYCLE_STEP_TITLES } from '@core/primitives/workspaces/api';
 
 /**
  * The workspace lifecycle timeline (spec: workspace-lifecycle-v2, Activity badge):
- * one titlebar badge replacing the background pill and the script pill. Spinner
- * while any step runs, error emphasis when one failed, a quiet badge once
- * everything settled — the popover lists every recorded step with the shared
- * script-status icon, derived copy, and relative dates.
+ * one titlebar badge. Spinner while any step runs, error emphasis when one
+ * failed, a quiet badge once everything settled — the popover lists every
+ * recorded step with the shared script-status icon, derived copy, and relative
+ * dates.
  */
 
 type ScriptStepId = 'prepare' | 'setup' | 'run' | 'teardown';
@@ -256,8 +256,6 @@ export const ActivityBadge = observer(function ActivityBadge({
   const steps = taskStore?.workspaceLifecycle;
   if (!taskStore || !steps) return null;
 
-  // The same drawer-activation path the script pill used: focus the script's
-  // output tab, then open the bottom terminal drawer.
   const openScript = (script: ScriptStepId) => {
     const scripts = workspace.get(lifecycleScriptsStoreToken);
     const tabId = createLifecycleScriptTerminalId(script);
