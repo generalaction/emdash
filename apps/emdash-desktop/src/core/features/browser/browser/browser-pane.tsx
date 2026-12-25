@@ -275,9 +275,9 @@ export const BrowserPane = observer(function BrowserPane({
           />
         ) : showStartPage ? (
           <BrowserStartPage devServerUrls={previewServers.urls} onOpenUrl={navigateTo} />
-        ) : webviewProps && isRegistered ? (
+        ) : webviewMount && webviewProps && isRegistered ? (
           <webview
-            key={`${webviewMount?.browserId ?? 'browser'}:${webviewMount?.partition ?? 'partition'}:${webviewMount?.revision ?? 0}`}
+            key={`${webviewMount.browserId}:${webviewMount.partition}:${webviewMount.revision}`}
             ref={attachWebview}
             {...webviewProps}
             className="h-full w-full bg-background"
