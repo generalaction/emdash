@@ -9,6 +9,7 @@
  * Guards:
  * - 447f29b55a / ea0710d873 fix: detect GitHub CLI auth via CLI token (#55, #74).
  */
+import { ok } from '@emdash/shared';
 import fc from 'fast-check';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -54,6 +55,7 @@ describe('bootBackground GitHub accounts', () => {
                 importAccounts: vi.fn(async () => {
                   order.push('cli');
                   if (cliFails) throw new Error('gh');
+                  return ok({ accounts: [], unverifiedCount: 0 });
                 }),
               },
             },
