@@ -1,4 +1,8 @@
-import type { workspaceWireContract, WireInitializeResult } from '@emdash/core/workspace-server';
+import {
+  PROTOCOL_VERSION,
+  workspaceWireContract,
+  type WireInitializeResult,
+} from '@emdash/core/workspace-server';
 import { runWithTimeout, waitWithSignal } from '@emdash/shared/scheduling';
 import type { Connection, ContractClient, WireTransport } from '@emdash/wire/rpc';
 import type { WorkspaceServerTarget } from '../../../api/targets';
@@ -63,6 +67,7 @@ async function dialOnce(
         return await waitWithSignal(
           initializeWorkspaceServerTransport(
             candidate,
+            PROTOCOL_VERSION,
             managerOptions.client
           ),
           timeoutSignal

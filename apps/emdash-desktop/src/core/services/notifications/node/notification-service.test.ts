@@ -125,7 +125,6 @@ describe('NotificationService', () => {
       store: new MemoryNotificationStore(),
       clock,
       routingContext: routingContext,
-      batchWindowMs: 1,
     });
     service.registerSink(systemSink);
     service.registerSink(soundSink);
