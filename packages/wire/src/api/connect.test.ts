@@ -83,7 +83,7 @@ describe('connect', () => {
     const connection = connect(transport);
     const pending = connection.openBlobConsumer('missing').bytes();
 
-    await Promise.resolve();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
     transport.receive({ kind: 'blob-pull', channel: 'missing', credit: 1 });
 
     await expect(pending).rejects.toMatchObject({ code: 'DISCONNECTED' });
