@@ -14,8 +14,6 @@ import { AutomationsRuntime } from './runtime';
 
 export const automationsComponentConfigSchema = z.object({
   dbFile: z.string().min(1),
-  tickIntervalMs: z.number().int().positive().optional(),
-  maxConcurrentRuns: z.number().int().positive().optional(),
 });
 
 export function createAutomationsComponent() {
@@ -49,8 +47,6 @@ export function createAutomationsComponent() {
           conversationIndex: dependencies.conversationIndex,
         }),
         logger,
-        tickIntervalMs: config.tickIntervalMs,
-        maxConcurrentRuns: config.maxConcurrentRuns,
       });
 
       runtime.start();

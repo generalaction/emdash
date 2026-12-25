@@ -14,34 +14,13 @@ import {
 } from './copy-artifacts';
 import { createRegistryGitContext } from './git-context';
 import type { DurableWorkspaceRecord } from './persistence/record-store';
+import { git, exists } from './registry-test-support';
 
 // Cancelling the artifact copy before a worktree is removed: once `cancelCopy` reports the
 // copy stopped, nothing is ever written under the worktree again. The first suite cancels
 // before and during every write operation the copy performs (recorded through the
 // injectable write operations); the second uses real `cp` child processes that keep writing
 // while they handle SIGTERM, or ignore it until SIGKILL.
-
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: 'Test',
-      GIT_AUTHOR_EMAIL: 'test@example.com',
-      GIT_COMMITTER_NAME: 'Test',
-      GIT_COMMITTER_EMAIL: 'test@example.com',
-      GIT_TERMINAL_PROMPT: '0',
-    },
-  }).trim();
-}
-
-async function exists(target: string): Promise<boolean> {
-  return fs.lstat(target).then(
-    () => true,
-    () => false
-  );
-}
 
 function alive(pid: number): boolean {
   try {

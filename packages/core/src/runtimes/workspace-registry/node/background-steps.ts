@@ -80,7 +80,7 @@ const FETCH_DEBOUNCE_MS = 5 * 60_000;
 export const COPY_STOP_TIMEOUT_MS = 30_000;
 
 /**
- * The background creation-step chain (spec: registry-runtime-carveout, PR 3): copy,
+ * The background creation-step chain (spec: registry-runtime-carveout): copy,
  * push, and fetch orchestration with durable per-step statuses, replayed idempotently
  * and never a gate on agent spawn. One concurrency rule: every step execution — the
  * chain, the activation replay, and manual retries — flows through the per-workspace
@@ -191,9 +191,7 @@ export class BackgroundStepRunner {
   }
 
   async awaitArtifactCopy(id: string): Promise<void> {
-    const record = this.records.get(id);
-    if (!record?.lifecycle) return;
-    if (!isIncompleteStep(getLifecycleStep(record.lifecycle, 'copy-artifacts'))) return;
+    if (!this.copyIncomplete(id)) return;
     await this.ensureRunning(id).copySettled;
   }
 
@@ -379,7 +377,7 @@ export class BackgroundStepRunner {
     try {
       await this.steps.update(id, 'fetch-refs', { status: 'running' });
       const outcome = await this.executors.fetch({ repositoryPath, baseRef });
-      // Fetch honesty (spec: PR 3): the debounce stamp lands only on success, so the
+      // Fetch honesty: the debounce stamp lands only on success, so the
       // skip message stays true and a failed fetch never debounces the next attempt.
       if (outcome.status === 'succeeded') {
         this.lastFetchAt.set(repositoryPath, this.clock.now());

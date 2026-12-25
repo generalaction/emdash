@@ -304,8 +304,7 @@ export class LanguageServerSession {
               publishDiagnostics: { versionSupport: true, relatedInformation: false },
             },
           },
-          initializationOptions:
-            this.options.initializationOptions ?? transport.initializationOptions,
+          initializationOptions: transport.initializationOptions,
         },
         this.lifetime.signal
       );

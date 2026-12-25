@@ -225,8 +225,8 @@ async function findRecordAtPath(
 ): Promise<WorkspaceRecord | undefined> {
   const keys = new Set<string>();
   for (const candidate of paths) {
-    addPathIdentity(keys, candidate);
-    addPathIdentity(keys, await realpathSafe(candidate));
+    keys.add(pathIdentity(candidate));
+    keys.add(pathIdentity(await realpathSafe(candidate)));
   }
   for (const record of Object.values(records ?? {})) {
     if (
@@ -237,10 +237,6 @@ async function findRecordAtPath(
     }
   }
   return undefined;
-}
-
-function addPathIdentity(keys: Set<string>, candidate: string): void {
-  keys.add(pathIdentity(candidate));
 }
 
 function pathIdentity(candidate: string): string {

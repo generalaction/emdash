@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
@@ -7,6 +6,7 @@ import { systemClock } from '@emdash/shared/scheduling';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { executeCopyArtifacts, nodeCopyWriteOps, type CopyWriteOps } from './copy-artifacts';
 import { createRegistryGitContext, type RegistryGitContext } from './git-context';
+import { git } from './registry-test-support';
 
 const gitContext = createRegistryGitContext();
 
@@ -14,21 +14,6 @@ const gitContext = createRegistryGitContext();
 // preserved-artifact copy): exactly the gitignored entries named in preservePatterns
 // materialize in the new worktree; tracked files are never overwritten; replays after
 // a torn copy converge; enumeration scales with the matched set.
-
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: 'Test',
-      GIT_AUTHOR_EMAIL: 'test@example.com',
-      GIT_COMMITTER_NAME: 'Test',
-      GIT_COMMITTER_EMAIL: 'test@example.com',
-      GIT_TERMINAL_PROMPT: '0',
-    },
-  }).trim();
-}
 
 /**
  * A real git context whose n-th budgeted task (0 is the check-ignore filter, then one per

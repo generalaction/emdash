@@ -1,17 +1,16 @@
 import { stat } from 'node:fs/promises';
-import { ok, type Result } from '@emdash/shared';
 import type { Scope } from '@emdash/shared/concurrency';
 import {
-  containsAbsolute,
   comparisonKeyForAbsolutePath,
   formatAbsolute,
   parseNativeAbsolute,
   type HostAbsolutePath,
 } from '#primitives/path/api';
-import type { WorkspaceSessionClients } from './session-cleanup';
+import type { SessionKiller, WorkspaceSessionClients } from './session-cleanup';
 
 export interface WorkspaceSessionGcOptions {
   clients: WorkspaceSessionClients;
+  killSessions: SessionKiller;
   intervalMs: number;
   scope?: Scope;
   onError?: (error: unknown) => void;
@@ -20,8 +19,8 @@ export interface WorkspaceSessionGcOptions {
 /**
  * Background sweep for sessions whose workspace path vanished outside a registry
  * verb (an `rm -rf` behind the host's back): kills every ACP, TUI, and terminal
- * session under a definitively missing path. Moved from the retired workspace-host
- * runtime (spec §4.1) — deliberate teardown flows through deactivateWorkspace.
+ * session under a definitively missing path. Deliberate teardown flows through
+ * deactivateWorkspace.
  */
 export class WorkspaceSessionGc {
   private timer: NodeJS.Timeout | undefined;
@@ -50,10 +49,7 @@ export class WorkspaceSessionGc {
   async runOnce(): Promise<void> {
     const paths = await this.missingSessionPaths();
     for (const path of paths) {
-      const result = await killSessionsUnderPath(this.options.clients, path);
-      if (!result.success) {
-        this.options.onError?.(result.error);
-      }
+      await this.options.killSessions(formatAbsolute(path));
     }
   }
 
@@ -100,109 +96,9 @@ export class WorkspaceSessionGc {
   }
 }
 
-export interface SessionCleanupReport {
-  acpSessions: number;
-  terminalSessions: number;
-  tuiSessions: number;
-}
-
-export type SessionCleanupError = { type: 'runtime-unavailable'; message: string };
-
-export async function killSessionsUnderPath(
-  clients: WorkspaceSessionClients,
-  path: HostAbsolutePath
-): Promise<Result<SessionCleanupReport, SessionCleanupError>> {
-  const targets = await resolveSessionTargets(clients, path);
-  let firstFailure: string | null = null;
-
-  for (const conversationId of targets.acpConversationIds) {
-    try {
-      const result = await clients.acp.terminate({ conversationId });
-      if (!result.success && !isMissingError(result.error) && firstFailure === null) {
-        firstFailure = `Failed to kill ACP session ${conversationId}: ${errorMessage(result.error)}`;
-      }
-    } catch (error) {
-      firstFailure ??= `Failed to kill ACP session ${conversationId}: ${errorMessage(error)}`;
-    }
-  }
-
-  for (const conversationId of targets.tuiConversationIds) {
-    try {
-      const result = await clients.tuiAgents.delete({ conversationId });
-      if (!result.success && !isMissingError(result.error) && firstFailure === null) {
-        firstFailure = `Failed to delete TUI session ${conversationId}: ${errorMessage(result.error)}`;
-      }
-    } catch (error) {
-      firstFailure ??= `Failed to delete TUI session ${conversationId}: ${errorMessage(error)}`;
-    }
-  }
-
-  for (const key of targets.terminalKeys) {
-    try {
-      const result = await clients.terminals.kill({ key });
-      if (!result.success && !isMissingError(result.error) && firstFailure === null) {
-        firstFailure = `Failed to kill terminal session ${key.id}: ${errorMessage(result.error)}`;
-      }
-    } catch (error) {
-      firstFailure ??= `Failed to kill terminal session ${key.id}: ${errorMessage(error)}`;
-    }
-  }
-
-  if (firstFailure !== null) return sessionError(firstFailure);
-
-  return ok({
-    acpSessions: targets.acpConversationIds.length,
-    terminalSessions: targets.terminalKeys.length,
-    tuiSessions: targets.tuiConversationIds.length,
-  });
-}
-
-async function resolveSessionTargets(clients: WorkspaceSessionClients, path: HostAbsolutePath) {
-  const [terminalSnapshot, acpSnapshot, tuiSnapshot] = await Promise.all([
-    clients.terminals.sessions.state(undefined, 'list').snapshot(),
-    clients.acp.sessions.state(undefined, 'list').snapshot(),
-    clients.tuiAgents.sessions.state(undefined, 'list').snapshot(),
-  ]);
-
-  const terminalKeys = Object.values(terminalSnapshot.data)
-    .filter((session) => pathContains(path, session.key.workspace.path))
-    .map((session) => session.key);
-
-  const acpConversationIds = Object.values(acpSnapshot.data)
-    .filter((session) => session.cwd && pathContains(path, parsePath(session.cwd)))
-    .map((session) => session.conversationId);
-
-  const tuiConversationIds = Object.values(tuiSnapshot.data)
-    .filter((session) => session.cwd && pathContains(path, parsePath(session.cwd)))
-    .map((session) => session.conversationId);
-
-  return {
-    acpConversationIds,
-    terminalKeys,
-    tuiConversationIds,
-  };
-}
-
-function pathContains(root: HostAbsolutePath, candidate: HostAbsolutePath | null): boolean {
-  return candidate !== null && containsAbsolute(root, candidate);
-}
-
-function parsePath(path: string): HostAbsolutePath | null {
-  const parsed = parseNativeAbsolute(path);
+function parsePath(value: string): HostAbsolutePath | null {
+  const parsed = parseNativeAbsolute(value);
   return parsed.success ? parsed.data : null;
-}
-
-function sessionError(message: string): Result<never, SessionCleanupError> {
-  return {
-    success: false,
-    error: { type: 'runtime-unavailable', message },
-  };
-}
-
-function isMissingError(error: unknown): boolean {
-  if (typeof error !== 'object' || error === null || !('type' in error)) return false;
-  const type = String(error.type);
-  return type === 'not-found' || type === 'workspace-not-found' || type === 'missing-workspace';
 }
 
 async function isDefinitivelyMissing(path: HostAbsolutePath): Promise<boolean> {
@@ -221,11 +117,4 @@ function isMissingFsError(error: unknown): boolean {
     'code' in error &&
     String((error as { code?: unknown }).code) === 'ENOENT'
   );
-}
-
-function errorMessage(error: unknown): string {
-  if (typeof error === 'object' && error !== null && 'message' in error) {
-    return String(error.message);
-  }
-  return String(error);
 }

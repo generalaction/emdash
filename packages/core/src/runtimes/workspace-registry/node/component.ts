@@ -89,6 +89,7 @@ export const workspaceRegistryComponent = defineWireComponent({
     // Sweeps sessions under vanished paths (moved from the retired workspace-host).
     const sessionGc = new WorkspaceSessionGc({
       clients: sessionClients,
+      killSessions,
       intervalMs: 60_000,
       scope,
       onError: (error) => logger.warn('workspace session GC failed', { error }),

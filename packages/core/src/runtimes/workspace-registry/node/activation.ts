@@ -58,7 +58,7 @@ export type WorkspaceActivationManagerOptions = {
    * settled. Awaited only where scripts consume dependencies — before prepare and
    * before the setup→run chain; workspaces without those scripts never wait.
    */
-  awaitArtifacts?: (id: string) => Promise<void>;
+  awaitArtifacts: (id: string) => Promise<void>;
   /** The single execution plane: production wires the scripts-plane runner. */
   runner: WorkspaceScriptRunner;
   /**
@@ -109,7 +109,7 @@ export class WorkspaceActivationManager {
   constructor(options: WorkspaceActivationManagerOptions) {
     this.options = options;
     this.runner = options.runner;
-    this.awaitArtifacts = options.awaitArtifacts ?? (async () => undefined);
+    this.awaitArtifacts = options.awaitArtifacts;
     this.resolveLifecycleConfig =
       options.resolveLifecycleConfig ??
       (async (id, workspacePath) => ({

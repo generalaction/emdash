@@ -129,7 +129,7 @@ export class ScriptsRuntime {
     const runId = crypto.randomUUID();
     const shutdownMessage = 'Scripts runtime shut down';
     const cancelled = (message: string): Result<ScriptRunState, StartScriptRunError> => {
-      const now = this.now();
+      const now = Date.now();
       return ok({
         runId,
         script: input.script,
@@ -249,7 +249,7 @@ export class ScriptsRuntime {
       script: input.script,
       provenance: input.provenance,
       status: 'running',
-      startedAt: this.now(),
+      startedAt: Date.now(),
       pid: session.getPid(),
       outputTail: '',
     };
@@ -258,7 +258,7 @@ export class ScriptsRuntime {
     const settle = (
       outcome: Pick<ScriptRunState, 'status' | 'exitCode' | 'signal' | 'message'>
     ) => {
-      const next = { ...initial, ...outcome, finishedAt: this.now(), outputTail };
+      const next = { ...initial, ...outcome, finishedAt: Date.now(), outputTail };
       this.updateRun(input, runId, () => next);
       resolveSettled(next);
       releaseState();
@@ -279,7 +279,7 @@ export class ScriptsRuntime {
     if (input.timeoutMs !== undefined) {
       activeRun.timer = setTimeout(() => {
         activeRun.timedOut = true;
-        this.logger.info?.(
+        this.logger.info(
           `script '${input.script}' timed out after ${input.timeoutMs}ms — killing`,
           { workspacePath: input.workspacePath }
         );
@@ -449,7 +449,7 @@ export class ScriptsRuntime {
       host: server.host,
       port: server.port,
       urlPath: server.urlPath,
-      detectedAt: this.now(),
+      detectedAt: Date.now(),
     };
     this.devServersList.update((previous) => ({
       ...previous,
