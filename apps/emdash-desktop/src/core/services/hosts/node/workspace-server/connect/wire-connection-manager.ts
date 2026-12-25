@@ -1,7 +1,4 @@
-import {
-  workspaceWireContract,
-  type WireInitializeResult,
-} from '@emdash/core/workspace-server';
+import { workspaceWireContract, type WireInitializeResult } from '@emdash/core/workspace-server';
 import { runWithTimeout, waitWithSignal } from '@emdash/shared/scheduling';
 import type { Connection, ContractClient, WireTransport } from '@emdash/wire/rpc';
 import type { WorkspaceServerTarget } from '../../../api/targets';

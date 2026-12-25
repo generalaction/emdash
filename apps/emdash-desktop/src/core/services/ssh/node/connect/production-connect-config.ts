@@ -7,9 +7,7 @@ import { findSshConfigHostByHostName, parseSshConfigFile } from '../config/sshCo
 import type { SshCredentialService } from '../credentials/ssh-credential-service';
 import { spawnProxyCommand, spawnProxyJump } from '../transport/transports';
 import { fileKnownHostsStore } from './known-hosts';
-import {
-  createSshConnectConfigResolver,
-} from './resolve-ssh-connect-config';
+import { createSshConnectConfigResolver } from './resolve-ssh-connect-config';
 
 const { createAgent } = ssh2;
 

@@ -714,7 +714,7 @@ export class HostConnectionSupervisor {
       this.timer?.active === true &&
       this.timerDueAt !== undefined &&
       this.clock.now() - this.timerDueAt >
-      (this.options.healthTimeoutMs ?? DEFAULT_HEALTH_TIMEOUT_MS)
+        (this.options.healthTimeoutMs ?? DEFAULT_HEALTH_TIMEOUT_MS)
     );
   }
 
@@ -1019,11 +1019,15 @@ export class HostConnectionSupervisor {
         if (this.explicitRequested) continue;
         const scheduled = this.retrySchedule.delayFor(attempt - 1);
         const outageMs = this.clock.now() - (this.episode?.startedAt ?? startedAt);
-        const early = outageMs <
-          (this.options.earlyOutageWindowMs ?? DEFAULT_EARLY_OUTAGE_WINDOW_MS);
+        const early =
+          outageMs < (this.options.earlyOutageWindowMs ?? DEFAULT_EARLY_OUTAGE_WINDOW_MS);
         const cap = Math.min(
-          linkAlive ? (this.options.liveLinkRetryCapMs ?? DEFAULT_LIVE_LINK_RETRY_CAP_MS) : Infinity,
-          early ? (this.options.earlyOutageRetryCapMs ?? DEFAULT_EARLY_OUTAGE_RETRY_CAP_MS) : Infinity
+          linkAlive
+            ? (this.options.liveLinkRetryCapMs ?? DEFAULT_LIVE_LINK_RETRY_CAP_MS)
+            : Infinity,
+          early
+            ? (this.options.earlyOutageRetryCapMs ?? DEFAULT_EARLY_OUTAGE_RETRY_CAP_MS)
+            : Infinity
         );
         // A capped delay keeps its own jitter below the cap, so Hosts that lose access together
         // do not all retry in lockstep at exactly the cap.
@@ -1072,7 +1076,10 @@ export class HostConnectionSupervisor {
         this.timer = undefined;
         this.timerDueAt = undefined;
         // Firing far past due means the event loop was paused (sleep): treat as resume.
-        if (this.clock.now() - dueAt > (this.options.healthTimeoutMs ?? DEFAULT_HEALTH_TIMEOUT_MS)) {
+        if (
+          this.clock.now() - dueAt >
+          (this.options.healthTimeoutMs ?? DEFAULT_HEALTH_TIMEOUT_MS)
+        ) {
           this.resume();
         } else this.revalidate('timer');
       },

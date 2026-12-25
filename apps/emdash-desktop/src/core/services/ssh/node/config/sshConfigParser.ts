@@ -200,7 +200,6 @@ export function parseSshConfigContent(content: string): SshConfigHost[] {
       currentConfig.port = parseInt(portMatch[1], 10);
       continue;
     }
-
   }
 
   // Don't forget the last host

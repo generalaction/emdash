@@ -87,7 +87,6 @@ async function teardown(
   await disposing;
 }
 
-
 describe('Host connection supervisor properties', () => {
   it(
     'caps early retries at 10 s and keeps capped retries jittered below the cap',

@@ -22,7 +22,10 @@ export async function initializeWorkspaceServerTransport(
   const handshakeConnection = connect(transport);
   const handshakeClient = createClient(workspaceWireContract, handshakeConnection);
   try {
-    const initialized = await handshakeClient.initialize({ protocolVersion: PROTOCOL_VERSION, client });
+    const initialized = await handshakeClient.initialize({
+      protocolVersion: PROTOCOL_VERSION,
+      client,
+    });
     if (!initialized.success) throw new WorkspaceServerProtocolError(initialized.error);
     return initialized.data;
   } catch (error) {

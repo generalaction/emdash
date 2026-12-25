@@ -84,7 +84,6 @@ describe('SshClientProxy', () => {
     await expect(proxy.forwardOutStreamLocal('/run/workspace.sock')).rejects.toBe(error);
   });
 
-
   it('destroys a channel delivered after its SSH connection closed', async () => {
     let callback: ((error: Error | undefined, channel: ClientChannel) => void) | undefined;
     const client = Object.assign(new EventEmitter(), {
