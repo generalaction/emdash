@@ -377,6 +377,7 @@ describe('AppService.openIn', () => {
       expect(mocks.spawn).toHaveBeenCalledWith(
         app,
         [
+          ...(app === 'alacritty' ? ['-e'] : []),
           'ssh',
           'dev@example.test',
           '-o',
