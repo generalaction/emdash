@@ -13,18 +13,7 @@
 
 import type { SurfaceScopeName, SurfaceStatusName } from '@emdash/theme';
 import { cx } from '@styles/utilities/cx';
-import React, { createContext, useContext } from 'react';
-
-// ── Context ───────────────────────────────────────────────────────────────────
-
-const SurfaceContext = createContext<SurfaceScopeName>('base');
-
-/** Returns the surface scope (elevation level or role) of the nearest <Surface> ancestor. */
-export function useSurfaceLevel(): SurfaceScopeName {
-  return useContext(SurfaceContext);
-}
-
-// ── Component ─────────────────────────────────────────────────────────────────
+import React from 'react';
 
 export interface SurfaceProps extends React.HTMLAttributes<HTMLDivElement> {
   /**
@@ -61,17 +50,9 @@ export function Surface({
   const elevationClass = emphasis ? 'surface-emphasis' : level ? `surface-${level}` : undefined;
   const statusClass = status ? `surface-${status}` : undefined;
 
-  // Resolve the context value so JS consumers of useSurfaceLevel() get the
-  // correct level. When using emphasis or status, we propagate the parent level
-  // unchanged (the CSS cascade handles the visual shift; React context is for JS use only).
-  const parentLevel = useContext(SurfaceContext);
-  const contextValue: SurfaceScopeName = level ?? parentLevel;
-
   return (
-    <SurfaceContext.Provider value={contextValue}>
-      <As className={cx(elevationClass, statusClass, className)} {...props}>
-        {children}
-      </As>
-    </SurfaceContext.Provider>
+    <As className={cx(elevationClass, statusClass, className)} {...props}>
+      {children}
+    </As>
   );
 }

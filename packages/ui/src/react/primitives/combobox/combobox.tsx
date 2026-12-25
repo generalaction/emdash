@@ -1,11 +1,11 @@
 import { Combobox as ComboboxPrimitive } from '@base-ui/react';
-import { Button } from '@react/primitives/button';
 import { InputGroup } from '@react/primitives/input-group';
 import { ScrollContainer } from '@react/primitives/scroll-container';
 import { cx } from '@styles/utilities/cx';
 import { CheckIcon, XIcon } from 'lucide-react';
 import * as React from 'react';
 import * as styles from './combobox.css';
+import { svgDefaultSize } from '@styles/effects/svg-helpers.css';
 
 const ComboboxRoot = ComboboxPrimitive.Root;
 
@@ -13,26 +13,19 @@ function ComboboxValue({ ...props }: ComboboxPrimitive.Value.Props) {
   return <ComboboxPrimitive.Value data-slot="combobox-value" {...props} />;
 }
 
-function ComboboxTrigger({ className, children, ...props }: ComboboxPrimitive.Trigger.Props) {
+function ComboboxTrigger({ className, ...props }: ComboboxPrimitive.Trigger.Props) {
   return (
     <ComboboxPrimitive.Trigger
       data-slot="combobox-trigger"
-      className={cx(styles.comboboxTrigger, className)}
+      className={cx(svgDefaultSize, className)}
       {...props}
-    >
-      {children}
-    </ComboboxPrimitive.Trigger>
+    />
   );
 }
 
-function ComboboxClear({ className, ...props }: ComboboxPrimitive.Clear.Props) {
+function ComboboxClear({ ...props }: ComboboxPrimitive.Clear.Props) {
   return (
-    <ComboboxPrimitive.Clear
-      data-slot="combobox-clear"
-      render={<InputGroup.Button />}
-      className={cx(className)}
-      {...props}
-    >
+    <ComboboxPrimitive.Clear data-slot="combobox-clear" render={<InputGroup.Button />} {...props}>
       <XIcon style={{ pointerEvents: 'none' }} />
     </ComboboxPrimitive.Clear>
   );
@@ -115,7 +108,6 @@ function ComboboxContent({
       >
         <ComboboxPrimitive.Popup
           data-slot="combobox-content"
-          data-chips={!!anchor}
           data-width={width}
           finalFocus={finalFocus}
           className={cx('surface-elevated', styles.comboboxContent, className)}
@@ -128,7 +120,6 @@ function ComboboxContent({
 
 function ComboboxList({
   className,
-  children,
   scrollChaining = false,
   ...props
 }: ComboboxPrimitive.List.Props & { scrollChaining?: boolean }) {
@@ -136,16 +127,13 @@ function ComboboxList({
     <ScrollContainer
       maxHeight="min(18rem, calc(var(--available-height) - 2.25rem))"
       padding={2}
-      className={styles.comboboxListScroller}
       viewportClassName={scrollChaining ? undefined : styles.comboboxListViewport}
     >
       <ComboboxPrimitive.List
         data-slot="combobox-list"
         className={cx(styles.comboboxList, className)}
         {...props}
-      >
-        {children}
-      </ComboboxPrimitive.List>
+      />
     </ScrollContainer>
   );
 }
@@ -178,10 +166,8 @@ function ComboboxItem({
   );
 }
 
-function ComboboxGroup({ className, ...props }: ComboboxPrimitive.Group.Props) {
-  return (
-    <ComboboxPrimitive.Group data-slot="combobox-group" className={cx(className)} {...props} />
-  );
+function ComboboxGroup({ ...props }: ComboboxPrimitive.Group.Props) {
+  return <ComboboxPrimitive.Group data-slot="combobox-group" {...props} />;
 }
 
 function ComboboxLabel({ className, ...props }: ComboboxPrimitive.GroupLabel.Props) {
@@ -218,61 +204,6 @@ function ComboboxSeparator({ className, ...props }: ComboboxPrimitive.Separator.
   );
 }
 
-function ComboboxChips({
-  className,
-  ...props
-}: React.ComponentPropsWithRef<typeof ComboboxPrimitive.Chips> & ComboboxPrimitive.Chips.Props) {
-  return (
-    <ComboboxPrimitive.Chips
-      data-slot="combobox-chips"
-      className={cx(styles.comboboxChips, className)}
-      {...props}
-    />
-  );
-}
-
-function ComboboxChip({
-  className,
-  children,
-  showRemove = true,
-  ...props
-}: ComboboxPrimitive.Chip.Props & {
-  showRemove?: boolean;
-}) {
-  return (
-    <ComboboxPrimitive.Chip
-      data-slot="combobox-chip"
-      className={cx(styles.comboboxChip, className)}
-      {...props}
-    >
-      {children}
-      {showRemove && (
-        <ComboboxPrimitive.ChipRemove
-          render={<Button variant="ghost" size="xs" icon />}
-          className={styles.comboboxChipRemove}
-          data-slot="combobox-chip-remove"
-        >
-          <XIcon style={{ pointerEvents: 'none' }} />
-        </ComboboxPrimitive.ChipRemove>
-      )}
-    </ComboboxPrimitive.Chip>
-  );
-}
-
-function ComboboxChipsInput({ className, ...props }: ComboboxPrimitive.Input.Props) {
-  return (
-    <ComboboxPrimitive.Input
-      data-slot="combobox-chip-input"
-      className={cx(styles.comboboxChipsInput, className)}
-      {...props}
-    />
-  );
-}
-
-export function useComboboxAnchor() {
-  return React.useRef<HTMLDivElement | null>(null);
-}
-
 export const Combobox = {
   Root: ComboboxRoot,
   Value: ComboboxValue,
@@ -286,7 +217,4 @@ export const Combobox = {
   Collection: ComboboxCollection,
   Empty: ComboboxEmpty,
   Separator: ComboboxSeparator,
-  Chips: ComboboxChips,
-  Chip: ComboboxChip,
-  ChipsInput: ComboboxChipsInput,
 };

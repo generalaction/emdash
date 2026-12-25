@@ -1,5 +1,4 @@
 import { globalStyle, style } from '@vanilla-extract/css';
-import { svgDefaultSize } from '@styles/effects/svg-helpers.css';
 import { menuItemBase } from '@styles/recipes/menu-item.css';
 import { popupSurface, popupShadowSm } from '@styles/recipes/popup-surface.css';
 import { vars } from '@theme/core/contract/contract.css';
@@ -9,8 +8,6 @@ export const positioner = style({
   isolation: 'isolate',
   zIndex: 50,
 });
-
-export const comboboxTrigger = style([svgDefaultSize, {}]);
 
 export const comboboxContent = style([
   popupSurface,
@@ -36,9 +33,6 @@ export const comboboxContent = style([
     },
   },
 ]);
-
-/** Outer wrapper that ScrollContainer renders — position context for the fade overlay. */
-export const comboboxListScroller = style({});
 
 /**
  * Applied to the scroll viewport inside ScrollContainer.
@@ -113,73 +107,6 @@ export const comboboxSeparator = style({
   marginBottom: '0.25rem',
   height: '1px',
   backgroundColor: vars.border,
-});
-
-export const comboboxChips = style({
-  display: 'flex',
-  minHeight: '2.25rem',
-  flexWrap: 'wrap',
-  alignItems: 'center',
-  gap: '0.375rem',
-  borderRadius: tokenVars.radiusMd,
-  border: `1px solid ${vars.border}`,
-  backgroundColor: 'transparent',
-  backgroundClip: 'padding-box',
-  paddingLeft: '0.625rem',
-  paddingRight: '0.625rem',
-  paddingTop: '0.375rem',
-  paddingBottom: '0.375rem',
-  fontSize: tokenVars.textSm,
-  boxShadow: '0 1px 2px 0 rgba(0,0,0,0.05)',
-  transition: 'color 150ms, box-shadow 150ms',
-  selectors: {
-    '&:focus-within': {
-      borderColor: vars.borderPrimary,
-      boxShadow: `0 0 0 3px color-mix(in srgb, ${vars.borderPrimary} 30%, transparent)`,
-    },
-    '&:has([aria-invalid="true"])': {
-      borderColor: vars.borderDestructive,
-      boxShadow: `0 0 0 3px color-mix(in srgb, ${vars.borderDestructive} 20%, transparent)`,
-    },
-    '&:has([data-slot="combobox-chip"])': {
-      paddingLeft: '0.375rem',
-    },
-  },
-});
-
-export const comboboxChip = style({
-  display: 'flex',
-  height: '1.375rem',
-  width: 'fit-content',
-  alignItems: 'center',
-  justifyContent: 'center',
-  gap: '0.25rem',
-  borderRadius: tokenVars.radiusSm,
-  backgroundColor: vars.surfaceHover,
-  paddingLeft: '0.375rem',
-  paddingRight: '0.375rem',
-  fontSize: tokenVars.textXs,
-  fontWeight: 400,
-  whiteSpace: 'nowrap',
-  color: vars.foreground,
-  selectors: {
-    '&:has([disabled])': { pointerEvents: 'none', cursor: 'not-allowed', opacity: 0.5 },
-    '&:has([data-slot="combobox-chip-remove"])': { paddingRight: 0 },
-  },
-});
-
-export const comboboxChipRemove = style({
-  marginLeft: '-0.25rem',
-  opacity: 0.5,
-  selectors: {
-    '&:hover': { opacity: 1 },
-  },
-});
-
-export const comboboxChipsInput = style({
-  minWidth: '4rem',
-  flex: 1,
-  outline: 'none',
 });
 
 /**

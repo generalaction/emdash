@@ -94,35 +94,6 @@ export const WithGroups: Story = {
   ),
 };
 
-export const MultiSelect: Story = {
-  render: function Render() {
-    const [values, setValues] = React.useState<string[]>([]);
-
-    return (
-      <Box className={s.w72}>
-        <Combobox.Root multiple value={values} onValueChange={setValues}>
-          <Combobox.Chips>
-            {values.map((v) => (
-              <Combobox.Chip key={v}>{v}</Combobox.Chip>
-            ))}
-            <Combobox.ChipsInput placeholder="Add fruit…" />
-          </Combobox.Chips>
-          <Combobox.Content>
-            <Combobox.List>
-              {FRUITS.map((fruit) => (
-                <Combobox.Item key={fruit} value={fruit}>
-                  {fruit}
-                </Combobox.Item>
-              ))}
-              <Combobox.Empty>No fruits found.</Combobox.Empty>
-            </Combobox.List>
-          </Combobox.Content>
-        </Combobox.Root>
-      </Box>
-    );
-  },
-};
-
 export const Disabled: Story = {
   render: () => (
     <Box className={s.w64}>
