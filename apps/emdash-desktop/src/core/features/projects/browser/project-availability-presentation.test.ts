@@ -356,9 +356,12 @@ function stateForIssue(issue: ProjectAttachmentError): ProjectHostAccessState {
       issue,
     };
   }
+  if (classification.recovery === 'automatic') {
+    return { kind: 'degraded', situation: 'recovering', recovery: 'automatic', issue };
+  }
   return {
     kind: 'degraded',
-    situation: classification.recovery === 'automatic' ? 'recovering' : 'attention',
+    situation: 'attention',
     recovery: classification.recovery === 'dispose-context' ? 'blocked' : classification.recovery,
     issue,
   };

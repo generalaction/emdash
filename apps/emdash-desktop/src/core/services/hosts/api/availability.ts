@@ -81,7 +81,7 @@ export function hostReadyResult(
 
 export function runtimeRecoveryDisposition(
   error: RuntimeResolveError
-): Extract<HostAvailabilityState, { kind: 'unavailable' }>['recovery'] {
+): Exclude<Extract<HostAvailabilityState, { kind: 'unavailable' }>['recovery'], 'waiting'> {
   if (error.type !== 'host-unavailable') return 'blocked';
   switch (error.reason) {
     case 'offline':

@@ -1,4 +1,4 @@
-import { DEFAULT_PROJECT_LIVE_ACTION_DISABLED_REASON } from '../../browser/project-availability-presentation';
+import { PROJECT_LIVE_ACCESS_REQUIRED_MESSAGE } from '@core/features/projects/api/attachments';
 import { ProjectAvailabilityBoundary } from './project-availability-boundary';
 import {
   getProjectLiveActionDisabledReason,
@@ -8,6 +8,6 @@ import {
 export const projectAvailabilityUiContribution = {
   Boundary: ProjectAvailabilityBoundary,
   LiveActionGuard: ProjectLiveActionGuard,
-  defaultLiveActionDisabledReason: DEFAULT_PROJECT_LIVE_ACTION_DISABLED_REASON,
+  defaultLiveActionDisabledReason: PROJECT_LIVE_ACCESS_REQUIRED_MESSAGE,
   getLiveActionDisabledReason: getProjectLiveActionDisabledReason,
 } as const;
