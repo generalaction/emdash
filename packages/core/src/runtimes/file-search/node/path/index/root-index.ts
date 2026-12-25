@@ -235,13 +235,13 @@ export class RootIndex {
 
   private enqueueEvents(events: WatchEvent[]): void {
     if (this.scope.state !== 'open' || events.length === 0) return;
+    const status = peek(this.currentStatus);
+    if (status.kind === 'failed') {
+      this.requestReconcile();
+      return;
+    }
     if (events.every((event) => event.kind === 'update')) {
-      const status = peek(this.currentStatus);
       if (status.kind === 'ready') return;
-      if (status.kind === 'failed') {
-        this.requestReconcile();
-        return;
-      }
     }
 
     const previous = this.eventQueue;

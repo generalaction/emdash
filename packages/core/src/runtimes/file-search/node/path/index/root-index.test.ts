@@ -182,6 +182,34 @@ describe('RootIndex', () => {
     expect(store.appliedPatches).toEqual([]);
   });
 
+  it('recovers a failed index after a create event', async () => {
+    const rootPath = await createRoot();
+    const store = createStore();
+    const root = store.upsertRoot({ rootKey: 'root-key', rootPath }).root;
+    const watcher = new FakeWatchService();
+    const failure = Object.assign(new Error('scan unavailable'), { code: 'EIO' });
+    const scanner = new FailOnceScanner(failure);
+    const scope = createScope({ label: 'root-index-create-recovery-test' });
+    const index = new RootIndex({
+      root,
+      store,
+      watcher,
+      scanner,
+      exclusions: new DefaultFileSearchExclusions({ caseSensitive: true }),
+      scope,
+      runScan: async (_signal, operation) => operation(),
+      runWatchStart: async (_signal, operation) => operation(),
+    });
+    cleanups.push(() => scope.dispose());
+
+    await reaches(index.watcherHealthChanges, scope, (health) => health === 'live');
+    await expect(index.reconcile()).rejects.toBe(failure);
+    watcher.emit([{ kind: 'create', path: path.join(rootPath, 'created.ts') }]);
+    await eventually(() => expect(index.status).toEqual({ kind: 'ready' }));
+
+    expect(scanner.fullScans).toBe(2);
+  });
+
   it('fully reconciles after the watcher reports a possible event gap', async () => {
     const rootPath = await createRoot();
     const store = createStore();

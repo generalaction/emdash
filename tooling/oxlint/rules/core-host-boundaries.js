@@ -28,9 +28,6 @@ function isWithin(filePath, root) {
   return normalizedFile === normalizedRoot || normalizedFile.startsWith(`${normalizedRoot}/`);
 }
 
-function getFilename(context) {
-  return context.filename ?? context.getFilename?.() ?? context.physicalFilename ?? '';
-}
 
 function getOptions(context) {
   const [options] = context.options ?? [];
@@ -96,7 +93,7 @@ export const coreHostBoundariesRule = {
   },
   create(context) {
     const options = getOptions(context);
-    const filename = getFilename(context);
+    const filename = context.filename;
     if (!filename) return {};
 
     const coreSrcRoot = options.coreSrcRoot ?? DEFAULT_DESKTOP_CORE_SRC_ROOT;
