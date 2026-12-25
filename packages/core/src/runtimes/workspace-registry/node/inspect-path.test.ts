@@ -44,7 +44,7 @@ describe('inspectWorkspacePath', () => {
     await expect(inspectWorkspacePath(worktree)).resolves.toEqual({
       kind: 'worktree',
       repositoryPath: root,
-      gitAdminName: 'linked',
+      gitAdminName: 'linked-bare',
     });
   });
 

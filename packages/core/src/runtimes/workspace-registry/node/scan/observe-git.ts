@@ -123,12 +123,11 @@ export async function observeWorkspaceGit(
     const untrackedAdded = await countUntrackedLines(workspacePath, status.untracked, options);
     const tracked = await readTrackedDiffStats(exec);
     const diffStats =
-      tracked === null && untrackedAdded === null
+      tracked === null
         ? null
-        : {
-            added: (tracked?.added ?? 0) + (untrackedAdded ?? 0),
-            deleted: tracked?.deleted ?? 0,
-          };
+        : untrackedAdded === null
+          ? { added: tracked.added, deleted: tracked.deleted }
+          : { added: tracked.added + untrackedAdded, deleted: tracked.deleted };
     return {
       branch,
       dirty: status.dirty,

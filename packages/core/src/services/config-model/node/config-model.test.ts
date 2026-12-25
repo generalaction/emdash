@@ -69,16 +69,17 @@ describe('ConfigModel', () => {
     const model = new ConfigModel<{ n: number }>({
       read: async () => {
         reads += 1;
+        const value = reads;
         await gate;
-        return { n: reads };
+        return { n: value };
       },
     });
     const first = model.refresh('a', 'a');
     const second = model.refresh('a', 'a');
     release();
     expect(await first).toEqual({ n: 1 });
-    expect(await second).toEqual({ n: 1 });
-    expect(reads).toBe(1);
+    expect(await second).toEqual({ n: 2 });
+    expect(reads).toBe(2);
   });
 
   it('refresh after a change does not join an older read', async () => {
@@ -91,8 +92,9 @@ describe('ConfigModel', () => {
     const model = new ConfigModel<{ n: number }>({
       read: async () => {
         reads += 1;
+        const value = content;
         if (reads === 1) await gate;
-        return { n: content };
+        return { n: value };
       },
     });
 

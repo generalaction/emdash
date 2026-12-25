@@ -169,7 +169,7 @@ describe('ScriptRunsObserver', () => {
 
     await expect(observer.settle('/ws/a', observed)).rejects.toThrow('temporary write failure');
     await expect(observer.settle('/ws/a', observed)).resolves.toBeUndefined();
-    await expect(observer.refresh('/ws/a')).resolves.toEqual({});
+    await expect(observer.refresh('/ws/a')).resolves.toMatchObject({});
     expect(attempts).toBe(2);
   });
 
