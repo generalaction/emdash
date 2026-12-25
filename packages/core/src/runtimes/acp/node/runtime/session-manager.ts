@@ -325,7 +325,10 @@ export class SessionManager {
     if (!committed.success) return committed;
     const returnPreparedPrompts = (): void => {
       if (!initialQueueCommitted) return;
-      entry.returnPrompts(record.cell.takeUnsentPrompts(() => {}));
+      entry.returnPrompts([
+        ...record.cell.takePreparedPrompts(),
+        ...record.cell.takeUnsentPrompts(() => {}),
+      ]);
     };
     try {
       if (entry.desiredRevision !== configuredRevision) {

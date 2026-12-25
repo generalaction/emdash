@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { noopLogger } from '@emdash/shared/logger';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PluginFs } from '#primitives/plugin-fs/api';
 import { createLocalPluginFs } from '#services/agent-plugins/api/plugins/helpers/local-plugin-fs';
 import { createAgentConfigSkillsModel } from '../state/live-models';

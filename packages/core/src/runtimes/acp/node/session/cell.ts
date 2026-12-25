@@ -555,6 +555,14 @@ export class SessionCell {
     return taken;
   }
 
+  /** Prompts prepared for dispatch but held until activation commits. */
+  takePreparedPrompts(): QueuedPrompt[] {
+    return (
+      this.preparedPromptEffects
+        ?.flatMap((effect) => (effect.type === 'sendPrompt' ? [effect.prompt] : [])) ?? []
+    );
+  }
+
   /** Waits, at most `timeoutMs`, to learn whether the in-flight prompt was refused. */
   async settlePendingSend(timeoutMs: number): Promise<void> {
     if (!this.activeSend) return;

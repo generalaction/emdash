@@ -159,6 +159,7 @@ describe('ACP initial queue persistence', () => {
       await vi.waitFor(() => expect(h.agent.setSessionConfigOption).toHaveBeenCalledOnce());
 
       const stopping = runtime.stopSession(input.conversationId);
+      await new Promise<void>((resolve) => setImmediate(resolve));
       applying.resolve({});
       await expect(starting).resolves.toMatchObject({ success: false });
       await expect(stopping).resolves.toMatchObject({ success: true });
