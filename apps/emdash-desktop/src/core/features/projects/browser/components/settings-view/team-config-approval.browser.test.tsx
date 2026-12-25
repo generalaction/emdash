@@ -104,6 +104,60 @@ describe('team config review', () => {
     expect(revokeTeamConfigApproval).toHaveBeenCalledOnce();
   });
 
+  const scriptsGuidance = [
+    'automatically for new tasks, following the auto-run settings below',
+    'run skipped scripts from its Scripts tab, or click a skipped step in Activity',
+  ];
+  const shellSetupGuidance = [
+    'Shell setup runs in new terminals and agent sessions',
+    "Terminals that are already open don't change",
+  ];
+
+  it.each([
+    {
+      name: 'lifecycle scripts only',
+      approved: { setup: 'pnpm install', run: 'pnpm dev' },
+      shown: scriptsGuidance,
+      hidden: shellSetupGuidance,
+    },
+    {
+      name: 'a single lifecycle script',
+      approved: { teardown: 'docker compose down' },
+      shown: scriptsGuidance,
+      hidden: shellSetupGuidance,
+    },
+    {
+      name: 'shell setup only',
+      approved: { shellSetup: 'source .env.sh' },
+      shown: shellSetupGuidance,
+      hidden: scriptsGuidance,
+    },
+    {
+      name: 'lifecycle scripts and shell setup',
+      approved: commands,
+      shown: [...scriptsGuidance, ...shellSetupGuidance],
+      hidden: [],
+    },
+  ])('says when approved commands run: $name', async ({ approved, shown, hidden }) => {
+    await render({ teamConfig: { status: 'approved', digest: 'd', commands: approved } });
+    for (const text of shown) expect(host.textContent).toContain(text);
+    for (const text of hidden) expect(host.textContent).not.toContain(text);
+    expect(shownCommands()).toEqual(approved);
+    expect(host.textContent).toContain('Approval covers only these commands');
+    expect(button('Revoke approval')).toBeDefined();
+  });
+
+  it('does not say how to run commands that are still pending', async () => {
+    await render({
+      teamConfig: { status: 'pending', digest: 'd', commands },
+      teamConfigBlock: 'approval-required',
+    });
+    expect(host.textContent).toContain('Emdash skips them on this machine until you approve them.');
+    for (const text of [...scriptsGuidance, ...shellSetupGuidance]) {
+      expect(host.textContent).not.toContain(text);
+    }
+  });
+
   it('renders nothing without commands and asks for an update on an older Host', async () => {
     await render({ teamConfig: { status: 'none', digest: null, commands: {} } });
     expect(host.textContent).toBe('');
