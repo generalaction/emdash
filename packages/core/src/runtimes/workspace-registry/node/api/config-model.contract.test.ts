@@ -26,6 +26,14 @@ import { LocalAttachmentStore } from '#services/attachments/node/local-attachmen
 import { eventually, git, makeRepo, TEST_USER_ENV } from '../registry-test-support';
 import { createWorkspaceRegistryController } from './controller';
 
+// Contract-seam tests for the `.emdash.json` config live model (spec:
+// workspace-lifecycle-v2). The model is internal — behavior is asserted through the
+// registry verbs and records, never by inspecting the cache: activation gates which
+// script steps exist on the model (a disk edit without a scan is invisible to the
+// verb), a settled scan picks the edit up, worktrees diverge from their repository,
+// an unparseable file degrades to the empty default plus a notice, and the wire
+// record carries a config summary that vanishes with the workspace.
+
 describe('workspace registry config live model', () => {
   let root: string;
   let handle: TempStoreHandle<WorkspaceRegistryDb>;

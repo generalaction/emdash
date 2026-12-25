@@ -100,15 +100,20 @@ export class ReplicaJob<Def extends LiveJobEndpointDef = LiveJobEndpointDef> imp
         this.seeding = false;
       }
     });
-    this.detachPromise = handle.attach((update) => this.client.applyUpdate(update), {
-      onReattach: () => this.client.invalidate(),
-      // The peer cannot send the job's state (too large): its result will never arrive.
-      onReattachError: (error) => {
-        if (error.code !== 'TOO_LARGE') return;
-        this.client.fail(error);
-        void this.detachUpstream();
-      },
-    });
+    this.detachPromise = handle
+      .attach((update) => this.client.applyUpdate(update), {
+        onReattach: () => this.client.invalidate(),
+        // The peer cannot send the job's state (too large): its result will never arrive.
+        onReattachError: (error, { retrying }) => {
+          if (retrying && error.code !== 'TOO_LARGE') return;
+          this.client.fail(error);
+          void this.detachUpstream();
+        },
+      })
+      .catch((error: unknown) => {
+        this.client.fail(error instanceof Error ? error : new Error(String(error)));
+        return () => {};
+      });
     // A result that can never arrive (too large to transfer) ends the subscription too.
     void this.result.catch((error: unknown) => {
       if (error instanceof WireError && error.code === 'TOO_LARGE') void this.detachUpstream();

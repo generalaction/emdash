@@ -49,7 +49,11 @@ export class WorkspaceSessionGc {
   async runOnce(): Promise<void> {
     const paths = await this.missingSessionPaths();
     for (const path of paths) {
-      await this.options.killSessions(formatAbsolute(path));
+      try {
+        await this.options.killSessions(formatAbsolute(path));
+      } catch (error) {
+        this.options.onError?.(error);
+      }
     }
   }
 

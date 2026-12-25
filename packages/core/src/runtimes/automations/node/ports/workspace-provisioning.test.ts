@@ -586,6 +586,40 @@ describe('createWorkspacePortFromDependency', () => {
     }
   });
 
+  it('rejects reuse when on-disk ownership verification fails', async () => {
+    const base = reusableRecord();
+    const wire = registryWire({
+      createWorkspace: (input) => ok(stubRecord('repo-existing', input.path, 'repository')),
+      records: { [base.id]: base },
+      createWorktree: (input) => err({ type: 'path-conflict' as const, path: input.path }),
+    });
+    const port = createWorkspacePortFromDependency(wire.client, admissionStub().client, {
+      verifyWorktreeOwnership: async () =>
+        err('directory is a standalone repository, not a linked worktree'),
+    });
+
+    try {
+      const result = await port.provision({
+        workspace: useBranchConfig(),
+        generatedName: 'ignored',
+        runId: base.id,
+        signal: new AbortController().signal,
+      });
+      expect(result).toEqual({
+        success: false,
+        error: {
+          code: 'workspace_reuse_failed',
+          message:
+            `Cannot reuse worktree '${expectedUseBranchPath}': expected state 'present' and branch ` +
+            `'feature/x', actual state 'present' and branch 'feature/x'. directory is a standalone ` +
+            'repository, not a linked worktree.',
+        },
+      });
+    } finally {
+      await wire.dispose();
+    }
+  });
+
   it('matches Windows records and conflict paths with different capitalization', async () => {
     const windowsConfig = {
       ...worktreeConfig,
