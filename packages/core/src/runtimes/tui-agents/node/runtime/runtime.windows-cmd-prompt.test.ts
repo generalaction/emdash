@@ -226,7 +226,7 @@ describe('TuiAgentsRuntime on Windows: the prompt step uses the plan that is spa
         prompt: 'still 100% "quoted"',
         spilled: true,
         cleanup: async () => undefined,
-      })
+      }),
     });
     const result = await runtime.startSession(input('say "hi"'));
     expect(result).toMatchObject({ success: false, error: { type: 'spawn-failed' } });
