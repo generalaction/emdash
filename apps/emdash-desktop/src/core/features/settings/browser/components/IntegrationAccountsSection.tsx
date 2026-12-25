@@ -122,27 +122,29 @@ export function IntegrationAccountRows({
             </div>
             {accounts.length > 1 ? (
               <Tooltip.Root>
-                <Tooltip.Trigger>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    icon
-                    disabled={mutating}
-                    onClick={account.isDefault ? undefined : () => void setDefault(account)}
-                    aria-label={
-                      account.isDefault
-                        ? `${accountLabel(account)} is the default ${integration.name} account`
-                        : `Set ${accountLabel(account)} as default ${integration.name} account`
-                    }
-                  >
-                    {account.isDefault ? (
-                      <CircleCheck className="text-foreground" />
-                    ) : (
-                      <Circle className="text-foreground-muted" />
-                    )}
-                  </Button>
-                </Tooltip.Trigger>
+                <Tooltip.Trigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      icon
+                      disabled={mutating}
+                      onClick={account.isDefault ? undefined : () => void setDefault(account)}
+                      aria-label={
+                        account.isDefault
+                          ? `${accountLabel(account)} is the default ${integration.name} account`
+                          : `Set ${accountLabel(account)} as default ${integration.name} account`
+                      }
+                    >
+                      {account.isDefault ? (
+                        <CircleCheck className="text-foreground" />
+                      ) : (
+                        <Circle className="text-foreground-muted" />
+                      )}
+                    </Button>
+                  }
+                />
                 <Tooltip.Content side="top">
                   {account.isDefault ? 'Default account' : 'Set as default'}
                 </Tooltip.Content>
@@ -150,45 +152,49 @@ export function IntegrationAccountRows({
             ) : null}
             {integration.canReconnect ? (
               <Tooltip.Root>
-                <Tooltip.Trigger>
+                <Tooltip.Trigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      icon
+                      disabled={mutating}
+                      onClick={() => {
+                        void openIntegrationSetup({
+                          integration: integration.id,
+                          accountId: account.accountId,
+                          displayName:
+                            account.displayName !== account.accountId
+                              ? account.displayName
+                              : undefined,
+                        });
+                      }}
+                      aria-label={`Reconnect ${accountLabel(account)}`}
+                    >
+                      <RefreshCw />
+                    </Button>
+                  }
+                />
+                <Tooltip.Content side="top">Reconnect account</Tooltip.Content>
+              </Tooltip.Root>
+            ) : null}
+            <Tooltip.Root>
+              <Tooltip.Trigger
+                render={
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
                     icon
                     disabled={mutating}
-                    onClick={() => {
-                      void openIntegrationSetup({
-                        integration: integration.id,
-                        accountId: account.accountId,
-                        displayName:
-                          account.displayName !== account.accountId
-                            ? account.displayName
-                            : undefined,
-                      });
-                    }}
-                    aria-label={`Reconnect ${accountLabel(account)}`}
+                    onClick={() => void confirmRemove(account)}
+                    aria-label={`Remove ${accountLabel(account)}`}
                   >
-                    <RefreshCw />
+                    <X />
                   </Button>
-                </Tooltip.Trigger>
-                <Tooltip.Content side="top">Reconnect account</Tooltip.Content>
-              </Tooltip.Root>
-            ) : null}
-            <Tooltip.Root>
-              <Tooltip.Trigger>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  icon
-                  disabled={mutating}
-                  onClick={() => void confirmRemove(account)}
-                  aria-label={`Remove ${accountLabel(account)}`}
-                >
-                  <X />
-                </Button>
-              </Tooltip.Trigger>
+                }
+              />
               <Tooltip.Content side="top">Remove account</Tooltip.Content>
             </Tooltip.Root>
           </div>

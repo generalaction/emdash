@@ -166,47 +166,51 @@ const KeyboardSettingsCard: React.FC = observer(function KeyboardSettingsCard() 
                               <Tooltip.Provider delay={150}>
                                 {showReset && (
                                   <Tooltip.Root>
-                                    <Tooltip.Trigger>
-                                      <Button
-                                        type="button"
-                                        variant="ghost"
-                                        icon
-                                        className="text-muted-foreground hover:text-foreground"
-                                        onClick={() => {
-                                          resetField(key);
-                                          toast('Shortcut reset', {
-                                            description: `${entry.command.title} reset to default.`,
-                                          });
-                                        }}
-                                        disabled={loading || saving}
-                                        aria-label="Reset to default"
-                                      >
-                                        <RotateCcw className="h-3.5 w-3.5" />
-                                      </Button>
-                                    </Tooltip.Trigger>
+                                    <Tooltip.Trigger
+                                      render={
+                                        <Button
+                                          type="button"
+                                          variant="ghost"
+                                          icon
+                                          className="text-muted-foreground hover:text-foreground"
+                                          onClick={() => {
+                                            resetField(key);
+                                            toast('Shortcut reset', {
+                                              description: `${entry.command.title} reset to default.`,
+                                            });
+                                          }}
+                                          disabled={loading || saving}
+                                          aria-label="Reset to default"
+                                        >
+                                          <RotateCcw className="h-3.5 w-3.5" />
+                                        </Button>
+                                      }
+                                    />
                                     <Tooltip.Content side="top">Reset to default</Tooltip.Content>
                                   </Tooltip.Root>
                                 )}
                                 {showClear && (
                                   <Tooltip.Root>
-                                    <Tooltip.Trigger>
-                                      <Button
-                                        type="button"
-                                        variant="ghost"
-                                        icon
-                                        className="text-muted-foreground hover:text-foreground"
-                                        onClick={() => {
-                                          update({ [key]: null });
-                                          toast('Shortcut removed', {
-                                            description: `${entry.command.title} no longer has a key binding.`,
-                                          });
-                                        }}
-                                        disabled={loading || saving}
-                                        aria-label="Remove shortcut"
-                                      >
-                                        <X className="h-3.5 w-3.5" />
-                                      </Button>
-                                    </Tooltip.Trigger>
+                                    <Tooltip.Trigger
+                                      render={
+                                        <Button
+                                          type="button"
+                                          variant="ghost"
+                                          icon
+                                          className="text-muted-foreground hover:text-foreground"
+                                          onClick={() => {
+                                            update({ [key]: null });
+                                            toast('Shortcut removed', {
+                                              description: `${entry.command.title} no longer has a key binding.`,
+                                            });
+                                          }}
+                                          disabled={loading || saving}
+                                          aria-label="Remove shortcut"
+                                        >
+                                          <X className="h-3.5 w-3.5" />
+                                        </Button>
+                                      }
+                                    />
                                     <Tooltip.Content side="top">Remove shortcut</Tooltip.Content>
                                   </Tooltip.Root>
                                 )}

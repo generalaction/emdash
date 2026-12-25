@@ -14,15 +14,17 @@ import { cn } from '@core/primitives/styling/browser/cn';
 const FieldTooltip: React.FC<{ content: string }> = ({ content }) => (
   <Tooltip.Provider>
     <Tooltip.Root>
-      <Tooltip.Trigger>
-        <button
-          type="button"
-          className="text-muted-foreground hover:text-foreground"
-          aria-label="More information"
-        >
-          <Info className="h-3.5 w-3.5" aria-hidden="true" />
-        </button>
-      </Tooltip.Trigger>
+      <Tooltip.Trigger
+        render={
+          <button
+            type="button"
+            className="text-muted-foreground hover:text-foreground"
+            aria-label="More information"
+          >
+            <Info className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        }
+      />
       <Tooltip.Content side="top" className="max-w-[200px] text-xs">
         {content}
       </Tooltip.Content>
