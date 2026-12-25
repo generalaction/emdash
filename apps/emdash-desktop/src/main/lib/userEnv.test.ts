@@ -102,9 +102,7 @@ describe('refreshUserEnv (runtime env boundary)', () => {
     try {
       await refreshUserEnv();
 
-      const probeOptions = spawnMock.mock.calls[0]?.[2] as
-        | { env?: NodeJS.ProcessEnv }
-        | undefined;
+      const probeOptions = spawnMock.mock.calls[0]?.[2] as { env?: NodeJS.ProcessEnv } | undefined;
       expect(probeOptions?.env?.ELECTRON_RUN_AS_NODE).toBeUndefined();
       expect(probeOptions?.env?.NODE_ENV).toBeUndefined();
       expect(process.env.ELECTRON_RUN_AS_NODE).toBe('1');
