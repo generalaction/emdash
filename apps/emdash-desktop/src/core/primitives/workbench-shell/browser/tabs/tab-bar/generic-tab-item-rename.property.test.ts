@@ -112,7 +112,6 @@ describe('GenericTabItem inline rename (property)', () => {
                 createElement(GenericTabItem, {
                   tab: tab as unknown as ResolvedTab,
                   host: host as unknown as TabHost,
-                  ctx: { viewId: 'view-1' },
                   label: LABEL,
                 })
               )

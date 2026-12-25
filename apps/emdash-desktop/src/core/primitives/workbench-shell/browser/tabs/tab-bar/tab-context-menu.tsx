@@ -3,10 +3,7 @@ import { observer } from 'mobx-react-lite';
 import type { ReactNode } from 'react';
 import { BoundShortcut } from '@core/primitives/keybindings/browser/shortcut';
 import type { TabHost } from '@core/primitives/workbench-shell/browser/tabs/core/tab-host';
-import type {
-  ResolvedTab,
-  TabViewContext,
-} from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
+import type { ResolvedTab } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
 import type { TabCommand } from './tab-commands';
 
 /**
@@ -18,13 +15,11 @@ import type { TabCommand } from './tab-commands';
 export const TabContextMenu = observer(function TabContextMenu({
   tab,
   host,
-  ctx: _ctx,
   kindCommands = [],
   children,
 }: {
   tab: ResolvedTab;
   host: TabHost;
-  ctx: TabViewContext;
   kindCommands?: TabCommand[];
   children: ReactNode;
 }) {

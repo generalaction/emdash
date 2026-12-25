@@ -1,4 +1,3 @@
-import { observer } from 'mobx-react-lite';
 import { conversationRegistry } from '@core/features/conversations/api/browser/stores/conversation-registry';
 import type { TaskTabContext } from '@core/features/workbench/api/browser/tabs/task-tab-context';
 import type {
@@ -17,31 +16,18 @@ export interface ConversationState {
   conversationId: string;
 }
 
-export interface ConversationOpenArgs {
-  conversationId: string;
-}
-
-/**
- * Mounts ConversationsPanel unconditionally. Visibility is managed by PaneContent
- * via visibility:hidden + inert so PTY sessions survive tab switches.
- */
-const ConversationTabContent = observer(function ConversationTabContent() {
-  return <ConversationsPanel />;
-});
-
 export type ConversationTab = ConversationTabResource | MissingConversationTab;
 
 export const conversationTabProvider: TabProvider<
   'conversation',
   ConversationState,
-  ConversationTab,
-  ConversationOpenArgs
+  ConversationTab
 > = {
   kind: 'conversation',
   mount: 'single',
   resourceKey: (s: ConversationState) => s.conversationId,
 
-  onBeforeOpen: (args: ConversationOpenArgs): ConversationState | null => {
+  onBeforeOpen: (args: ConversationState): ConversationState | null => {
     return { conversationId: args.conversationId };
   },
 
@@ -81,5 +67,9 @@ export const conversationTabProvider: TabProvider<
 
   TabBarItem: ConversationTabBarItem,
   TabBarItemDragPreview: ConversationTabBarItemDragPreview,
-  TabContent: ConversationTabContent,
+  /**
+   * Mounts ConversationsPanel unconditionally. Visibility is managed by PaneContent
+   * via visibility:hidden + inert so PTY sessions survive tab switches.
+   */
+  TabContent: ConversationsPanel,
 };

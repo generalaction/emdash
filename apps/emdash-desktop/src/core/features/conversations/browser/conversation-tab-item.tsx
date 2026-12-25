@@ -14,7 +14,6 @@ import type { ConversationTab } from './conversation-tab-provider';
 export const ConversationTabBarItem = observer(function ConversationTabBarItem({
   tab,
   host,
-  ctx,
 }: TabBarItemProps<ConversationTab>) {
   const store = tab.resource.store;
   if (!store) return null;
@@ -24,7 +23,6 @@ export const ConversationTabBarItem = observer(function ConversationTabBarItem({
     <GenericTabItem
       tab={tab}
       host={host}
-      ctx={ctx}
       label={title}
       preSlot={<AgentIcon id={store.data.providerId} size={16} />}
       statusSlot={

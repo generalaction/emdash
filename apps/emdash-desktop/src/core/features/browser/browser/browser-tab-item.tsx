@@ -23,7 +23,6 @@ function browserTabLabel(session: BrowserSessionSnapshot | undefined): string {
 export const BrowserTabBarItem = observer(function BrowserTabBarItem({
   tab,
   host,
-  ctx,
 }: TabBarItemProps<BrowserTabResource>) {
   const session = tab.resource.session;
   const label = browserTabLabel(session);
@@ -32,7 +31,6 @@ export const BrowserTabBarItem = observer(function BrowserTabBarItem({
     <GenericTabItem
       tab={tab}
       host={host}
-      ctx={ctx}
       label={label}
       preSlot={
         <span className="shrink-0 text-foreground-muted [&>svg]:h-3 [&>svg]:w-3">

@@ -38,7 +38,6 @@ export type AcpChatTab = AcpChatTabResource | MissingConversationTab;
 export const AcpChatTabBarItem = observer(function AcpChatTabBarItem({
   tab,
   host,
-  ctx,
 }: TabBarItemProps<AcpChatTab>) {
   const store = tab.resource.store;
   if (!store) return null;
@@ -55,7 +54,6 @@ export const AcpChatTabBarItem = observer(function AcpChatTabBarItem({
     <GenericTabItem
       tab={tab}
       host={host}
-      ctx={ctx}
       label={label}
       preSlot={<ConversationAgentIcon providerId={providerId} isAcp size={16} />}
       statusSlot={
