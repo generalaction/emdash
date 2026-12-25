@@ -10,6 +10,10 @@ describe('ContentReader', () => {
     const root = await makeRoot();
     await writeFile(path.join(root, 'text.txt'), 'a\r\nb\r\n');
     await writeFile(path.join(root, 'binary.bin'), new Uint8Array([1, 0, 2]));
+    await writeFile(
+      path.join(root, 'bom-binary.bin'),
+      new Uint8Array([0xef, 0xbb, 0xbf, ...Buffer.from('title'), 0, ...Buffer.from('rest')])
+    );
     await writeFile(path.join(root, 'invalid-utf8.bin'), new Uint8Array([0xc3, 0x28]));
     const paths = new RootPathPolicy(root);
 
@@ -29,6 +33,9 @@ describe('ContentReader', () => {
       kind: 'binary',
       byteSize: 3,
     });
+    await expect(
+      new ContentReader(paths).read(relativePath('bom-binary.bin'))
+    ).resolves.toMatchObject({ kind: 'binary', byteSize: 13 });
     await expect(
       new ContentReader(paths).read(relativePath('invalid-utf8.bin'))
     ).resolves.toMatchObject({ kind: 'binary', byteSize: 2 });

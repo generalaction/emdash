@@ -26,8 +26,6 @@ export type ContentSearchPreviewOptions = Readonly<{
   charsPerMatch?: number;
   /** Absolute UTF-16 code-unit bound for the returned preview, including elisions. */
   maxLength?: number;
-  /** Portion of each context budget placed before the occurrence. */
-  leadingContextRatio?: number;
 }>;
 
 type OffsetRange = Readonly<{
@@ -53,7 +51,6 @@ export function createContentSearchPreview(
 ): ContentSearchPreview {
   const charsPerMatch = options.charsPerMatch ?? DEFAULT_CONTENT_PREVIEW_CHARS_PER_MATCH;
   const maxLength = options.maxLength ?? DEFAULT_CONTENT_PREVIEW_MAX_LENGTH;
-  const leadingContextRatio = ratio(options.leadingContextRatio ?? DEFAULT_LEADING_CONTEXT_RATIO);
   const ranges = normalizeRanges(text, sourceRanges);
   const selectedRanges = selectLocations(ranges, text.length, maxLength);
 
@@ -74,13 +71,7 @@ export function createContentSearchPreview(
 
   while (minimumContext < maximumFittingContext) {
     const candidateContext = Math.ceil((minimumContext + maximumFittingContext) / 2);
-    const candidateWindows = buildWindows(
-      text,
-      selectedRanges,
-      candidateContext,
-      charsPerMatch,
-      leadingContextRatio
-    );
+    const candidateWindows = buildWindows(text, selectedRanges, candidateContext, charsPerMatch);
     if (renderedLength(candidateWindows, text.length) <= maxLength) {
       minimumContext = candidateContext;
     } else {
@@ -88,13 +79,7 @@ export function createContentSearchPreview(
     }
   }
 
-  const windows = buildWindows(
-    text,
-    selectedRanges,
-    minimumContext,
-    charsPerMatch,
-    leadingContextRatio
-  );
+  const windows = buildWindows(text, selectedRanges, minimumContext, charsPerMatch);
   const rendered = renderPreview(text, windows, selectedRanges);
 
   if (rendered.previewText.length > maxLength) {
@@ -201,14 +186,13 @@ function buildWindows(
   ranges: readonly OffsetRange[],
   contextPerMatch: number,
   charsPerMatch: number,
-  leadingContextRatio: number
 ): Window[] {
   const windows: Window[] = [];
 
   for (const range of ranges) {
     const matchLength = range.end - range.start;
     const context = Math.min(contextPerMatch, Math.max(0, charsPerMatch - matchLength));
-    const leadingContext = Math.floor(context * leadingContextRatio);
+    const leadingContext = Math.floor(context * DEFAULT_LEADING_CONTEXT_RATIO);
     const trailingContext = context - leadingContext;
     let start = Math.max(0, range.start - leadingContext);
     let end = Math.min(text.length, range.end + trailingContext);
@@ -318,11 +302,4 @@ function isHighSurrogate(codeUnit: number): boolean {
 
 function isLowSurrogate(codeUnit: number): boolean {
   return codeUnit >= 0xdc00 && codeUnit <= 0xdfff;
-}
-
-function ratio(value: number): number {
-  if (!Number.isFinite(value) || value < 0 || value > 1) {
-    throw new RangeError('Content preview leadingContextRatio must be between zero and one');
-  }
-  return value;
 }

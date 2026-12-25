@@ -45,10 +45,7 @@ export class ContentSearchAccumulator {
       locations,
     };
     appendLineMatch(this.files, path, lineMatch);
-    appendLineMatch(this.progress, path, {
-      ...lineMatch,
-      locations: lineMatch.locations,
-    });
+    appendLineMatch(this.progress, path, { ...lineMatch });
     this.textLength += match.previewText.length;
     this.occurrenceCount += locations.length;
     this.pendingOccurrenceCount += locations.length;

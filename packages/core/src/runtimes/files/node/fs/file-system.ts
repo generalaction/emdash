@@ -44,6 +44,7 @@ import type {
 } from '#runtimes/files/node/root/root-resource';
 import { enumerateFiles } from './enumerate';
 import {
+  BINARY_SNIFF_BYTES,
   mimeTypeForPath,
   normalizeMaxBytes,
   readStrongSnapshot,
@@ -603,13 +604,6 @@ function bufferBlobSource(bytes: Buffer): AsyncIterable<Uint8Array> {
       };
     },
   };
-}
-
-const BINARY_SNIFF_BYTES = 8 * 1024;
-
-/** Git's heuristic: a NUL in the sniff means binary, with or without a UTF-8 BOM. */
-function isBinarySample(sample: Uint8Array): boolean {
-  return sample.includes(0);
 }
 
 /** Reads up to `length` bytes into `buffer` at `offset` (also the file position). */
