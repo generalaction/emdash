@@ -561,7 +561,6 @@ export class TerminalsRuntime {
   private removeSessionListEntry(sessionKey: string): void {
     this.sessionsList.update((previous) => omitKey(previous, sessionKey));
   }
-
 }
 
 function workspaceLabel(path: string): string {

@@ -140,7 +140,6 @@ describe('AgentTerminalManager.create()', () => {
       signal: null,
     });
   });
-
 });
 
 describe('AgentTerminalManager.get()', () => {

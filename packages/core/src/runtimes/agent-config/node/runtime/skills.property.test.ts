@@ -194,5 +194,4 @@ describe('AgentSkillsManager names', () => {
     },
     timeoutMs
   );
-
 });
