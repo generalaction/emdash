@@ -30,7 +30,7 @@ import {
   PaneContext,
   type PaneContextValue,
 } from '@core/primitives/workbench-shell/browser/tabs/pane-context';
-import { idleSession } from './acp-chat-continuity-harness';
+import { idleSession } from './acp-transcript-fixtures';
 
 const fixture = vi.hoisted(() => ({ client: undefined as unknown, context: undefined as unknown }));
 vi.mock('@core/features/conversations/api/browser/client', () => ({
