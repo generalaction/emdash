@@ -17,7 +17,7 @@ import type { AccountKVSchema } from '@core/features/account/node/services/accou
 import { AccountCredentialStore } from '@core/features/account/node/services/credential-store';
 import { createEmdashAccountService } from '@core/features/account/node/services/emdash-account-service';
 import { ProviderTokenDispatcher } from '@core/features/account/node/services/provider-token-dispatcher';
-import { getPluginMetadata } from '@core/features/agents/api/node/plugin-registry';
+import { getPlugin } from '@core/features/agents/api/node/plugin-registry';
 import { AutomationsService } from '@core/features/automations/api/node/automations-service';
 import { buildAutomationDeployment } from '@core/features/automations/node/deployment-builder';
 import { getProviderSettingsService } from '@core/features/conversations/node/provider-settings-service';
@@ -500,7 +500,7 @@ export async function bootServices(
     onAgentEvent: (handler) => agentStatusService.on('agent:event', handler),
     resolveProviderName: (providerId) => {
       try {
-        return getPluginMetadata(providerId).name;
+        return getPlugin(providerId).metadata.name;
       } catch {
         return providerId;
       }

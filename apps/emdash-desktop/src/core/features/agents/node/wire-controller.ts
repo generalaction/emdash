@@ -1,5 +1,12 @@
+import type { DependencyId } from '@emdash/core/primitives/host-dependencies/api';
 import { sshConnectionIdOf, type HostRef } from '@emdash/core/primitives/host/api';
 import { agentEnvFingerprint } from '@emdash/core/services/agent-plugins/api/plugins';
+import {
+  runtimeResolveErrorAsError,
+  type HostRuntimesClient,
+  type RuntimeBroker,
+  type RuntimeResolveError,
+} from '@emdash/core/services/runtime-broker/api';
 import type { AgentProviderId } from '@emdash/plugins/agents/types';
 import { err, ok, type Result } from '@emdash/shared';
 import { KeyedMutex } from '@emdash/shared/concurrency';
@@ -14,13 +21,8 @@ import {
   type ProviderOverrideSettings,
 } from '@core/services/settings/node/provider-settings-service';
 import { agentsContract } from '../api';
-import {
-  throwAgentsRuntimeResolveError,
-  type AgentsDependencyId as DependencyId,
-  type AgentsHostRuntimesClient as HostRuntimesClient,
-  type AgentsRuntimeBroker,
-  type AgentsRuntimeResolveError as RuntimeResolveError,
-} from '../api/runtime-adapter';
+
+type AgentsRuntimeBroker = Pick<RuntimeBroker, 'client'>;
 
 export type CreateAgentsWireControllerOptions = Readonly<{
   operations: AgentOperations;
@@ -221,7 +223,7 @@ async function resolveRuntimeSource(
   source: (client: HostRuntimesClient) => LiveSource
 ): Promise<LiveSource> {
   const runtime = await runtimes.client(host);
-  if (!runtime.success) throwAgentsRuntimeResolveError(runtime.error);
+  if (!runtime.success) throw runtimeResolveErrorAsError(runtime.error);
   return source(runtime.data);
 }
 
