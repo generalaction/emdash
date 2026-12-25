@@ -10,11 +10,13 @@ function flattenWithCursor(
   predicate: (entry: HistoryEntry) => boolean,
   oldIndex: number
 ): { entries: HistoryEntry[]; index: number } {
+  const removed = entries.map(predicate);
+  const oldEntry = entries[oldIndex];
   const flattened: HistoryEntry[] = [];
   const sourceIndices: number[] = [];
   for (let index = 0; index < entries.length; index++) {
     const entry = entries[index]!;
-    if (predicate(entry)) continue;
+    if (removed[index]) continue;
     if (flattened.at(-1)?.key === entry.key) {
       flattened[flattened.length - 1] = entry;
       sourceIndices[sourceIndices.length - 1] = index;
@@ -25,6 +27,14 @@ function flattenWithCursor(
   }
 
   if (flattened.length === 0) return { entries: flattened, index: -1 };
+
+  if (oldEntry && !removed[oldIndex]) {
+    const current = sourceIndices.findIndex(
+      (sourceIndex, index) => sourceIndex >= oldIndex && flattened[index]!.key === oldEntry.key
+    );
+    if (current !== -1) return { entries: flattened, index: current };
+  }
+
   const survivingCursor = sourceIndices.findIndex((sourceIndex) => sourceIndex === oldIndex);
   if (survivingCursor !== -1) return { entries: flattened, index: survivingCursor };
 

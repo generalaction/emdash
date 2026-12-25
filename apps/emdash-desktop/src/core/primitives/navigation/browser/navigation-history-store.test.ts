@@ -1,3 +1,4 @@
+import fc from 'fast-check';
 import { describe, expect, it, vi } from 'vitest';
 import type { JsonValue } from '@core/primitives/json/api';
 import type { ViewRef } from '@core/primitives/views/api';
@@ -165,6 +166,41 @@ describe('NavigationHistoryStore', () => {
 
     expect(history.current).toBe(b);
     expect(history.entries).toEqual([secondA, b, c]);
+  });
+
+  it('keeps the later duplicate when pruning between the current page and its duplicate', () => {
+    const history = new NavigationHistoryStore();
+    const x = entry(projectViewDef({ projectId: 'x' }), undefined, 'X');
+    const firstA = entry(homeViewDef(), undefined, 'A');
+    const b = entry(settingsViewDef(), undefined, 'B');
+    const secondA = entry(homeViewDef(), undefined, 'A');
+    history.replace([x, firstA, b, secondA], 1);
+
+    history.prune((item) => item.key === 'B');
+
+    expect(history.entries).toEqual([x, secondA]);
+    expect(history.current).toBe(secondA);
+  });
+
+  it('keeps the current page whenever pruning removes a different page', () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.constantFrom('A', 'B', 'C', 'D', 'E'), { minLength: 1, maxLength: 20 }),
+        fc.nat(),
+        fc.constantFrom('A', 'B', 'C', 'D', 'E'),
+        (keys, rawIndex, removedKey) => {
+          const history = new NavigationHistoryStore();
+          const entries = keys.map((key) => entry(homeViewDef(), undefined, key));
+          const index = rawIndex % entries.length;
+          history.replace(entries, index);
+          const currentKey = history.current!.key;
+
+          history.prune((item) => item.key === removedKey);
+
+          if (currentKey !== removedKey) expect(history.current?.key).toBe(currentKey);
+        }
+      )
+    );
   });
 
   it('finds the nearest matching entry before the cursor', () => {

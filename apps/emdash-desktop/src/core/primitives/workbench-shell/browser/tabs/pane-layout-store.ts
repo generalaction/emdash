@@ -60,6 +60,7 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
   private readonly _activeTabDisposer: () => void;
   private _hydrating = false;
   private _hydrationPromise: Promise<boolean> | null = null;
+  private _disposed = false;
   private readonly _pendingOpens: Array<{
     kind: string;
     args: Record<string, unknown>;
@@ -291,6 +292,7 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
   /** Untyped overload used internally (handles, fallback from unknown registries). */
   open(kind: string, args: Record<string, unknown>, config?: TabOpenOptions): void;
   open(kind: string, args: Record<string, unknown>, config?: TabOpenOptions): void {
+    if (this._disposed) return;
     if (this._hydrating) {
       this._pendingOpens.push({ kind, args, config });
       return;
@@ -395,29 +397,36 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
    * ordering a store guarantee: a hydrate() racing a slow memento hydration
    * waits for the stored value instead of silently skipping the restore.
    */
+  prepareHydration(): void {
+    if (!this._disposed) this._hydrating = true;
+  }
+
+  /** Releases opens queued while the owning task was loading. */
+  releasePendingOpens(): void {
+    if (this._disposed) {
+      this._pendingOpens.length = 0;
+      return;
+    }
+    this._hydrating = false;
+    this._replayPendingOpens();
+  }
+
   async hydrate(): Promise<boolean> {
     if (this._hydrationPromise) return this._hydrationPromise;
-    this._hydrating = true;
+    this.prepareHydration();
     this._hydrationPromise = (async () => {
       try {
         const memento = this._snapshotMemento;
         if (!memento) return false;
         await memento.ready;
+        if (this._disposed) return false;
         if (!memento.hasStoredValue) return false;
         const snapshot = memento.read();
         if (snapshot.groups.length === 0) return false;
         this.restoreSnapshot(snapshot);
         return true;
       } finally {
-        this._hydrating = false;
-        const pending = this._pendingOpens.splice(0);
-        for (const request of pending) {
-          try {
-            this.open(request.kind, request.args, request.config);
-          } catch (error) {
-            console.warn('[PaneLayoutStore] Failed to replay a tab open after hydration', error);
-          }
-        }
+        this.releasePendingOpens();
       }
     })();
     return this._hydrationPromise;
@@ -443,6 +452,9 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
   }
 
   dispose(): void {
+    this._disposed = true;
+    this._hydrating = false;
+    this._pendingOpens.length = 0;
     this._activeTabDisposer();
     this.stopPersistence();
     for (const disposer of this._autoCloseDisposers.values()) {
@@ -451,6 +463,17 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
     this._autoCloseDisposers.clear();
     for (const { pane } of this.groups) {
       pane.dispose();
+    }
+  }
+
+  private _replayPendingOpens(): void {
+    const pending = this._pendingOpens.splice(0);
+    for (const request of pending) {
+      try {
+        this.open(request.kind, request.args, request.config);
+      } catch (error) {
+        console.warn('[PaneLayoutStore] Failed to replay a tab open after hydration', error);
+      }
     }
   }
 

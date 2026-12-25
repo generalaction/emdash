@@ -533,6 +533,19 @@ describe('PaneLayoutStore: memento-backed snapshot hydration', () => {
     layout.dispose();
   });
 
+  it('drops queued tabs when the layout is disposed during hydration', async () => {
+    const memento = new FakeSnapshotMemento();
+    const layout = new PaneLayoutStore(taskTabView.registry, testCtx, memento);
+    const pending = layout.hydrate();
+    layout.open('browser', {});
+
+    layout.dispose();
+    memento.finishHydration();
+    await expect(pending).resolves.toBe(false);
+
+    expect(layout.focusedPane.tabOrder).toHaveLength(0);
+  });
+
   it('keeps the fresh initial pane when hydration completes with nothing stored', async () => {
     const memento = new FakeSnapshotMemento();
     const layout = new PaneLayoutStore(taskTabView.registry, testCtx, memento);

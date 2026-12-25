@@ -1,5 +1,5 @@
 import { defineVersionedSchema } from '@emdash/core/primitives/versioned-schema/api';
-import { waitFor } from '@emdash/shared/testing';
+import { deferred, waitFor } from '@emdash/shared/testing';
 import { createTestWire, type TestWire } from '@emdash/wire/testing';
 import { autorun, observable, reaction, runInAction } from 'mobx';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -490,6 +490,37 @@ describe('MementoClient', () => {
     expect(setup.persistence.snapshot()[0]?.data).toBe(
       JSON.stringify({ version: '2', open: true, height: 20 })
     );
+  });
+
+  it('resets while a failing write is still running', async () => {
+    const setup = await createSetup(cleanups);
+    const handle = setup.client.subject(taskSubject({ taskId: 'task-1' })).handle(drawerMemento);
+    await handle.ready;
+    const write = deferred<void>();
+    const state = handle as unknown as { activeWrite?: Promise<void> };
+    state.activeWrite = write.promise;
+
+    const reset = handle.reset();
+    write.reject(new Error('disk full'));
+
+    await expect(reset).resolves.toBeUndefined();
+    state.activeWrite = undefined;
+    expect(handle.value).toEqual(drawerMemento.default);
+  });
+
+  it('disposes the client after one failed write and retries the flush', async () => {
+    const setup = await createSetup(cleanups);
+    const space = setup.client.subject(taskSubject({ taskId: 'task-1' }));
+    const handle = space.handle(drawerMemento);
+    await handle.ready;
+    handle.update({ version: '2', open: true, height: 10 });
+    const flush = vi
+      .spyOn(handle, 'flush')
+      .mockRejectedValueOnce(new Error('disk full'))
+      .mockResolvedValue(undefined);
+
+    await expect(setup.client.dispose()).resolves.toBeUndefined();
+    expect(flush).toHaveBeenCalledTimes(3);
   });
 
   it('sanitizes only after dependencies load and does not persist repairs', async () => {
