@@ -1,10 +1,7 @@
 import { emdashConfigSchema } from '@emdash/core/primitives/emdash-config/api';
 import { err, ok, type Result } from '@emdash/shared';
 import { log } from '@emdash/shared/logger';
-import type {
-  ProjectSettingsProvider,
-  StoredPlacementSettings,
-} from '@core/features/projects/api/node/settings/provider';
+import type { ProjectSettingsProvider } from '@core/features/projects/api/node/settings/provider';
 import {
   resolveTmux as resolveEffectiveTmux,
   type PlacementContext,
@@ -270,8 +267,7 @@ export abstract class DbProjectSettingsProvider
 
   /**
    * The stored git settings in the new model (spec: github-git-settings §2):
-   * only explicit user choices, absence = infer. This is the resolver input;
-   * adoption code should consume this instead of the legacy `get()` view.
+   * only explicit user choices, absence = infer. This is the resolver input.
    */
   async getStoredGitSettings(): Promise<StoredProjectGitSettings> {
     const { stored } = await this.readSettingsRow();
@@ -289,11 +285,6 @@ export abstract class DbProjectSettingsProvider
 
   async getStoredIntegrationAccounts() {
     return (await this.readSettingsRow()).stored.integrationAccounts ?? {};
-  }
-
-  async getStoredPlacementSettings(): Promise<StoredPlacementSettings> {
-    const { stored } = await this.readSettingsRow();
-    return stored.tmux === undefined ? {} : { tmux: stored.tmux };
   }
 
   async setWorktreeRoot(

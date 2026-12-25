@@ -628,7 +628,10 @@ describe('ProjectSettingsProvider worktreeDirectory validation', () => {
     await expect(provider.getStoredIntegrationAccounts()).resolves.toEqual({
       github: { kind: 'account', accountId: 'github.com:42' },
     });
-    await expect(provider.getStoredPlacementSettings()).resolves.toEqual({ tmux: true });
+    await expect(provider.resolveTmux()).resolves.toEqual({
+      value: true,
+      provenance: { kind: 'set' },
+    });
     await expect(provider.getStoredGitSettings()).resolves.not.toHaveProperty('preservePatterns');
   });
 
@@ -755,7 +758,10 @@ describe('ProjectSettingsProvider worktreeDirectory validation', () => {
       agentGitCredentials: 'none',
       worktreeRoot: fs.realpathSync(worktreeRoot),
     });
-    await expect(provider.getStoredPlacementSettings()).resolves.toEqual({ tmux: true });
+    await expect(provider.resolveTmux()).resolves.toEqual({
+      value: true,
+      provenance: { kind: 'set' },
+    });
 
     await expect(
       authority.patch(id, {
@@ -773,7 +779,9 @@ describe('ProjectSettingsProvider worktreeDirectory validation', () => {
     ).resolves.toEqual({ success: true, data: undefined });
     await provider.setWorktreeRoot(null);
     await expect(provider.getStoredGitSettings()).resolves.toEqual({});
-    await expect(provider.getStoredPlacementSettings()).resolves.toEqual({});
+    await expect(provider.resolveTmux()).resolves.toMatchObject({
+      provenance: { kind: 'inferred' },
+    });
     await expect(provider.getStoredGitSettings()).resolves.not.toHaveProperty(
       'agentGitCredentials'
     );

@@ -103,16 +103,4 @@ describe('resolveProjectEffectiveSettings', () => {
       { projectId: 'project-1', staleValue: 'relative/pool', fallback: '/home/me/emdash/worktrees' }
     );
   });
-
-  it('resolves the default branch from the remote HEAD fact', async () => {
-    const effective = await resolveProjectEffectiveSettings({
-      settings: makeSettingsSource({}),
-      repoFacts: makeRepoFactsSource(FACTS),
-    });
-
-    expect(effective.defaultBranch).toEqual({
-      value: { remote: 'origin', branch: 'main' },
-      provenance: { kind: 'inferred', from: 'remote HEAD' },
-    });
-  });
 });

@@ -13,7 +13,6 @@ import type {
   ConnectionTestResult,
   SshConfig,
   SshConfigHost,
-  SshHealthState,
 } from '@core/primitives/ssh/api';
 import { runDesktopLiveJob } from '@core/primitives/wire/browser/run-live-job';
 import { getHostsClient, type HostsClient } from '@core/services/hosts/api/client';
@@ -68,8 +67,6 @@ export class MachinesStore {
         pendingMutations: observable,
         started: observable,
         connections: computed,
-        connectionStates: computed,
-        healthStates: computed,
         isLoading: computed,
         start: action,
         dispose: action,
@@ -79,18 +76,6 @@ export class MachinesStore {
 
   get connections(): SshConfig[] {
     return this.connectionsResource.data ?? [];
-  }
-
-  get connectionStates(): Record<string, ConnectionState> {
-    return Object.fromEntries(
-      Object.entries(this.runtime).map(([connectionId, value]) => [connectionId, value.state])
-    );
-  }
-
-  get healthStates(): Record<string, SshHealthState> {
-    return Object.fromEntries(
-      Object.entries(this.runtime).map(([connectionId, value]) => [connectionId, value.health])
-    );
   }
 
   get isLoading(): boolean {
@@ -120,10 +105,6 @@ export class MachinesStore {
 
   stateFor(connectionId: string): ConnectionState {
     return this.runtime[connectionId]?.state ?? 'disconnected';
-  }
-
-  healthFor(connectionId: string): SshHealthState {
-    return this.runtime[connectionId]?.health ?? { status: 'ok' };
   }
 
   async connect(connectionId: string): Promise<void> {

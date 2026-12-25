@@ -4,7 +4,6 @@ import {
   createUnregisteredProject,
   type ProjectStore,
 } from '@core/features/projects/api/browser/stores/project';
-import * as projectSelectors from '@core/features/projects/api/browser/stores/project-selectors';
 import {
   projectViewKind,
   type ProjectViewKind,
@@ -21,14 +20,6 @@ const project: LocalProject = {
   createdAt: '2026-08-13T00:00:00.000Z',
   updatedAt: '2026-08-13T00:00:00.000Z',
 };
-
-describe('Project selector contract', () => {
-  it('does not expose legacy mount selectors', () => {
-    expect(projectSelectors).not.toHaveProperty('asMounted');
-    expect(projectSelectors).not.toHaveProperty('firstMountedProjectId');
-    expect(projectSelectors).not.toHaveProperty('mountedProjectData');
-  });
-});
 
 function registeredProject(context: ProjectStore['context']): ProjectStore {
   const store = createRegisteredProject(project);

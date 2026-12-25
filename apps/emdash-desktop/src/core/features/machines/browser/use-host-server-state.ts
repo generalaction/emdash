@@ -62,20 +62,17 @@ export function useHostServerState({
     };
   }, [connected, enabled, machineId, runtimeState.ready, state]);
 
-  const runAction = useCallback(
-    async (action: ServerAction, label: string) => {
-      if (!machineId) return;
-      try {
-        const client = await getHostsClient();
-        await client[action]({ connectionId: machineId });
-      } catch (error) {
-        toast.error(`Failed to ${label} workspace server`, {
-          description: error instanceof Error ? error.message : String(error),
-        });
-      }
-    },
-    [machineId]
-  );
+  const runAction = async (action: ServerAction, label: string) => {
+    if (!machineId) return;
+    try {
+      const client = await getHostsClient();
+      await client[action]({ connectionId: machineId });
+    } catch (error) {
+      toast.error(`Failed to ${label} workspace server`, {
+        description: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
 
   const refresh = useCallback(async () => {
     if (!machineId) return;
@@ -112,10 +109,4 @@ function getServerStatesRemote(): Promise<RemoteModel<typeof hostsContract.serve
     })
   );
   return serverStatesRemotePromise;
-}
-
-export async function resetHostServerStateForTests(): Promise<void> {
-  const remoteModel = await serverStatesRemotePromise;
-  serverStatesRemotePromise = undefined;
-  await remoteModel?.dispose();
 }

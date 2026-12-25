@@ -2,7 +2,7 @@ import type { InstallMethod } from '@emdash/core/services/host-dependencies/api'
 import { err } from '@emdash/shared';
 import { toast } from '@emdash/ui/react/primitives';
 import { useMutation, useMutationState } from '@tanstack/react-query';
-import { useCallback, useMemo } from 'react';
+import { useMemo } from 'react';
 import type {
   InstallMachineSystemDependenciesResult,
   InstallMachineSystemDependencyResult,
@@ -40,10 +40,7 @@ export function useSystemDependencies(
   enabled: boolean,
   machinesStore: SystemDependenciesStore
 ) {
-  const { snapshot, data, error, isLoading, refresh } = useSystemDependencySnapshot(
-    machineId,
-    enabled
-  );
+  const { snapshot, data, error, isLoading } = useSystemDependencySnapshot(machineId, enabled);
   const failureMap = useDependencyOperationFailures();
   const installKey = systemDependencyInstallKey(machineId);
   const batchInstallKey = systemDependencyBatchInstallKey(machineId);
@@ -54,33 +51,33 @@ export function useSystemDependencies(
     return names;
   }, [data]);
 
-  const nameOf = useCallback((id: string) => nameById.get(id) ?? id, [nameById]);
+  const nameOf = (id: string) => nameById.get(id) ?? id;
 
-  const reportInstallResult = useCallback(
-    (result: InstallMachineSystemDependencyResult, variables: InstallVariables) => {
-      const name = nameOf(variables.id);
-      if (result.success) {
-        failureMap.clearFailure(variables.id);
-        toast(`${name} successfully installed`);
-        return;
-      }
-      if (result.error.type === 'permission-denied') {
-        failureMap.setFailure(variables.id, {
-          error: result.error,
-          method: variables.method,
-        });
-        toast(`Permission denied installing ${name}`, {
-          description: 'See the install panel for retry and recovery options.',
-        });
-        return;
-      }
+  const reportInstallResult = (
+    result: InstallMachineSystemDependencyResult,
+    variables: InstallVariables
+  ) => {
+    const name = nameOf(variables.id);
+    if (result.success) {
       failureMap.clearFailure(variables.id);
-      toast.error(`Failed to install ${name}`, {
-        description: getHostDependencyErrorMessage(result.error),
+      toast(`${name} successfully installed`);
+      return;
+    }
+    if (result.error.type === 'permission-denied') {
+      failureMap.setFailure(variables.id, {
+        error: result.error,
+        method: variables.method,
       });
-    },
-    [failureMap, nameOf]
-  );
+      toast(`Permission denied installing ${name}`, {
+        description: 'See the install panel for retry and recovery options.',
+      });
+      return;
+    }
+    failureMap.clearFailure(variables.id);
+    toast.error(`Failed to install ${name}`, {
+      description: getHostDependencyErrorMessage(result.error),
+    });
+  };
 
   const installMutation = useMutation<
     InstallMachineSystemDependencyResult,
@@ -141,33 +138,26 @@ export function useSystemDependencies(
     return ids;
   }, [pendingBatchInstalls, pendingInstalls]);
 
-  const install = useCallback(
-    (id: string, method?: InstallMethod, elevate?: boolean) =>
-      installMutation.mutateAsync({ id, method, elevate }),
-    [installMutation]
-  );
+  const install = (id: string, method?: InstallMethod, elevate?: boolean) =>
+    installMutation.mutateAsync({ id, method, elevate });
 
-  const installAll = useCallback(
-    async (dependencies: MachineSystemDependencyStatus[]) => {
-      const requests = dependencies.flatMap((dependency) => {
-        if (dependency.status === 'available' || dependency.installOptions.length === 0) return [];
-        const option =
-          dependency.installOptions.find((candidate) => candidate.recommended) ??
-          dependency.installOptions[0];
-        return [{ id: dependency.id, method: option?.method }];
-      });
-      if (requests.length === 0) return {};
-      return await batchInstallMutation.mutateAsync({ dependencies: requests });
-    },
-    [batchInstallMutation]
-  );
+  const installAll = async (dependencies: MachineSystemDependencyStatus[]) => {
+    const requests = dependencies.flatMap((dependency) => {
+      if (dependency.status === 'available' || dependency.installOptions.length === 0) return [];
+      const option =
+        dependency.installOptions.find((candidate) => candidate.recommended) ??
+        dependency.installOptions[0];
+      return [{ id: dependency.id, method: option?.method }];
+    });
+    if (requests.length === 0) return {};
+    return await batchInstallMutation.mutateAsync({ dependencies: requests });
+  };
 
   return {
     snapshot,
     data,
     error,
     isLoading,
-    refresh,
     install,
     installAll,
     installFailures: failureMap.failures,

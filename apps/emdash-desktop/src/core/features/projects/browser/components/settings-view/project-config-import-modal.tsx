@@ -2,7 +2,7 @@ import { emdashExecutableConfig } from '@emdash/core/primitives/emdash-config/ap
 import { err, type Result } from '@emdash/shared';
 import { Button, Dialog, Field, RadioGroup, Select } from '@emdash/ui/react/primitives';
 import { Check, Loader2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useModalController } from '@core/manifests/browser/modal-api';
 import { ConfirmButton } from '@core/primitives/keybindings/browser/confirm-button';
 import { defineModal } from '@core/primitives/modals/react';
@@ -47,10 +47,8 @@ export function ProjectConfigImportModal({
   const [status, setStatus] = useState<ImportStatus>('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const selectedMigration = useMemo(
-    () => migrations.find((migration) => migration.provider === selectedProvider) ?? migrations[0],
-    [migrations, selectedProvider]
-  );
+  const selectedMigration =
+    migrations.find((migration) => migration.provider === selectedProvider) ?? migrations[0];
   const description =
     migrations.length === 1 && selectedMigration
       ? `Found configuration file from ${selectedMigration.label} that can be imported into Emdash.`

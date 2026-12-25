@@ -23,8 +23,7 @@ import { deleteProject, type ProjectDeletionDependencies } from './deleteProject
  * project row tombstones first, the desktop-local cascade purges immediately, and each
  * provenance worktree rides the workspace removal surface — reachable removes through
  * the verb, unreachable gets a durable deletion tombstone for the reconcile sweep
- * (ADR 0006). Nothing submits to the operations kernel — the dependency surface has no
- * submitter at all. Ported from the retired delete-project-definition tests.
+ * (ADR 0006).
  */
 describe('deleteProject', () => {
   let fixture: Awaited<ReturnType<typeof openFixture>>;
@@ -161,10 +160,8 @@ describe('deleteProject', () => {
     return {
       dependencies,
       automations,
-      mementos,
       projectsManager,
       pullRequests,
-      sessionCleanup,
       telemetry,
     };
   }

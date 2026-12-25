@@ -54,10 +54,4 @@ export type ProjectRecoveryRequestError = {
   projectId: string;
 };
 
-export type AttachmentInvalidationCause =
-  | 'deletion'
-  | 'relink'
-  | 'repository-changed'
-  | 'retry'
-  | 'owner-released'
-  | 'shutdown';
+export type AttachmentInvalidationCause = 'deletion' | 'relink' | 'repository-changed';

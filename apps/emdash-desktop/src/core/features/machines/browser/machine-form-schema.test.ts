@@ -27,7 +27,6 @@ describe('machineFormSchema', () => {
     const result = machineFormSchema.safeParse({
       ...baseValues,
       authType: field === 'privateKeyPath' ? 'key' : baseValues.authType,
-      privateKeyPath: field === 'privateKeyPath' ? value : baseValues.privateKeyPath,
       [field]: value,
     });
 

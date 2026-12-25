@@ -501,7 +501,6 @@ export class ProjectManagerStore {
               projectType.type === 'ssh'
                 ? { type: 'ssh', connectionId: projectType.connectionId }
                 : { type: 'local' },
-            mode: 'clone',
             repositoryUrl: data.repositoryUrl,
             targetPath,
             name: data.name,
@@ -765,7 +764,6 @@ export class ProjectManagerStore {
   private async _createProjectFromRemote(opts: {
     projectId: string;
     host: { type: 'local' } | { type: 'ssh'; connectionId: string };
-    mode: 'clone' | 'create';
     account?: ProviderAccountRef;
     initialIntegrationAccounts?: StoredIntegrationAccounts;
     repositoryUrl: string;
@@ -777,7 +775,6 @@ export class ProjectManagerStore {
     const lease = await jobs.start({
       projectId: opts.projectId,
       host: opts.host,
-      mode: opts.mode,
       account: opts.account,
       initialIntegrationAccounts: opts.initialIntegrationAccounts,
       repositoryUrl: opts.repositoryUrl,
@@ -827,7 +824,6 @@ export class ProjectManagerStore {
           opts.projectType.type === 'ssh'
             ? { type: 'ssh', connectionId: opts.projectType.connectionId }
             : { type: 'local' },
-        mode: 'create',
         account: opts.accountId
           ? { providerId: opts.provider, accountId: opts.accountId }
           : undefined,

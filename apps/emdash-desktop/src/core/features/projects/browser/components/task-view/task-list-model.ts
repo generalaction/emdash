@@ -35,10 +35,7 @@ function byRecency(a: ReadyTask, b: ReadyTask) {
   return latestComparison || a.data.id.localeCompare(b.data.id);
 }
 
-/**
- * Comparators encode the display order directly (the sort spec's `dir` stays
- * `asc`), matching the pre-CollectionView ordering exactly.
- */
+/** Comparators encode the display order directly; the sort spec's `dir` stays `asc`. */
 export const TASK_SORT_COMPARATORS: Record<
   ProjectTaskSortBy,
   (a: ReadyTask, b: ReadyTask) => number

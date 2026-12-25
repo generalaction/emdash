@@ -232,7 +232,7 @@ describe('ProjectAvailabilityBanner', () => {
     expect(retry?.getAttribute('aria-disabled')).toBe('false');
   });
 
-  it('does not claim six attempts for an immediately manual recovery outcome', async () => {
+  it('does not claim that automatic recovery stopped for an immediately manual recovery outcome', async () => {
     await render(sshProject, {
       kind: 'degraded',
       situation: 'attention',
@@ -245,7 +245,7 @@ describe('ProjectAvailabilityBanner', () => {
     });
 
     const alert = host.querySelector('[role="alert"]');
-    expect(alert?.textContent).not.toContain('six attempts');
+    expect(alert?.textContent).not.toContain('Automatic recovery stopped');
     expect(alert?.textContent).not.toContain('/private/repository');
     expect(alert?.textContent).not.toContain('raw filesystem failure');
   });
