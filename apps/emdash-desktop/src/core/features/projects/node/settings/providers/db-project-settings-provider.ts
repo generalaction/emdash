@@ -69,16 +69,6 @@ export abstract class DbProjectSettingsProvider
     worktreeDirectory: string
   ): Promise<Result<string, UpdateProjectSettingsError>>;
 
-  /**
-   * New rows carry only explicit choices (spec: github-git-settings §10):
-   * defaultBranch/baseRemote are no longer seeded — the branch detected at
-   * creation survives only as creation provenance (`defaultBranchFallback`).
-   * Tmux is also inferred from host/app layers and is no longer materialized.
-   */
-  protected async initialBaseProjectSettings(): Promise<StoredBaseProjectSettings> {
-    return {};
-  }
-
   private projectFilePath(relPath: string): string {
     return this.joinProjectPath(this.projectPath, relPath);
   }
@@ -86,11 +76,11 @@ export abstract class DbProjectSettingsProvider
   private async ensureRow(): Promise<void> {
     if (await this.options.storage.get(this.projectId)) return;
 
-    const baseSettings = await this.initialBaseProjectSettings();
+    // An absent key means infer, so nothing is seeded (spec: github-git-settings §10).
     // No built-in preserve defaults (spec: workspace-lifecycle-v2): new projects
     // start with empty shareable settings; preservePatterns is a deliberate choice.
     await this.options.storage.insertIfMissing(this.projectId, {
-      baseProjectSettingsJson: JSON.stringify(compactUndefined(baseSettings)),
+      baseProjectSettingsJson: '{}',
       shareableProjectSettingsJson: serializeShareableProjectSettings({}),
       legacyConfigMigratedAt: null,
     });
@@ -102,13 +92,7 @@ export abstract class DbProjectSettingsProvider
   }> {
     await this.ensureRow();
     const row = await this.options.storage.get(this.projectId);
-    if (!row) {
-      const stored = await this.initialBaseProjectSettings();
-      return {
-        stored,
-        legacyLifecycle: {},
-      };
-    }
+    if (!row) return { stored: {}, legacyLifecycle: {} };
     const rawBase = readJson(
       row.baseProjectSettingsJson,
       legacyBaseProjectSettingsSchema,
