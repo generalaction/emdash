@@ -59,9 +59,7 @@ export default defineConfig({
         'react/form': resolve(__dirname, 'src/react/patterns/form/index.ts'),
         'styles/recipes/control': resolve(__dirname, 'src/styles/recipes/control.ts'),
         'styles/recipes/input': resolve(__dirname, 'src/styles/recipes/input.ts'),
-        'styles/recipes/surface': resolve(__dirname, 'src/styles/recipes/surface.css.ts'),
         'styles/recipes/card': resolve(__dirname, 'src/styles/recipes/card.css.ts'),
-        'styles/recipes/box': resolve(__dirname, 'src/styles/recipes/box.ts'),
         'styles/recipes/menu-item': resolve(__dirname, 'src/styles/recipes/menu-item.css.ts'),
         // VE theme utilities — exports sx (Sprinkles) and vars (theme contract).
         // Importing this entry causes style.css to include the extracted VE atoms.
