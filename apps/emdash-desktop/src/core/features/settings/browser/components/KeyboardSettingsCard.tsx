@@ -48,13 +48,26 @@ const SYSTEM_HIDE_ENTRY: KeybindingEntry = {
   binding: keybinding.fixed('Mod+H'),
 };
 
+/** Confirms a shortcut change once it is saved, or reports that it was not. */
+async function reportSave(save: Promise<void>, title: string, description: string): Promise<void> {
+  try {
+    await save;
+  } catch (error) {
+    toast.error('Unable to save shortcut', {
+      description: error instanceof Error ? error.message : undefined,
+    });
+    return;
+  }
+  toast(title, { description });
+}
+
 const KeyboardSettingsCard: React.FC = observer(function KeyboardSettingsCard() {
   const {
     value: keyboard,
-    update,
+    updateAsync,
     isLoading: loading,
     isSaving: saving,
-    resetField,
+    resetFieldAsync,
   } = useAppSettingsKey('keyboard');
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const groups = keybindingService.settingsEntries();
@@ -90,16 +103,17 @@ const KeyboardSettingsCard: React.FC = observer(function KeyboardSettingsCard() 
         return;
       }
 
-      update({ [editingKey]: candidate });
       const shadowing = conflicts.find((conflict) => conflict.severity === 'shadowing');
       const label = keyboardLayoutService.displayLabel(candidate, platform).join(' + ');
-      toast('Shortcut updated', {
-        description: shadowing
+      void reportSave(
+        updateAsync({ [editingKey]: candidate }),
+        'Shortcut updated',
+        shadowing
           ? `${editingEntry.command.title} is now ${label}. It shadows ${
               COMMAND_CATALOG.byId(shadowing.id)?.title ?? shadowing.id
             } in some contexts.`
-          : `${editingEntry.command.title} is now ${label}.`,
-      });
+          : `${editingEntry.command.title} is now ${label}.`
+      );
       setEditingKey(null);
     },
     onCancel: () => setEditingKey(null),
@@ -174,10 +188,11 @@ const KeyboardSettingsCard: React.FC = observer(function KeyboardSettingsCard() 
                                           icon
                                           className="text-muted-foreground hover:text-foreground"
                                           onClick={() => {
-                                            resetField(key);
-                                            toast('Shortcut reset', {
-                                              description: `${entry.command.title} reset to default.`,
-                                            });
+                                            void reportSave(
+                                              resetFieldAsync(key),
+                                              'Shortcut reset',
+                                              `${entry.command.title} reset to default.`
+                                            );
                                           }}
                                           disabled={loading || saving}
                                           aria-label="Reset to default"
@@ -199,10 +214,11 @@ const KeyboardSettingsCard: React.FC = observer(function KeyboardSettingsCard() 
                                           icon
                                           className="text-muted-foreground hover:text-foreground"
                                           onClick={() => {
-                                            update({ [key]: null });
-                                            toast('Shortcut removed', {
-                                              description: `${entry.command.title} no longer has a key binding.`,
-                                            });
+                                            void reportSave(
+                                              updateAsync({ [key]: null }),
+                                              'Shortcut removed',
+                                              `${entry.command.title} no longer has a key binding.`
+                                            );
                                           }}
                                           disabled={loading || saving}
                                           aria-label="Remove shortcut"
