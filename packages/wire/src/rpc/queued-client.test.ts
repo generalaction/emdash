@@ -81,6 +81,18 @@ describe('queuedClient', () => {
     await expect(pendingEcho).resolves.toBe('hello');
   });
 
+  it('queued call honours abort before ready', async () => {
+    const ready = deferred<ContractClient<typeof contract>>();
+    const queued = queuedClient(contract, () => ready.promise);
+    const controller = new AbortController();
+
+    const pending = queued.increment({ id: 'task' }, { signal: controller.signal });
+    controller.abort();
+
+    await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
+    ready.resolve(createReadyWire().client);
+  });
+
   it('rejects queued and future calls with the readiness failure', async () => {
     const ready = deferred<ContractClient<typeof contract>>();
     const getReady = vi.fn(() => ready.promise);

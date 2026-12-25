@@ -95,6 +95,20 @@ describe('createEventStreamHost', () => {
     expect(host.resolve({ id: 'known' })).not.toBe(source);
   });
 
+  it('resolved source dropped while idle still receives emits', () => {
+    const host = createEventStreamHost(contract);
+    const source = host.resolve({ id: 'known' });
+    const first = source.subscribe(() => {});
+    first();
+
+    const events: unknown[] = [];
+    const second = source.subscribe((update) => events.push(eventFromUpdate(update)));
+    host.emit({ id: 'known' }, { message: 'after idle' });
+
+    expect(events).toEqual([{ message: 'after idle' }]);
+    second();
+  });
+
   it('calls onEmpty when the last source subscriber detaches', () => {
     const onEmpty = vi.fn();
     const source = new EventStreamSource({ onEmpty });

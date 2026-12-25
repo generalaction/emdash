@@ -48,8 +48,8 @@ See the state bridge tests under `src/state/bridge/`.
 - `call` invokes `controller.call(path, input, meta)`.
 - `snapshot` calls `LiveSource.snapshot()`.
 - `attach` subscribes to a live source and forwards `update` messages.
-- `detach` unsubscribes. A detach carrying an attachment id only releases the
-  matching attachment, while an unstamped detach keeps compatibility with old clients.
+- `detach` unsubscribes the attachment whose id matches the message. Unstamped detaches are
+  ignored by the server, while clients continue accepting unstamped frames from older peers.
 - `cancel` aborts an in-flight call by id.
 
 ```ts
