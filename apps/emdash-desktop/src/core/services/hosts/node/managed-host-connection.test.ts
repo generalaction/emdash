@@ -137,6 +137,7 @@ describe('ManagedHostConnection intent', () => {
   it('does not treat a failed intent save as a failed intent read', async () => {
     await driver.dispose();
     let sshConnected = false;
+    let saveFails = false;
     const establish = vi.fn(async () => {
       throw new SshConnectionFailure('authentication', 'Credentials rejected');
     });
@@ -144,7 +145,7 @@ describe('ManagedHostConnection intent', () => {
       intent: {
         read: async () => true,
         write: async () => {
-          throw new Error('Disk unavailable');
+          if (saveFails) throw new Error('Disk unavailable');
         },
       },
       ssh: {
@@ -157,16 +158,17 @@ describe('ManagedHostConnection intent', () => {
       },
     });
 
+    await driver.managed.restore();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(establish).toHaveBeenCalledOnce();
+    expect(driver.state).toMatchObject({ kind: 'unavailable', recovery: 'blocked' });
+
+    saveFails = true;
     await expect(driver.managed.pin()).resolves.toMatchObject({ success: false });
     await driver.managed.restore();
     await vi.advanceTimersByTimeAsync(0);
     expect(establish).toHaveBeenCalledOnce();
     expect(driver.state).toMatchObject({ kind: 'unavailable', recovery: 'blocked' });
-    await Promise.resolve();
-
-    await driver.managed.restore();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(establish).toHaveBeenCalledOnce();
   });
 
   it('starts and releases runtime work with lease scopes', async () => {
