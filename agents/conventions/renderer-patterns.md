@@ -46,7 +46,6 @@ if (outcome.success) {
 - Keep the catalog import type-only outside runtime resolution points
 - Use standalone `openModal` outside React and `useOpenModal` inside components
 - Use `useCloseGuard` during critical operations that must block passive dismissal
-- `useModalController` exposes `hasActiveCloseGuard` when modal UI must reflect guard state
 - Use `outcome.error.reason` when a chained flow must distinguish explicit back/cancel actions from
   passive or navigation dismissal
 
