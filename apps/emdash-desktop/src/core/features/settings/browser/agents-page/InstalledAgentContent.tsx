@@ -1,8 +1,9 @@
+import { isDeepEqual } from '@emdash/shared';
 import { Button, Collapsible, Field, Input, Label, Tooltip } from '@emdash/ui/react/primitives';
 import { useForm } from '@tanstack/react-form';
 import { ChevronRight, Info, RotateCcw } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { ProviderCustomConfig } from '@core/primitives/app-settings/api';
 import {
   EnvironmentVariableInputs,
@@ -14,15 +15,17 @@ import { cn } from '@core/primitives/styling/browser/cn';
 const FieldTooltip: React.FC<{ content: string }> = ({ content }) => (
   <Tooltip.Provider>
     <Tooltip.Root>
-      <Tooltip.Trigger>
-        <button
-          type="button"
-          className="text-muted-foreground hover:text-foreground"
-          aria-label="More information"
-        >
-          <Info className="h-3.5 w-3.5" aria-hidden="true" />
-        </button>
-      </Tooltip.Trigger>
+      <Tooltip.Trigger
+        render={
+          <button
+            type="button"
+            className="text-muted-foreground hover:text-foreground"
+            aria-label="More information"
+          >
+            <Info className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        }
+      />
       <Tooltip.Content side="top" className="max-w-[200px] text-xs">
         {content}
       </Tooltip.Content>
@@ -31,9 +34,9 @@ const FieldTooltip: React.FC<{ content: string }> = ({ content }) => (
 );
 
 export interface InstalledAgentContentProps {
-  storedConfig: ProviderCustomConfig | undefined;
+  /** The settings as read; render the form only once they have been. */
+  storedConfig: ProviderCustomConfig;
   isOverridden: boolean;
-  isLoading: boolean;
   update: (
     cfg: ProviderCustomConfig,
     opts?: { onSuccess?: () => void; onError?: (e: unknown) => void }
@@ -44,10 +47,10 @@ export interface InstalledAgentContentProps {
   ) => void;
 }
 
-function makeDefaultValues(cfg: ProviderCustomConfig | undefined) {
+function makeDefaultValues(cfg: ProviderCustomConfig) {
   return {
-    extraArgs: cfg?.extraArgs ?? '',
-    envEntries: cfg?.env
+    extraArgs: cfg.extraArgs ?? '',
+    envEntries: cfg.env
       ? (Object.entries(cfg.env).map(([key, value]) => ({
           key,
           value,
@@ -56,10 +59,14 @@ function makeDefaultValues(cfg: ProviderCustomConfig | undefined) {
   };
 }
 
+/** The part of a stored config that this form edits. */
+function editedFields(cfg: ProviderCustomConfig | undefined) {
+  return { extraArgs: cfg?.extraArgs ?? '', env: cfg?.env ?? {} };
+}
+
 export const InstalledAgentContent = observer(function InstalledAgentContent({
   storedConfig,
   isOverridden,
-  isLoading,
   update,
   reset,
 }: InstalledAgentContentProps) {
@@ -67,13 +74,27 @@ export const InstalledAgentContent = observer(function InstalledAgentContent({
 
   const form = useForm({ defaultValues: makeDefaultValues(storedConfig) });
 
-  // Re-sync form when external config changes (e.g. after a reset from outside).
+  /** Configs this form saved that have not come back as `storedConfig` yet, oldest first. */
+  const ownSaves = useRef<ReturnType<typeof editedFields>[]>([]);
+  const trackSave = useCallback((config: ProviderCustomConfig | undefined) => {
+    const save = editedFields(config);
+    ownSaves.current.push(save);
+    return () => {
+      ownSaves.current = ownSaves.current.filter((candidate) => candidate !== save);
+    };
+  }, []);
+
+  // Re-sync the form when the config changes elsewhere. A save of this form coming back must not
+  // re-sync: the user may have typed more since, and blank rows are not stored.
   useEffect(() => {
-    if (isLoading) return;
+    const stored = editedFields(storedConfig);
+    const ownSave = ownSaves.current.findIndex((save) => isDeepEqual(save, stored));
+    ownSaves.current = ownSave === -1 ? [] : ownSaves.current.slice(ownSave + 1);
+    if (ownSave !== -1) return;
     const next = makeDefaultValues(storedConfig);
     form.setFieldValue('extraArgs', next.extraArgs);
     form.setFieldValue('envEntries', next.envEntries);
-  }, [isLoading, storedConfig, isOverridden, form]);
+  }, [storedConfig, form]);
 
   const commit = useCallback(
     (entries?: EnvironmentVariableEntry[]) => {
@@ -90,61 +111,72 @@ export const InstalledAgentContent = observer(function InstalledAgentContent({
       const isAtDefaults = extraArgs.trim() === '' && envEntries.every((e) => !e.key.trim());
 
       if (isAtDefaults) {
+        const forgetSave = trackSave(undefined);
         reset(undefined, {
-          onError: (err) => log.error('Failed to reset agent config:', err),
+          onError: (err) => {
+            forgetSave();
+            log.error('Failed to reset agent config:', err);
+          },
         });
       } else {
         const config: ProviderCustomConfig = {
-          ...(storedConfig ?? {}),
+          ...storedConfig,
           extraArgs: extraArgs.trim() || undefined,
           env: Object.keys(envRecord).length > 0 ? envRecord : undefined,
         };
+        const forgetSave = trackSave(config);
         update(config, {
-          onError: (err) => log.error('Failed to save agent config:', err),
+          onError: (err) => {
+            forgetSave();
+            log.error('Failed to save agent config:', err);
+          },
         });
       }
     },
-    [form, storedConfig, reset, update]
+    [form, storedConfig, reset, trackSave, update]
   );
 
   const handleResetToDefaults = useCallback(() => {
     form.setFieldValue('extraArgs', '');
     form.setFieldValue('envEntries', []);
+    const forgetSave = trackSave(undefined);
     reset(undefined, {
-      onError: (err) => log.error('Failed to reset agent config:', err),
+      onError: (err) => {
+        forgetSave();
+        log.error('Failed to reset agent config:', err);
+      },
     });
-  }, [form, reset]);
+  }, [form, reset, trackSave]);
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-2">
       <Collapsible.Root open={open} onOpenChange={setOpen}>
-        <Collapsible.Trigger
-          hideChevron
-          type="button"
-          className="flex w-full items-center justify-between rounded-md py-2 text-sm font-medium text-foreground-muted hover:text-foreground"
-        >
-          <span className="flex h-6 items-center gap-1.5">
-            <Label>Advanced settings</Label>
-            <ChevronRight
-              className={cn('size-3.5', 'transition-transform', open ? 'rotate-90' : '')}
-            />
-          </span>
+        <div className="flex items-center">
+          <Collapsible.Trigger
+            hideChevron
+            type="button"
+            className="flex min-w-0 flex-1 items-center rounded-md py-2 text-sm font-medium text-foreground-muted hover:text-foreground"
+          >
+            <span className="flex h-6 items-center gap-1.5">
+              <Label>Advanced settings</Label>
+              <ChevronRight
+                className={cn('size-3.5', 'transition-transform', open ? 'rotate-90' : '')}
+              />
+            </span>
+          </Collapsible.Trigger>
           {isOverridden && (
             <Button
               type="button"
               variant="ghost"
               size="sm"
               className="h-6 gap-1.5 px-2 text-xs"
-              onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
-                e.stopPropagation();
-                handleResetToDefaults();
-              }}
+              onClick={handleResetToDefaults}
             >
               <RotateCcw className="size-3.5" />
               Reset to defaults
             </Button>
           )}
-        </Collapsible.Trigger>
+        </div>
 
         <Collapsible.Panel className="space-y-4 rounded-lg border p-3">
           {/* Additional parameters */}
