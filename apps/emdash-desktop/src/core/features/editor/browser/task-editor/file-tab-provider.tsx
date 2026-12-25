@@ -15,12 +15,12 @@ import {
   hostPathFromNative,
   relativePathWithin,
 } from '@core/primitives/desktop-runtime/api';
+import type { TabContentProps } from '@core/primitives/workbench-shell/browser/tabs/core/tab-host';
 import type {
   TabEntry,
   TabHandle,
   TabProvider,
   TabViewContext,
-  TabContentProps,
 } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
 import { registerLanguageContext } from '../lsp/language-services';
 import { EditorProvider } from './editor-provider';

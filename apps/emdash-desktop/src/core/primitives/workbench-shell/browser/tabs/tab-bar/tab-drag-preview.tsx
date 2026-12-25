@@ -7,9 +7,7 @@ export const TabDragPreview = observer(function TabDragPreview({ tabId }: { tabI
   const tab = group?.pane.resolvedTabs.find((t) => t.tabId === tabId);
   if (!tab || !group) return null;
 
-  const registry = group.pane.registry;
-  if (!registry.has(tab.kind)) return null;
-  const def = registry.get(tab.kind);
+  const def = group.pane.registry.get(tab.kind);
   const DragPreviewComponent = def.TabBarItemDragPreview;
   return <DragPreviewComponent tab={tab} />;
 });

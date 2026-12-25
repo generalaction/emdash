@@ -18,10 +18,6 @@ export function ExternalLinkProvider({
   );
 }
 
-export function useOpenExternalLink(): OpenExternalLink | undefined {
-  return useContext(OpenExternalLinkContext);
-}
-
 export function openInPageFragment(href: string): boolean {
   if (!href.startsWith('#') || typeof window === 'undefined') return false;
   window.history.replaceState(window.history.state, '', href);
@@ -47,7 +43,7 @@ export function openInPageFragment(href: string): boolean {
 export function useMarkdownLinkOpener(
   custom?: (href: string) => boolean | void
 ): (href: string) => boolean {
-  const openExternalLink = useOpenExternalLink();
+  const openExternalLink = useContext(OpenExternalLinkContext);
   return useCallback(
     (href: string) => {
       if (custom?.(href)) return true;

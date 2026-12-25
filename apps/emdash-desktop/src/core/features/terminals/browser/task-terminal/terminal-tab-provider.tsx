@@ -11,9 +11,11 @@ import type {
 import type { TaskTabContext } from '@core/features/workbench/api/browser/tabs/task-tab-context';
 import { projectAvailabilityUi } from '@core/manifests/browser/project-availability-ui';
 import type {
-  ResolvedTab,
   TabBarItemProps,
   TabContentProps,
+} from '@core/primitives/workbench-shell/browser/tabs/core/tab-host';
+import type {
+  ResolvedTab,
   TabEntry,
   TabHandle,
   TabProvider,

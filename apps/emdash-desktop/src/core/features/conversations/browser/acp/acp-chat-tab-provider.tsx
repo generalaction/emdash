@@ -4,12 +4,12 @@ import { formatConversationTitleForDisplay } from '@core/features/conversations/
 import { conversationRegistry } from '@core/features/conversations/api/browser/stores/conversation-registry';
 import type { TaskTabContext } from '@core/features/workbench/api/browser/tabs/task-tab-context';
 import { MAX_CONVERSATION_TITLE_LENGTH } from '@core/primitives/conversations/api';
+import type { TabBarItemProps } from '@core/primitives/workbench-shell/browser/tabs/core/tab-host';
 import type {
   TabEntry,
   TabHandle,
   TabProvider,
   TabViewContext,
-  TabBarItemProps,
   ResolvedTab,
 } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
 import {
@@ -138,13 +138,8 @@ export const acpChatTabProvider: TabProvider<
     );
   },
 
-  commands: {
-    rename: {
-      label: 'Rename',
-      exec: (resource: AcpChatTab, name?: string) => {
-        if (name && resource.store) resource.rename(name);
-      },
-    },
+  rename(resource: AcpChatTab, name: string): void {
+    if (name && resource.store) resource.rename(name);
   },
 
   TabBarItem: AcpChatTabBarItem,

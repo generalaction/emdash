@@ -3,12 +3,12 @@ import { observer } from 'mobx-react-lite';
 import { getDiffTabManagerStore } from '@core/features/source-control/api/browser/stores/source-control-selectors';
 import type { ActiveFile } from '@core/features/tasks/contributions/mementos';
 import type { TaskTabContext } from '@core/features/workbench/api/browser/tabs/task-tab-context';
+import type { TabContentProps } from '@core/primitives/workbench-shell/browser/tabs/core/tab-host';
 import type {
   TabEntry,
   TabHandle,
   TabProvider,
   TabViewContext,
-  TabContentProps,
 } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
 import { DiffTabBarItem, DiffTabBarItemDragPreview } from './diff-tab-item';
 import { DiffView } from './main-panel/diff-view';

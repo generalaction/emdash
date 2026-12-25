@@ -2,10 +2,8 @@ import { Globe, Loader2 } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import type { BrowserTabResource } from '@core/features/browser/api/browser/browser-tab-resource';
 import type { BrowserSessionSnapshot } from '@core/primitives/browser/api';
-import type {
-  TabBarItemProps,
-  ResolvedTab,
-} from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
+import type { TabBarItemProps } from '@core/primitives/workbench-shell/browser/tabs/core/tab-host';
+import type { ResolvedTab } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
 import {
   GenericTabDragPreview,
   GenericTabItem,

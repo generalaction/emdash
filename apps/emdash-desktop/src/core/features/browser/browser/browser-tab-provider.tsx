@@ -8,12 +8,12 @@ import { getAppSettingValueSnapshot } from '@core/features/settings/api/browser/
 import type { TaskTabContext } from '@core/features/workbench/api/browser/tabs/task-tab-context';
 import { normalizeBrowserProfileSelection } from '@core/primitives/browser/api';
 import type { BrowserSessionSnapshot } from '@core/primitives/browser/api';
+import type { TabContentProps } from '@core/primitives/workbench-shell/browser/tabs/core/tab-host';
 import type {
   TabEntry,
   TabHandle,
   TabProvider,
   TabViewContext,
-  TabContentProps,
   ResolvedTab,
 } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
 import { BrowserTabBarItem, BrowserTabBarItemDragPreview } from './browser-tab-item';

@@ -27,7 +27,7 @@ export interface TabHost {
   readonly renameRequest: { tabId: string; nonce: number } | null;
   requestRename(tabId: string): void;
   clearRenameRequest(): void;
-  /** Delegates to the active tab's commands.rename entry. */
+  /** Passes the new name to the provider's `rename`. */
   commitRename(tabId: string, name: string): void;
 }
 

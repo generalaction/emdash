@@ -3,10 +3,8 @@ import { observer } from 'mobx-react-lite';
 import { AgentIcon } from '@core/features/agents/contributions/browser/agent-icon';
 import { formatConversationTitleForDisplay } from '@core/features/conversations/api/browser/conversation-title-utils';
 import { MAX_CONVERSATION_TITLE_LENGTH } from '@core/primitives/conversations/api';
-import type {
-  TabBarItemProps,
-  ResolvedTab,
-} from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
+import type { TabBarItemProps } from '@core/primitives/workbench-shell/browser/tabs/core/tab-host';
+import type { ResolvedTab } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
 import {
   GenericTabDragPreview,
   GenericTabItem,

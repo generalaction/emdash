@@ -75,13 +75,8 @@ export const conversationTabProvider: TabProvider<
     getConversationSessionManager(taskCtx.taskId).release(entry.state.conversationId);
   },
 
-  commands: {
-    rename: {
-      label: 'Rename',
-      exec: (resource: ConversationTab, name?: string) => {
-        if (name && resource.store) resource.rename(name);
-      },
-    },
+  rename(resource: ConversationTab, name: string): void {
+    if (name && resource.store) resource.rename(name);
   },
 
   TabBarItem: ConversationTabBarItem,

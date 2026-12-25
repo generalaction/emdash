@@ -1,5 +1,4 @@
 import { action, computed, makeObservable, observable, reaction, runInAction } from 'mobx';
-import type { Snapshottable } from '@core/primitives/workbench-shell/browser/tabs/snapshottable';
 import {
   addTabId,
   removeTabId,
@@ -69,9 +68,7 @@ class TabEntryImpl<S = unknown> implements TabEntry<S> {
  *
  * Domain resource managers (not the engine) are responsible for ref-counting.
  */
-export class PaneStore<R extends TabRegistry = TabRegistry>
-  implements Snapshottable<TabManagerSnapshot>, TabHost
-{
+export class PaneStore<R extends TabRegistry = TabRegistry> implements TabHost {
   /** All open tab entries keyed by tabId. O(1) lookup; finer-grained MobX reactivity. */
   readonly entries = observable.map<string, TabEntryImpl>();
   /** Domain resources keyed by tabId. Parallel to entries. */
@@ -426,8 +423,7 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
     if (!entry || !this.registry.has(entry.kind)) return;
     const def = this.registry.get(entry.kind);
     const resource = this._resources.get(tabId);
-    if (!resource || !def.commands?.rename) return;
-    def.commands.rename.exec(resource, name);
+    if (resource) def.rename?.(resource, name);
   }
 
   canRenameActiveTab(): boolean {
@@ -435,7 +431,7 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
     if (!id) return false;
     const entry = this.entries.get(id);
     if (!entry || !this.registry.has(entry.kind)) return false;
-    return Boolean(this.registry.get(entry.kind).commands?.rename);
+    return Boolean(this.registry.get(entry.kind).rename);
   }
 
   /** Signals inline rename of the active tab when its kind supports it. */
@@ -614,10 +610,6 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
   }
 
   private _attachEntryAndInitialize(entry: TabEntryImpl, opts?: { activate?: boolean }): void {
-    if (!this.registry.has(entry.kind)) {
-      console.warn(`[PaneStore] No provider for kind: ${entry.kind}`);
-      return;
-    }
     const def = this.registry.get(entry.kind);
     const resource = def.initialize(entry as never, this._buildHandle(entry), this._ctx);
     this.entries.set(entry.tabId, entry);

@@ -1,9 +1,9 @@
 import { observer } from 'mobx-react-lite';
 import { conversationRegistry } from '@core/features/conversations/api/browser/stores/conversation-registry';
 import type { TaskTabContext } from '@core/features/workbench/api/browser/tabs/task-tab-context';
+import type { TabBarItemProps } from '@core/primitives/workbench-shell/browser/tabs/core/tab-host';
 import type {
   ResolvedTab,
-  TabBarItemProps,
   TabEntry,
   TabHandle,
   TabProvider,
