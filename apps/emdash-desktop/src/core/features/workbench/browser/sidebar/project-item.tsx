@@ -38,11 +38,7 @@ import {
   useWorkspaceSlots,
 } from '@core/primitives/navigation/browser/navigation-hooks';
 import { cn } from '@core/primitives/styling/browser/cn';
-import {
-  SidebarItemMiniButton,
-  SidebarMenuAction,
-  SidebarMenuRow,
-} from './sidebar-primitives';
+import { SidebarItemMiniButton, SidebarMenuAction, SidebarMenuRow } from './sidebar-primitives';
 
 const UNREGISTERED_STAGE_LABEL: Record<ProjectCreationStage, string> = {
   'creating-repo': 'Creating repository…',
