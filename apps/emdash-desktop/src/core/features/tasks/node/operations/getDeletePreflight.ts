@@ -54,7 +54,7 @@ async function getTaskPreflight(
   return {
     taskId,
     hasWorktree,
-    hasUncommittedChanges: hasWorktree && (observedGit?.dirty ?? false),
+    hasUncommittedChanges: hasWorktree ? (observedGit?.dirty ?? null) : false,
     hasDeletableBranch,
     changedLines: observedGit?.diffStats ?? null,
     unpushedCommits: observedGit?.ahead ?? null,
