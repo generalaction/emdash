@@ -1,5 +1,6 @@
 import { toast } from '@emdash/ui/react/primitives';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect } from 'react';
 import { getPromptLibraryClient } from '@core/features/library/api/browser/client';
 import { type PromptLibraryPrompt } from '@core/primitives/prompt-library/api';
 
@@ -11,8 +12,11 @@ export function usePromptLibrary() {
     queryKey: promptLibraryQueryKey,
     queryFn: async () => (await getPromptLibraryClient()).get(),
     staleTime: 5 * 60_000,
-    onError: () => toast.error('Could not load prompts'),
   });
+
+  useEffect(() => {
+    if (error) toast.error('Could not load prompts');
+  }, [error]);
 
   const updateMutation = useMutation<
     void,
