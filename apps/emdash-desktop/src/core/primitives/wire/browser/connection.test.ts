@@ -95,8 +95,8 @@ describe('wire connection seam', () => {
   });
 
   // Regression: live topics are encoded from contract def ids, so the domain
-  // client must be built from the domain-nested contract — prefixing
-  // only the call paths would leave live topics unroutable.
+  // client must be built from the domain-nested contract — a bare pathPrefix
+  // would prefix call paths only and leave live topics unroutable.
   it('streams a live model through a domain client', async () => {
     const liveContract = defineContract({
       counters: liveModel({

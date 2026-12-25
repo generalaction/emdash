@@ -49,7 +49,7 @@ export function resetWireConnection(): void {
  * `domain` is the slice's exported domain constant (single-sourced into the manifests).
  * Routes identically to the aggregate client: the slice contract is re-nested under
  * its domain key so every endpoint kind carries the `${domain}.` prefix — call paths
- * AND live topics (prefixing only the call paths would leave live
+ * AND live topics (a bare `pathPrefix` would prefix only call paths, leaving live
  * model/log/job topics unroutable through the desktop routing controller).
  */
 export function domainClient<C>(domain: string, contract: ContractDefinitions): Promise<C> {

@@ -66,7 +66,13 @@ export type MutationCallOptions = {
 };
 
 export type ProcedureCallOptions = Pick<CallOptions, 'signal' | 'timeoutMs'>;
-export type FileUploadCallOptions = ProcedureCallOptions;
+export type FileUploadCallOptions = ProcedureCallOptions & {
+  onProgress?: (progress: { sent: number; total?: number }) => void;
+};
+
+export type ClientOptions = {
+  pathPrefix?: string;
+};
 
 export type LiveClientHandle<T = unknown> = {
   readonly topic: string;
@@ -198,7 +204,7 @@ export type ContractClient<Defs extends ContractDefinitions> = {
   [Name in Extract<keyof Defs, string>]: ContractEntryClient<Defs[Name]>;
 };
 
-export type BuildClientOptions = {
+export type BuildClientOptions = ClientOptions & {
   /** The single internal live endpoint-kind dispatch table. */
   liveEndpoints: LiveEndpointKinds;
 };
@@ -213,9 +219,10 @@ export function buildClient<Defs extends ContractDefinitions>(
   connection: Connection,
   options: BuildClientOptions
 ): ContractClient<Defs> {
+  const pathPrefix = options.pathPrefix ? [options.pathPrefix] : [];
   return buildContractClient(
     contract,
-    [],
+    pathPrefix,
     connection,
     options.liveEndpoints
   ) as ContractClient<Defs>;
