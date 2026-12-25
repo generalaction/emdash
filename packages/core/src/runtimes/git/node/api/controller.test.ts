@@ -366,6 +366,7 @@ describe('createGitController', () => {
 
   it('evicts failed acquisitions so a later request retries the same selector', async () => {
     const directory = await mkdtemp(path.join(tmpdir(), 'emdash-git-controller-non-repo-'));
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
     const runtime = new GitRuntime({ watcher: createNoopWatcher() });
     const { client: git } = makeClient(runtime);
 
@@ -421,6 +422,7 @@ describe('createGitController', () => {
 
   it('returns selector resolution failures through fallible procedures', async () => {
     const directory = await mkdtemp(path.join(tmpdir(), 'emdash-git-controller-resolution-'));
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
     const runtime = new GitRuntime({ watcher: createNoopWatcher() });
     const { client: git } = makeClient(runtime);
 

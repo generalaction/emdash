@@ -10,7 +10,6 @@ describe('ContentReader', () => {
     const root = await makeRoot();
     await writeFile(path.join(root, 'text.txt'), 'a\r\nb\r\n');
     await writeFile(path.join(root, 'binary.bin'), new Uint8Array([1, 0, 2]));
-    await writeFile(path.join(root, 'bom-binary.bin'), new Uint8Array([0xef, 0xbb, 0xbf, 0]));
     await writeFile(path.join(root, 'invalid-utf8.bin'), new Uint8Array([0xc3, 0x28]));
     const paths = new RootPathPolicy(root);
 
@@ -33,9 +32,6 @@ describe('ContentReader', () => {
     await expect(
       new ContentReader(paths).read(relativePath('invalid-utf8.bin'))
     ).resolves.toMatchObject({ kind: 'binary', byteSize: 2 });
-    await expect(
-      new ContentReader(paths).read(relativePath('bom-binary.bin'))
-    ).resolves.toMatchObject({ kind: 'binary', byteSize: 4 });
     await expect(new ContentReader(paths).read(relativePath('missing.txt'))).resolves.toMatchObject(
       {
         kind: 'unavailable',

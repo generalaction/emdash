@@ -397,11 +397,7 @@ describe('files runtime fs mutations', () => {
     }
   });
 
-  // Spec §3.4: the runtime reflects its own stateless mutations into affected
-  // folder listings at ack time. The watcher here is a stub that never emits,
-  // so every listing update observed after a mutation ack must come from the
-  // synchronous republish path.
-  it('reflects fs mutations into listed folders at ack time without the watcher', async () => {
+  it('reflects fs mutations into listed folders at ack time without watcher events', async () => {
     const dir = await makeDir();
     await mkdir(path.join(dir, 'src'));
     await writeFile(path.join(dir, 'src/kept.ts'), 'kept\n');
