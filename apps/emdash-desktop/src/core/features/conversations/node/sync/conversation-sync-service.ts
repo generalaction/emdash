@@ -60,7 +60,15 @@ export class ConversationSyncService {
       list,
       (snapshot) => {
         if (snapshot.status === 'loading') return;
-        const parsed = conversationRecordsSchema.parse(snapshot.value ?? {});
+        // A failed read says nothing about the host's records: an empty map would drop them all.
+        if (snapshot.status === 'error' || snapshot.value === undefined) {
+          this.options.onError?.(
+            'conversation snapshot sync',
+            snapshot.error ?? new Error('Conversation records have no value')
+          );
+          return;
+        }
+        const parsed = conversationRecordsSchema.parse(snapshot.value);
         chain = chain
           .then(async () => {
             if (this.attachments.get(key) !== scope) return;
@@ -88,7 +96,14 @@ export class ConversationSyncService {
         sessions(undefined).states.list,
         (snapshot) => {
           if (snapshot.status === 'loading') return;
-          const current = snapshot.value ?? {};
+          if (snapshot.status === 'error' || snapshot.value === undefined) {
+            this.options.onError?.(
+              'provider options sync',
+              snapshot.error ?? new Error('ACP sessions have no value')
+            );
+            return;
+          }
+          const current = snapshot.value;
           for (const [id, child] of subscriptions)
             if (!current[id]) {
               subscriptions.delete(id);
