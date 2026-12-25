@@ -116,7 +116,7 @@ export class LanguageServiceClient {
       documentSaved: async (text) => {
         await record.attached;
         if (!record.lifetime.signal.aborted)
-          await record.session?.documentSaved(source.ref.path, text);
+          await record.session?.documents.documentSaved(source.ref.path, text);
       },
       restartServer: async () => {
         const attachment = record.attached;
@@ -268,7 +268,6 @@ export class LanguageServiceClient {
     if (abort.aborted) return null;
     const version = record.source.getVersion();
     try {
-      abort.throwIfAborted();
       // Discovery may still be attaching an unsaved sibling to this project.
       await waitWithSignal(
         Promise.all(

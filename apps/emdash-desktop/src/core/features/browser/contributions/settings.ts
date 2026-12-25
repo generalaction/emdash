@@ -4,13 +4,11 @@ import {
   BROWSER_ISOLATED_PROFILE_ID,
   DEFAULT_BROWSER_PROFILE_ID,
   DEFAULT_BROWSER_PROFILES,
+  isNamedBrowserProfileId,
 } from '@core/primitives/browser/api';
 import { defineSettingsContribution } from '@core/primitives/settings/api';
 
-const browserProfileIdSchema = z
-  .string()
-  .regex(/^[a-z0-9][a-z0-9-]{0,63}$/)
-  .refine((value) => value !== BROWSER_ISOLATED_PROFILE_ID);
+const browserProfileIdSchema = z.string().refine(isNamedBrowserProfileId);
 
 const browserSettingsSchema = z
   .object({

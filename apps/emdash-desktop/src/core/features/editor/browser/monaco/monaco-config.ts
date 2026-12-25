@@ -108,18 +108,13 @@ export function addMonacoKeyboardShortcuts(
   editor: monaco.editor.IStandaloneCodeEditor,
   monacoInstance: typeof monaco,
   handlers: {
-    onSave?: () => void;
-    onSaveAll?: () => void;
+    onSave: () => void;
+    onSaveAll: () => void;
   }
 ): void {
-  if (handlers.onSave) {
-    editor.addCommand(monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyCode.KeyS, handlers.onSave);
-  }
-
-  if (handlers.onSaveAll) {
-    editor.addCommand(
-      monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyMod.Shift | monacoInstance.KeyCode.KeyS,
-      handlers.onSaveAll
-    );
-  }
+  editor.addCommand(monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyCode.KeyS, handlers.onSave);
+  editor.addCommand(
+    monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyMod.Shift | monacoInstance.KeyCode.KeyS,
+    handlers.onSaveAll
+  );
 }

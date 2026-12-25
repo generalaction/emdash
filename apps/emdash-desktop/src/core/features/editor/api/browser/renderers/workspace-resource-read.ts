@@ -43,7 +43,6 @@ export function createWorkspaceResourceReader(
   sshConnectionId: string | undefined
 ) {
   const realRefOf = async (nativePath: string, signal?: AbortSignal) => {
-    if (signal?.aborted) return null;
     const ref = hostFileRefFromNativePath(nativePath, sshConnectionId);
     const result = await (
       await getFilesClient()

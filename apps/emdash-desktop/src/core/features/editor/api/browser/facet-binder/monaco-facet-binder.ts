@@ -214,13 +214,11 @@ class MonacoFacetHandle implements FacetHandle {
         return;
       }
       const edit = minimalEdit(this.model, text);
-      if (edit) {
-        // Undo-stop boundaries keep the external update in its own undo
-        // group instead of merging into the user's last typing group.
-        this.model.pushStackElement();
-        this.model.pushEditOperations(null, [edit], () => null);
-        this.model.pushStackElement();
-      }
+      // Undo-stop boundaries keep the external update in its own undo
+      // group instead of merging into the user's last typing group.
+      this.model.pushStackElement();
+      this.model.pushEditOperations(null, [edit], () => null);
+      this.model.pushStackElement();
       if (this.model.getValue() !== text) {
         // EOL normalization inside pushEditOperations can leave the model
         // diverged from the requested text; fall back to a full reset.
@@ -249,15 +247,13 @@ class MonacoFacetHandle implements FacetHandle {
 /**
  * Single ranged edit turning the model's content into `text`, trimming the
  * common prefix and suffix so cursors and undo entries outside the changed
- * region survive. Returns null when the texts already match.
+ * region survive.
  */
 function minimalEdit(
   model: monaco.editor.ITextModel,
   text: string
-): { range: monaco.IRange; text: string } | null {
+): { range: monaco.IRange; text: string } {
   const current = model.getValue();
-  if (current === text) return null;
-
   const maxCommon = Math.min(current.length, text.length);
   let prefix = 0;
   while (prefix < maxCommon && current.charCodeAt(prefix) === text.charCodeAt(prefix)) {

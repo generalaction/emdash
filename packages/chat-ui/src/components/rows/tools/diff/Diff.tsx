@@ -6,7 +6,7 @@ import { IconError } from '@components/primitives/icons/IconError';
 import { IconShieldAlert } from '@components/primitives/icons/IconShieldAlert';
 import { applyTokensToElement } from '@core/highlight/apply-tokens';
 import type { CodeToken } from '@core/highlight/highlighter';
-import { resolveFileIconClass } from '@lib/file-icons';
+import { resolveFileIconClass } from '@emdash/shared/util';
 import { basename } from '@lib/path';
 import { For, Show, createEffect, onCleanup } from 'solid-js';
 import type { ChatDiff } from '@/model';

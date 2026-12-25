@@ -1,7 +1,7 @@
 import type { GitChange } from '@emdash/core/runtimes/git/api';
+import { normalizeFileTreePath } from '@emdash/ui/react/components';
 import {
   makeNode,
-  normalizeFileTreePath,
   sortFileNodes,
   type NestedFileNode,
 } from '@core/features/editor/api/browser/file-tree/tree-utils';

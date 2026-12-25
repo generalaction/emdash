@@ -4,6 +4,7 @@ import type {
   SymlinkTargetKind,
 } from '@emdash/core/runtimes/files/api';
 import { compareFileNames } from '@emdash/shared/util';
+import { normalizeFileTreePath } from '@emdash/ui/react/components';
 
 export type FileNodeId = string;
 
@@ -40,19 +41,6 @@ export type ChildrenById<T extends VisibleFileNode = RenderableFileNode> = Map<
   FileNodeId | null,
   readonly T[]
 >;
-
-// Match native root syntax: a leading slash is POSIX unless it starts a UNC share.
-function isPosixAbsolute(path: string): boolean {
-  return path.startsWith('/') && !/^[/\\]{2}[^/\\]+[/\\][^/\\]+/u.test(path);
-}
-
-export function normalizeFileTreePath(path: string): string {
-  const slashPath = isPosixAbsolute(path) ? path : path.replace(/\\/g, '/');
-  const unc = slashPath.startsWith('//');
-  const normalized = `${unc ? '//' : ''}${slashPath.slice(unc ? 2 : 0).replace(/\/+/g, '/')}`;
-  if (normalized === '/') return normalized;
-  return normalized.endsWith('/') ? normalized.slice(0, -1) : normalized;
-}
 
 export function makeNode(filePath: string, type: 'file' | 'directory'): NestedFileNode {
   const path = normalizeFileTreePath(filePath);

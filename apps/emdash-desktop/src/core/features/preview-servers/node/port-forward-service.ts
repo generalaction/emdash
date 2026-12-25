@@ -11,9 +11,6 @@ import {
 
 export type OpenPortForwardRequest = {
   id: string;
-  projectId: string;
-  workspaceId: string;
-  connectionId: string;
   proxy: Pick<SshClientProxy, 'openTcpChannel' | 'isConnected'>;
   remotePort: number;
   preferredLocalPort?: number;
@@ -23,9 +20,6 @@ export type OpenPortForwardRequest = {
 
 export type PortForwardRecord = {
   id: string;
-  projectId: string;
-  workspaceId: string;
-  connectionId: string;
   remotePort: number;
   localPort: number;
 };
@@ -54,14 +48,10 @@ export class PortForwardService {
     options: {
       openTunnel?: (request: OpenPortForwardTunnelOptions) => Promise<PortForwardTunnel>;
       onTunnelClosed?: (id: string) => void;
-      onConnectionError?: PortForwardConnectionErrorHandler;
     } = {}
   ) {
     this.openTunnel = options.openTunnel ?? openPortForwardTunnel;
     this.onTunnelClosed = options.onTunnelClosed;
-    if (options.onConnectionError) {
-      this.connectionErrorHandlers.add(options.onConnectionError);
-    }
   }
 
   onConnectionError(handler: PortForwardConnectionErrorHandler): () => void {
@@ -116,9 +106,6 @@ export class PortForwardService {
         const tunnel = await waitWithSignal(pending, scope.signal);
         return {
           id: request.id,
-          projectId: request.projectId,
-          workspaceId: request.workspaceId,
-          connectionId: request.connectionId,
           remotePort: request.remotePort,
           localPort: tunnel.localPort,
         };

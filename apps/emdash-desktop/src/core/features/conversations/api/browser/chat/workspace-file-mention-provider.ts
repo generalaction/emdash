@@ -1,5 +1,5 @@
 import type { ChatMentionMeta, MentionProvider } from '@emdash/chat-ui';
-import { resolveFileIconClass } from '@emdash/ui/react/primitives';
+import { resolveFileIconClass } from '@emdash/shared/util';
 
 /**
  * Synchronous MentionProvider that resolves @-tokens to file mention metadata.

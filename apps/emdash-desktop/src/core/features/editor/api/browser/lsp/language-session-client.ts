@@ -1,4 +1,3 @@
-import type { HostAbsolutePath } from '@emdash/core/primitives/path/api';
 import type { LspError, LspState } from '@emdash/core/runtimes/lsp/api';
 import type { Result } from '@emdash/shared';
 import { createScope } from '@emdash/shared/concurrency';
@@ -66,10 +65,6 @@ export class LanguageSessionClient {
     unwrap(await (await this.attachedClient).restartServer(this.key));
     this.documents.invalidate();
     await this.documents.flush();
-  }
-
-  documentSaved(path: HostAbsolutePath, text: string): Promise<void> {
-    return this.documents.documentSaved(path, text);
   }
 
   async dispose(): Promise<void> {
