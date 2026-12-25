@@ -52,7 +52,7 @@ export type CreateSourceControlWireControllerOptions = Readonly<{
   mintOperationCredentials: GitCredentialsService['mintOperationCredentials'];
   /**
    * The stored push-remote pin from a plain settings read (no repo facts, no
-   * placement context). When absent, push/publish keep main's behavior.
+   * placement context). When absent, push/publish use the remote the renderer sent.
    */
   loadStoredPushRemote?: (projectId: string) => Promise<string | undefined>;
 }>;

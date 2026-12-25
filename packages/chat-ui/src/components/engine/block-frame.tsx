@@ -65,7 +65,7 @@ export type BlockFrameProps = {
 export function BlockFrame(props: BlockFrameProps) {
   const debug = useDebug(); // () => boolean — reactive accessor
   let el: HTMLElement | undefined;
-  const blockId = (props.layout as { id?: string }).id;
+  const blockId = props.layout.id;
 
   return (
     <div

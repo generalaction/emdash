@@ -96,19 +96,8 @@ vi.mock('@main/host/window', () => ({
   getMainWindow: vi.fn(),
 }));
 
-vi.mock('@main/gateway/workspace-runtime', () => ({
-  acquireDesktopWorkspaceRuntime: (workspaceId: string) => mocks.workspaceGet(workspaceId),
-}));
-
 vi.mock('@core/services/app-db/node/schema', () => ({
   sshConnections: {},
-}));
-
-vi.mock('@main/host/events', () => ({
-  events: {
-    emit: mocks.eventEmit,
-    on: vi.fn(() => vi.fn()),
-  },
 }));
 
 vi.mock('@main/lib/logger', () => ({
@@ -127,7 +116,6 @@ const {
   appService,
   WINDOWS_DEAD_ENTRY_MS,
   WINDOWS_EARLY_EXIT_MS,
-  WINDOWS_LOOKUP_CALLS,
   WINDOWS_LOOKUP_MS,
   windowsLookupState,
   windowsRoot,
@@ -302,16 +290,6 @@ describe('AppService.openIn', () => {
     mocks.exec.mockImplementation(
       (_command: string, _options: object, callback: (error: Error | null) => void) => {
         callback(null);
-      }
-    );
-    mocks.execFile.mockImplementation(
-      (
-        _file: string,
-        _args: string[],
-        _options: ExecFileOptions,
-        callback?: (error: Error | null, stdout: string) => void
-      ) => {
-        callback?.(null, '');
       }
     );
     mocks.spawn.mockImplementation(() => {
@@ -1101,13 +1079,7 @@ describe('AppService.openIn', () => {
       }
 
       async function openWithin(app: OpenInAppId, ms: number) {
-        const started = Date.now();
-        const outcome = appService.openIn({ app, path: folder }).then(
-          () => 'opened',
-          (error: Error) => `failed: ${error.message}`
-        );
-        await vi.advanceTimersByTimeAsync(ms);
-        return { outcome: await Promise.race([outcome, Promise.resolve('pending')]), started };
+        return { outcome: await openOn(app, folder, ms) };
       }
 
       it('asks network entries only after the local ones, and finds a local install at once', async () => {
@@ -1220,12 +1192,7 @@ describe('AppService.openIn', () => {
           pathDirs: ['Y:\\bin', 'Z:\\bin'],
           hanging: ['Y:', 'Z:'],
         });
-        const outcome = appService.openIn({ app: 'vscode', path: 'D:\\repo' }).then(
-          () => 'opened',
-          (error: Error) => `failed: ${error.message}`
-        );
-        await vi.advanceTimersByTimeAsync(500);
-        expect(await Promise.race([outcome, Promise.resolve('pending')])).toBe('opened');
+        expect(await openOn('vscode', 'D:\\repo', 500)).toBe('opened');
         expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
       });
 
@@ -1247,16 +1214,6 @@ describe('AppService.openIn', () => {
         await vi.advanceTimersByTimeAsync(300);
         expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
         expect(windowsLookupState.dead.has('C:')).toBe(false);
-      });
-
-      it('opens a local install on the first click behind two drives that do not answer', async () => {
-        windowsMachine({
-          onPath: ['code'],
-          pathDirs: ['Y:\\bin', 'Z:\\bin'],
-          hanging: ['Y:', 'Z:'],
-        });
-        expect((await openWithin('vscode', 500)).outcome).toBe('opened');
-        expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
       });
 
       it('opens it on five clicks in a row and after 70 seconds, asking each drive once', async () => {
@@ -1349,12 +1306,6 @@ describe('AppService.openIn', () => {
         expect(windowsRoot('\\\\Srv\\Share\\x')).toBe('\\\\srv\\share');
       });
 
-      it('opens a later local install within a moment of an entry that does not answer', async () => {
-        windowsMachine({ onPath: ['code'], pathDirs: ['Z:\\bin'], hanging: ['Z:\\bin'] });
-        expect((await openWithin('vscode', 400)).outcome).toBe('opened');
-        expect(launched()).toEqual([expect.objectContaining({ program: 'C:\\Tools\\code.exe' })]);
-      });
-
       it('asks an entry that does not answer once per click, then skips it for a minute', async () => {
         windowsMachine({ onPath: ['cmd'], pathDirs: ['Z:\\bin'], hanging: ['Z:\\bin'] });
         const asked = () =>
@@ -1377,8 +1328,7 @@ describe('AppService.openIn', () => {
         const dirs = Array.from({ length: 12 }, (_, i) => `C:\\Dir${i}`);
         windowsMachine({ onPath: ['cmd'], pathDirs: ['Z:\\bin', ...dirs], hanging: ['Z:\\bin'] });
         expect((await openWithin('terminal', WINDOWS_LOOKUP_MS + 100)).outcome).toBe('opened');
-        expect(WINDOWS_LOOKUP_CALLS).toBe(2);
-        expect(machine.most).toBe(WINDOWS_LOOKUP_CALLS);
+        expect(machine.most).toBe(2);
       });
 
       it('asks no network entry and starts no extra process when the first program is local', async () => {

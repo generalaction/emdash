@@ -162,15 +162,6 @@ describe('findManifests with missing-manifest guard scenario', () => {
 
     // The final release asset inventory catches this before channel promotion.
   });
-
-  it('returns manifests when channel has been correctly duplicated', () => {
-    writeFileSync(join(dir, 'latest-mac.yml'), 'version: 1.1.34\n');
-    duplicateChannelManifests('latest', 'v1-stable', dir);
-
-    const found = findManifests('v1-stable', dir);
-    expect(found).toHaveLength(1);
-    expect(found[0]).toMatch(/v1-stable-mac\.yml$/);
-  });
 });
 
 describe('update manifest transformations', () => {

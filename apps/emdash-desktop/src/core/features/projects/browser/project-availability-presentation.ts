@@ -334,7 +334,7 @@ function issuePresentation(
   host: ProjectAvailabilityHost,
   machineName: string | undefined,
   state: Extract<ProjectHostAccessState, { kind: 'degraded' }>,
-  issue: Exclude<ProjectAttachmentIssueClassification, { recovery: 'dispose-context' }>
+  issue: ProjectAttachmentIssueClassification
 ): ProjectAvailabilityPresentation {
   const recoveryContinues = state.recovery === 'automatic';
   const automaticExhausted = state.recovery === 'manual' && issue.recovery === 'automatic';

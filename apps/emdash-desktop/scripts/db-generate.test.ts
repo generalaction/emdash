@@ -1,38 +1,24 @@
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { DB_GENERATE_TARGETS, followUpMessage, resolveDbGenerateTarget } from './db-generate.ts';
 
+const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
+
 describe('resolveDbGenerateTarget', () => {
-  it('covers all five schemas', () => {
-    expect(Object.keys(DB_GENERATE_TARGETS).sort()).toEqual([
-      'app',
-      'automations',
-      'conversations',
-      'file-search',
-      'workspace-registry',
-    ]);
-  });
+  it.each(Object.entries(DB_GENERATE_TARGETS))(
+    'maps the %s schema to a script and a migrations directory that exist',
+    (schema, target) => {
+      const packageJson = JSON.parse(
+        readFileSync(path.join(repoRoot, target.packageDir, 'package.json'), 'utf8')
+      ) as { scripts: Record<string, string> };
 
-  it('maps the app schema to the app package and drizzle directory', () => {
-    const target = resolveDbGenerateTarget('app');
-    expect(target).toMatchObject({
-      packageDir: 'apps/emdash-desktop',
-      runScript: 'db:generate:app',
-      migrationsDir: 'apps/emdash-desktop/drizzle',
-    });
-  });
-
-  it('maps each core schema to its packages/core script and migrations directory', () => {
-    expect(resolveDbGenerateTarget('automations')).toMatchObject({
-      packageDir: 'packages/core',
-      runScript: 'db:generate:automations',
-      migrationsDir: 'packages/core/src/runtimes/automations/node/persistence/migrations',
-    });
-    expect(resolveDbGenerateTarget('file-search')).toMatchObject({
-      packageDir: 'packages/core',
-      runScript: 'db:generate:file-search',
-      migrationsDir: 'packages/core/src/runtimes/file-search/node/storage/migrations',
-    });
-  });
+      expect(resolveDbGenerateTarget(schema)).toBe(target);
+      expect(packageJson.scripts).toHaveProperty([target.runScript]);
+      expect(existsSync(path.join(repoRoot, target.migrationsDir))).toBe(true);
+    }
+  );
 
   it('returns undefined for unknown schemas', () => {
     expect(resolveDbGenerateTarget('nope')).toBeUndefined();

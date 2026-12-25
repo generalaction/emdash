@@ -8,7 +8,7 @@
  *
  * The shiki core and each grammar load lazily on first use (dynamic imports),
  * mirroring chat-ui's async/lazy highlight handling; results are kept in a
- * bounded LRU so re-renders and repeated blocks are synchronous cache hits.
+ * bounded FIFO cache so re-renders and repeated blocks are synchronous cache hits.
  */
 
 import * as React from 'react';

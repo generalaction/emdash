@@ -1,5 +1,5 @@
 /**
- * #3602 (invariants report 2, CE-R1): an update for one conversation's session never re-homes
+ * #3602 (CE-R1): an update for one conversation's session never re-homes
  * another conversation of the same agent process onto that session.
  *
  * Two chats of one provider in one task share one agent process. Claude's adapter sends

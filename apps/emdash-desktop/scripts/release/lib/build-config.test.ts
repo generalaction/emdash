@@ -53,7 +53,6 @@ describe.each([
     expect(metadata.desktopName).toBe(`${desktopId}.desktop`);
     expect(helper.getDesktopFileName()).toBe(desktopId);
     expect(helper.getDesktopFileName('different-executable')).toBe(desktopId);
-    expect(metadata.desktopName).toBe(`${helper.getDesktopFileName()}.desktop`);
     expect(desktopEntry).toContain(`\nStartupWMClass=${productName}\n`);
     expect(desktopEntry).toContain(`\nName=${productName}\n`);
     expect(config.productName).toBe(productName);

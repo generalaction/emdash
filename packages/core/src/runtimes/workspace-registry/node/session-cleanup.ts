@@ -8,10 +8,10 @@ export type WorkspaceSessionClients = Pick<HostRuntimesClient, 'acp' | 'terminal
 export type SessionKiller = (workspacePath: string) => Promise<void>;
 
 /**
- * The staleness guards' session probe (pr-workspace-model spec): how many live
- * ACP/TUI/terminal sessions run under the workspace path — exactly the set
- * deactivateWorkspace would kill. "Active" for the update/follow guards means
- * this count is non-zero.
+ * The staleness guards' session probe (pr-workspace-model spec): how many
+ * ACP/TUI/terminal sessions run under the workspace path, not counting suspended ACP
+ * sessions (deactivateWorkspace still terminates those). "Active" for the update/follow
+ * guards and for cleanArtifacts means this count is non-zero.
  */
 export type SessionCounter = (workspacePath: string) => Promise<number>;
 

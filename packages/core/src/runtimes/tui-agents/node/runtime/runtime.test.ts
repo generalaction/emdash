@@ -749,6 +749,7 @@ describe('TuiAgentsRuntime', () => {
     });
 
     await runtime.startSession(startInput({ tmux: { identity } }));
+    exec.mockClear();
     await runtime.deleteSession('conversation-1');
     await vi.waitFor(() =>
       expect(exec).toHaveBeenCalledWith('tmux', ['kill-session', '-t', `=${sessionName}`], {
@@ -834,6 +835,8 @@ describe('TuiAgentsRuntime', () => {
     await runtime.startSession(startInput({ tmux: { identity } }));
 
     await clock.advanceBy(1_200);
+    // Drain the asynchronous sweep before checking the negative assertion.
+    await new Promise<void>((resolve) => setImmediate(resolve));
 
     expect(exec).toHaveBeenCalledWith(
       'tmux',
@@ -910,8 +913,11 @@ describe('TuiAgentsRuntime', () => {
     const snapshot = await runtime.outputLog({ conversationId: 'conversation-1' }).snapshot();
     expect(JSON.stringify(snapshot)).toContain('scrollback line');
 
-    // The stopped config tombstone keeps the key sweep-inert: nothing is evicted.
-    await clock.advanceBy(2_400);
+    // The stopped config tombstone keeps the key sweep-inert: nothing is evicted, even once
+    // the output is older than the 60 s busy window.
+    await clock.advanceBy(62_000);
+    // Drain the asynchronous sweep before checking the negative assertion.
+    await new Promise<void>((resolve) => setImmediate(resolve));
     expect(
       peek(runtime.sessionsLiveModel.get(undefined)!.states.list)['conversation-1']
     ).toBeDefined();

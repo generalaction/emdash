@@ -45,10 +45,10 @@ function resolveTaskFileRef(
 
 /**
  * Thin adapter over the {@link openFile} seam for callers that carry task ids
- * and possibly-relative paths (chat links, command palette). Pure resolution +
- * open: no existence precheck — a link to a missing file opens a tab showing
- * the store's not-found placeholder, which auto-recovers once the file is
- * created.
+ * and possibly-relative paths (file links in terminal and TUI-conversation
+ * output). Pure resolution + open: no existence precheck — a link to a missing
+ * file opens a tab showing the store's not-found placeholder, which
+ * auto-recovers once the file is created.
  */
 export async function openFileInTaskEditor(
   projectId: string,

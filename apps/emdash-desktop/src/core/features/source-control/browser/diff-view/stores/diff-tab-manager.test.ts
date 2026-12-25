@@ -216,8 +216,8 @@ describe('DiffTabManager: staleness reconcile', () => {
     const resource = makeFakeResource({ path: 'src/git.ts', diffGroup: 'git' });
     manager.acquire(resource as never);
 
-    // Empty git lists — git-group should be immune.
-    const session = makeFakeSession([], []);
+    // An unrelated file leaves the list, so the reaction runs; git-group should be immune.
+    const session = makeFakeSession(['src/other.ts'], []);
     manager.bindSession(session as never);
 
     runInAction(() => {

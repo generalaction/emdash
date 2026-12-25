@@ -821,5 +821,6 @@ describe('PrStore missing review commits', () => {
     });
     await resource.load();
     expect(resource.data?.files).toEqual(files);
+    expect(h.gitRepository.fetchRemote).not.toHaveBeenCalled();
   });
 });

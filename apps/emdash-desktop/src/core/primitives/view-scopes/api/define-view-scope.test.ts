@@ -60,7 +60,7 @@ describe('defineViewScope', () => {
     );
   });
 
-  it('makes empty params optional and rejects invalid params', () => {
+  it('makes empty params optional', () => {
     const windowScope = defineViewScope({
       id: 'window',
       params: z.object({}),
@@ -73,6 +73,18 @@ describe('defineViewScope', () => {
     expectTypeOf<Parameters<typeof windowScope>>().toEqualTypeOf<
       [params?: Record<string, never>]
     >();
+  });
+
+  it('rejects invalid params', () => {
+    const scope = defineViewScope({
+      id: 'view.task',
+      params: z.object({ taskId: z.string() }),
+      commands: [],
+      activation: 'logical',
+    });
+
+    expect(() => scope({ taskId: 1 } as never)).toThrow();
+    expect(scope.safeRef({ taskId: 1 })).toBeUndefined();
   });
 
   it('rejects duplicate command ids', () => {

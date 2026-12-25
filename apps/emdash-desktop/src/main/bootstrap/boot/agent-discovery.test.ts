@@ -1,11 +1,14 @@
 import type { IExecutionContext } from '@emdash/core/primitives/exec/api';
 import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
 import { createMemoryKeyValueStore } from '@emdash/core/primitives/kv/api';
+import { buildDescriptorFromProvider } from '@emdash/core/services/agent-plugins/api/plugins';
 import {
+  CORE_DEPENDENCIES,
   createHostDependenciesController,
   hostDependenciesContract,
   HostDependenciesRuntime,
 } from '@emdash/core/services/host-dependencies/node';
+import { pluginRegistry } from '@emdash/plugins/agents';
 import { ok } from '@emdash/shared';
 import { noopLogger } from '@emdash/shared/logger';
 import { createTestWire } from '@emdash/wire/testing';
@@ -14,7 +17,6 @@ import { agentsContract } from '@core/features/agents/api';
 import { createAgentOperations } from '@core/features/agents/node/controller';
 import { createAgentsWireController } from '@core/features/agents/node/wire-controller';
 import { ensureAgentDependenciesProbed } from '@main/core/dependencies/dependency-managers';
-import { DEPENDENCIES } from '@main/core/dependencies/registry';
 
 it('serves concurrent agent reads during slow Windows discovery within the Wire deadline', async () => {
   const platform = process.platform;
@@ -31,7 +33,10 @@ it('serves concurrent agent reads during slow Windows discovery within the Wire 
   } satisfies IExecutionContext;
   const runtime = new HostDependenciesRuntime({
     hostId: 'local',
-    definitions: DEPENDENCIES,
+    definitions: [
+      ...CORE_DEPENDENCIES,
+      ...pluginRegistry.getAll().map(buildDescriptorFromProvider),
+    ],
     exec,
     store: createMemoryKeyValueStore(),
   });

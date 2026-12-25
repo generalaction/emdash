@@ -80,7 +80,8 @@ if (drafts.length === 1) {
   info(`Created draft release ${tag} (id: ${releaseId})`);
 }
 
-// Emit the release id to GITHUB_OUTPUT for observability in downstream steps.
+// Emit the release id to GITHUB_OUTPUT; the build, upload and finalize jobs require it as
+// --release-id.
 const outputFile = process.env.GITHUB_OUTPUT;
 if (outputFile) {
   appendFileSync(outputFile, `release_id=${releaseId}\n`);

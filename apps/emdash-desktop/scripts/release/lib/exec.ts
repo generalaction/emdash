@@ -27,11 +27,3 @@ export function exec(cmd: string, opts?: ExecOptions): string {
     throw new Error(`Command failed (exit ${e.status ?? '?'}): ${cmd}\n${output}`);
   }
 }
-
-export function execOrNull(cmd: string, opts?: ExecOptions): string | null {
-  try {
-    return exec(cmd, opts);
-  } catch {
-    return null;
-  }
-}

@@ -615,9 +615,9 @@ export class WorkspaceRegistryRuntime {
    * `gitSetup` is deliberately never read — instruction-as-input is what makes
    * pre-model workspaces updatable. Held under the per-workspace claim like the other
    * mutators; the executor takes the per-worktree writer lock around guards + fetch +
-   * ff-only so scans never observe a torn checkout. "Active" means live sessions under
-   * the worktree path — exactly the set deactivateWorkspace would kill — consulted
-   * through the session-count seam. A success writes nothing durable; the trailing
+   * ff-only so scans never observe a torn checkout. "Active" means the
+   * session-count seam reports at least one session under the worktree path (suspended
+   * ACP sessions are not counted). A success writes nothing durable; the trailing
    * deliberate scan feeds the observation (and the desktop's drift state).
    */
   updateWorktree(input: UpdateWorktreeInput): Promise<Result<void, UpdateWorktreeError>> {

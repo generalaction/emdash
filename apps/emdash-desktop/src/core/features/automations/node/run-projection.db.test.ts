@@ -170,7 +170,7 @@ describe('automation run projection', () => {
       .select()
       .from(automations)
       .where(eq(automations.id, 'automation-1'));
-    expect(definition?.deletedAt).not.toBeNull();
+    expect(definition?.deletedAt).toEqual(expect.any(Number));
     await expect(fixture.db.select().from(automationRuns)).resolves.toHaveLength(1);
   });
 });

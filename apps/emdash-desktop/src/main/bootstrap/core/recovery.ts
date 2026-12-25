@@ -16,13 +16,10 @@ import { isStartupTimeout } from './boot-guard';
  * the window from appearing.
  */
 
-let safeModeQuitHandlerRegistered = false;
-
 export async function enterSafeMode(error: unknown): Promise<void> {
   initializeFileLogger();
   const errorMessage = redactAll(error instanceof Error ? error.message : String(error));
   log.error('Boot failed; entering recovery mode', { error });
-  registerSafeModeQuitHandler();
 
   await app.whenReady();
 
@@ -35,12 +32,4 @@ export async function enterSafeMode(error: unknown): Promise<void> {
       `Emdash could not start or open recovery mode.\n\n${errorMessage}`
     );
   }
-}
-
-function registerSafeModeQuitHandler(): void {
-  if (safeModeQuitHandlerRegistered) return;
-  safeModeQuitHandlerRegistered = true;
-  // Intentionally do not prevent the event. Normal shutdown services were not
-  // initialized, and electron-updater must be allowed to install on app quit.
-  app.on('before-quit', () => {});
 }

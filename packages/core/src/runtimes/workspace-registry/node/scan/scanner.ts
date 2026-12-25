@@ -133,7 +133,7 @@ export class RegistryScanner {
   /**
    * The refresh verb's targeted path: one record's scan, on the scan lane. Returns
    * false when the record was already gone at the lane slot — existence is judged
-   * where the scan runs, exactly like the pre-extraction verb body.
+   * where the scan runs.
    */
   scanRecord(id: string): Promise<boolean> {
     return this.enqueueScan(async () => {

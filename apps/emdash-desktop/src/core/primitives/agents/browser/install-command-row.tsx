@@ -1,5 +1,5 @@
 import { Check, Copy } from 'lucide-react';
-import React, { useCallback, useState } from 'react';
+import React, { useState } from 'react';
 import type { InstallMethod } from '@core/primitives/agents/api';
 import { cn } from '@core/primitives/styling/browser/cn';
 
@@ -24,12 +24,12 @@ export function humanizeMethod(method: InstallMethod): string {
 export function CopyButton({ command }: { command: string }) {
   const [copied, setCopied] = useState(false);
 
-  const handleCopy = useCallback(() => {
+  const handleCopy = () => {
     void navigator.clipboard.writeText(command).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     });
-  }, [command]);
+  };
 
   return (
     <button

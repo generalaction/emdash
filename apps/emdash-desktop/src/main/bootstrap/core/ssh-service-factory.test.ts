@@ -35,8 +35,6 @@ describe('createSshService', () => {
       telemetry: { capture: vi.fn() },
     });
 
-    expect(handle.ssh).toBeDefined();
-    expect(handle.machines).toBeDefined();
     // The handle exposes the primitive interface; narrow to the concrete class
     // to drive the implementation-private createConnection path.
     const manager = handle.manager;

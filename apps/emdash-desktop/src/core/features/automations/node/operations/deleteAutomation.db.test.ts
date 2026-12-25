@@ -114,7 +114,7 @@ describe('deleteAutomation', () => {
       .select()
       .from(automations)
       .where(eq(automations.id, 'automation-1'));
-    expect(row?.deletedAt).not.toBeNull();
+    expect(row?.deletedAt).toEqual(expect.any(Number));
     // The caller-facing surface treats it as deleted already.
     expect(await listAutomations(fixture.db)).toHaveLength(0);
   });
@@ -171,7 +171,7 @@ describe('deleteAutomation', () => {
       .select()
       .from(automations)
       .where(eq(automations.id, 'automation-1'));
-    expect(row?.deletedAt).not.toBeNull();
+    expect(row?.deletedAt).toEqual(expect.any(Number));
   });
 
   it('sweep keeps a tombstone whose project is gone and never uses the local host for it', async () => {

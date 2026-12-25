@@ -38,5 +38,3 @@ for (const scope of SCOPE_CATALOG) {
     );
   }
 }
-
-export type ViewScopeId = (typeof SCOPE_CATALOG)[number]['id'];
