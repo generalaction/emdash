@@ -28,6 +28,7 @@ import {
   registrationToMcpServer,
   type McpServer,
 } from '#primitives/mcp/api';
+import type { PluginFs } from '#primitives/plugin-fs/api';
 import * as adapters from './mcp';
 import { memoryFs } from './test-support';
 
