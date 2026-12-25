@@ -92,9 +92,9 @@ function TestFeedback({ test }: { test: Exclude<MachineTestState, { status: 'idl
     <div className="border-input rounded-md border px-3 py-2 text-sm">
       <div className="flex items-center gap-2">
         {test.status === 'testing' ? (
-          <LoaderCircle className="text-muted-foreground size-4 animate-spin" />
+          <LoaderCircle className="size-4 animate-spin text-muted-foreground" />
         ) : failed ? (
-          <XCircle className="text-destructive size-4" />
+          <XCircle className="size-4 text-destructive" />
         ) : (
           <CheckCircle2 className="size-4 text-foreground-success" />
         )}
@@ -118,7 +118,7 @@ function TestFeedback({ test }: { test: Exclude<MachineTestState, { status: 'idl
         ) : null}
       </div>
       {showDebugLogs && result?.debugLogs && (
-        <pre className="bg-muted text-muted-foreground mt-2 max-h-32 overflow-y-auto rounded px-2 py-1.5 text-xs">
+        <pre className="mt-2 max-h-32 overflow-y-auto rounded bg-muted px-2 py-1.5 text-xs text-muted-foreground">
           {result.debugLogs.join('\n')}
         </pre>
       )}

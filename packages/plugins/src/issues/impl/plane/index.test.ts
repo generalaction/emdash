@@ -157,6 +157,28 @@ describe('plane issues plugin', () => {
     ]);
   });
 
+  it('empty stripped description falls back to HTML', async () => {
+    planeSdk.workItemsRetrieveByIdentifier.mockResolvedValue({
+      id: 'item-4',
+      name: 'HTML description',
+      sequence_id: 100,
+      description_stripped: '',
+      description_html: '<p>Rendered description</p>',
+      project: { id: 'project-1', identifier: 'OPS', name: 'Operations' },
+      state: { id: 'state-1', name: 'Todo' },
+      assignees: [],
+    });
+
+    const result = await getIssue(host, { identifier: 'OPS-100' });
+
+    expect(result).toEqual({
+      success: true,
+      data: expect.objectContaining({
+        context: expect.stringContaining('Rendered description'),
+      }),
+    });
+  });
+
   it('maps Plane HTTP failures to a typed issue error', async () => {
     planeSdk.projectsList.mockRejectedValue(httpError('Invalid API key', 401));
 

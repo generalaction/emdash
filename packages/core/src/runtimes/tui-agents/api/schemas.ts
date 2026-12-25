@@ -79,6 +79,8 @@ export const tuiSessionStateSchema = z.object({
   /** Provider-native session id, published from the provider hook stream. */
   sessionId: z.string().nullable(),
   status: z.enum(['starting', 'running', 'exited']),
+  /** Whether the agent process is backed by a tmux session that may outlive its PTY. */
+  tmux: z.boolean().optional(),
   pid: z.number().int().optional(),
   cols: z.number().int(),
   rows: z.number().int(),
