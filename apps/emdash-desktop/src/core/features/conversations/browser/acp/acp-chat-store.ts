@@ -308,6 +308,7 @@ export class AcpChatStore {
             addAttachments: (added) => this.addDraftAttachments(added.map((ref) => ({ ref }))),
             draft: this._draftHandle,
             draftValue,
+            draftExceedsSaveLimit: () => this.draftExceedsSaveLimit,
             session: () => (this._disposed ? null : this.session),
             toast: { info: toast.info, error: (title, error) => this._toastError(title, error) },
           })

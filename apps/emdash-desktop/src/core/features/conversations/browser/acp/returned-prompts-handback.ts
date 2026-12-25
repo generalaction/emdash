@@ -3,7 +3,7 @@ import {
   type PromptAttachment,
   type QueuedPrompt,
 } from '@emdash/core/runtimes/acp/api/client';
-import { reaction, runInAction, type IReactionDisposer } from 'mobx';
+import { reaction, runInAction, when, type IReactionDisposer } from 'mobx';
 
 /** The parts of the chat store the hand-back uses. */
 export type ReturnedPromptsStore<TDraft> = {
@@ -23,6 +23,8 @@ export type ReturnedPromptsStore<TDraft> = {
   /** The draft memento, and the value it saves for the draft as it is now. */
   draft: { update(value: TDraft): void; flush(): Promise<void> };
   draftValue(): TDraft;
+  /** Observable: the draft is too long to be saved whole. */
+  draftExceedsSaveLimit?(): boolean;
   session(): {
     deleteQueuedPrompt(id: string): Promise<{ success: boolean; error?: unknown }>;
   } | null;
@@ -107,6 +109,16 @@ async function handBack<TDraft>(
     // flush writes nothing). If the write fails, the runtime keeps them.
     store.draft.update(store.draftValue());
     await store.draft.flush();
+    if (store.draftExceedsSaveLimit?.()) {
+      store.toast.error('Returned messages could not be saved in full', {
+        message: 'The draft is too long. Copy the text before closing this chat or quitting.',
+      });
+      // The runtime keeps them until the user has sent or shortened the draft. Holding this
+      // hand-back open also keeps later snapshots from adding or reporting them again.
+      await when(() => !store.draftExceedsSaveLimit?.());
+      store.draft.update(store.draftValue());
+      await store.draft.flush();
+    }
     const session = store.session();
     for (const prompt of session ? returned : []) {
       const result = await session!.deleteQueuedPrompt(prompt.id);

@@ -103,6 +103,29 @@ describe('watchReturnedPrompts', () => {
     dispose();
   });
 
+  it('keeps returned prompts when the draft exceeds the save limit', async () => {
+    const w = world([returned('p1', 'direct message')], { draft: 'long draft' });
+    w.store.draftExceedsSaveLimit = () => w.draftText.get().length > 20;
+    const dispose = watchReturnedPrompts(() => w.published.get(), w.store);
+    await vi.waitFor(() => expect(w.errors).toHaveLength(1));
+    expect(w.composer.text).toBe('long draft\n\ndirect message');
+    expect(w.deleteQueuedPrompt).not.toHaveBeenCalled();
+
+    // Another snapshot neither repeats the error nor removes them.
+    runInAction(() => w.published.set([returned('p1', 'direct message')]));
+    await settle();
+    expect(w.errors).toHaveLength(1);
+    expect(w.deleteQueuedPrompt).not.toHaveBeenCalled();
+
+    // Sent: the runtime can let go, and the text does not come back.
+    w.composer.text = '';
+    runInAction(() => w.draftText.set(''));
+    await idle(w);
+    expect(w.deleteQueuedPrompt).toHaveBeenCalledOnce();
+    expect(w.composer.text).toBe('');
+    dispose();
+  });
+
   it('explains a single refused send without implying it was queued', async () => {
     const w = world([returned('p1', 'direct message')]);
     const dispose = watchReturnedPrompts(() => w.published.get(), w.store);
