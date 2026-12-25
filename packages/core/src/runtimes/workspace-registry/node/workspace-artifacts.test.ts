@@ -115,7 +115,7 @@ describe('workspace artifacts', () => {
       nestedWorkspacePaths: [],
       createGitExec: gitListing(
         'Would remove plain name.log',
-        'Would remove "line\\nbreak.log"',
+        'Would remove "line\\\\nbreak.log"',
         'Would remove "caf\\303\\251 \\"q\\" back\\\\slash\\ttab.log"',
         'Would remove "dir \\342\\234\\223/"',
         // Not UTF-8, an unknown escape, and an unterminated quote.

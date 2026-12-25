@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { LOCAL_HOST_REF } from '#primitives/host/api';
 import { hostFileRef, parseNativeAbsolute } from '#primitives/path/api';
-import type { WorkspaceSessionClients } from './session-cleanup';
+import { createSessionKiller, type WorkspaceSessionClients } from './session-cleanup';
 import { WorkspaceSessionGc } from './session-gc';
 
 describe('WorkspaceSessionGc', () => {
@@ -69,7 +69,7 @@ describe('WorkspaceSessionGc', () => {
     const errors: unknown[] = [];
     const gc = new WorkspaceSessionGc({
       clients,
-      killSessions: async () => {},
+      killSessions: createSessionKiller(clients),
       intervalMs: 60_000,
       onError: (error) => errors.push(error),
     });
@@ -83,6 +83,6 @@ describe('WorkspaceSessionGc', () => {
     expect(deleteSession).toHaveBeenCalledWith({ conversationId: 'tui-two' });
     expect(kill).toHaveBeenCalledWith({ key: expect.objectContaining({ id: 'terminal-one' }) });
     expect(kill).toHaveBeenCalledWith({ key: expect.objectContaining({ id: 'terminal-two' }) });
-    expect(errors).toHaveLength(2);
+    expect(errors).toHaveLength(0);
   });
 });
