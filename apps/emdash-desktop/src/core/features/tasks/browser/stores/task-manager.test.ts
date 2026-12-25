@@ -563,6 +563,22 @@ describe('TaskManagerStore lifecycle', () => {
     manager.dispose();
   });
 
+  it('reports a Task without a workspace record as a failed provision', async () => {
+    const manager = makeTaskManager();
+    const { prs: _prs, workspaceId: _workspaceId, ...taskRow } = makeTask();
+    taskListState.set({ tasks: [taskRow] });
+    const message = 'This task does not have a workspace record and cannot be opened.';
+
+    await expect(manager.provisionTask('task-1')).resolves.toEqual({ kind: 'failed', message });
+
+    expect(manager.tasks.get('task-1')).toMatchObject({
+      state: 'unprovisioned',
+      phase: 'provision-error',
+      errorMessage: message,
+    });
+    manager.dispose();
+  });
+
   it('archives an active Task even when script and session cleanup cannot reach the host', async () => {
     const manager = makeTaskManager();
     const task = makeTask();

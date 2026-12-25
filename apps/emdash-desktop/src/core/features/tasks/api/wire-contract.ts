@@ -8,17 +8,17 @@ import {
 } from '@emdash/wire/rpc';
 import z from 'zod';
 import type { LinkedIssue } from '@core/primitives/linked-issues/api';
-import {
-  type CreateTaskError,
-  type CreateTaskParams,
-  type CreateTaskSuccess,
-  type DeletePreflightResult,
-  type DeleteTaskOptions,
-  type RenameTaskError,
-  type RenameTaskSuccess,
-  type Task,
-  type TaskListData,
-  type TaskStatsData,
+import type {
+  CreateTaskError,
+  CreateTaskParams,
+  CreateTaskSuccess,
+  DeletePreflightResult,
+  DeleteTaskOptions,
+  RenameTaskError,
+  RenameTaskSuccess,
+  Task,
+  TaskListData,
+  TaskStatsData,
 } from '@core/primitives/tasks/api';
 
 const taskIdInputSchema = z.object({
