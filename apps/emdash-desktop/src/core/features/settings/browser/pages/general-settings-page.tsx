@@ -18,7 +18,6 @@ export function GeneralSettingsPage() {
     <div className="space-y-8 pb-10">
       <PageLayout.Header
         sticky
-        draggable
         title="General"
         description="Manage your account, app updates, and task preferences."
       />

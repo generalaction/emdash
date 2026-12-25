@@ -109,8 +109,8 @@ Settings pages follow one canonical anatomy, built from the settings pattern fam
 `packages/ui/src/react/patterns/settings/settings.stories.tsx`.
 
 - **Header**: every settings page starts with `PageLayout.Header sticky` with a `title`
-  and a `description`. If the page needs an Electron window drag region, use its
-  `draggable` prop; do not hand-roll `WebkitAppRegion` divs.
+  and a `description`. Its title block is always an Electron window drag region and its
+  actions never are; do not hand-roll `WebkitAppRegion` divs.
 - **Section stack**: the page owns the spacing between sections (a vertical stack with
   `space-y-8` or equivalent). Sections do not space themselves.
 - **Sections**: each group of settings is a `SettingsSection`. The optional `title`
