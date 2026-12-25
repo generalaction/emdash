@@ -79,7 +79,10 @@ function fakeWebContents(partition: string = PROFILE_PARTITION): FakeWebContents
   return fake as unknown as FakeWebContents;
 }
 
-function createBoundRegistry(): { registry: BrowserWebContentsRegistry; webContents: FakeWebContents } {
+function createBoundRegistry(): {
+  registry: BrowserWebContentsRegistry;
+  webContents: FakeWebContents;
+} {
   const registry = new BrowserWebContentsRegistry();
   registry.registerSession({ browserId: 'browser-1', partition: PROFILE_PARTITION });
   const webContents = fakeWebContents();
