@@ -4,7 +4,7 @@
  * a DOM environment.
  */
 
-import { resolveFileIconClass } from '../../lib/file-icons';
+import { resolveFileIconClass } from '@emdash/shared/util';
 import type { MentionKind } from './types';
 
 // ── Basename ──────────────────────────────────────────────────────────────────

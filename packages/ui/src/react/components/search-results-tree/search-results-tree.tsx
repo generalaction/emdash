@@ -1,7 +1,7 @@
+import { resolveFileIconClass } from '@emdash/shared/util';
 import { cx } from '@styles/utilities/cx';
 import { ChevronDownIcon, ChevronRightIcon, FileIcon } from 'lucide-react';
 import * as React from 'react';
-import { resolveFileIconClass } from '../../lib/file-icons';
 import { TreeView, type TreeNode, type TreeRow } from '../../patterns/tree-view';
 import * as rowStyles from '../tree-rows';
 import { highlightSegments, type SearchResultRange } from './highlight';

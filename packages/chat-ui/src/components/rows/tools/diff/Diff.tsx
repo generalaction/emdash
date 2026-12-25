@@ -4,7 +4,7 @@ import { cancelIdle, scheduleIdle } from '@components/engine/dom-utils';
 import { GenericFileIcon, IconError, IconShieldAlert } from '@components/primitives/icons';
 import { applyTokensToElement } from '@core/highlight/apply-tokens';
 import type { CodeToken } from '@core/highlight/highlighter';
-import { resolveFileIconClass } from '@lib/file-icons';
+import { resolveFileIconClass } from '@emdash/shared/util';
 import { basename } from '@lib/path';
 import { assignInlineVars } from '@vanilla-extract/dynamic';
 import { For, Show, createEffect, onCleanup } from 'solid-js';

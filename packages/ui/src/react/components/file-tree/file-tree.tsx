@@ -1,3 +1,4 @@
+import { resolveFileIconClass } from '@emdash/shared/util';
 import { cx } from '@styles/utilities/cx';
 import {
   AlertCircleIcon,
@@ -8,7 +9,6 @@ import {
   Loader2Icon,
 } from 'lucide-react';
 import * as React from 'react';
-import { resolveFileIconClass } from '../../lib/file-icons';
 import {
   buildVisibleTreeRows,
   TreeView,

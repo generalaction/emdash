@@ -16,7 +16,7 @@
 
 import { useCommands } from '@components/contexts/CommandsContext';
 import { GenericFileIcon, IconError } from '@components/primitives/icons';
-import { resolveFileIconClass } from '@lib/file-icons';
+import { resolveFileIconClass } from '@emdash/shared/util';
 import { Show } from 'solid-js';
 import type { ChatResourceLink, ResourceTarget } from '@/model';
 import {
