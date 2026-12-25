@@ -1,6 +1,6 @@
 import { ListPopoverCard } from '@emdash/ui/react/components';
 import { CollectionToolbar, CollectionView, SortSelect } from '@emdash/ui/react/patterns';
-import { Button, ToggleGroup } from '@emdash/ui/react/primitives';
+import { Button, toast, ToggleGroup } from '@emdash/ui/react/primitives';
 import { Archive, RotateCcw, Trash2, X } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import { useLayoutEffect, useState } from 'react';
@@ -155,7 +155,14 @@ const TasksSelectionBar = observer(function TasksSelectionBar({
             variant="secondary"
             size="sm"
             aria-label="Archive"
-            onClick={() => bulkApply((id) => void taskManager.archiveTask(id))}
+            onClick={() =>
+              bulkApply(
+                (id) =>
+                  void taskManager
+                    .archiveTask(id)
+                    .catch(() => toast.error('Could not archive task'))
+              )
+            }
           >
             <Archive className="size-3.5" />
             Archive
