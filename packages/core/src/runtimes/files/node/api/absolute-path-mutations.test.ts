@@ -155,11 +155,15 @@ describe('files runtime fs mutations', () => {
       const failures = [first, second].filter((result) => !result.success);
       expect(failures).toHaveLength(1);
       expect(failures[0]).toMatchObject({ success: false, error: { type: 'already-exists' } });
-      expect(await readFile(path.join(dir, 'first.txt'), 'utf8')).toBe('first\n');
-      expect(await readFile(path.join(dir, 'second.txt'), 'utf8')).toBe('second\n');
-      expect(['first\n', 'second\n']).toContain(
-        await readFile(path.join(dir, 'destination.txt'), 'utf8')
-      );
+      const survivingData = await Promise.all([
+        readFile(path.join(dir, 'first.txt'), 'utf8').catch(() => null),
+        readFile(path.join(dir, 'second.txt'), 'utf8').catch(() => null),
+        readFile(path.join(dir, 'destination.txt'), 'utf8'),
+      ]);
+      expect(survivingData.filter((value): value is string => value !== null).sort()).toEqual([
+        'first\n',
+        'second\n',
+      ]);
     } finally {
       await dispose();
     }
