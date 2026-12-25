@@ -13,7 +13,7 @@ import {
 import type { ChangesListViewMode } from '@core/primitives/app-settings/api';
 import { commitRef, refsEqual } from '@core/primitives/git/api';
 import { cn } from '@core/primitives/styling/browser/cn';
-import { activeDiffEntry } from '../../../pane-selectors';
+import { activeDiffResource } from '../../../pane-selectors';
 import { usePrefetchDiffModels } from '../../hooks/use-prefetch-diff-models';
 import { ChangesListItem } from '../changes-list-item';
 import { NestedChangesTree } from '../nested-changes-tree';
@@ -261,7 +261,7 @@ const CommitFilesList = observer(function CommitFilesList({
   const filesQuery = useCommitFiles(projectId, workspaceId, commit.hash, true);
   const prefetchDiff = usePrefetchDiffModels('git', originalRef, modifiedRef);
 
-  const _activeDiff = activeDiffEntry(taskView.activePane);
+  const _activeDiff = activeDiffResource(taskView.activePane);
   const activePath =
     _activeDiff?.diffGroup === 'git' &&
     refsEqual(_activeDiff.originalRef, originalRef) &&
