@@ -55,10 +55,8 @@ describe('desktop usage aggregation', () => {
       3000
     );
     expect(overview.accounts).toHaveLength(1);
-    expect(overview.accounts[0]?.sources).toHaveLength(2);
     expect(overview.accounts[0]?.windows[0]).toMatchObject({
       usedPercent: 25,
-      sourceName: 'server',
       stale: false,
     });
   });

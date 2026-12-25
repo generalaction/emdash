@@ -31,18 +31,11 @@ export function aggregateUsage(machines: UsageMachine[], now: number): UsageOver
           key,
           providerId: reading.providerId,
           account,
-          sources: [],
           windows: [],
           message: reading.message,
         };
         accounts.set(key, view);
       }
-      view.sources.push({
-        machineId: machine.id,
-        machineName: machine.name,
-        status: machine.status === 'connected' ? reading.status : machine.status,
-        refreshing: machine.status === 'connected' && reading.refreshing,
-      });
       const observedAt = reading.observedAt;
       if (observedAt === null) continue;
       const stale =
@@ -60,12 +53,7 @@ export function aggregateUsage(machines: UsageMachine[], now: number): UsageOver
       selected.set(key, { observedAt, stale });
       view.account = account;
       view.message = reading.message;
-      view.windows = reading.windows.map((window) => ({
-        ...window,
-        observedAt,
-        sourceName: machine.name,
-        stale,
-      }));
+      view.windows = reading.windows.map((window) => ({ ...window, stale }));
     }
   }
   return {

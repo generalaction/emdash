@@ -16,17 +16,7 @@ export const usageAccountViewSchema = z.object({
   key: z.string(),
   providerId: z.string(),
   account: usageAccountSchema,
-  sources: z.array(
-    z.object({
-      machineId: z.string(),
-      machineName: z.string(),
-      status: z.string(),
-      refreshing: z.boolean(),
-    })
-  ),
-  windows: z.array(
-    usageWindowSchema.extend({ observedAt: z.number(), sourceName: z.string(), stale: z.boolean() })
-  ),
+  windows: z.array(usageWindowSchema.extend({ stale: z.boolean() })),
   message: z.string().optional(),
 });
 
