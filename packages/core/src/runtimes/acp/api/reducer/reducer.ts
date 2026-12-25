@@ -800,9 +800,9 @@ function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): Pa
       });
     }
   }
-  const pendingForCall = route.tool
-    ? s.pendingTools.filter((pending) => pending.toolCallId === route.tool?.toolCallId)
-    : [];
+  const callId = route.tool?.toolCallId;
+  const pendingForCall =
+    callId !== undefined ? s.pendingTools.filter((pending) => pending.toolCallId === callId) : [];
   let items = materialized.turn.items;
   // An update observed before its start contains newer tool state than that
   // start's initial fields. For update-only recovery, the arriving patch wins.
@@ -839,7 +839,7 @@ function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): Pa
     toolOwners,
     planTurnId: event.kind === 'plan' ? turnId : s.planTurnId,
     pendingTools: pendingForCall.length
-      ? s.pendingTools.filter((pending) => !pendingForCall.includes(pending))
+      ? s.pendingTools.filter((pending) => pending.toolCallId !== callId)
       : s.pendingTools,
   };
   // A parent can establish ownership of previously unseen child calls. Remove
@@ -850,9 +850,10 @@ function reduceInput(s: ParserState, input: ReducerInput, deps: ReducerDeps): Pa
       (pending.parentToolCallId !== null && toolOwners.has(pending.parentToolCallId))
   );
   if (ready.length) {
+    const readySet = new Set(ready);
     result = {
       ...result,
-      pendingTools: result.pendingTools.filter((pending) => !ready.includes(pending)),
+      pendingTools: result.pendingTools.filter((pending) => !readySet.has(pending)),
     };
     for (const pending of ready)
       result = reduce(result, { kind: 'event', event: pending, at: input.at }, deps);
