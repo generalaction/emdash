@@ -1,5 +1,7 @@
+import { ok } from '@emdash/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
+import type { WireFile } from '../api/blob-channel';
 import type { LiveSource } from '../api/channel';
 import {
   defineContract,
@@ -10,7 +12,7 @@ import {
   procedure,
   uploadFile,
 } from '../api/define';
-import { WireError, type WireFile } from '../api/protocol';
+import { WireError } from '../api/protocol';
 import { encodeTopic, splitTopic } from '../api/topics';
 import { createController } from './controller';
 
@@ -217,7 +219,7 @@ describe('createController', () => {
       upload: async (_input, file) => {
         const opened = await file.file();
         const data = await opened.arrayBuffer?.();
-        return { bytes: data?.byteLength ?? 0 };
+        return ok({ bytes: data?.byteLength ?? 0 });
       },
     });
     const file: WireFile = {
