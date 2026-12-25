@@ -1,5 +1,7 @@
+import { ok } from '@emdash/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
+import type { WireFile } from '../api/blob-channel';
 import type { LiveSource } from '../api/channel';
 import {
   defineContract,
@@ -8,6 +10,7 @@ import {
   liveState,
   liveLog,
   procedure,
+  uploadFile,
 } from '../api/define';
 import { WireError } from '../api/protocol';
 import { encodeTopic, splitTopic } from '../api/topics';
@@ -201,5 +204,45 @@ describe('createController', () => {
     const resolved = controller.resolveLive(topic);
     expect(resolved).not.toBeNull();
     await expect(resolved!.snapshot()).resolves.toMatchObject({ data: { line: 'output' } });
+  });
+
+  it('applies maxSize when the upload handler reads file()', async () => {
+    const contract = defineContract({
+      upload: uploadFile({
+        input: z.object({}),
+        maxSize: 3,
+        result: z.object({ bytes: z.number() }),
+        error: z.object({ message: z.string() }),
+      }),
+    });
+    const controller = createController(contract, {
+      upload: async (_input, file) => {
+        const opened = await file.file();
+        const data = await opened.arrayBuffer?.();
+        return ok({ bytes: data?.byteLength ?? 0 });
+      },
+    });
+    const file: WireFile = {
+      name: 'payload.bin',
+      mimeType: 'application/octet-stream',
+      stream: async function* () {
+        yield new Uint8Array([1, 2]);
+        yield new Uint8Array([3, 4]);
+      },
+      bytes: async () => new Uint8Array([1, 2, 3, 4]),
+      file: async () => ({
+        name: 'payload.bin',
+        mimeType: 'application/octet-stream',
+        stream: async function* () {
+          yield new Uint8Array([1, 2, 3, 4]);
+        },
+      }),
+      cancel: vi.fn(),
+    };
+
+    await expect(controller.call('upload', {}, { uploadFile: file })).rejects.toMatchObject({
+      code: 'CONTRACT_MISMATCH',
+    });
+    expect(file.cancel).toHaveBeenCalledTimes(1);
   });
 });

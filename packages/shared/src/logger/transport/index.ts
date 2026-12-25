@@ -70,12 +70,20 @@ export function createFileTransport(opts: FileTransportOptions): FileTransport {
       .then(async () => {
         const logPath = resolvePath();
         if (!logPath) return;
-        if (!dirReady) {
-          await mkdir(dirname(logPath), { recursive: true });
-          dirReady = true;
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          try {
+            if (!dirReady) {
+              await mkdir(dirname(logPath), { recursive: true });
+              dirReady = true;
+            }
+            await rotateIfNeeded(logPath, maxBytes, retainedFiles, Buffer.byteLength(line));
+            await appendFile(logPath, line, 'utf8');
+            return;
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || attempt !== 0) throw error;
+            dirReady = false;
+          }
         }
-        await rotateIfNeeded(logPath, maxBytes, retainedFiles, Buffer.byteLength(line));
-        await appendFile(logPath, line, 'utf8');
       })
       .catch((error) => {
         console.error('FileTransport: write failed', error);

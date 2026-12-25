@@ -105,4 +105,42 @@ describe('createDurableQueue', () => {
     await queue.waitForIdle();
     expect(calls).toEqual(['a:1']);
   });
+
+  it('pokes a lane again when a row arrives during its final list', async () => {
+    scope = createScope({ label: 'durable-queue-test' });
+    const finalList = deferred<readonly TestRow[]>();
+    const finalListStarted = deferred<void>();
+    const calls: string[] = [];
+    let listCalls = 0;
+    let rows: TestRow[] = [{ id: 'a:1', lane: 'a' }];
+    const queue = createDurableQueue({
+      scope,
+      list: async () => {
+        listCalls += 1;
+        if (listCalls === 3) {
+          finalListStarted.resolve();
+          return finalList.promise;
+        }
+        return rows;
+      },
+      laneOf: (row) => row.lane,
+      isRunnable: async () => true,
+      run: async (row) => {
+        calls.push(row.id);
+        rows = rows.filter((candidate) => candidate.id !== row.id);
+      },
+      onError: (error) => {
+        throw error;
+      },
+    });
+
+    queue.poke();
+    await finalListStarted.promise;
+    finalList.resolve([]);
+    rows.push({ id: 'a:2', lane: 'a' });
+    queue.poke();
+
+    await queue.waitForIdle();
+    expect(calls).toEqual(['a:1', 'a:2']);
+  });
 });

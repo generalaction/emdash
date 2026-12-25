@@ -232,7 +232,10 @@ export function createEventStreamHost<Def extends EventStreamEndpointDef>(
             ? (signal) =>
                 (options as ResourcedEventStreamHostOptions<Def>).activate(sourceKey, signal)
             : undefined,
-          onFirst: () => (options as PlainEventStreamHostOptions<Def>).onActive?.(sourceKey),
+          onFirst: () => {
+            if (sources.get(keyId) !== created) sources.set(keyId, created);
+            (options as PlainEventStreamHostOptions<Def>).onActive?.(sourceKey);
+          },
           onEmpty: () => removeIfEmpty(sourceKey, keyId, created),
         });
         source = created;

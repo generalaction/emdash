@@ -102,6 +102,21 @@ describe('reconnectingTransport', () => {
     transport.close();
   });
 
+  it('keeps the channel after an oversized post', async () => {
+    const inner = new FakeTransport();
+    const transport = reconnectingTransport(async () => inner);
+    await transport.ready();
+    inner.failPostError = new WireError('TOO_LARGE', 'oversized');
+
+    expect(() => transport.post({ kind: 'detach', topic: 'oversized' })).toThrowError(
+      inner.failPostError
+    );
+    inner.failPostError = undefined;
+    transport.post({ kind: 'detach', topic: 'normal' });
+    expect(inner.sent).toEqual([{ kind: 'detach', topic: 'normal' }]);
+    transport.close();
+  });
+
   it('returns readiness for the replacement connection after disconnect', async () => {
     const firstReady = deferred<WireTransport>();
     const secondReady = deferred<WireTransport>();
@@ -278,6 +293,7 @@ describe('reconnectingTransport', () => {
 class FakeTransport implements WireTransport {
   readonly sent: WireMessage[] = [];
   failPostCount = 0;
+  failPostError: Error | undefined;
   private readonly messageListeners = new Set<(message: WireMessage) => void>();
   private readonly disconnectListeners = new Set<() => void>();
   private closed = false;
@@ -288,6 +304,7 @@ class FakeTransport implements WireTransport {
 
   post(message: WireMessage): void {
     if (this.closed) throw new Error('Fake transport closed');
+    if (this.failPostError) throw this.failPostError;
     if (this.failPostCount > 0) {
       this.failPostCount -= 1;
       throw new Error('Fake transport post failed');
