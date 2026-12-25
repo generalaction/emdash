@@ -126,7 +126,7 @@ export function consolidateWorkspaceBackfill(
       }
     }
 
-    registry.untrack([...translations.keys(), ...retire.map((row) => row.id)], now, undefined, tx);
+    registry.untrack([...translations.keys(), ...retire.map((row) => row.id)], now, tx);
     for (const { record, sources } of groups.values()) {
       const canonical = tx.select().from(workspaces).where(eq(workspaces.id, record.id)).get();
       const config = canonical?.config ?? sources.find((source) => source.config !== null)?.config;

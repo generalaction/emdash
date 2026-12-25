@@ -46,7 +46,6 @@ export type WorkspaceClaimInput = Readonly<{
   host: WorkspaceHostIdentity;
   record: WorkspaceRecord;
   config?: WorkspaceInsert['config'];
-  observedAt?: number;
 }>;
 
 export type WorkspaceClaimError =
@@ -61,6 +60,18 @@ export type WorkspaceClaimError =
 export type WorkspaceRetrackError =
   | WorkspaceClaimError
   | { type: 'workspace-not-tracked'; workspaceId: string };
+
+export function identityConflict(
+  input: WorkspaceClaimInput,
+  conflictingId: string
+): Result<never, WorkspaceClaimError> {
+  return err({
+    type: 'workspace-identity-conflict',
+    path: input.record.path,
+    incomingId: input.record.id,
+    conflictingId,
+  });
+}
 
 export type WorkspaceRegistryOptions = {
   now?: () => string;
@@ -152,12 +163,7 @@ export class WorkspaceRegistry {
       return err({ type: 'workspace-tombstoned', workspaceId: input.record.id });
     }
     if (existing && !sameWorkspaceHost(existing, input.host)) {
-      return err({
-        type: 'workspace-identity-conflict',
-        path: input.record.path,
-        incomingId: input.record.id,
-        conflictingId: existing.id,
-      });
+      return identityConflict(input, existing.id);
     }
 
     const pathOwner = this.findLiveByPath(
@@ -167,19 +173,10 @@ export class WorkspaceRegistry {
       tx
     );
     if (pathOwner && pathOwner.id !== input.record.id) {
-      return err({
-        type: 'workspace-identity-conflict',
-        path: input.record.path,
-        incomingId: input.record.id,
-        conflictingId: pathOwner.id,
-      });
+      return identityConflict(input, pathOwner.id);
     }
 
-    const observation = workspaceObservationFromRecord(
-      input.record,
-      input.host,
-      input.observedAt ?? Date.now()
-    );
+    const observation = workspaceObservationFromRecord(input.record, input.host, Date.now());
     if (!existing) {
       return ok(
         this.insert(
@@ -229,12 +226,7 @@ export class WorkspaceRegistry {
       return err({ type: 'workspace-tombstoned', workspaceId: input.record.id });
     }
     if (!sameWorkspaceHost(existing, previousHost)) {
-      return err({
-        type: 'workspace-identity-conflict',
-        path: input.record.path,
-        incomingId: input.record.id,
-        conflictingId: existing.id,
-      });
+      return identityConflict(input, existing.id);
     }
 
     const pathOwner = this.findLiveByPath(
@@ -244,18 +236,13 @@ export class WorkspaceRegistry {
       tx
     );
     if (pathOwner && pathOwner.id !== input.record.id) {
-      return err({
-        type: 'workspace-identity-conflict',
-        path: input.record.path,
-        incomingId: input.record.id,
-        conflictingId: pathOwner.id,
-      });
+      return identityConflict(input, pathOwner.id);
     }
 
     this.source(tx)
       .update(workspaces)
       .set({
-        ...workspaceObservationFromRecord(input.record, input.host, input.observedAt ?? Date.now()),
+        ...workspaceObservationFromRecord(input.record, input.host, Date.now()),
         ...(existing.path !== null
           ? { path: stableWorkspacePathDisplay(existing.path, input.record.path) }
           : {}),
@@ -395,18 +382,12 @@ export class WorkspaceRegistry {
       .run().changes;
   }
 
-  untrack(
-    ids: readonly string[],
-    untrackedAt: string,
-    observation?: Partial<Pick<WorkspaceObservation, 'observedStatus' | 'observedAt'>>,
-    tx?: DrizzleTx
-  ): number {
+  untrack(ids: readonly string[], untrackedAt: string, tx?: DrizzleTx): number {
     if (ids.length === 0) return 0;
     return this.source(tx)
       .update(workspaces)
       .set({
         untrackedAt,
-        ...observation,
         updatedAt: this.now(),
       })
       .where(and(inArray(workspaces.id, [...ids]), liveWorkspaces()))

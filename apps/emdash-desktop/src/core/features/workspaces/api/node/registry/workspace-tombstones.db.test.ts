@@ -53,7 +53,7 @@ describe('workspace deletion tombstones', () => {
       createdAt: 1_700_000_000_000,
     });
 
-    expect(result).toEqual({ success: true, data: { outcome: 'tombstoned' } });
+    expect(result).toBe('tombstoned');
     const row = createWorkspaceRegistry(fixture.db).getLive('ws-1');
     expect(row?.deletionTombstone).toEqual({
       version: '1',
@@ -84,29 +84,12 @@ describe('workspace deletion tombstones', () => {
       createdAt: 2,
     });
 
-    expect(first).toEqual({ success: true, data: { outcome: 'tombstoned' } });
-    expect(second).toEqual({ success: true, data: { outcome: 'duplicate' } });
+    expect(first).toBe('tombstoned');
+    expect(second).toBe('duplicate');
     expect(createWorkspaceRegistry(fixture.db).getLive('ws-1')?.deletionTombstone).toMatchObject({
       tombstonedAt: 1,
       options: { deleteBranch: true, deleteConversations: false },
     });
-  });
-
-  it('short-circuits on a failed precondition without writing anything', () => {
-    const workspace = seedWorktree('ws-1', '/repo/.worktrees/one');
-
-    const result = tombstoneWorkspaceRow(fixture.db, {
-      workspace,
-      options: { deleteBranch: false, deleteConversations: false },
-      createdAt: 1,
-      precondition: () => ({ type: 'workspace-in-use', message: 'still referenced' }),
-    });
-
-    expect(result).toEqual({
-      success: false,
-      error: { type: 'workspace-in-use', message: 'still referenced' },
-    });
-    expect(createWorkspaceRegistry(fixture.db).getLive('ws-1')?.deletionTombstone).toBeNull();
   });
 
   describe('creation admission', () => {
@@ -266,7 +249,7 @@ describe('workspace deletion tombstones', () => {
       });
 
       // Zero rows updated: the guard treats a dead row like a duplicate — no new mark.
-      expect(result).toEqual({ success: true, data: { outcome: 'duplicate' } });
+      expect(result).toBe('duplicate');
       const old = fixture.db
         .select()
         .from(workspaces)

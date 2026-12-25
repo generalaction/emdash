@@ -268,12 +268,12 @@ export async function removeProjectWorkspace(
     return 'untracked';
   }
   const tombstone = () => {
-    const written = tombstoneWorkspaceRow(db, {
+    tombstoneWorkspaceRow(db, {
       workspace,
       options: { deleteBranch: false, deleteConversations: false },
       createdAt,
     });
-    if (written.success) reconcileSweepTriggers.poke(host);
+    reconcileSweepTriggers.poke(host);
     return 'tombstoned' as const;
   };
   const client = await runtimes.client(host);
@@ -390,7 +390,7 @@ function untrackWorkspaceInline(
       requireUnused: input.requireUnused,
     });
     if (failure) return;
-    registry.untrack([input.workspaceId], new Date(input.createdAt).toISOString(), undefined, tx);
+    registry.untrack([input.workspaceId], new Date(input.createdAt).toISOString(), tx);
   });
   return failure ? err(failure) : ok({});
 }

@@ -1,5 +1,6 @@
 export {
   createWorkspaceRegistry,
+  identityConflict,
   isAnnotatedWorkspace,
   liveWorkspaces,
   WorkspaceRegistry,

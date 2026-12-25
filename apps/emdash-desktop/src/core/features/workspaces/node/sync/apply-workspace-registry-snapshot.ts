@@ -156,7 +156,7 @@ function applyWorkspaceRegistrySnapshotTx(
     // deletion completed (or the record never existed). The untrack is the purge;
     // annotation never keeps a row the user already deleted visible as missing.
     if (row.deletionTombstone !== null) {
-      registry.untrack([row.id], now, undefined, tx);
+      registry.untrack([row.id], now, tx);
       counts.purgedTombstones += 1;
       continue;
     }
@@ -173,7 +173,7 @@ function applyWorkspaceRegistrySnapshotTx(
       }
     } else {
       // Pure mirror entries follow the mirror.
-      registry.untrack([row.id], now, undefined, tx);
+      registry.untrack([row.id], now, tx);
       counts.untracked += 1;
     }
   }

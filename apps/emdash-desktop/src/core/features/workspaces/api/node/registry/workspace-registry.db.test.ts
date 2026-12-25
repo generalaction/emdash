@@ -456,12 +456,7 @@ describe('WorkspaceRegistry', () => {
     });
 
     const changed = fixture.db.transaction((tx) =>
-      registry.untrack(
-        ['workspace'],
-        '2026-01-01T00:00:00.000Z',
-        { observedStatus: 'missing', observedAt: Date.parse('2026-01-01T00:00:00.000Z') },
-        tx
-      )
+      registry.untrack(['workspace'], '2026-01-01T00:00:00.000Z', tx)
     );
     expect(changed).toBe(1);
     expect(registry.getLive('workspace')).toBeUndefined();
