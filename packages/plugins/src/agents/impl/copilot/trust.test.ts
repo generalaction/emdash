@@ -1,5 +1,5 @@
-import { createMemoryFs } from '../../testing/memory-fs';
 import { describe, expect, it } from 'vitest';
+import { createMemoryFs } from '../../testing/memory-fs';
 import { provider } from './index';
 
 describe('Copilot trust behavior', () => {

@@ -1,6 +1,6 @@
 import { mcpServerToRegistration, registrationToMcpServer } from '@emdash/core/primitives/mcp/api';
-import { createMemoryFs } from '../../testing/memory-fs';
 import { describe, expect, it } from 'vitest';
+import { createMemoryFs } from '../../testing/memory-fs';
 import { provider } from './index';
 
 function ctx(overrides: Partial<CommandContext> = {}): CommandContext {

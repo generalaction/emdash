@@ -1,6 +1,6 @@
-import type { VerifiedConnection } from '../../capabilities/auth';
 import { err, ok, type Result } from '@emdash/shared';
 import { ApiClient } from '@mondaydotcomorg/api';
+import type { VerifiedConnection } from '../../capabilities/auth';
 import { parseCredentials } from '../../helpers/credentials';
 import type { IntegrationCredentials } from '../../host';
 import type { IntegrationError } from '../../types';

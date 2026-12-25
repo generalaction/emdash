@@ -39,7 +39,6 @@ export type JiraClient = Version3Client;
 
 export type JiraIssue = Version3Models.Issue;
 
-
 function isHttpUrl(value: string): boolean {
   try {
     const url = new URL(value);

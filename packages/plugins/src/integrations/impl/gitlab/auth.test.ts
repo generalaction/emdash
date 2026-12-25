@@ -35,7 +35,6 @@ describe('GitLab credentials', () => {
     expect(gitLabAuthHeaders(pat)).toEqual({ 'PRIVATE-TOKEN': 'glpat-x' });
     expect(gitLabAuthHeaders(oauth)).toEqual({ Authorization: 'Bearer access' });
   });
-
 });
 
 describe('GitLab auth behavior', () => {

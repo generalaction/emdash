@@ -1,5 +1,5 @@
-import { createMemoryFs } from '../../testing/memory-fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createMemoryFs } from '../../testing/memory-fs';
 import { provider } from './index';
 import { OH_MY_PI_EXTENSION_CONTENT } from './plugin-file';
 

@@ -1,5 +1,5 @@
-import { createMemoryFs } from '../../testing/memory-fs';
 import { describe, expect, it } from 'vitest';
+import { createMemoryFs } from '../../testing/memory-fs';
 import { MISTRAL_HOOKS_PATH, buildMistralHookConfig } from './hooks';
 
 describe('buildMistralHookConfig', () => {

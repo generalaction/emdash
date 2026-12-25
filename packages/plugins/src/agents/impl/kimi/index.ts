@@ -67,7 +67,7 @@ export const plugin = definePlugin(
           },
         ],
       },
-      },
+    },
     prompt: {
       kind: 'pty-only',
     },

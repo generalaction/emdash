@@ -1,5 +1,5 @@
-import { err, ok, type Result } from '@emdash/shared';
 import { parseRepositoryRef } from '@emdash/core/primitives/repository/api';
+import { err, ok, type Result } from '@emdash/shared';
 import type { IntegrationError } from '../types';
 import { checkRemoteHostMatchesInstance } from './hosted-instance';
 

@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { createMemoryFs } from '../../testing/memory-fs';
 import { describe, expect, it } from 'vitest';
+import { createMemoryFs } from '../../testing/memory-fs';
 import { GROK_HOOKS_PATH, buildGrokHookConfig } from './hooks';
 
 describe('Grok hook config', () => {

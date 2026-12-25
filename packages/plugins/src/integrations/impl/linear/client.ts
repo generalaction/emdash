@@ -1,15 +1,11 @@
-import type { VerifiedConnection } from '../../capabilities/auth';
 import { err, ok, type Result } from '@emdash/shared';
 import { LinearClient as LinearSdkClient } from '@linear/sdk';
+import type { VerifiedConnection } from '../../capabilities/auth';
 import { parseCredentials } from '../../helpers/credentials';
 import type { IntegrationCredentials } from '../../host';
 import type { IntegrationError } from '../../types';
 import { toLinearIntegrationError } from './error';
-import {
-  type LinearClient,
-  type LinearCredentials,
-  linearCredentialsSchema,
-} from './types';
+import { type LinearClient, type LinearCredentials, linearCredentialsSchema } from './types';
 
 export function readLinearCredentials(
   credentials: IntegrationCredentials

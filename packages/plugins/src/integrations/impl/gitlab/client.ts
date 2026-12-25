@@ -1,15 +1,11 @@
-import type { VerifiedConnection } from '../../capabilities/auth';
 import { err, ok, type Result } from '@emdash/shared';
 import { Gitlab } from '@gitbeaker/rest';
+import type { VerifiedConnection } from '../../capabilities/auth';
 import { parseCredentials } from '../../helpers/credentials';
 import { toIntegrationError } from '../../helpers/error';
 import type { IntegrationCredentials } from '../../host';
 import type { IntegrationError } from '../../types';
-import {
-  type GitLabClient,
-  type GitLabCredentials,
-  gitLabCredentialsSchema,
-} from './types';
+import { type GitLabClient, type GitLabCredentials, gitLabCredentialsSchema } from './types';
 
 export function readGitLabCredentials(
   credentials: IntegrationCredentials

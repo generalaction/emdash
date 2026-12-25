@@ -305,21 +305,41 @@ describe('GitLab pull request client', () => {
         data: [{ id: 124, name: 'test', status: 'success', web_url: 'https://gitlab.com/job/124' }],
       },
       [discussionsFirst]: {
-        data: [{ id: 'thread-1', notes: [{ id: 5, body: 'First', created_at: mr.created_at, updated_at: mr.updated_at }] }],
+        data: [
+          {
+            id: 'thread-1',
+            notes: [{ id: 5, body: 'First', created_at: mr.created_at, updated_at: mr.updated_at }],
+          },
+        ],
         headers: { link: `<https://gitlab.com${discussionsNext}>; rel="next"` },
       },
       [discussionsNext]: {
-        data: [{ id: 'thread-2', notes: [{ id: 6, body: 'Second', created_at: mr.created_at, updated_at: mr.updated_at }] }],
+        data: [
+          {
+            id: 'thread-2',
+            notes: [
+              { id: 6, body: 'Second', created_at: mr.created_at, updated_at: mr.updated_at },
+            ],
+          },
+        ],
       },
     });
     const repo = await open(client);
 
     const checks = await repo.fetchChecks(42, new AbortController().signal);
-    expect(checks).toMatchObject({ success: true, data: { data: { checks: [{ id: 'gitlab:123' }, { id: 'gitlab:124' }] } } });
+    expect(checks).toMatchObject({
+      success: true,
+      data: { data: { checks: [{ id: 'gitlab:123' }, { id: 'gitlab:124' }] } },
+    });
     const comments = await repo.fetchComments(42, new AbortController().signal);
     expect(comments).toMatchObject({
       success: true,
-      data: { data: [{ id: 'thread-1:5', body: 'First' }, { id: 'thread-2:6', body: 'Second' }] },
+      data: {
+        data: [
+          { id: 'thread-1:5', body: 'First' },
+          { id: 'thread-2:6', body: 'Second' },
+        ],
+      },
     });
   });
 

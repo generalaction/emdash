@@ -65,7 +65,6 @@ export type AsanaSearchTasksOpts = NonNullable<
   limit: number;
 };
 
-
 export type AsanaResponse<T> = {
   data?: T;
 };

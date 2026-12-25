@@ -44,5 +44,4 @@ describe('codex acp behavior', () => {
       expect(result.args[0]).toContain('codex-acp');
     });
   });
-
 });

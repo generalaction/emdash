@@ -19,13 +19,18 @@ describe('resolveInstanceRemote', () => {
 
   it('parses SSH remotes with a port', () => {
     expect(
-      resolveInstanceRemote('ssh://git@forgejo.example.com:2222/org/repo.git', instanceUrl, 'Forgejo')
+      resolveInstanceRemote(
+        'ssh://git@forgejo.example.com:2222/org/repo.git',
+        instanceUrl,
+        'Forgejo'
+      )
     ).toEqual({ success: true, data: { host: 'forgejo.example.com', slug: 'org/repo' } });
   });
 
   it('parses scp-like remotes', () => {
-    expect(resolveInstanceRemote('git@forgejo.example.com:org/repo.git', instanceUrl, 'Forgejo'))
-      .toEqual({ success: true, data: { host: 'forgejo.example.com', slug: 'org/repo' } });
+    expect(
+      resolveInstanceRemote('git@forgejo.example.com:org/repo.git', instanceUrl, 'Forgejo')
+    ).toEqual({ success: true, data: { host: 'forgejo.example.com', slug: 'org/repo' } });
   });
 
   it('preserves nested groups and normalizes www.github.com', () => {

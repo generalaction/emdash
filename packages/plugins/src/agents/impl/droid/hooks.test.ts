@@ -1,6 +1,6 @@
-import { createMemoryFs } from '../../testing/memory-fs';
 import { describe, expect, it } from 'vitest';
 import { withDecodedHookScripts } from '../../testing/decode-hook-text';
+import { createMemoryFs } from '../../testing/memory-fs';
 import { DROID_HOOKS_PATH } from './hooks';
 import { provider } from './index';
 

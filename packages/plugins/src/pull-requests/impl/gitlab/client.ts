@@ -480,20 +480,20 @@ export class GitLabPullRequestClient implements PullRequestClient {
       );
       for (const discussion of discussions) {
         for (const note of discussion.notes) {
-            if (note.system) continue;
-            comments.push({
-              id: `${discussion.id}:${note.id}`,
-              pullRequestUrl: mergeRequestKey(repo, number),
-              kind: note.position ? 'review' : 'issue',
-              body: note.body,
-              url: note.web_url ?? `${repo.webUrl}/-/merge_requests/${number}#note_${note.id}`,
-              author: note.author ? mapUser(note.author, repo.host) : null,
-              path: note.position?.new_path ?? note.position?.old_path ?? null,
-              line: note.position?.new_line ?? note.position?.old_line ?? null,
-              isResolved: note.resolvable ? !!note.resolved : false,
-              isOutdated: false,
-              createdAt: note.created_at,
-              updatedAt: note.updated_at,
+          if (note.system) continue;
+          comments.push({
+            id: `${discussion.id}:${note.id}`,
+            pullRequestUrl: mergeRequestKey(repo, number),
+            kind: note.position ? 'review' : 'issue',
+            body: note.body,
+            url: note.web_url ?? `${repo.webUrl}/-/merge_requests/${number}#note_${note.id}`,
+            author: note.author ? mapUser(note.author, repo.host) : null,
+            path: note.position?.new_path ?? note.position?.old_path ?? null,
+            line: note.position?.new_line ?? note.position?.old_line ?? null,
+            isResolved: note.resolvable ? !!note.resolved : false,
+            isOutdated: false,
+            createdAt: note.created_at,
+            updatedAt: note.updated_at,
           });
         }
       }

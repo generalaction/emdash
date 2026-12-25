@@ -82,7 +82,7 @@ export const plugin = definePlugin(
         ],
       },
       installDocs: 'https://docs.x.ai/build/overview',
-      },
+    },
     mcp: {
       kind: 'supported',
       scope: 'global',

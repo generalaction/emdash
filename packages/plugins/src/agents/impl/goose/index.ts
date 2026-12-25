@@ -42,7 +42,7 @@ export const plugin = definePlugin(
           },
         ],
       },
-      },
+    },
     prompt: {
       kind: 'argv',
       flag: '-t',

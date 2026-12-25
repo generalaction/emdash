@@ -7,7 +7,7 @@ import { authenticatedFromEnv, outputFromExecError } from '../../helpers/auth';
 const AUTH_STATUS_TIMEOUT_MS = 5_000;
 const LOGGED_OUT_PATTERN = /not (authenticated|logged in|signed in)|login required|logged out/i;
 
-type ExecErrorWithOutput = { code?: unknown; stdout?: unknown; };
+type ExecErrorWithOutput = { code?: unknown; stdout?: unknown };
 
 export async function claudeAuthStatus(ctx: AgentAuthContext): Promise<AgentAuthStatus> {
   const envStatus = authenticatedFromEnv(ctx, ['ANTHROPIC_API_KEY']);
@@ -19,7 +19,10 @@ export async function claudeAuthStatus(ctx: AgentAuthContext): Promise<AgentAuth
     });
     return { kind: 'authenticated', account: accountFromAuthStatus(stdout) };
   } catch (error) {
-    const stdout = typeof (error as { stdout?: unknown })?.stdout === 'string' ? (error as { stdout: string }).stdout : '';
+    const stdout =
+      typeof (error as { stdout?: unknown })?.stdout === 'string'
+        ? (error as { stdout: string }).stdout
+        : '';
     const output = outputFromExecError(error);
     if (isExitCode(error, 1) && isAuthStatusResponse(stdout, output)) {
       return { kind: 'unauthenticated' };

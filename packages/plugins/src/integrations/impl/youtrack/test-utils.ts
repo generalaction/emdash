@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, beforeEach } from 'vitest';
 import { noopLogger } from '@emdash/shared/logger';
+import { afterAll, beforeAll, beforeEach } from 'vitest';
 import type { ConnectedIntegrationHostContext } from '../../host';
 
 export function json(response: ServerResponse, body: unknown, status = 200): void {

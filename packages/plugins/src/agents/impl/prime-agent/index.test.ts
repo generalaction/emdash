@@ -1,6 +1,6 @@
 import type { CommandContext } from '@emdash/core/services/agent-plugins/api/plugins';
-import { createMemoryFs } from '../../testing/memory-fs';
 import { describe, expect, it } from 'vitest';
+import { createMemoryFs } from '../../testing/memory-fs';
 import { provider } from './index';
 
 const baseContext: CommandContext = {

@@ -38,7 +38,7 @@ export const plugin = definePlugin(
           },
         ],
       },
-      },
+    },
     prompt: {
       // `-q/--query` seeds an interactive session on a TTY; `-Q/--quiet` or
       // `--oneshot` is what makes it answer and exit. `chat` is required so -q
