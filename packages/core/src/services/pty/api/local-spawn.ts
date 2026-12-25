@@ -309,10 +309,7 @@ function resolveWindowsSpawn(
                 { command: planned.invocation.executable, args: [...planned.invocation.argv] },
                 family
               )
-            : formatCommandLine(
-                { command: planned.resolvedExecutable ?? command, args },
-                family
-              );
+            : formatCommandLine({ command: planned.resolvedExecutable ?? command, args }, family);
     const batchFile = family === 'windows-cmd';
     return windowsShellLineSpawn({
       commandLine: combineShellSetup(intent.shellSetup, plannedCommandLine, family),
