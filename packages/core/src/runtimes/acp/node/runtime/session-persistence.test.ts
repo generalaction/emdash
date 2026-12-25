@@ -68,7 +68,8 @@ describe('ACP persistence boundaries', () => {
         success: true,
         data: { sessionId: 'saved' },
       });
-      expect(peek(runtime.sessionLiveModels(input.conversationId)!.states.state)).toMatchObject({
+      expect(peek(runtime.sessionLiveModels(input.conversationId)!.source)).toMatchObject({
+        kind: 'suspended',
         returnedPrompts: [expect.objectContaining({ id: 'held-1', text: 'held prompt' })],
       });
     } finally {

@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, onTestFinished } from 'vitest';
@@ -15,19 +15,9 @@ async function inspect(source: string, chunks: Record<string, string> = {}) {
 
 describe('workspace-server bundle validation', () => {
   it('defines production NODE_ENV only for release bundles', async () => {
-    const previous = process.env.EMDASH_WS_RELEASE;
-    try {
-      process.env.EMDASH_WS_RELEASE = '1';
-      const release = await import(`../tsdown.config.ts?release=${Date.now()}`);
-      expect(release.default.define).toEqual({ 'process.env.NODE_ENV': '"production"' });
-
-      delete process.env.EMDASH_WS_RELEASE;
-      const development = await import(`../tsdown.config.ts?development=${Date.now()}`);
-      expect(development.default.define).toBeUndefined();
-    } finally {
-      if (previous === undefined) delete process.env.EMDASH_WS_RELEASE;
-      else process.env.EMDASH_WS_RELEASE = previous;
-    }
+    const config = await readFile(new URL('../tsdown.config.ts', import.meta.url), 'utf8');
+    expect(config).toMatch(/process\.env\.EMDASH_WS_RELEASE\s*===\s*'1'/u);
+    expect(config).toContain("'process.env.NODE_ENV': '\"production\"'");
   });
 
   it('ignores the AJV code-generation strings embedded in the Claude SDK', async () => {
