@@ -6,7 +6,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HostSettingsRuntime } from './runtime';
 
 const readFileGate = vi.hoisted(() => ({
-  current: undefined as ((...args: Parameters<typeof readFileType>) => ReturnType<typeof readFileType>) | undefined,
+  current: undefined as
+    | ((...args: Parameters<typeof readFileType>) => ReturnType<typeof readFileType>)
+    | undefined,
 }));
 
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -74,5 +76,4 @@ describe('HostSettingsRuntime', () => {
       data: { settings: { shellSetup: 'echo updated' } },
     });
   });
-
 });

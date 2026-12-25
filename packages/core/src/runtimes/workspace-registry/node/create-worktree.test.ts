@@ -15,8 +15,9 @@ const gitContext = createRegistryGitContext();
 
 const validatePathOverride = vi.hoisted(() => ({
   current: undefined as
-    | ((options: Parameters<typeof import('./worktree-path-safety').validateWorktreePath>[0]) =>
-        ReturnType<typeof import('./worktree-path-safety').validateWorktreePath>)
+    | ((
+        options: Parameters<typeof import('./worktree-path-safety').validateWorktreePath>[0]
+      ) => ReturnType<typeof import('./worktree-path-safety').validateWorktreePath>)
     | undefined,
 }));
 vi.mock('./worktree-path-safety', async (importOriginal) => {
@@ -251,7 +252,9 @@ describe('executeCreateWorktree resolve-base', () => {
     });
 
     expect(result).toMatchObject({ status: 'failed', stage: 'resolve-base' });
-    expect(await fs.readFile(path.join(worktreePath, 'README.md'), 'utf8')).toBe('# fetch-race-repo\n');
+    expect(await fs.readFile(path.join(worktreePath, 'README.md'), 'utf8')).toBe(
+      '# fetch-race-repo\n'
+    );
   });
 
   it('does not remove a worktree that wins just before our add fails', async () => {
@@ -273,7 +276,9 @@ describe('executeCreateWorktree resolve-base', () => {
     });
 
     expect(result).toMatchObject({ status: 'failed', stage: 'add-worktree' });
-    expect(await fs.readFile(path.join(worktreePath, 'README.md'), 'utf8')).toBe('# add-race-repo\n');
+    expect(await fs.readFile(path.join(worktreePath, 'README.md'), 'utf8')).toBe(
+      '# add-race-repo\n'
+    );
   });
 
   it('failed post-checkout hook leaves no branch or worktree', async () => {

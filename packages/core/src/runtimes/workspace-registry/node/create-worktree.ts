@@ -180,9 +180,7 @@ export async function executeCreateWorktree(
       pathExistedBefore = await pathExistsStrict(execution.worktreePath);
       const addTarget = await pathIdentity(execution.worktreePath);
       const addWorktrees = await listWorktrees(exec);
-      if (
-        addWorktrees.some((worktree) => !worktree.prunable && worktree.identity === addTarget)
-      ) {
+      if (addWorktrees.some((worktree) => !worktree.prunable && worktree.identity === addTarget)) {
         pathExistedBefore = true;
       }
       if (!branchExistedBefore && branchOidForRollback === null && execution.baseRef !== null) {
