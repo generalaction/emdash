@@ -22,16 +22,13 @@ function externalToolEnv(): NodeJS.ProcessEnv {
   return process.platform === 'win32' ? withWindowsSafeExeSearchEnv(env, 'win32') : env;
 }
 
-export const execCommand = (
-  command: string,
-  opts?: { maxBuffer?: number; timeout?: number }
-): Promise<string> =>
+export const execCommand = (command: string): Promise<string> =>
   new Promise((resolve, reject) => {
     exec(
       command,
       {
-        maxBuffer: opts?.maxBuffer ?? 8 * 1024 * 1024,
-        timeout: opts?.timeout ?? 30_000,
+        maxBuffer: 8 * 1024 * 1024,
+        timeout: 30_000,
         env: externalToolEnv(),
         windowsHide: true,
       },
@@ -42,17 +39,13 @@ export const execCommand = (
     );
   });
 
-export const execFileCommand = (
-  file: string,
-  args: string[],
-  opts?: { timeout?: number }
-): Promise<void> =>
+export const execFileCommand = (file: string, args: string[]): Promise<void> =>
   new Promise((resolve, reject) => {
     execFile(
       file,
       args,
       {
-        timeout: opts?.timeout ?? 30_000,
+        timeout: 30_000,
         env: externalToolEnv(),
       },
       (error) => {
@@ -83,14 +76,14 @@ export const spawnDetachedCommand = (file: string, args: string[]): Promise<void
 const execFileOutput = (
   file: string,
   args: string[],
-  opts?: { maxBuffer?: number; timeout?: number; includeStderr?: boolean }
+  opts?: { timeout?: number; includeStderr?: boolean }
 ): Promise<string> =>
   new Promise((resolve, reject) => {
     execFile(
       file,
       args,
       {
-        maxBuffer: opts?.maxBuffer ?? 8 * 1024 * 1024,
+        maxBuffer: 8 * 1024 * 1024,
         timeout: opts?.timeout ?? 30_000,
         env: externalToolEnv(),
       },
@@ -127,7 +120,7 @@ console.log(result.join('\\n'))
 };
 
 const listInstalledFontsLinux = async (): Promise<string[]> => {
-  const stdout = await execCommand('fc-list : family', { timeout: 30_000 });
+  const stdout = await execCommand('fc-list : family');
   return dedupeAndSortFonts(stdout.split(/[\n,]/));
 };
 
