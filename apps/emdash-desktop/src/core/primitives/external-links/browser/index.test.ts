@@ -37,7 +37,9 @@ describe('openInPageFragment', () => {
     renderToStaticMarkup(
       createElement(
         ExternalLinkProvider,
-        { openExternalLink: openExternal } as unknown as ComponentProps<typeof ExternalLinkProvider>,
+        { openExternalLink: openExternal } as unknown as ComponentProps<
+          typeof ExternalLinkProvider
+        >,
         createElement(Probe)
       )
     );
