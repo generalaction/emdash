@@ -17,6 +17,7 @@ import {
   resetInstalledMcpServersLiveModelForTests,
   useInstalledMcpServersLiveModel,
 } from './live-model-hooks';
+import { McpServerIcon } from './mcpIcons';
 
 // Done-proof for the core wire seam: the mcp slice's client and live-model
 // hook run unmodified against a fake controller impl seeded through
@@ -101,6 +102,22 @@ describe('mcp slice through the wire seam', () => {
       notify.mockRestore();
       queries.clear();
     }
+  });
+
+  it('renders the catalog icon for a known server', async () => {
+    await act(async () =>
+      root.render(
+        <>
+          <McpServerIcon name="Asana" iconKey="asana" />
+          <McpServerIcon name="Unknown" iconKey="mcp_default" />
+        </>
+      )
+    );
+
+    const [known, fallback] = [...container.querySelectorAll('svg')].map((svg) => svg.outerHTML);
+    expect(fallback).toBeTruthy();
+    expect(known).toBeTruthy();
+    expect(known).not.toBe(fallback);
   });
 
   it('streams live-model updates into the slice hook', async () => {
