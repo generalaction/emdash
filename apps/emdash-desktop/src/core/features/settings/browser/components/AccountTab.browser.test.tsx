@@ -1,3 +1,4 @@
+import { toast } from '@emdash/ui/react/primitives';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, render } from 'vitest-browser-react';
@@ -5,16 +6,11 @@ import { page } from 'vitest/browser';
 import { AccountTab } from './AccountTab';
 
 const mocks = vi.hoisted(() => ({
-  toast: Object.assign(vi.fn(), { error: vi.fn(), warning: vi.fn() }),
   getSession: vi.fn(),
   signIn: vi.fn(),
   signOut: vi.fn(),
 }));
 
-vi.mock('@emdash/ui/react/primitives', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  useToast: () => ({ toast: mocks.toast }),
-}));
 vi.mock('@core/features/account/api/browser/client', () => ({
   getAccountClient: async () => ({
     getSession: mocks.getSession,
@@ -29,6 +25,10 @@ vi.mock('@core/features/integrations/api/browser/use-provider-accounts', () => (
 vi.mock('@core/manifests/browser/modal-api', () => ({
   useOpenModal: () => async () => ({ success: true }),
 }));
+
+// Spies instead of a mock of the UI package: that mock crashes the browser runner in large runs.
+const toastError = vi.spyOn(toast, 'error');
+const toastWarning = vi.spyOn(toast, 'warning');
 
 const user = { userId: 'u1', username: 'ada', avatarUrl: '', email: '' };
 
@@ -93,11 +93,11 @@ it('warns when sign-in succeeded but GitHub was not connected', async () => {
   await page.getByRole('button', { name: 'Create Account' }).click();
 
   await expect
-    .poll(() => mocks.toast.warning.mock.calls)
+    .poll(() => toastWarning.mock.calls)
     .toEqual([
       ['Signed in, but GitHub was not connected', { description: 'secure storage failed' }],
     ]);
-  expect(mocks.toast.error).not.toHaveBeenCalled();
+  expect(toastError).not.toHaveBeenCalled();
 });
 
 async function signOut() {
@@ -113,12 +113,12 @@ it('shows an error when sign-out fails', async () => {
   mocks.signOut.mockResolvedValue({ success: false, error: 'keychain is locked' });
   await signOut();
   await expect
-    .poll(() => mocks.toast.error.mock.calls)
+    .poll(() => toastError.mock.calls)
     .toEqual([['Sign out failed', { description: 'keychain is locked' }]]);
 });
 
 it('shows no error when sign-out succeeds', async () => {
   mocks.signOut.mockResolvedValue({ success: true });
   await signOut();
-  expect(mocks.toast.error).not.toHaveBeenCalled();
+  expect(toastError).not.toHaveBeenCalled();
 });
