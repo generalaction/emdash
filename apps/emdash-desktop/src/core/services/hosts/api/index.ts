@@ -1,6 +1,5 @@
 export {
   hostAvailabilityStateSchema,
-  hostReadySchema,
   type ExplicitRecoveryCause,
   type HostAvailability,
   type HostAvailabilityState,

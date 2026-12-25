@@ -11,7 +11,6 @@ import type {
   HostAvailability,
   HostAvailabilityState,
   HostReady,
-  HostWakeCause,
   RecoveryCause,
 } from '../api/availability';
 import { hostsContract } from '../api/contract';
@@ -60,12 +59,6 @@ export class HostAvailabilityService implements HostAvailability {
     else this.options.local.lease(host, owner);
   }
 
-  wake(host: HostRef, cause: HostWakeCause): void {
-    const id = sshConnectionIdOf(host);
-    if (id) this.options.revalidateRemote(id, cause);
-    else this.options.local.wake(host, cause);
-  }
-
   wakeDemanded(cause: BrowserHostWakeCause): void {
     this.options.wakeRemote(cause);
     this.options.local.wakeDemanded(cause);
@@ -94,11 +87,5 @@ export class HostAvailabilityService implements HostAvailability {
     const id = sshConnectionIdOf(host);
     if (id) this.options.revalidateRemote(id, 'online');
     else this.options.local.invalidate(host, issue);
-  }
-
-  suspend(host: HostRef): void {
-    const id = sshConnectionIdOf(host);
-    if (id) void this.options.remote(id).connection.disconnect();
-    else this.options.local.suspend(host);
   }
 }

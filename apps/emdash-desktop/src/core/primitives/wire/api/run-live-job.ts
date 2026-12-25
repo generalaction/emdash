@@ -24,7 +24,7 @@ export async function runLiveJob<Def extends LiveJobEndpointDef>(
     // Deliberately hand-rolled instead of `abortableWait`: abort here means
     // "request job.cancel() and keep awaiting the job's own settled result",
     // while abortableWait rejects the wait on abort and never runs its
-    // executor for a pre-aborted signal (renderer-shared-adoption ticket 05).
+    // executor for a pre-aborted signal.
     if (options.signal?.aborted) cancel();
     options.signal?.addEventListener('abort', cancel, { once: true });
     const unsubscribe = onProgress ? job.onProgress(onProgress) : undefined;
