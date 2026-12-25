@@ -29,12 +29,14 @@ describe('local plugin fs Windows retries', () => {
     const root = mkdtempSync(join(tmpdir(), 'plugin-fs-directory-'));
     const fs = createLocalPluginFs(root);
     const readFile = vi.spyOn(promises, 'readFile').mockRejectedValue(
-      Object.assign(new Error('sharing violation'), { code: 'EBUSY' })
+      Object.assign(new Error('sharing violation'), { code: 'EACCES' })
     );
-    const lstat = vi.spyOn(promises, 'lstat').mockResolvedValue({ isDirectory: () => true } as never);
+    const lstat = vi
+      .spyOn(promises, 'lstat')
+      .mockResolvedValue({ isDirectory: () => true } as never);
     const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
     try {
-      await expect(fs.read('settings.json')).rejects.toMatchObject({ code: 'EBUSY' });
+      await expect(fs.read('settings.json')).rejects.toMatchObject({ code: 'EACCES' });
       expect(readFile).toHaveBeenCalledOnce();
       expect(lstat).toHaveBeenCalledOnce();
     } finally {

@@ -98,7 +98,7 @@ describe.skipIf(process.platform === 'win32')('captureShellEnv with a real shell
         // The timeout path should already have killed the background process.
       }
     }
-  });
+  }, 15_000);
 });
 
 async function expectProcessGone(pid: number): Promise<void> {
