@@ -165,6 +165,11 @@ describe('ManagedHostConnection intent', () => {
 
     saveFails = true;
     await expect(driver.managed.pin()).resolves.toMatchObject({ success: false });
+    expect(driver.state).toMatchObject({
+      kind: 'unavailable',
+      recovery: 'blocked',
+      issue: { message: expect.stringContaining('Disk unavailable') },
+    });
     await driver.managed.restore();
     await vi.advanceTimersByTimeAsync(0);
     expect(establish).toHaveBeenCalledOnce();

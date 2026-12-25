@@ -292,8 +292,8 @@ export class HostConnectionSupervisor {
     }
   }
 
-  intentFailed(error: unknown): void {
-    this.intentReadFailed = true;
+  intentFailed(error: unknown, options: { fromRead?: boolean } = {}): void {
+    if (options.fromRead !== false) this.intentReadFailed = true;
     this.publish({
       kind: 'blocked',
       layer: 'ssh',
