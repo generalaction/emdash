@@ -463,14 +463,7 @@ export class TaskManagerStore {
           taskId,
           error,
         });
-        runInAction(() => {
-          const current = this.tasks.get(taskId);
-          if (current && isUnprovisioned(current)) {
-            current.phase = 'provision-error';
-            current.errorMessage = message;
-          }
-        });
-        return { kind: 'failed', message };
+        return this.failProvision(taskId, message);
       })
       .finally(() => {
         this._provisionPromises.delete(taskId);
@@ -478,6 +471,17 @@ export class TaskManagerStore {
 
     this._provisionPromises.set(taskId, promise);
     return promise;
+  }
+
+  private failProvision(taskId: string, message: string): TaskProvisionOutcome {
+    runInAction(() => {
+      const current = this.tasks.get(taskId);
+      if (current && isUnprovisioned(current)) {
+        current.phase = 'provision-error';
+        current.errorMessage = message;
+      }
+    });
+    return { kind: 'failed', message };
   }
 
   private async _doProvision(taskId: string): Promise<TaskProvisionOutcome> {
@@ -492,14 +496,7 @@ export class TaskManagerStore {
     const wsId = task.data.workspaceId;
     if (!wsId) {
       const message = 'This task does not have a workspace record and cannot be opened.';
-      runInAction(() => {
-        const current = this.tasks.get(taskId);
-        if (current && isUnprovisioned(current)) {
-          current.phase = 'provision-error';
-          current.errorMessage = message;
-        }
-      });
-      return { kind: 'failed', message };
+      return this.failProvision(taskId, message);
     }
 
     // Activation gates on registry/outbox state, then assembles and registers the task session.
@@ -522,14 +519,7 @@ export class TaskManagerStore {
 
     if (!result.success) {
       const message = formatProvisionWorkspaceError(result.error);
-      runInAction(() => {
-        const current = this.tasks.get(taskId);
-        if (current && isUnprovisioned(current)) {
-          current.phase = 'provision-error';
-          current.errorMessage = message;
-        }
-      });
-      return { kind: 'failed', message };
+      return this.failProvision(taskId, message);
     }
 
     const taskBeforeTransition = this.tasks.get(taskId);
