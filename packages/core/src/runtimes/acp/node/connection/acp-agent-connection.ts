@@ -179,4 +179,3 @@ function failClosedBeforeReady(closed: ProcessClosed): never {
     `ACP agent process exited before initialize completed (code ${closed.exitCode ?? 'null'})`
   );
 }
-
