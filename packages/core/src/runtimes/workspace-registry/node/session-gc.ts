@@ -113,33 +113,42 @@ export async function killSessionsUnderPath(
   path: HostAbsolutePath
 ): Promise<Result<SessionCleanupReport, SessionCleanupError>> {
   const targets = await resolveSessionTargets(clients, path);
+  let firstFailure: string | null = null;
 
   for (const conversationId of targets.acpConversationIds) {
-    const result = await clients.acp.terminate({ conversationId });
-    if (!result.success && !isMissingError(result.error)) {
-      return sessionError(
-        `Failed to kill ACP session ${conversationId}: ${errorMessage(result.error)}`
-      );
+    try {
+      const result = await clients.acp.terminate({ conversationId });
+      if (!result.success && !isMissingError(result.error) && firstFailure === null) {
+        firstFailure = `Failed to kill ACP session ${conversationId}: ${errorMessage(result.error)}`;
+      }
+    } catch (error) {
+      firstFailure ??= `Failed to kill ACP session ${conversationId}: ${errorMessage(error)}`;
     }
   }
 
   for (const conversationId of targets.tuiConversationIds) {
-    const result = await clients.tuiAgents.delete({ conversationId });
-    if (!result.success && !isMissingError(result.error)) {
-      return sessionError(
-        `Failed to delete TUI session ${conversationId}: ${errorMessage(result.error)}`
-      );
+    try {
+      const result = await clients.tuiAgents.delete({ conversationId });
+      if (!result.success && !isMissingError(result.error) && firstFailure === null) {
+        firstFailure = `Failed to delete TUI session ${conversationId}: ${errorMessage(result.error)}`;
+      }
+    } catch (error) {
+      firstFailure ??= `Failed to delete TUI session ${conversationId}: ${errorMessage(error)}`;
     }
   }
 
   for (const key of targets.terminalKeys) {
-    const result = await clients.terminals.kill({ key });
-    if (!result.success && !isMissingError(result.error)) {
-      return sessionError(
-        `Failed to kill terminal session ${key.id}: ${errorMessage(result.error)}`
-      );
+    try {
+      const result = await clients.terminals.kill({ key });
+      if (!result.success && !isMissingError(result.error) && firstFailure === null) {
+        firstFailure = `Failed to kill terminal session ${key.id}: ${errorMessage(result.error)}`;
+      }
+    } catch (error) {
+      firstFailure ??= `Failed to kill terminal session ${key.id}: ${errorMessage(error)}`;
     }
   }
+
+  if (firstFailure !== null) return sessionError(firstFailure);
 
   return ok({
     acpSessions: targets.acpConversationIds.length,

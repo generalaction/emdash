@@ -236,7 +236,7 @@ export function AgentSignInModal({
             </div>
           )}
           {error && (
-            <div className="text-destructive absolute inset-0 bg-background p-4 text-sm">
+            <div className="absolute inset-0 bg-background p-4 text-sm text-destructive">
               {error}
             </div>
           )}
@@ -290,7 +290,7 @@ export function createLoginTerminal(
 }
 
 function styleLoginTerminal(terminal: Terminal): void {
-  const element = (terminal as unknown as { element?: HTMLElement }).element;
+  const { element } = terminal;
   if (!element) return;
   element.style.width = '100%';
   element.style.height = '100%';

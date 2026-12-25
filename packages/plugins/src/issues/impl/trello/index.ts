@@ -1,9 +1,9 @@
 import { err, ok } from '@emdash/shared';
-import { toIntegrationError } from '../../../integrations/helpers/error';
 import { mapWithConcurrency } from '../../../integrations/helpers/map-with-concurrency';
 import type { ConnectedIntegrationHostContext } from '../../../integrations/host';
 import {
   createTrelloClient,
+  mapTrelloError,
   readTrelloCredentials,
 } from '../../../integrations/impl/trello/client';
 import { clampIssueLimit, normalizeSearchTerm } from '../../helpers/provider-inputs';
@@ -50,7 +50,7 @@ export async function listIssues(
     return ok(issues.slice(0, sanitizedLimit));
   } catch (error) {
     host.log.warn('Trello listIssues failed', { error });
-    return err(toIntegrationError(error, 'Trello', 'Unable to fetch Trello cards.'));
+    return err(mapTrelloError(error, 'Unable to fetch Trello cards.'));
   }
 }
 
@@ -85,7 +85,7 @@ export async function searchIssues(
     return ok(issues);
   } catch (error) {
     host.log.warn('Trello searchIssues failed', { error });
-    return err(toIntegrationError(error, 'Trello', 'Unable to search Trello cards.'));
+    return err(mapTrelloError(error, 'Unable to search Trello cards.'));
   }
 }
 
@@ -110,7 +110,7 @@ export async function getIssue(
     return ok({ ...toIssueData(card), context: formatTrelloContext(card) });
   } catch (error) {
     host.log.warn('Trello getIssue failed', { error });
-    return err(toIntegrationError(error, 'Trello', 'Unable to fetch Trello card context.'));
+    return err(mapTrelloError(error, 'Unable to fetch Trello card context.'));
   }
 }
 
