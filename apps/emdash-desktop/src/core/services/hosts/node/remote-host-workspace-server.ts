@@ -1,10 +1,10 @@
-import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
 import { isNewerRelease, type WireInitializeResult } from '@emdash/core/workspace-server';
 import { ok, err, type Result } from '@emdash/shared';
 import type { Scope } from '@emdash/shared/concurrency';
 import { throwIfAborted } from '@emdash/shared/scheduling';
 import { runWithTimeout, systemClock, TimeoutError } from '@emdash/shared/scheduling';
 import { cell, derived, snapshot, type Readable } from '@emdash/wire/state';
+import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
 import type { HostServerState } from '../api/contract';
 import type { HostWorkspaceServer } from '../api/node/host-workspace-server';
 import type { HostStateModel } from './state-model';

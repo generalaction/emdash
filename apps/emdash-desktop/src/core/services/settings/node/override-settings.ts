@@ -1,7 +1,7 @@
-import type { AppDb } from '@core/services/app-db/node/db';
-import { appSettings } from '@core/services/app-db/node/schema';
 import { eq } from 'drizzle-orm';
 import type { ZodType } from 'zod';
+import type { AppDb } from '@core/services/app-db/node/db';
+import { appSettings } from '@core/services/app-db/node/schema';
 import { computeDelta, mergeDeep } from './utils';
 
 export class OverrideSettings<TConfig extends object> {
