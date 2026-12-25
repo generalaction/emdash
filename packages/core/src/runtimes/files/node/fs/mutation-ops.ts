@@ -71,23 +71,29 @@ export async function moveBetweenRoots(
   }
   const destination = await to.root.paths.resolveDestination(to.path);
   if (!destination.success) return destination;
-  const available = await destinationAvailable(
-    destination.data.absolutePath,
-    destination.data.path,
-    source.data.absolutePath
-  );
-  if (!available.success) return available;
-  return from.root.runFileMutation(source.data.absolutePath, async () => {
-    try {
-      await rename(source.data.absolutePath, destination.data.absolutePath);
-      return ok({
-        source: [{ kind: 'delete', path: source.data.path } as const],
-        target: [{ kind: 'create', path: destination.data.path } as const],
-      });
-    } catch (error) {
-      return err(toFsError(error, source.data.path));
+  return withMutationLocks(
+    [
+      { root: from.root, path: source.data.absolutePath },
+      { root: to.root, path: destination.data.absolutePath },
+    ],
+    async () => {
+      const available = await destinationAvailable(
+        destination.data.absolutePath,
+        destination.data.path,
+        source.data.absolutePath
+      );
+      if (!available.success) return available;
+      try {
+        await rename(source.data.absolutePath, destination.data.absolutePath);
+        return ok({
+          source: [{ kind: 'delete', path: source.data.path } as const],
+          target: [{ kind: 'create', path: destination.data.path } as const],
+        });
+      } catch (error) {
+        return err(toFsError(error, source.data.path));
+      }
     }
-  });
+  );
 }
 
 /** Copies an entry between two (possibly identical) operational roots. */
@@ -113,24 +119,60 @@ export async function copyBetweenRoots(
       message: 'A directory cannot be copied into itself',
     });
   }
-  const available = await destinationAvailable(
-    destination.data.absolutePath,
-    destination.data.path
-  );
-  if (!available.success) return available;
-  return from.root.runFileMutation(source.data.absolutePath, async () => {
-    try {
-      await cp(source.data.absolutePath, destination.data.absolutePath, {
-        recursive: true,
-        force: false,
-        errorOnExist: true,
-        verbatimSymlinks: true,
-      });
-      return ok({ target: [{ kind: 'create', path: destination.data.path } as const] });
-    } catch (error) {
-      return err(toFsError(error, source.data.path));
+  return withMutationLocks(
+    [
+      { root: from.root, path: source.data.absolutePath },
+      { root: to.root, path: destination.data.absolutePath },
+    ],
+    async () => {
+      const available = await destinationAvailable(
+        destination.data.absolutePath,
+        destination.data.path
+      );
+      if (!available.success) return available;
+      try {
+        await cp(source.data.absolutePath, destination.data.absolutePath, {
+          recursive: true,
+          force: false,
+          errorOnExist: true,
+          verbatimSymlinks: true,
+        });
+        return ok({ target: [{ kind: 'create', path: destination.data.path } as const] });
+      } catch (error) {
+        return err(toFsError(error, source.data.path));
+      }
     }
-  });
+  );
+}
+
+type MutationLock = Readonly<{ root: RootResource; path: string }>;
+
+function withMutationLocks<T>(locks: readonly MutationLock[], run: () => Promise<T>): Promise<T> {
+  const ordered = [...locks]
+    .sort(
+      (left, right) =>
+        compareStrings(left.path, right.path) ||
+        compareStrings(left.root.identity.rootId, right.root.identity.rootId)
+    )
+    .filter(
+      (lock, index, all) =>
+        index === 0 ||
+        lock.path !== all[index - 1]?.path ||
+        lock.root.identity.rootId !== all[index - 1]?.root.identity.rootId
+    );
+
+  const acquire = (index: number): Promise<T> => {
+    const lock = ordered[index];
+    if (!lock) return run();
+    return lock.root.runFileMutation(lock.path, () => acquire(index + 1));
+  };
+  return acquire(0);
+}
+
+function compareStrings(left: string, right: string): number {
+  if (left < right) return -1;
+  if (left > right) return 1;
+  return 0;
 }
 
 export async function deleteInRoot(

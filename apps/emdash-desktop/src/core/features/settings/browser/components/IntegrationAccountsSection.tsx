@@ -4,9 +4,15 @@ import { IntegrationIcon } from '@core/features/integrations/contributions/brows
 import { useIntegrationsContext } from '@core/features/integrations/contributions/browser/integrations-provider';
 import { getProjectsWireClient } from '@core/features/projects/api/browser/client';
 import { useOpenModal } from '@core/manifests/browser/modal-api';
+import { log } from '@core/primitives/logging/browser/logger';
 import type { ProviderAccountSummary } from '@core/primitives/provider-accounts/api';
 import { providerCredentialSourceLabel } from '@core/primitives/provider-accounts/browser/account-label';
 import type { IntegrationItem } from './IntegrationsCard';
+
+/** A call that never reached the account service, reported like a failed one. */
+function rejectedMutation(error: unknown) {
+  return { success: false as const, error: error instanceof Error ? error.message : undefined };
+}
 
 /**
  * Connected-account rows for one provider — GitHub included: every provider's
@@ -35,7 +41,9 @@ export function IntegrationAccountRows({
       : account.displayName;
 
   const setDefault = async (account: ProviderAccountSummary) => {
-    const result = await setDefaultIntegrationAccount(integration.id, account.accountId);
+    const result = await setDefaultIntegrationAccount(integration.id, account.accountId).catch(
+      rejectedMutation
+    );
     if (!result.success) {
       toast.error('Unable to update default account', { description: result.error });
       return;
@@ -58,7 +66,10 @@ export function IntegrationAccountRows({
         const projectLabel = count === 1 ? '1 project' : `${count} projects`;
         description = `This account is used by ${projectLabel}. Removing it will disable ${integration.name} features for those projects until another account is assigned.`;
       }
-    } catch {}
+    } catch (error) {
+      log.warn('Failed to count projects using an integration account', { error });
+      description += ' Emdash could not check which projects use this account.';
+    }
 
     const outcome = await openConfirmRemove({
       title: `Remove ${accountLabel(account)}?`,
@@ -66,7 +77,9 @@ export function IntegrationAccountRows({
       confirmLabel: 'Remove',
     });
     if (!outcome.success) return;
-    const result = await disconnectIntegration(integration.id, account.accountId);
+    const result = await disconnectIntegration(integration.id, account.accountId).catch(
+      rejectedMutation
+    );
     if (!result.success) {
       toast.error('Unable to remove account', { description: result.error });
       return;
@@ -122,27 +135,29 @@ export function IntegrationAccountRows({
             </div>
             {accounts.length > 1 ? (
               <Tooltip.Root>
-                <Tooltip.Trigger>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    icon
-                    disabled={mutating}
-                    onClick={account.isDefault ? undefined : () => void setDefault(account)}
-                    aria-label={
-                      account.isDefault
-                        ? `${accountLabel(account)} is the default ${integration.name} account`
-                        : `Set ${accountLabel(account)} as default ${integration.name} account`
-                    }
-                  >
-                    {account.isDefault ? (
-                      <CircleCheck className="text-foreground" />
-                    ) : (
-                      <Circle className="text-foreground-muted" />
-                    )}
-                  </Button>
-                </Tooltip.Trigger>
+                <Tooltip.Trigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      icon
+                      disabled={mutating}
+                      onClick={account.isDefault ? undefined : () => void setDefault(account)}
+                      aria-label={
+                        account.isDefault
+                          ? `${accountLabel(account)} is the default ${integration.name} account`
+                          : `Set ${accountLabel(account)} as default ${integration.name} account`
+                      }
+                    >
+                      {account.isDefault ? (
+                        <CircleCheck className="text-foreground" />
+                      ) : (
+                        <Circle className="text-foreground-muted" />
+                      )}
+                    </Button>
+                  }
+                />
                 <Tooltip.Content side="top">
                   {account.isDefault ? 'Default account' : 'Set as default'}
                 </Tooltip.Content>
@@ -150,45 +165,49 @@ export function IntegrationAccountRows({
             ) : null}
             {integration.canReconnect ? (
               <Tooltip.Root>
-                <Tooltip.Trigger>
+                <Tooltip.Trigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      icon
+                      disabled={mutating}
+                      onClick={() => {
+                        void openIntegrationSetup({
+                          integration: integration.id,
+                          accountId: account.accountId,
+                          displayName:
+                            account.displayName !== account.accountId
+                              ? account.displayName
+                              : undefined,
+                        });
+                      }}
+                      aria-label={`Reconnect ${accountLabel(account)}`}
+                    >
+                      <RefreshCw />
+                    </Button>
+                  }
+                />
+                <Tooltip.Content side="top">Reconnect account</Tooltip.Content>
+              </Tooltip.Root>
+            ) : null}
+            <Tooltip.Root>
+              <Tooltip.Trigger
+                render={
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
                     icon
                     disabled={mutating}
-                    onClick={() => {
-                      void openIntegrationSetup({
-                        integration: integration.id,
-                        accountId: account.accountId,
-                        displayName:
-                          account.displayName !== account.accountId
-                            ? account.displayName
-                            : undefined,
-                      });
-                    }}
-                    aria-label={`Reconnect ${accountLabel(account)}`}
+                    onClick={() => void confirmRemove(account)}
+                    aria-label={`Remove ${accountLabel(account)}`}
                   >
-                    <RefreshCw />
+                    <X />
                   </Button>
-                </Tooltip.Trigger>
-                <Tooltip.Content side="top">Reconnect account</Tooltip.Content>
-              </Tooltip.Root>
-            ) : null}
-            <Tooltip.Root>
-              <Tooltip.Trigger>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  icon
-                  disabled={mutating}
-                  onClick={() => void confirmRemove(account)}
-                  aria-label={`Remove ${accountLabel(account)}`}
-                >
-                  <X />
-                </Button>
-              </Tooltip.Trigger>
+                }
+              />
               <Tooltip.Content side="top">Remove account</Tooltip.Content>
             </Tooltip.Root>
           </div>

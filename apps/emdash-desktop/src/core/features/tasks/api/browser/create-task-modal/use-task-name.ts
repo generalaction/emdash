@@ -18,8 +18,9 @@ export function useTaskName(opts?: {
   isPending?: boolean;
   resetKey?: unknown;
   initialName?: string;
+  preserveCapitalization?: boolean;
 }): TaskNameState {
-  const { generatedName, isPending = false, resetKey } = opts ?? {};
+  const { generatedName, isPending = false, resetKey, preserveCapitalization = false } = opts ?? {};
   const [taskName, setTaskName] = useState('');
   const [showSlugHint, setShowSlugHint] = useState(false);
   const [prevResetKey, setPrevResetKey] = useState(resetKey);
@@ -31,12 +32,15 @@ export function useTaskName(opts?: {
     setShowSlugHint(false);
   }
 
-  const handleTaskNameChange = useCallback((value: string) => {
-    const transformed = liveTransformTaskName(value);
-    setTaskName(transformed);
-    const hasDroppedChars = /[^a-z0-9\s-]/i.test(value);
-    setShowSlugHint(hasDroppedChars);
-  }, []);
+  const handleTaskNameChange = useCallback(
+    (value: string) => {
+      const transformed = liveTransformTaskName(value, { preserveCapitalization });
+      setTaskName(transformed);
+      const hasDroppedChars = /[^a-z0-9\s-]/i.test(value);
+      setShowSlugHint(hasDroppedChars);
+    },
+    [preserveCapitalization]
+  );
 
   const placeholder = generatedName ?? '';
   const effectiveTaskName = taskName.trim() || generatedName || '';

@@ -318,6 +318,77 @@ describe('createAgentsWireController', () => {
     unsubscribe?.();
     await lease?.release();
   });
+
+  describe('updateSettings', () => {
+    type Config = { env?: Record<string, string> };
+
+    /** Stores like the settings service: reads the record of all agents, then writes it back. */
+    function setup(options: { beforeWrite?: () => Promise<void>; hangHostRefresh?: boolean } = {}) {
+      let record: Record<string, Config> = {};
+      let { beforeWrite } = options;
+      const updateSettings = async (id: string, config: Config) => {
+        const next = { ...record, [id]: config };
+        const wait = beforeWrite;
+        beforeWrite = undefined;
+        await wait?.();
+        record = next;
+      };
+      const invalidateAuthStatus = vi.fn(() =>
+        options.hangHostRefresh ? new Promise<void>(() => {}) : Promise.resolve()
+      );
+      const controller = createAgentsWireController({
+        providerSettings: {
+          getItem: async (id: string) => record[id],
+          getAll: async () => record,
+        } as never,
+        logger: noopLogger,
+        operations: { updateSettings } as never,
+        runtimes: {
+          client: async () =>
+            ok({ agentConfig: { invalidateAuthStatus, refreshMcpServers: async () => {} } }),
+        } as never,
+      });
+      const save = (id: string, key: string) =>
+        controller.call('updateSettings', { host: remoteHost, id, config: { env: { KEY: key } } });
+      return { save, invalidateAuthStatus, stored: (id: string) => record[id]?.env?.KEY };
+    }
+
+    const nextTask = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+    it('ends with the newer value when two saves overlap', async () => {
+      const slowWrite = deferred<void>();
+      const { save, stored } = setup({ beforeWrite: () => slowWrite.promise });
+
+      const saves = [save('claude', 'older'), save('claude', 'newer')];
+      await nextTask();
+      slowWrite.resolve();
+      await Promise.all(saves);
+
+      expect(stored('claude')).toBe('newer');
+    });
+
+    it('keeps both values when two agents are saved at once', async () => {
+      const slowWrite = deferred<void>();
+      const { save, stored } = setup({ beforeWrite: () => slowWrite.promise });
+
+      const saves = [save('claude', 'one'), save('codex', 'two')];
+      await nextTask();
+      slowWrite.resolve();
+      await Promise.all(saves);
+
+      expect([stored('claude'), stored('codex')]).toEqual(['one', 'two']);
+    });
+
+    it('stores the next save while the host refresh of the previous one never settles', async () => {
+      const { save, stored, invalidateAuthStatus } = setup({ hangHostRefresh: true });
+
+      void save('claude', 'older');
+      await vi.waitFor(() => expect(invalidateAuthStatus).toHaveBeenCalledOnce());
+      void save('claude', 'newer');
+
+      await vi.waitFor(() => expect(stored('claude')).toBe('newer'));
+    });
+  });
 });
 
 function loginSource(update: unknown): LiveSource {

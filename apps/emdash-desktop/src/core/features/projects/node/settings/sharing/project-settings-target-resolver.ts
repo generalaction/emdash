@@ -55,16 +55,9 @@ async function resolveTaskTarget(
   task: TaskTargetRow
 ): Promise<ProjectSettingsResolvedTarget | null> {
   let targetPath: string | null = null;
-  let files: FilesClientScope | null = null;
-  let configPath: string | null = null;
 
   if (task.workspaceId) {
-    const identity = await workspaceIdentity.resolve(task.workspaceId);
-    if (identity) {
-      targetPath = identity.path;
-      files = filesClientScope(project.files.client, identity.path);
-      configPath = project.configPathForDirectory(identity.path);
-    }
+    targetPath = (await workspaceIdentity.resolve(task.workspaceId))?.path ?? null;
   }
 
   const provisionedBranch = getProvisionedWorkspaceBranch({
@@ -78,7 +71,6 @@ async function resolveTaskTarget(
   }
   if (!targetPath) return null;
   if (targetPath === project.repoPath) return null;
-  const resolvedFiles = files ?? project.files;
 
   return {
     type: 'task',
@@ -86,8 +78,8 @@ async function resolveTaskTarget(
     label: task.name,
     path: targetPath,
     ...(task.workspaceId ? { sourceWorkspaceId: task.workspaceId } : {}),
-    files: resolvedFiles,
-    configPath: configPath ?? project.configPathForDirectory(targetPath),
+    files: filesClientScope(project.files.client, targetPath),
+    configPath: project.configPathForDirectory(targetPath),
   };
 }
 

@@ -83,5 +83,6 @@ export function useAppSettingsKey<K extends AppSettingsKey>(key: K) {
     updateAsync: updateMutation.mutateAsync,
     reset: resetMutation.mutate,
     resetField: (field: keyof AppSettings[K]) => resetFieldMutation.mutate(field),
+    resetFieldAsync: resetFieldMutation.mutateAsync,
   };
 }

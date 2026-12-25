@@ -25,8 +25,12 @@ export function useCreateTaskState(
   initialLinkedType: LinkedType = null,
   initialWorkspaceId?: string
 ) {
-  const { autoGenerateName, createBranchAndWorktree, includeIssueContextByDefault } =
-    useTaskSettings();
+  const {
+    autoGenerateName,
+    createBranchAndWorktree,
+    includeIssueContextByDefault,
+    preserveNameCapitalization,
+  } = useTaskSettings();
 
   const [linkedType, setLinkedTypeRaw] = useState<LinkedType>(initialPR ? 'pr' : initialLinkedType);
   const [selectedIssue, setLinkedIssueRaw] = useState<LinkedIssue | null>(null);
@@ -115,6 +119,7 @@ export function useCreateTaskState(
     generatedName,
     isPending,
     resetKey: projectId,
+    preserveCapitalization: preserveNameCapitalization,
   });
 
   const workspaceConfig = useWorkspaceConfig({
