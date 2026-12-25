@@ -118,7 +118,7 @@ export async function getIssue(
     return ok({
       ...toIssueData(page),
       context: await formatNotionContext(blocks, {
-        fetchChildren: async (blockId) => {
+        fetchChildren: async (blockId, maxBlocks = Number.POSITIVE_INFINITY) => {
           const children: Array<BlockObjectResponse | PartialBlockObjectResponse> = [];
           let childCursor: string | null | undefined;
 
@@ -128,7 +128,8 @@ export async function getIssue(
               page_size: NOTION_PAGE_SIZE,
               ...(childCursor ? { start_cursor: childCursor } : {}),
             });
-            children.push(...response.results);
+            children.push(...response.results.slice(0, maxBlocks - children.length));
+            if (children.length >= maxBlocks) break;
             childCursor = response.has_more ? response.next_cursor : null;
           } while (childCursor);
 

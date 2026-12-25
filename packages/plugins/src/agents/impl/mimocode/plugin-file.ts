@@ -84,7 +84,7 @@ function toEmdashPayload(event, sessionId) {
     return undefined;
   }
 
-  const status = event.properties?.status?.type;
+  const status = event.properties?.status?.type ?? event.data?.status?.type;
   if (
     status === 'busy' ||
     event.type === 'session.busy' ||

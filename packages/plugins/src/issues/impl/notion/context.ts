@@ -4,7 +4,7 @@ import { richTextPlainText } from './mapper';
 type NotionBlock = BlockObjectResponse | PartialBlockObjectResponse;
 
 type ContextOptions = {
-  fetchChildren?: (blockId: string) => Promise<NotionBlock[]>;
+  fetchChildren?: (blockId: string, maxBlocks?: number) => Promise<NotionBlock[]>;
   maxDepth?: number;
   maxBlocks?: number;
 };
@@ -69,7 +69,7 @@ async function renderBlocks(
 
     if (state.nestedCount >= options.maxBlocks) {
       state.omitted = true;
-      break;
+      continue;
     }
 
     if (!id) {
@@ -79,8 +79,9 @@ async function renderBlocks(
 
     let children: NotionBlock[];
     try {
-      children = await options.fetchChildren(id);
+      children = await options.fetchChildren(id, options.maxBlocks - state.nestedCount);
     } catch {
+      state.nestedCount += 1;
       lines.push(NESTED_READ_NOTE);
       continue;
     }
