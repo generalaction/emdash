@@ -63,7 +63,9 @@ export class ContentResource {
       this.root,
       this.identity.path,
       Buffer.from(context.input.content, 'utf8'),
-      context.input.precondition
+      context.input.precondition,
+      // The content state is decoded text without the mark, so the writer cannot know about it.
+      { keepByteOrderMark: true }
     );
     if (result.success)
       await context.observed('content', this.refresh({ mutationId: context.mutationId }));
