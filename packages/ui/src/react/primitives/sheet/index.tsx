@@ -98,19 +98,13 @@ function SheetBody({
   className,
   children,
   style,
-  maxHeight,
-  topFade = true,
 }: {
   className?: string;
   children?: React.ReactNode;
   style?: React.CSSProperties;
-  maxHeight?: number | string;
-  topFade?: boolean;
 }) {
   return (
     <ScrollContainer
-      maxHeight={maxHeight}
-      topFade={topFade}
       style={{ minHeight: 0, flex: '1 1 0%', ...style }}
       viewportClassName={cx(styles.sheetBody, className)}
     >
@@ -132,7 +126,6 @@ function SheetFooter({ className, children, ...props }: React.ComponentProps<'di
 export const Sheet = {
   Root: SheetRoot,
   Trigger: SheetTrigger,
-  Portal: SheetPortal,
   Close: SheetClose,
   Content: SheetContent,
   Header: SheetHeader,

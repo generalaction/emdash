@@ -143,8 +143,6 @@ export const WithSelection: Story = {
     onNavigate: noop,
     onSelect: noop,
     onCreateFolder: noop,
-    onCancel: noop,
-    onConfirm: noop,
   },
   render: (args) => (
     <div style={{ width: '34rem' }}>
@@ -172,7 +170,6 @@ function MockDirectorySelector({
   const [fsState, setFsState] = React.useState(() => cloneFs(fs));
   const [selectedPath, setSelectedPath] = React.useState<string | null>(null);
   const [listing, setListing] = React.useState<DirectoryListing>({ status: 'loading' });
-  const [confirmedPath, setConfirmedPath] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     setSelectedPath(null);
@@ -221,13 +218,8 @@ function MockDirectorySelector({
         onNavigate={history.navigate}
         onSelect={setSelectedPath}
         onCreateFolder={createFolder}
-        onCancel={() => setSelectedPath(null)}
-        onConfirm={setConfirmedPath}
         separator={separator}
       />
-      {confirmedPath && (
-        <p style={{ margin: 0, fontSize: '0.75rem', opacity: 0.7 }}>Confirmed: {confirmedPath}</p>
-      )}
     </div>
   );
 }

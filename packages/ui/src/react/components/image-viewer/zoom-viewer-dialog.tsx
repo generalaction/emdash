@@ -29,7 +29,7 @@ const DEFAULT_ZOOM_BOUNDS: ZoomBounds = {
 
 export interface ZoomViewerApi {
   /** Re-centers and rescales the content so it fits the viewport. */
-  fitToView: (animationTime?: number) => void;
+  fitToView: () => void;
 }
 
 export interface ZoomViewerDialogProps {
@@ -194,9 +194,7 @@ export function ZoomViewerDialog({
                   contentStyle={{ height: 'fit-content', width: 'fit-content' }}
                 >
                   {typeof children === 'function'
-                    ? children({
-                        fitToView: (animationTime = 0) => fitToView(controls, animationTime),
-                      })
+                    ? children({ fitToView: () => fitToView(controls) })
                     : children}
                 </TransformComponent>
               </div>

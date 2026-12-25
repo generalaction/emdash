@@ -59,12 +59,11 @@ export {
 } from './file-tree/file-tree-header';
 export {
   SearchResultsTree,
-  type HighlightSegment,
   type SearchResultFile,
   type SearchResultMatch,
   type SearchResultRange,
   type SearchResultsTreeProps,
-} from './search-results-tree';
+} from './search-results-tree/search-results-tree';
 export {
   ancestorPathsFor,
   buildFileTreeNodes,

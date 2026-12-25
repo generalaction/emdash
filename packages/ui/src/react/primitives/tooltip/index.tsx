@@ -13,10 +13,6 @@ function TooltipProvider({ delay = 0, ...props }: TooltipPrimitive.Provider.Prop
   return <TooltipPrimitive.Provider delay={delay} {...props} />;
 }
 
-function TooltipRoot({ ...props }: TooltipPrimitive.Root.Props) {
-  return <TooltipPrimitive.Root data-slot="tooltip" {...props} />;
-}
-
 function TooltipTrigger({ ...props }: TooltipPrimitive.Trigger.Props) {
   return <TooltipPrimitive.Trigger data-slot="tooltip-trigger" {...props} />;
 }
@@ -58,7 +54,7 @@ function TooltipContent({
 
 export const Tooltip = {
   Provider: TooltipProvider,
-  Root: TooltipRoot,
+  Root: TooltipPrimitive.Root,
   Trigger: TooltipTrigger,
   Content: TooltipContent,
 };
