@@ -27,15 +27,9 @@ export function npmDependency(opts: {
   /** Binary names to probe; defaults to [opts.id]. */
   binaryNames?: string[];
   installFlags?: string;
-  /** @deprecated Package-manager install metadata is no longer used. */
-  versionSuffix?: string;
   recommended?: boolean;
   /** Optional link to documentation shown in the UI. */
   installDocs?: string;
-  /** @deprecated Version probes are no longer part of HostDependencies. */
-  skipVersionProbe?: boolean;
-  /** @deprecated Version probes are no longer part of HostDependencies. */
-  versionArgs?: string[];
   extraOptions?: InstallCommandsInput;
   updateCommand?: HostDependencyUpdateCommand;
 }): HostDependencyDescriptor {
