@@ -23,8 +23,6 @@ const externalizeDep = (name: string) => new RegExp(`^${escapeRegExp(name)}(/|$)
 const externalDeps = [
   ...Object.keys(pkg.dependencies ?? {}),
   ...Object.keys(pkg.peerDependencies ?? {}),
-  // Imported directly in src but provided transitively via @tanstack/react-form.
-  '@tanstack/react-store',
 ].map(externalizeDep);
 
 // @vitejs/plugin-react is intentionally omitted from the lib build: Vite transforms JSX itself

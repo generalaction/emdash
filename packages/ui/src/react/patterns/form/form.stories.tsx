@@ -1,4 +1,5 @@
 import { Box } from '@react/primitives/box';
+import { Button } from '@react/primitives/button';
 import { SeparatedList } from '@react/primitives/separated-list';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { cx } from '@styles/utilities/cx';
@@ -25,9 +26,6 @@ function VerticalFormDemo() {
       name: '',
       email: '',
       port: 22,
-      notes: '',
-      authType: 'password',
-      provider: '',
     },
     validators: {
       onSubmit: ({ value }) => {
@@ -76,43 +74,9 @@ function VerticalFormDemo() {
 
           <form.AppField name="port">{(f) => <f.NumberField label="Port" />}</form.AppField>
 
-          <form.AppField name="authType">
-            {(f) => (
-              <f.RadioGroupField
-                label="Authentication"
-                layout="row"
-                options={[
-                  { value: 'password', label: 'Password' },
-                  { value: 'key', label: 'SSH key' },
-                  { value: 'agent', label: 'Agent' },
-                ]}
-              />
-            )}
-          </form.AppField>
-
-          <form.AppField name="provider">
-            {(f) => (
-              <f.ComboboxSelectField
-                label="Provider (combobox)"
-                placeholder="Select a provider…"
-                searchPlaceholder="Search providers…"
-                options={[
-                  { value: 'claude', label: 'Claude' },
-                  { value: 'gpt', label: 'GPT-4o' },
-                  { value: 'gemini', label: 'Gemini' },
-                  { value: 'codex', label: 'Codex' },
-                ]}
-              />
-            )}
-          </form.AppField>
-
-          <form.AppField name="notes">
-            {(f) => <f.TextareaField label="Notes" placeholder="Optional notes…" />}
-          </form.AppField>
-
-          <form.AppForm>
-            <form.SubmitButton>Save</form.SubmitButton>
-          </form.AppForm>
+          <Button type="submit" variant="primary">
+            Save
+          </Button>
         </Box>
       </form>
     </Box>
@@ -154,9 +118,9 @@ function InvalidFormDemo() {
           <form.AppField name="email">
             {(f) => <f.TextField label="Email" type="email" placeholder="you@example.com" />}
           </form.AppField>
-          <form.AppForm>
-            <form.SubmitButton>Submit</form.SubmitButton>
-          </form.AppForm>
+          <Button type="submit" variant="primary">
+            Submit
+          </Button>
         </Box>
       </form>
     </Box>
@@ -174,7 +138,6 @@ function SettingsPanelDemo() {
     defaultValues: {
       telemetry: true,
       betaFeatures: false,
-      theme: 'system',
       displayName: 'David',
     },
     onSubmit: () => {},
@@ -198,21 +161,6 @@ function SettingsPanelDemo() {
               <f.SwitchField
                 label="Beta features"
                 description="Enable experimental functionality."
-              />
-            )}
-          </form.AppField>
-
-          <form.AppField name="theme">
-            {(f) => (
-              <f.SelectField
-                orientation="horizontal"
-                label="Theme"
-                description="Appearance of the interface."
-                options={[
-                  { value: 'system', label: 'System' },
-                  { value: 'light', label: 'Light' },
-                  { value: 'dark', label: 'Dark' },
-                ]}
               />
             )}
           </form.AppField>
