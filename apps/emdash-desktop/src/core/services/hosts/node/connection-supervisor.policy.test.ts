@@ -106,7 +106,12 @@ describe('Host supervisor lifecycle policy', () => {
       throw new SshConnectionFailure('authentication', 'Credentials rejected');
     });
     driver = createSupervisorDriver(peer, {
-      intent: { read: async () => { throw new Error('intent unavailable'); }, write: async () => {} },
+      intent: {
+        read: async () => {
+          throw new Error('intent unavailable');
+        },
+        write: async () => {},
+      },
       ssh: { connected: () => false, establish, reset() {}, probe: async () => {} },
     });
 

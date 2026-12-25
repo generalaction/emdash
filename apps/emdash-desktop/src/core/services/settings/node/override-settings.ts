@@ -109,5 +109,4 @@ export class OverrideSettings<TConfig extends object> {
     await this.db.delete(appSettings).where(eq(appSettings.key, this.storageKey)).execute();
     this.cache = null;
   }
-
 }
