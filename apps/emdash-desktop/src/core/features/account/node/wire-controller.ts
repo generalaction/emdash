@@ -27,7 +27,7 @@ async function getSession(service: EmdashAccountService, logger: Logger) {
   const result = await service.getSession();
   if (!result.success) {
     logger.error('Failed to get account session', { error: result.error });
-    return { user: null, isSignedIn: false, hasAccount: false };
+    throw new Error(result.error.message);
   }
   return result.data;
 }

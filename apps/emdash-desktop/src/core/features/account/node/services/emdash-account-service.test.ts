@@ -58,7 +58,15 @@ describe('EmdashAccountService', () => {
     service = new EmdashAccountService(
       new AccountSessionStore(
         {
-          get: (...args) => mockKvGet(...args),
+          // Like the app database store, `get` hides read failures as a missing value.
+          get: async (...args) => {
+            try {
+              return await mockKvGet(...args);
+            } catch {
+              return null;
+            }
+          },
+          getOrThrow: (...args) => mockKvGet(...args),
           setOrThrow: (...args) => mockKvSet(...args),
         },
         {
@@ -120,6 +128,41 @@ describe('EmdashAccountService', () => {
         avatarUrl: '',
         email: 'test@test.com',
       });
+    });
+  });
+
+  describe('profile read failures', () => {
+    const profile = {
+      hasAccount: true,
+      userId: 'u1',
+      username: 'test',
+      avatarUrl: '',
+      email: '',
+      lastValidated: '2026-01-01',
+    };
+
+    it('profile read failure is an error, not signed out', async () => {
+      mockCredGet.mockResolvedValue(ok('token-123'));
+      mockKvGet.mockResolvedValue(profile);
+      unwrapResult(await service.initialize());
+      mockKvGet.mockRejectedValueOnce(new Error('database locked'));
+
+      expect(unwrapError(await service.getSession())).toMatchObject({
+        type: 'session_persistence_failed',
+        message: 'database locked',
+      });
+
+      expect(unwrapResult(await service.getSession()).isSignedIn).toBe(true);
+    });
+
+    it('keeps the session signed in when the profile cannot be read at startup', async () => {
+      mockCredGet.mockResolvedValue(ok('token-123'));
+      mockKvGet.mockRejectedValueOnce(new Error('database locked'));
+      mockKvGet.mockResolvedValue(profile);
+
+      expect((await service.initialize()).success).toBe(false);
+
+      expect(unwrapResult(await service.getSession()).isSignedIn).toBe(true);
     });
   });
 

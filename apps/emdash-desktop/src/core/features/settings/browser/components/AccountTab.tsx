@@ -11,7 +11,7 @@ import { useOpenModal } from '@core/manifests/browser/modal-api';
 import { ServerUnavailableMessage } from './ServerUnavailableMessage';
 
 export function AccountTab() {
-  const { data: session, isLoading } = useAccountSession();
+  const { data: session, isLoading, isError, isFetching, refetch } = useAccountSession();
   const { data: serverAvailable } = useAccountHealth();
   const signInMutation = useAccountSignIn();
   const signOutMutation = useAccountSignOut();
@@ -71,6 +71,23 @@ export function AccountTab() {
       <div className="text-muted-foreground flex items-center gap-2 text-sm">
         <Loader2 className="h-4 w-4 animate-spin" />
         Loading account...
+      </div>
+    );
+  }
+
+  if (isError && !session) {
+    return (
+      <div className="flex flex-col gap-3">
+        <p className="text-destructive text-xs">Could not read your Emdash account.</p>
+        <Button
+          type="button"
+          variant="secondary"
+          className="w-fit"
+          onClick={() => void refetch()}
+          disabled={isFetching}
+        >
+          Try again
+        </Button>
       </div>
     );
   }
