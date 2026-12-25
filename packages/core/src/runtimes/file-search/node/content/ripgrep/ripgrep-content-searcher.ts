@@ -60,9 +60,7 @@ export class RipgrepContentSearcher implements FileContentSearcher {
       cwd: input.rootPath,
       env: this.env,
     });
-    const exclusions = input.exclusions
-      ? new ExclusionPolicy(input.exclusions)
-      : this.exclusions;
+    const exclusions = input.exclusions ? new ExclusionPolicy(input.exclusions) : this.exclusions;
     return runRipgrep(executable, input, context, exclusions, this.maxRecordBytes);
   }
 }

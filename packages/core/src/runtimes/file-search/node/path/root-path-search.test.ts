@@ -1,7 +1,7 @@
 import { createConcurrencyLimiter, createScope } from '@emdash/shared/concurrency';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { HostAbsolutePath } from '#primitives/path/api';
 import { DEFAULT_SEARCH_EXCLUDE, ExclusionPolicy } from '#primitives/exclusion-policy/api';
+import type { HostAbsolutePath } from '#primitives/path/api';
 import { hostAbsolutePathFromNative } from '../native-paths';
 import { createRegisteredRoot } from '../root/registered-root';
 import { NoopWatchService } from '../testing/watch';

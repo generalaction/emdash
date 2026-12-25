@@ -1,8 +1,8 @@
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ROOT_RELATIVE_PATH } from '#primitives/path/api';
 import { DEFAULT_SEARCH_EXCLUDE, ExclusionPolicy } from '#primitives/exclusion-policy/api';
+import { ROOT_RELATIVE_PATH } from '#primitives/path/api';
 import { relativePath as relative, createTempRoots } from '../../testing/paths';
 import { NodePathScanner } from './scanner';
 
