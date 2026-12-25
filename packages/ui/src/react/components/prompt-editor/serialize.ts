@@ -2,8 +2,8 @@
  * Serialize a TipTap/ProseMirror document to plain text.
  *
  * Rules:
- *  - `mention` node   → `@[name](target)` for file mentions (angle-bracket
- *     dest for paths with spaces); `@label` for other kinds.
+ *  - `mention` node   → `@[name](target)` for file and issue mentions (angle-bracket
+ *     dest for targets with spaces or parentheses); `@label` for other kinds.
  *  - `slashCommand` node → `/${node.attrs.name ?? node.attrs.id}`
  *  - `hardBreak` node → `\n`
  *  - paragraph boundary → `\n` between paragraphs (but NOT trailing)

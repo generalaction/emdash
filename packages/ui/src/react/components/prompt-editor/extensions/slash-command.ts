@@ -44,7 +44,6 @@ export function buildSlashCommandExtension(
       return ReactNodeViewRenderer(SlashCommandPill, { as: 'span' });
     },
   }).configure({
-    HTMLAttributes: { class: 'slash-command-chip' },
     renderText({ node }) {
       return `/${(node.attrs.name as string | null) ?? (node.attrs.id as string | null) ?? ''}`;
     },

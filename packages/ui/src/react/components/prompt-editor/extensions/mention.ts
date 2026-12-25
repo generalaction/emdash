@@ -4,13 +4,11 @@
  * Produces atomic inline `mention` nodes with attrs
  * { id, label, name, kind, pending, serializedText }.
  *  - `id`    – stable identifier (e.g. file path).
- *  - `label` – full-path text serialized as `@label` in clipboard/plain text.
+ *  - `label` – full path; the serialization target.
  *  - `name`  – short display name shown inside the pill (basename by default).
  *  - `kind`  – semantic category (file | issue | symbol | custom).
  *
  * The pill visual is rendered by MentionPill via ReactNodeViewRenderer.
- * Serializes to `@label` for bare-safe labels, or `@"label"` for file mentions
- * whose path contains spaces or other characters outside the tokenizer's char class.
  *
  * The actual popup rendering is handled externally via the `suggestion.render`
  * callback injected by PromptEditor.
@@ -33,9 +31,6 @@ export function buildMentionExtension(
 ) {
   return TipTapMention.extend({
     name: 'mention',
-    inline: true,
-    group: 'inline',
-    atom: true,
     addAttributes() {
       return {
         id: { default: null },
@@ -57,7 +52,6 @@ export function buildMentionExtension(
       );
     },
   }).configure({
-    HTMLAttributes: { class: 'mention-chip' },
     renderText({ node }) {
       const serializedText = node.attrs.serializedText as string | null;
       if (serializedText) return serializedText;
