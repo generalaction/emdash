@@ -57,12 +57,7 @@ export function planExecutableLaunch({
   const extension = path.win32.extname(executable).toLowerCase();
 
   if (extension === '.cmd' || extension === '.bat') {
-    const commandLine = formatCommandLine(
-      { command: executable, args: [...args] },
-      'windows-cmd',
-      undefined,
-      { windowsCmdEscapePasses: 2 }
-    );
+    const commandLine = formatCommandLine({ command: executable, args: [...args] }, 'windows-cmd');
     return {
       invocation: {
         kind: 'windows-command-line',

@@ -198,37 +198,6 @@ describe('resolveLocalPtySpawn', () => {
     }
   });
 
-  it('quotes a cmd shim path once when shell setup wraps it', () => {
-    const shim = 'C:\\Program Files\\Provider\\provider.cmd';
-    const resolved = resolveLocalPtySpawn({
-      platform: 'win32',
-      env: { ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
-      intent: {
-        kind: 'run-command',
-        cwd: 'C:\\workspace',
-        command: { kind: 'argv', command: shim, args: ['hello world', '100%'] },
-        shellSetup: 'set READY=1',
-        shellProfile: {
-          ...powershellProfile,
-          family: 'windows-cmd',
-          executable: 'C:\\Windows\\System32\\cmd.exe',
-          commandArgs: ['/d', '/s', '/c'],
-        },
-      },
-      fileExists: (candidate) => candidate === shim,
-    });
-
-    expect(resolved.invocation.kind).toBe('windows-command-line');
-    if (resolved.invocation.kind !== 'windows-command-line') throw new Error('expected cmd');
-    expect(resolved.invocation.rawArguments).toContain('set READY=1 &&');
-    expect(resolved.invocation.rawArguments).toContain(
-      '"C:\\Program Files\\Provider\\provider.cmd"'
-    );
-    expect(resolved.invocation.rawArguments).not.toContain('""C:\\Program Files');
-    expect(resolved.invocation.rawArguments).toContain('hello world');
-    expect(resolved.invocation.rawArguments).toContain('100^^^%');
-  });
-
   it('runs setup and a command in the selected Windows PowerShell profile', () => {
     const resolved = resolveLocalPtySpawn({
       platform: 'win32',

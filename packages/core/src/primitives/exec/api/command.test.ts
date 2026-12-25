@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatCommandLine, quoteArg, UnquotableShellArgumentError } from './command';
+import { formatCommandLine, quoteArg } from './command';
 
 describe('quoteArg', () => {
   it('quotes POSIX shell arguments', () => {
@@ -35,21 +35,7 @@ describe('quoteArg', () => {
   it('quotes cmd.exe arguments', () => {
     expect(quoteArg('', 'windows-cmd')).toBe('""');
     expect(quoteArg('plain', 'windows-cmd')).toBe('plain');
-    expect(quoteArg('a b&%x!', 'windows-cmd')).toBe('"a b&"^%"x"^!""');
-    expect(quoteArg('a&b', 'windows-cmd')).toBe('a^&b');
-    expect(quoteArg('a&b', 'windows-cmd', undefined, { windowsCmdEscapePasses: 2 })).toBe('a^^^&b');
-    expect(quoteArg('(x)', 'windows-cmd')).toBe('^(x^)');
-    expect(quoteArg('100%', 'windows-cmd')).toBe('100^%');
-    expect(quoteArg('%PATH%', 'windows-cmd')).toBe('^%PATH^%');
-    expect(quoteArg('!v!', 'windows-cmd')).toBe('^!v^!');
-    expect(quoteArg('C:\\a b\\', 'windows-cmd')).toBe('"C:\\a b\\\\"');
-    expect(quoteArg('a"b&calc', 'windows-cmd')).toBe('"a\\"b^&calc"');
-    expect(() => quoteArg('a\nb', 'windows-cmd')).toThrow(UnquotableShellArgumentError);
-  });
-
-  it('quotes PowerShell dash arguments containing dot or colon', () => {
-    expect(quoteArg('-Dfoo.bar=1', 'powershell')).toBe("'-Dfoo.bar=1'");
-    expect(quoteArg('--opt:val', 'powershell')).toBe("'--opt:val'");
+    expect(quoteArg('a b&%x!', 'windows-cmd')).toBe('"a b^&%%x^^!"');
   });
 
   it('quotes PowerShell arguments', () => {

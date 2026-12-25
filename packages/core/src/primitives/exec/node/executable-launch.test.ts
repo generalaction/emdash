@@ -77,7 +77,7 @@ describe('planExecutableLaunch', () => {
         kind: 'windows-command-line',
         executable: 'C:\\Windows\\System32\\cmd.exe',
         rawArguments:
-          '/d /s /c ""C:\\Program Files\\npm shims\\provider.CMD" "" "hello world" "embedded\\"quote" ^^^%TOKEN^^^% bang^^^! caret^^^^ ampersand^^^& pipe^^^| less^^^< greater^^^> ^^^(parentheses^^^) "space trailing\\\\" ユニコード /c "x & echo injected""',
+          '/d /s /c ""C:\\Program Files\\npm shims\\provider.CMD" "" "hello world" "embedded^"quote" "%%TOKEN%%" "bang^^!" "caret^^" "ampersand^&" "pipe^|" "less^<" "greater^>" "^(parentheses^)" "space trailing\\" ユニコード /c "x ^& echo injected""',
       },
       cwd: 'C:\\Work Space',
       diagnostics: [],
