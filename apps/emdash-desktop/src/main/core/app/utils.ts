@@ -6,14 +6,7 @@ import {
   withWindowsSafeExeSearchEnv,
 } from '@emdash/core/primitives/exec/node';
 import { app } from 'electron';
-
-function getWindowsEnvValue(env: NodeJS.ProcessEnv, key: string): string | undefined {
-  if (env[key] !== undefined) return env[key];
-  const lower = key.toLowerCase();
-  return Object.entries(env).find(
-    ([name, value]) => name.toLowerCase() === lower && value !== undefined
-  )?.[1];
-}
+import { getWindowsEnvValue } from '@main/core/utils/exec';
 import { buildExternalToolEnv } from '@main/lib/childProcessEnv';
 
 const UNKNOWN_VERSION = 'unknown';
@@ -111,8 +104,6 @@ const execFileOutput = (
 export const escapeAppleScriptString = (value: string): string =>
   value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 
-// ─── Font discovery ───────────────────────────────────────────────────────────
-
 const dedupeAndSortFonts = (fonts: string[]): string[] => {
   const unique = Array.from(new Set(fonts.map((f) => f.trim()).filter(Boolean)));
   return unique.sort((a, b) => a.localeCompare(b));
@@ -137,12 +128,7 @@ console.log(result.join('\\n'))
 
 const listInstalledFontsLinux = async (): Promise<string[]> => {
   const stdout = await execCommand('fc-list : family', { timeout: 30_000 });
-  const fonts = stdout
-    .split('\n')
-    .flatMap((line) => line.split(','))
-    .map((font) => font.trim())
-    .filter(Boolean);
-  return dedupeAndSortFonts(fonts);
+  return dedupeAndSortFonts(stdout.split(/[\n,]/));
 };
 
 const listInstalledFontsWindows = async (): Promise<string[]> => {
@@ -155,12 +141,7 @@ const listInstalledFontsWindows = async (): Promise<string[]> => {
     ['-NoProfile', '-Command', script],
     { timeout: 30_000 }
   );
-  return dedupeAndSortFonts(
-    stdout
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean)
-  );
+  return dedupeAndSortFonts(stdout.split('\n'));
 };
 
 export const listInstalledFontsAll = async (): Promise<string[]> => {
@@ -175,8 +156,6 @@ export const listInstalledFontsAll = async (): Promise<string[]> => {
       return [];
   }
 };
-
-// ─── App version ─────────────────────────────────────────────────────────────
 
 const readPackageVersion = async (packageJsonPath: string): Promise<string | null> => {
   try {
