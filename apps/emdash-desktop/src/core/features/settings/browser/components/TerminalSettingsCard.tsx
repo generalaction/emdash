@@ -178,7 +178,7 @@ const TerminalSettingsCard: React.FC = () => {
 
   return (
     <SettingsCard>
-      <SeparatedList gap="1rem" direction="column">
+      <SeparatedList gap="1rem">
         <SettingRow
           title="Default terminal shell"
           description="Used for new local terminals. Remote terminals use the remote system shell."

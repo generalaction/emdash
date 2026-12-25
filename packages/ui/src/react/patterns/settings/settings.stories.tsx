@@ -30,7 +30,7 @@ function DefaultSettings() {
   return (
     <Box className={s.maxW2xl} style={storyWidth}>
       <SettingsCard>
-        <SeparatedList gap="0.75rem" direction="column">
+        <SeparatedList gap="0.75rem">
           <SettingsRow
             label="Automatic updates"
             description="Download new versions when they become available."
@@ -98,7 +98,7 @@ function FormSettings() {
             void form.handleSubmit();
           }}
         >
-          <SeparatedList gap="0.75rem" direction="column">
+          <SeparatedList gap="0.75rem">
             <form.AppField name="telemetry">
               {(field) => (
                 <SettingsRow
@@ -222,7 +222,7 @@ function PageAnatomy() {
           </SettingsSection>
           <SettingsSection title="Custom surface" bare>
             <SettingsCard>
-              <SeparatedList gap="1rem" direction="column">
+              <SeparatedList gap="1rem">
                 <SettingsRow
                   label="Bare section"
                   description="Children bring their own surface — custom cards, tile grids."
@@ -248,7 +248,7 @@ export const AcrossSurfaces: Story = {
     <Box background="surfaceSunken" rounded="xl" padding="4">
       <Box className={s.maxW2xl} style={storyWidth}>
         <SettingsCard>
-          <SeparatedList gap="0.75rem" direction="column">
+          <SeparatedList gap="0.75rem">
             <SettingsRow
               label="Compact layout"
               description="Reduce spacing throughout the interface."

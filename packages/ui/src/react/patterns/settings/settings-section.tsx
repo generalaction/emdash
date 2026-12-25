@@ -56,9 +56,7 @@ export function SettingsSection({
         children
       ) : (
         <SettingsCard>
-          <SeparatedList gap={gap} direction="column">
-            {children}
-          </SeparatedList>
+          <SeparatedList gap={gap}>{children}</SeparatedList>
         </SettingsCard>
       )}
     </section>

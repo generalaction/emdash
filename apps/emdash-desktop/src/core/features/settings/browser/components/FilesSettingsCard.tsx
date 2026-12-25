@@ -42,7 +42,7 @@ const FilesSettingsCard: React.FC = () => {
 
   return (
     <SettingsCard>
-      <SeparatedList gap="1rem" direction="column">
+      <SeparatedList gap="1rem">
         <ExclusionListEditor
           title="File tree exclusions"
           description="Hide matching files or folders from the editor file tree."
