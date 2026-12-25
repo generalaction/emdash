@@ -70,16 +70,17 @@ describe('Claude subagent_update through the baseline decoder', () => {
     expect(parser.agents).toEqual([expect.objectContaining({ agentId: TASK, status })]);
   });
 
-  it.each([
-    [{ state: 'running' }],
-    [{ state: 'requires_action' }],
-    [{ state: 'unknown' }],
-  ])('keeps the agent running for %j', (state) => {
-    const parser = new AcpTranscriptParser(deps);
-    parser.push(subagentUpdate({ state: 'running' }), 0);
-    parser.push(subagentUpdate(state), 1);
-    expect(parser.agents).toEqual([expect.objectContaining({ agentId: TASK, status: 'running' })]);
-  });
+  it.each([[{ state: 'running' }], [{ state: 'requires_action' }], [{ state: 'unknown' }]])(
+    'keeps the agent running for %j',
+    (state) => {
+      const parser = new AcpTranscriptParser(deps);
+      parser.push(subagentUpdate({ state: 'running' }), 0);
+      parser.push(subagentUpdate(state), 1);
+      expect(parser.agents).toEqual([
+        expect.objectContaining({ agentId: TASK, status: 'running' }),
+      ]);
+    }
+  );
 
   it('is not rewritten by the Claude hook', () => {
     const update = subagentUpdate({ state: 'idle', stopReason: 'end_turn' });
@@ -106,7 +107,6 @@ describe('Claude subagent_update through the baseline decoder', () => {
       }),
     ]);
   });
-
 });
 
 describe('Claude Agent row titles', () => {

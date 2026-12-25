@@ -36,7 +36,6 @@ describe('Rovo plugin', () => {
     }
     expect(provider.validate()).toEqual([]);
   });
-
 });
 
 describe('Rovo terminal command', () => {
