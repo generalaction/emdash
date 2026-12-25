@@ -16,7 +16,6 @@
 
 import { Popover as PopoverPrimitive } from '@base-ui/react/popover';
 import { cx } from '@styles/utilities/cx';
-import { XIcon } from 'lucide-react';
 import * as React from 'react';
 import * as styles from './combobox-popup.css';
 
@@ -91,9 +90,6 @@ export const ComboboxPopup = React.forwardRef<ComboboxPopupHandle, ComboboxPopup
           const item = items[selectedIndex];
           if (item) onSelect(item);
           return true;
-        }
-        if (event.key === 'Escape') {
-          return false;
         }
         return false;
       },
@@ -197,28 +193,3 @@ export const ComboboxPopup = React.forwardRef<ComboboxPopupHandle, ComboboxPopup
     );
   }
 );
-
-// ── Helper: dismiss button ────────────────────────────────────────────────────
-
-/** Small icon-only dismiss button used inside ComboboxPopup headers. */
-export function ComboboxPopupDismiss({
-  onClick,
-  className,
-}: {
-  onClick?: () => void;
-  className?: string;
-}) {
-  return (
-    <button
-      type="button"
-      onMouseDown={(e) => {
-        e.preventDefault();
-        onClick?.();
-      }}
-      className={cx(styles.popupDismiss, className)}
-      aria-label="Dismiss"
-    >
-      <XIcon style={{ width: '0.75rem', height: '0.75rem' }} />
-    </button>
-  );
-}

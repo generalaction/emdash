@@ -5,11 +5,6 @@
  * Renders flush above the composer input box, styled like NoticeBand but with
  * a SplitButton instead of a dismiss button.  A "1 of N" counter is shown when
  * multiple requests are queued, so the user knows more are coming.
- *
- * Tone mapping from ACP PermissionOption.kind:
- *   allow_*  → accept
- *   reject_* → reject
- *   other    → neutral
  */
 
 import { cx } from '@styles/utilities/cx';
@@ -45,12 +40,6 @@ export interface PermissionBandProps {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-function kindToTone(kind: string): SplitButtonOption['tone'] {
-  if (kind.startsWith('allow_')) return 'accept';
-  if (kind.startsWith('reject_')) return 'reject';
-  return 'neutral';
-}
-
 function defaultSelectedId(options: ComposerPermissionOption[]): string | undefined {
   return (
     options.find((o) => o.kind === 'allow_once')?.optionId ??
@@ -70,7 +59,6 @@ export function PermissionBand({
   const splitOptions: SplitButtonOption[] = request.options.map((o) => ({
     id: o.optionId,
     label: o.name,
-    tone: kindToTone(o.kind),
   }));
 
   const [selectedId, setSelectedId] = React.useState<string | undefined>(() =>
@@ -89,7 +77,6 @@ export function PermissionBand({
     <div className={cx(styles.band, className)}>
       <ShieldAlertIcon className={styles.bandIcon} aria-hidden />
 
-      {/* Context label */}
       <span className={styles.bandLabel}>
         <span className={styles.bandLabelStrong}>Allow</span> <span>{request.title}</span>
         {queueCount > 1 && (

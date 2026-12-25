@@ -62,7 +62,6 @@ export {
 // ── Non-namespaced compound helpers (remain as named exports) ─────────────────
 export {
   ComboboxPopup,
-  ComboboxPopupDismiss,
   type ComboboxPopupItem,
   type ComboboxPopupHandle,
 } from './combobox/combobox-popup';
@@ -74,12 +73,7 @@ export {
   type HoverCardRowProps,
   type HoverCardProps,
 } from './hover-card';
-export {
-  SplitButton,
-  type SplitButtonProps,
-  type SplitButtonOption,
-  type SplitButtonOptionTone,
-} from './split-button';
+export { SplitButton, type SplitButtonProps, type SplitButtonOption } from './split-button';
 
 export { SegmentedSpinnerIcon, type SegmentedSpinnerIconProps } from './segmented-spinner';
 export {
@@ -97,7 +91,6 @@ export {
   type ToastId,
   type ToastOptions,
   type ToastPromiseMessages,
-  type ToastTone,
   type ToasterProps,
 } from './toast';
 
@@ -105,7 +98,6 @@ export {
 export {
   ThemeProvider,
   useTheme,
-  usePortalThemeClass,
   THEME_MANIFEST,
   type ThemeId,
   type ThemeProviderProps,

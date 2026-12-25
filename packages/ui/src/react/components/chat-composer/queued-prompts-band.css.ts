@@ -45,12 +45,6 @@ export const header = style({
   lineHeight: 1.375,
 });
 
-export const headerIcon = style({
-  width: '0.875rem',
-  height: '0.875rem',
-  flexShrink: 0,
-});
-
 export const headerStrong = style({
   fontWeight: 400,
   color: vars.foreground,

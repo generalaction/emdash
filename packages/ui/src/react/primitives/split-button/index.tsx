@@ -26,18 +26,11 @@ import {
 } from '../button';
 import * as styles from './split-button.css';
 
-export type SplitButtonOptionTone = 'neutral' | 'accept' | 'reject';
-
 export type SplitButtonOption = {
   id: string;
   label: string;
   /** Secondary muted text rendered under the label in the option menu. */
   description?: string;
-  /**
-   * Visual tone hint rendered as a small color dot before the label.
-   * Defaults to 'neutral' when omitted.
-   */
-  tone?: SplitButtonOptionTone;
 };
 
 /**
@@ -129,7 +122,6 @@ export const SplitButton = React.forwardRef<HTMLDivElement, SplitButtonProps>(fu
       ref={ref}
       className={cx(styles.splitButtonRoot, fullWidth && styles.splitButtonRootFull, className)}
     >
-      {/* Primary face — fires the currently selected option */}
       <Button
         variant={variant}
         size={size}
@@ -146,7 +138,6 @@ export const SplitButton = React.forwardRef<HTMLDivElement, SplitButtonProps>(fu
         <span className={styles.splitButtonLabel}>{faceLabel ?? ''}</span>
       </Button>
 
-      {/* Chevron trigger — opens the option menu */}
       <DropdownMenu.Root
         onOpenChange={(open, eventDetails) => {
           if (open && isInert) eventDetails.cancel();

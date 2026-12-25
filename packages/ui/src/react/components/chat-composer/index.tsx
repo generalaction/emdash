@@ -1004,7 +1004,6 @@ export function ChatComposer({
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
       >
-        {/* Image attachment previews */}
         {!editingPrompt && imageAttachments.length > 0 && (
           <div className={styles.attachmentStrip}>
             {imageAttachments.map((att) => (
@@ -1090,9 +1089,7 @@ export function ChatComposer({
             popupClassName={composerThemeScope}
           />
         )}
-        {/* Toolbar */}
         <div className={styles.toolbar}>
-          {/* Left: agent + model selector */}
           <div className={styles.toolbarLeft}>
             {agentOptions && agentOptions.length > 0 && modelItems.length === 0 && (
               <ComposerAgentSelector
@@ -1291,7 +1288,6 @@ export function ChatComposer({
             )}
           </div>
 
-          {/* Right: usage donut + attach + send/stop */}
           <div className={styles.toolbarRight}>
             {contextUsage && contextUsage.size > 0 && (
               <ContextUsageIndicator usage={contextUsage} disabled={disabled} />

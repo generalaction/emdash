@@ -17,9 +17,6 @@ import * as styles from './toast.css';
 
 export type ToastId = string | number;
 
-/** Tone vocabulary for toasts; the base `toast(...)` call is neutral. */
-export type ToastTone = 'neutral' | 'success' | 'error' | 'warning' | 'info';
-
 export interface ToastAction {
   label: React.ReactNode;
   onClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
