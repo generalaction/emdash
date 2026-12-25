@@ -149,8 +149,9 @@ describe('live model group mutations', () => {
       transport.install(currentPair.left);
     };
     const contractClient = client(contract, connect(transport));
+    const acquiring = acquireCounter(contractClient.counter, key);
     installPair();
-    const { instance: counter, dispose } = await acquireCounter(contractClient.counter, key);
+    const { instance: counter, dispose } = await acquiring;
 
     const invocation = counter.mutations.bump(
       { touchRight: false },

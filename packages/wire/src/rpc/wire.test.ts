@@ -488,12 +488,12 @@ describe('wire serve/connect', () => {
       transport.install(pair.left);
     };
     const contractClient = client(contract, connect(transport));
-    installPair();
     const seen: Array<{ count: number }> = [];
     const binding = new ReplicaState(contractClient.state.state({ id: 'known' }, 'state'), {
       schema: z.object({ count: z.number() }),
       onChange: (value) => seen.push(value),
     });
+    installPair();
 
     await binding.ready;
     model.produce((draft) => {
