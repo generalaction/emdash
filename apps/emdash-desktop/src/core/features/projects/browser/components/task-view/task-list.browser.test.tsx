@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProjectViewStore } from '@core/features/projects/browser/stores/project-view';
 import type { ProjectViewState } from '@core/features/projects/contributions/mementos';
+import { deleteSelectedTasks } from '@core/features/tasks/api/browser/delete-selected-tasks';
 import type { MementoHandle } from '@core/primitives/mementos/browser';
 import '@emdash/ui/style.css';
 
@@ -171,6 +172,24 @@ describe('TaskList selection bar', () => {
       confirmed,
       expect.objectContaining({ deleteWorktree: true })
     );
+  });
+
+  it('leaves only the failed task selected after a failed bulk delete', async () => {
+    mocks.openModal.mockResolvedValue({
+      success: true,
+      data: { deleteWorktree: true, deleteBranch: false, deleteConversations: false },
+    });
+    mocks.manager.deleteTasks.mockImplementationOnce(async () => {
+      runInAction(() => tasks.delete('task-1'));
+      throw new Error('Project is being deleted.');
+    });
+
+    await act(async () => {
+      await expect(deleteSelectedTasks('project-1')).rejects.toThrow('Project is being deleted.');
+    });
+
+    expect([...taskView.selectedIds]).toEqual(['task-2']);
+    expect(host.textContent).toContain('1 selected');
   });
 
   it('shows a toast when bulk archive fails', async () => {
