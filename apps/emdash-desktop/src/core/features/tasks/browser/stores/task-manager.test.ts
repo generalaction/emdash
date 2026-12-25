@@ -31,11 +31,9 @@ import type {
 const mocks = vi.hoisted(() => ({
   archiveMutation: vi.fn(),
   createTask: vi.fn(),
-  deleteBySubject: vi.fn(),
   deleteTasks: vi.fn(),
   getProjectManagerStore: vi.fn(),
   getProjectStore: vi.fn(),
-  getTasks: vi.fn(),
   invalidateSubject: vi.fn(),
   navigate: vi.fn(),
   restoreMutation: vi.fn(),
@@ -60,27 +58,8 @@ vi.mock('@core/manifests/browser/task-scoped-stores', () => ({
   taskStoreContributions: [],
 }));
 
-vi.mock('@core/features/conversations/browser/acp/acp-chat-store', () => ({
-  AcpChatStore: class {
-    conversationId = '';
-    dispose() {}
-    bootstrap() {}
-  },
-}));
-
-vi.mock('@core/features/conversations/browser/acp/acp-chat-panel', () => ({
-  AcpChatPanel: () => null,
-}));
-
 vi.mock('@core/features/tasks/api/browser/client', () => ({
   getTasksWireClient: async () => wire!.client,
-}));
-
-vi.mock('@core/primitives/mementos/browser', () => ({
-  getMementoClient: () => ({
-    deleteBySubject: mocks.deleteBySubject,
-    reportError: vi.fn(),
-  }),
 }));
 
 vi.mock('@core/primitives/navigation/browser/navigation-selectors', () => ({
@@ -201,13 +180,11 @@ describe('TaskManagerStore lifecycle', () => {
     taskStatsState = cell({ byWorkspaceId: {}, observedAt: null });
     hostState = { kind: 'ready', hostGeneration: 1 };
     wire = createTaskWire();
-    mocks.deleteBySubject.mockResolvedValue(undefined);
     mocks.deleteTasks.mockResolvedValue({
       worktreeErrors: [],
       removedWorktreeTaskIds: [],
       failures: [],
     });
-    mocks.getTasks.mockResolvedValue([]);
     mocks.getProjectManagerStore.mockReturnValue({ projects: new Map() });
   });
 
