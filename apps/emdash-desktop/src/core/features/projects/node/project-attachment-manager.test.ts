@@ -117,22 +117,12 @@ describe('ProjectAttachmentManager', () => {
   });
 
   it('retains its Provider across explicit Host suspension and Connect', async () => {
-    const scope = createScope({ label: 'project-attachment-manager-test' });
-    const availability = createWorkerHostAvailability({
-      scope,
-      readiness: { prepare: async () => ok() },
-    });
     const project = sshProject();
     const provider = projectProvider();
     const open = vi.fn(async () => ok(provider));
-    const manager = createProjectAttachmentManager({
-      scope,
-      availability,
-      adapter: {
-        loadProject: async () => project,
-        statRepository: async () => ok({ type: 'directory' as const }),
-        open,
-      },
+    const { scope, availability, manager } = createManagerHarness({
+      loadProject: async () => project,
+      open,
     });
     const opened = vi.fn();
     const closed = vi.fn();
@@ -363,22 +353,12 @@ describe('ProjectAttachmentManager', () => {
   });
 
   it('cancels an in-flight attachment on Host suspension and disposes a late Provider', async () => {
-    const scope = createScope({ label: 'project-attachment-manager-test' });
-    const availability = createWorkerHostAvailability({
-      scope,
-      readiness: { prepare: async () => ok() },
-    });
     const project = sshProject();
     const provider = projectProvider();
     const opened = deferred<ReturnType<typeof ok<ProjectProvider>>>();
-    const manager = createProjectAttachmentManager({
-      scope,
-      availability,
-      adapter: {
-        loadProject: async () => project,
-        statRepository: async () => ok({ type: 'directory' as const }),
-        open: () => opened.promise,
-      },
+    const { scope, availability, manager } = createManagerHarness({
+      loadProject: async () => project,
+      open: () => opened.promise,
     });
     const owner = createScope({ label: 'project-owner' });
     const state = manager.track(project.id, owner);
@@ -540,11 +520,6 @@ describe('ProjectAttachmentManager', () => {
   });
 
   it('retries a Project-specific failure in the current ready generation only when recovered', async () => {
-    const scope = createScope({ label: 'project-attachment-manager-test' });
-    const availability = createWorkerHostAvailability({
-      scope,
-      readiness: { prepare: async () => ok() },
-    });
     const project = sshProject();
     const provider = projectProvider();
     const statRepository = vi
@@ -552,14 +527,10 @@ describe('ProjectAttachmentManager', () => {
       .mockResolvedValueOnce(err({ type: 'not-found', path: '/repo' }))
       .mockResolvedValueOnce(ok({ type: 'directory' as const }));
     const open = vi.fn(async () => ok(provider));
-    const manager = createProjectAttachmentManager({
-      scope,
-      availability,
-      adapter: {
-        loadProject: async () => project,
-        statRepository,
-        open,
-      },
+    const { scope, manager } = createManagerHarness({
+      loadProject: async () => project,
+      statRepository,
+      open,
     });
     const owner = createScope({ label: 'project-owner' });
     const state = manager.track(project.id, owner);
@@ -587,23 +558,13 @@ describe('ProjectAttachmentManager', () => {
   });
 
   it('keeps a late Provider when only Project display metadata changed during attachment', async () => {
-    const scope = createScope({ label: 'project-attachment-manager-test' });
-    const availability = createWorkerHostAvailability({
-      scope,
-      readiness: { prepare: async () => ok() },
-    });
     let project = sshProject();
     const provider = projectProvider();
     const opened = deferred<ReturnType<typeof ok<ProjectProvider>>>();
     const open = vi.fn(() => opened.promise);
-    const manager = createProjectAttachmentManager({
-      scope,
-      availability,
-      adapter: {
-        loadProject: async () => ({ ...project }),
-        statRepository: async () => ok({ type: 'directory' as const }),
-        open,
-      },
+    const { scope, manager } = createManagerHarness({
+      loadProject: async () => ({ ...project }),
+      open,
     });
     const owner = createScope({ label: 'project-owner' });
     const state = manager.track(project.id, owner);
@@ -630,11 +591,6 @@ describe('ProjectAttachmentManager', () => {
   });
 
   it('retries an attempt rejected for a changed record on the same generation', async () => {
-    const scope = createScope({ label: 'project-attachment-manager-test' });
-    const availability = createWorkerHostAvailability({
-      scope,
-      readiness: { prepare: async () => ok() },
-    });
     let project = sshProject();
     const provider = projectProvider();
     const disposal = deferred();
@@ -645,14 +601,9 @@ describe('ProjectAttachmentManager', () => {
       .fn<ProjectAttachmentAdapter['open']>()
       .mockImplementationOnce(() => opened.promise)
       .mockResolvedValueOnce(ok(currentProvider));
-    const manager = createProjectAttachmentManager({
-      scope,
-      availability,
-      adapter: {
-        loadProject: async () => ({ ...project }),
-        statRepository: async () => ok({ type: 'directory' as const }),
-        open,
-      },
+    const { scope, manager } = createManagerHarness({
+      loadProject: async () => ({ ...project }),
+      open,
     });
     const owner = createScope({ label: 'project-owner' });
     const state = manager.track(project.id, owner);
@@ -682,21 +633,11 @@ describe('ProjectAttachmentManager', () => {
   });
 
   it('releases and disposes retained Provider ownership at most once during shutdown', async () => {
-    const scope = createScope({ label: 'project-attachment-manager-test' });
-    const availability = createWorkerHostAvailability({
-      scope,
-      readiness: { prepare: async () => ok() },
-    });
     const project = sshProject();
     const provider = projectProvider();
-    const manager = createProjectAttachmentManager({
-      scope,
-      availability,
-      adapter: {
-        loadProject: async () => project,
-        statRepository: async () => ok({ type: 'directory' as const }),
-        open: async () => ok(provider),
-      },
+    const { scope, manager } = createManagerHarness({
+      loadProject: async () => project,
+      open: async () => ok(provider),
     });
     const owner = createScope({ label: 'project-owner' });
     const state = manager.track(project.id, owner);
@@ -715,21 +656,11 @@ describe('ProjectAttachmentManager', () => {
   });
 
   it('holds Provider ownership until the final tracking lease releases', async () => {
-    const scope = createScope({ label: 'project-attachment-manager-test' });
-    const availability = createWorkerHostAvailability({
-      scope,
-      readiness: { prepare: async () => ok() },
-    });
     const project = sshProject();
     const provider = projectProvider();
-    const manager = createProjectAttachmentManager({
-      scope,
-      availability,
-      adapter: {
-        loadProject: async () => project,
-        statRepository: async () => ok({ type: 'directory' as const }),
-        open: async () => ok(provider),
-      },
+    const { scope, manager } = createManagerHarness({
+      loadProject: async () => project,
+      open: async () => ok(provider),
     });
     const firstOwner = createScope({ label: 'first-project-owner' });
     const secondOwner = createScope({ label: 'second-project-owner' });
@@ -752,22 +683,12 @@ describe('ProjectAttachmentManager', () => {
   });
 
   it('disposes a Provider that completes after its final tracking lease released', async () => {
-    const scope = createScope({ label: 'project-attachment-manager-test' });
-    const availability = createWorkerHostAvailability({
-      scope,
-      readiness: { prepare: async () => ok() },
-    });
     const project = sshProject();
     const provider = projectProvider();
     const opened = deferred<ReturnType<typeof ok<ProjectProvider>>>();
-    const manager = createProjectAttachmentManager({
-      scope,
-      availability,
-      adapter: {
-        loadProject: async () => project,
-        statRepository: async () => ok({ type: 'directory' as const }),
-        open: () => opened.promise,
-      },
+    const { scope, manager } = createManagerHarness({
+      loadProject: async () => project,
+      open: () => opened.promise,
     });
     const projectOpened = vi.fn();
     manager.on('projectOpened', projectOpened);
@@ -788,11 +709,6 @@ describe('ProjectAttachmentManager', () => {
   });
 
   it('rejects an old-generation completion and attaches only the current Host generation', async () => {
-    const scope = createScope({ label: 'project-attachment-manager-test' });
-    const availability = createWorkerHostAvailability({
-      scope,
-      readiness: { prepare: async () => ok() },
-    });
     const project = sshProject();
     const staleProvider = projectProvider();
     const currentProvider = projectProvider();
@@ -801,14 +717,9 @@ describe('ProjectAttachmentManager', () => {
       .fn()
       .mockImplementationOnce(() => staleOpen.promise)
       .mockResolvedValueOnce(ok(currentProvider));
-    const manager = createProjectAttachmentManager({
-      scope,
-      availability,
-      adapter: {
-        loadProject: async () => project,
-        statRepository: async () => ok({ type: 'directory' as const }),
-        open,
-      },
+    const { scope, availability, manager } = createManagerHarness({
+      loadProject: async () => project,
+      open,
     });
     const owner = createScope({ label: 'project-owner' });
     const state = manager.track(project.id, owner);
@@ -930,27 +841,18 @@ describe('ProjectAttachmentManager', () => {
   });
 
   it('keeps repository failures passive across Host generations until explicit recovery', async () => {
-    const scope = createScope({ label: 'project-attachment-manager-test' });
-    const availability = createWorkerHostAvailability({
-      scope,
-      readiness: { prepare: async () => ok() },
-    });
-    const demand = vi.spyOn(availability, 'lease');
     const project = sshProject();
     const provider = projectProvider();
     const statRepository = vi
       .fn()
       .mockResolvedValueOnce(err({ type: 'not-found', path: '/repo' }))
       .mockResolvedValueOnce(ok({ type: 'directory' as const }));
-    const manager = createProjectAttachmentManager({
-      scope,
-      availability,
-      adapter: {
-        loadProject: async () => project,
-        statRepository,
-        open: async () => ok(provider),
-      },
+    const { scope, availability, manager } = createManagerHarness({
+      loadProject: async () => project,
+      statRepository,
+      open: async () => ok(provider),
     });
+    const demand = vi.spyOn(availability, 'lease');
     const owner = createScope({ label: 'project-owner' });
     const state = manager.track(project.id, owner);
     await vi.waitFor(() => expect(peek(state).kind).toBe('absent'));
@@ -1032,21 +934,11 @@ describe('ProjectAttachmentManager', () => {
   );
 
   it('rejects recovery and releases attachment when the durable Project is gone', async () => {
-    const scope = createScope({ label: 'project-attachment-manager-test' });
-    const availability = createWorkerHostAvailability({
-      scope,
-      readiness: { prepare: async () => ok() },
-    });
     let project: Project | undefined = sshProject();
     const provider = projectProvider();
-    const manager = createProjectAttachmentManager({
-      scope,
-      availability,
-      adapter: {
-        loadProject: async () => project,
-        statRepository: async () => ok({ type: 'directory' as const }),
-        open: async () => ok(provider),
-      },
+    const { scope, manager } = createManagerHarness({
+      loadProject: async () => project,
+      open: async () => ok(provider),
     });
     const owner = createScope({ label: 'project-owner' });
     const state = manager.track('project-1', owner);
@@ -1067,11 +959,6 @@ describe('ProjectAttachmentManager', () => {
   });
 
   it('rejects a superseded attempt after relink and attaches the replacement Host identity', async () => {
-    const scope = createScope({ label: 'project-attachment-manager-test' });
-    const availability = createWorkerHostAvailability({
-      scope,
-      readiness: { prepare: async () => ok() },
-    });
     let project = sshProject();
     const staleProvider = projectProvider();
     const currentProvider = projectProvider();
@@ -1080,14 +967,9 @@ describe('ProjectAttachmentManager', () => {
       .fn()
       .mockImplementationOnce(() => staleOpen.promise)
       .mockResolvedValueOnce(ok(currentProvider));
-    const manager = createProjectAttachmentManager({
-      scope,
-      availability,
-      adapter: {
-        loadProject: async () => project,
-        statRepository: async () => ok({ type: 'directory' as const }),
-        open,
-      },
+    const { scope, manager } = createManagerHarness({
+      loadProject: async () => project,
+      open,
       createAttemptId: vi
         .fn()
         .mockReturnValueOnce('old-attempt')
@@ -1127,11 +1009,6 @@ describe('ProjectAttachmentManager', () => {
   });
 
   it('rebinds after relink even when destructive disposal of the old Provider fails', async () => {
-    const scope = createScope({ label: 'project-attachment-manager-test' });
-    const availability = createWorkerHostAvailability({
-      scope,
-      readiness: { prepare: async () => ok() },
-    });
     let project = sshProject();
     const staleProvider = projectProvider();
     vi.mocked(staleProvider.dispose).mockRejectedValue(new Error('dispose failed'));
@@ -1140,15 +1017,7 @@ describe('ProjectAttachmentManager', () => {
       .fn()
       .mockResolvedValueOnce(ok(staleProvider))
       .mockResolvedValueOnce(ok(currentProvider));
-    const manager = createProjectAttachmentManager({
-      scope,
-      availability,
-      adapter: {
-        loadProject: async () => project,
-        statRepository: async () => ok({ type: 'directory' as const }),
-        open,
-      },
-    });
+    const { scope, manager } = createManagerHarness({ loadProject: async () => project, open });
     const closed = vi.fn();
     manager.on('projectClosed', closed);
     const owner = createScope({ label: 'project-owner' });
@@ -1178,22 +1047,12 @@ describe('ProjectAttachmentManager', () => {
   });
 
   it('cancels in-flight ownership before the shutdown release phase completes', async () => {
-    const scope = createScope({ label: 'project-attachment-manager-test' });
-    const availability = createWorkerHostAvailability({
-      scope,
-      readiness: { prepare: async () => ok() },
-    });
     const project = sshProject();
     const provider = projectProvider();
     const opened = deferred<ReturnType<typeof ok<ProjectProvider>>>();
-    const manager = createProjectAttachmentManager({
-      scope,
-      availability,
-      adapter: {
-        loadProject: async () => project,
-        statRepository: async () => ok({ type: 'directory' as const }),
-        open: () => opened.promise,
-      },
+    const { scope, manager } = createManagerHarness({
+      loadProject: async () => project,
+      open: () => opened.promise,
     });
     const owner = createScope({ label: 'project-owner' });
     const state = manager.track(project.id, owner);
@@ -1293,13 +1152,15 @@ function supervisedHostAvailability(scope: Scope, host: HostRef) {
   };
 }
 
-async function expectAttachmentFailure(options: {
-  project: TestSshProject;
-  statRepository: ProjectAttachmentAdapter['statRepository'];
-  open?: ProjectAttachmentAdapter['open'];
-  expected: object;
-}): Promise<void> {
-  const scope = createScope({ label: 'project-attachment-failure-test' });
+/** A manager on a ready Host. Tests track Projects and register hooks themselves. */
+function createManagerHarness({
+  loadProject,
+  statRepository = async () => ok({ type: 'directory' }),
+  open = async () => ok(projectProvider()),
+  createAttemptId,
+}: Partial<ProjectAttachmentAdapter> &
+  Pick<ProjectAttachmentAdapter, 'loadProject'> & { createAttemptId?: () => string }) {
+  const scope = createScope({ label: 'project-attachment-manager-test' });
   const availability = createWorkerHostAvailability({
     scope,
     readiness: { prepare: async () => ok() },
@@ -1307,11 +1168,22 @@ async function expectAttachmentFailure(options: {
   const manager = createProjectAttachmentManager({
     scope,
     availability,
-    adapter: {
-      loadProject: async () => options.project,
-      statRepository: options.statRepository,
-      open: options.open ?? (async () => ok(projectProvider())),
-    },
+    adapter: { loadProject, statRepository, open },
+    createAttemptId,
+  });
+  return { scope, availability, manager };
+}
+
+async function expectAttachmentFailure(options: {
+  project: TestSshProject;
+  statRepository: ProjectAttachmentAdapter['statRepository'];
+  open?: ProjectAttachmentAdapter['open'];
+  expected: object;
+}): Promise<void> {
+  const { scope, manager } = createManagerHarness({
+    loadProject: async () => options.project,
+    statRepository: options.statRepository,
+    ...(options.open ? { open: options.open } : {}),
   });
   const owner = createScope({ label: 'project-owner' });
   const state = manager.track(options.project.id, owner);

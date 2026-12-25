@@ -3,10 +3,10 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hostRef, LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
-import type { WorkspaceRecord } from '@emdash/core/runtimes/workspace-registry/api';
 import { ok } from '@emdash/shared';
 import { openFixture } from '@tooling/utils/db';
 import { createRepositoryTestHost } from '@tooling/utils/repository-host';
+import { workspaceRecord } from '@tooling/utils/workspace-record';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createWorkspaceRegistry } from '@core/features/workspaces/api/node/registry';
@@ -18,29 +18,6 @@ import {
 } from './create-project';
 import { createPickedFolderGit } from './picked-folder-git';
 import { registerRepositoryWorkspace } from './register-repository-workspace';
-
-function hostRecord(id: string, path: string): WorkspaceRecord {
-  return {
-    id,
-    kind: 'repository',
-    path,
-    parentId: null,
-    origin: 'registered',
-    gitAdminName: null,
-    observedStatus: 'present',
-    creation: null,
-    lastCreateOutcome: null,
-    lifecycle: null,
-    lastRemovalAttempt: null,
-    git: null,
-    lastActivatedAt: null,
-    createdAt: 1,
-    updatedAt: 1,
-    lastObservedAt: 1,
-    config: null,
-    runtime: null,
-  };
-}
 
 describe('registerRepositoryWorkspace', () => {
   let fixture: Awaited<ReturnType<typeof openFixture>>;
@@ -62,7 +39,7 @@ describe('registerRepositoryWorkspace', () => {
       ...host.client,
       workspaceRegistry: {
         createWorkspace: async (input: { workspaceId: string; path: string }) =>
-          ok(hostRecord(input.workspaceId, input.path)),
+          ok(workspaceRecord(input.workspaceId, input.path)),
       },
     };
     const deps = {
@@ -152,7 +129,7 @@ describe('registerRepositoryWorkspace', () => {
     const result = registerRepositoryWorkspace(fixture.db, {
       project: { id: 'project-1', name: 'Project', baseRef: 'main' },
       host: LOCAL_HOST_REF,
-      record: hostRecord('canonical-repo', '/repo'),
+      record: workspaceRecord('canonical-repo', '/repo'),
     });
 
     expect(result).toMatchObject({
@@ -175,7 +152,7 @@ describe('registerRepositoryWorkspace', () => {
     const result = registerRepositoryWorkspace(fixture.db, {
       project: { id: 'project-remote', name: 'Remote', baseRef: null },
       host: hostRef('remote', 'ssh-1'),
-      record: hostRecord('remote-repo', '/srv/repo'),
+      record: workspaceRecord('remote-repo', '/srv/repo'),
     });
 
     expect(result.success).toBe(true);
@@ -194,7 +171,7 @@ describe('registerRepositoryWorkspace', () => {
     const result = registerRepositoryWorkspace(fixture.db, {
       project: { id: 'project-accounts', name: 'Accounts', baseRef: 'main' },
       host: LOCAL_HOST_REF,
-      record: hostRecord('accounts-repo', '/accounts'),
+      record: workspaceRecord('accounts-repo', '/accounts'),
       initialIntegrationAccounts,
     });
     expect(result.success).toBe(true);
@@ -214,7 +191,7 @@ describe('registerRepositoryWorkspace', () => {
     const input = {
       project: { id: 'project-accounts', name: 'Accounts', baseRef: 'main' },
       host: LOCAL_HOST_REF,
-      record: hostRecord('accounts-repo', '/accounts'),
+      record: workspaceRecord('accounts-repo', '/accounts'),
       initialIntegrationAccounts: {
         github: { kind: 'account' as const, accountId: 'selected-work' },
       },
@@ -240,7 +217,7 @@ describe('registerRepositoryWorkspace', () => {
     const result = registerRepositoryWorkspace(fixture.db, {
       project: { id: 'project-1', name: 'Project', baseRef: null },
       host: LOCAL_HOST_REF,
-      record: hostRecord('host-canonical', '/repo'),
+      record: workspaceRecord('host-canonical', '/repo'),
     });
 
     expect(result).toMatchObject({
@@ -258,14 +235,14 @@ describe('registerRepositoryWorkspace', () => {
     const first = registerRepositoryWorkspace(fixture.db, {
       project: { id: 'project-1', name: 'One', baseRef: null },
       host: LOCAL_HOST_REF,
-      record: hostRecord('canonical-repo', '/repo'),
+      record: workspaceRecord('canonical-repo', '/repo'),
     });
     expect(first.success).toBe(true);
 
     const second = registerRepositoryWorkspace(fixture.db, {
       project: { id: 'project-2', name: 'Two', baseRef: null },
       host: LOCAL_HOST_REF,
-      record: hostRecord('canonical-repo', '/repo'),
+      record: workspaceRecord('canonical-repo', '/repo'),
     });
     expect(second).toEqual({
       success: false,
@@ -282,7 +259,7 @@ describe('registerRepositoryWorkspace', () => {
       registerRepositoryWorkspace(fixture.db, {
         project: { id: 'project-old', name: 'Old', baseRef: null },
         host: LOCAL_HOST_REF,
-        record: hostRecord('canonical-repo', '/repo'),
+        record: workspaceRecord('canonical-repo', '/repo'),
       }).success
     ).toBe(true);
     fixture.db
@@ -294,7 +271,7 @@ describe('registerRepositoryWorkspace', () => {
     const recreated = registerRepositoryWorkspace(fixture.db, {
       project: { id: 'project-new', name: 'New', baseRef: null },
       host: LOCAL_HOST_REF,
-      record: hostRecord('canonical-repo', '/repo'),
+      record: workspaceRecord('canonical-repo', '/repo'),
     });
 
     expect(recreated).toMatchObject({

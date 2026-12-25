@@ -94,6 +94,15 @@ function makeLocalProvider(
   );
 }
 
+/** Storage over one row; writes change `row` in place. */
+function rowStorage(row: StoredProjectSettings): ProjectSettingsStorage {
+  return {
+    get: async () => row,
+    insertIfMissing: async () => {},
+    mutate: async (_projectId, patch) => Object.assign(row, patch(row)),
+  };
+}
+
 describe('ProjectSettingsProvider worktreeDirectory validation', () => {
   const tempDirs: string[] = [];
   const createStorage = (): ProjectSettingsStorage => {
@@ -378,15 +387,7 @@ describe('ProjectSettingsProvider worktreeDirectory validation', () => {
       shareableProjectSettingsJson: '{}',
       legacyConfigMigratedAt: new Date().toISOString(),
     };
-    const settingsStorage: ProjectSettingsStorage = {
-      get: async () => row,
-      insertIfMissing: vi.fn(),
-      mutate: async (_projectId, settings) => {
-        Object.assign(row, settings(row));
-        return row;
-      },
-    };
-    storageMockState.storage = settingsStorage;
+    storageMockState.storage = rowStorage(row);
     const git = makeTrackingGit(false);
     const provider = makeLocalProvider(projectPath, { git });
     await provider.migrateAncientConfig();
@@ -483,15 +484,7 @@ describe('ProjectSettingsProvider worktreeDirectory validation', () => {
       shareableProjectSettingsJson: '{}',
       legacyConfigMigratedAt: null,
     };
-    const settingsStorage: ProjectSettingsStorage = {
-      get: async () => row,
-      insertIfMissing: vi.fn(),
-      mutate: async (_projectId, settings) => {
-        Object.assign(row, settings(row));
-        return row;
-      },
-    };
-    storageMockState.storage = settingsStorage;
+    storageMockState.storage = rowStorage(row);
     const provider = makeLocalProvider(projectPath);
     await provider.migrateAncientConfig();
 
@@ -573,15 +566,7 @@ describe('ProjectSettingsProvider worktreeDirectory validation', () => {
       }),
       legacyConfigMigratedAt: new Date().toISOString(),
     };
-    const settingsStorage: ProjectSettingsStorage = {
-      get: async () => row,
-      insertIfMissing: vi.fn(),
-      mutate: async (_projectId, settings) => {
-        Object.assign(row, settings(row));
-        return row;
-      },
-    };
-    storageMockState.storage = settingsStorage;
+    storageMockState.storage = rowStorage(row);
     const id = projectId();
     const provider = makeLocalProvider(projectPath, undefined, id);
     await provider.getStoredGitSettings();
@@ -660,15 +645,7 @@ describe('ProjectSettingsProvider worktreeDirectory validation', () => {
       }),
       legacyConfigMigratedAt: new Date().toISOString(),
     };
-    const settingsStorage: ProjectSettingsStorage = {
-      get: async () => row,
-      insertIfMissing: vi.fn(),
-      mutate: async (_projectId, settings) => {
-        Object.assign(row, settings(row));
-        return row;
-      },
-    };
-    storageMockState.storage = settingsStorage;
+    storageMockState.storage = rowStorage(row);
     const id = projectId();
     const provider = makeLocalProvider(projectPath, undefined, id);
     await provider.getStoredGitSettings();
