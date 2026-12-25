@@ -199,8 +199,8 @@ function quoteCmdArg(value: string, passes: number): string {
     throw new UnquotableShellArgumentError('windows-cmd');
   }
 
-  let line = quoteWindowsArg(value);
-  for (let pass = 0; pass < passes; pass += 1) line = escapeCmdMetacharacters(line);
+  let line = escapeCmdMetacharacters(quoteWindowsArg(value), true);
+  for (let pass = 1; pass < passes; pass += 1) line = escapeCmdMetacharacters(line, false);
   return line;
 }
 
@@ -225,12 +225,49 @@ function quoteWindowsArg(value: string): string {
 
 const CMD_METACHARACTERS = new Set(['^', '&', '|', '<', '>', '(', ')', '%', '!']);
 
-function escapeCmdMetacharacters(line: string): string {
+function escapeCmdMetacharacters(line: string, firstPass: boolean): string {
   let escaped = '';
   let inQuotes = false;
-  for (const character of line) {
+  let hadEmbeddedQuote = false;
+  for (let index = 0; index < line.length; index += 1) {
+    const character = line[index]!;
+    if (firstPass && character === '\\') {
+      let run = 1;
+      while (line[index + run] === '\\') run += 1;
+      const quoteIndex = index + run;
+      if (line[quoteIndex] === '"') {
+        const isFinalQuote = quoteIndex === line.length - 1;
+        if (!isFinalQuote) {
+          escaped += '\\'.repeat(run - 1);
+          if (inQuotes) {
+            escaped += '"';
+            inQuotes = false;
+          }
+          escaped += '^"';
+          hadEmbeddedQuote = true;
+          index = quoteIndex;
+          continue;
+        }
+        if (hadEmbeddedQuote) {
+          escaped += '\\'.repeat(run) + '^"';
+          index = quoteIndex;
+          continue;
+        }
+      }
+      escaped += '\\'.repeat(run);
+      index += run - 1;
+      continue;
+    }
     if (character === '"') {
-      inQuotes = !inQuotes;
+      if (!firstPass && isCaretEscaped(line, index)) {
+        escaped += '^"';
+        continue;
+      }
+      if (firstPass && hadEmbeddedQuote && index === line.length - 1) {
+        escaped += '^"';
+        continue;
+      }
+      if (!isCaretEscaped(line, index)) inQuotes = !inQuotes;
       escaped += character;
       continue;
     }
@@ -243,11 +280,31 @@ function escapeCmdMetacharacters(line: string): string {
       escaped += character;
       continue;
     }
-    if (inQuotes) escaped += '"';
+    if (inQuotes) {
+      let trailingBackslashes = 0;
+      for (
+        let cursor = escaped.length - 1;
+        cursor >= 0 && escaped[cursor] === '\\';
+        cursor -= 1
+      ) {
+        trailingBackslashes += 1;
+      }
+      if (trailingBackslashes > 0) {
+        escaped = escaped.slice(0, -trailingBackslashes);
+        escaped += '\\'.repeat(trailingBackslashes * 2);
+      }
+      escaped += '"';
+    }
     escaped += `^${character}`;
     if (inQuotes) escaped += '"';
   }
   return escaped;
+}
+
+function isCaretEscaped(line: string, index: number): boolean {
+  let carets = 0;
+  for (let cursor = index - 1; cursor >= 0 && line[cursor] === '^'; cursor -= 1) carets += 1;
+  return carets % 2 === 1;
 }
 
 function quotePowerShellArg(value: string): string {

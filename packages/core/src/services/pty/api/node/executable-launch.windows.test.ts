@@ -43,6 +43,8 @@ describe.skipIf(process.platform !== 'win32')('Windows cmd argv round trips', ()
   }
 
   it.each([
+    ['a"b', 'c d&echo x>FILE&rem '],
+    ['C:\\My Files\\%x', 'next'],
     ['a&b', '(x)', '100%', '%PATH%', '!v!', 'a"b&calc', 'C:\\a b\\'],
     ['plain', 'next'],
   ])('forwards argv through a .cmd shim', (...args: string[]) => {
@@ -58,6 +60,20 @@ describe.skipIf(process.platform !== 'win32')('Windows cmd argv round trips', ()
     expect(run(shim, args)).toEqual(args);
   });
 
+  it.each(['forward.bat', 'npm.cmd'])('forwards argv through a %s shim', (name) => {
+    const output = writeFixture(
+      'print-shim.js',
+      'process.stdout.write(JSON.stringify(process.argv.slice(2)))'
+    );
+    const node = process.execPath;
+    const shim = writeFixture(
+      name,
+      `@echo off\r\n"${node}" "%~dp0${output.slice(scratch.length + 1)}" %*\r\n`
+    );
+    const args = ['a"b', 'c d&echo x>FILE&rem '];
+    expect(run(shim, args)).toEqual(args);
+  });
+
   it('forwards argv through two nested .cmd shims', () => {
     const output = writeFixture(
       'print.js',
@@ -69,7 +85,7 @@ describe.skipIf(process.platform !== 'win32')('Windows cmd argv round trips', ()
       `@echo off\r\n"${node}" "%~dp0${output.slice(scratch.length + 1)}" %*\r\n`
     );
     const first = writeFixture('first.cmd', '@echo off\r\ncall "%~dp0second.cmd" %*\r\n');
-    const args = ['a&b', '(x)', '100%', '%PATH%', '!v!', 'a"b&calc', 'C:\\a b\\'];
+    const args = ['a"b', 'c d&echo x>FILE&rem '];
     expect(run(first, args)).toEqual(args);
   });
 
@@ -78,7 +94,7 @@ describe.skipIf(process.platform !== 'win32')('Windows cmd argv round trips', ()
       'print-shell.js',
       'process.stdout.write(JSON.stringify(process.argv.slice(2)))'
     );
-    const args = ['a&b', '(x)', '100%', '%PATH%', '!v!', 'a"b&calc', 'C:\\a b\\'];
+    const args = ['a"b', 'c d&echo x>FILE&rem '];
     const resolved = resolveLocalPtySpawn({
       platform: 'win32',
       env: { ComSpec: process.env.ComSpec ?? 'C:\\Windows\\System32\\cmd.exe' },

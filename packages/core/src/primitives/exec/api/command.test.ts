@@ -43,7 +43,7 @@ describe('quoteArg', () => {
     expect(quoteArg('%PATH%', 'windows-cmd')).toBe('^%PATH^%');
     expect(quoteArg('!v!', 'windows-cmd')).toBe('^!v^!');
     expect(quoteArg('C:\\a b\\', 'windows-cmd')).toBe('"C:\\a b\\\\"');
-    expect(quoteArg('a"b&calc', 'windows-cmd')).toBe('"a\\"b^&calc"');
+    expect(quoteArg('a"b&calc', 'windows-cmd')).toBe('"a"^"b^&calc^"');
     expect(() => quoteArg('a\nb', 'windows-cmd')).toThrow(UnquotableShellArgumentError);
   });
 
