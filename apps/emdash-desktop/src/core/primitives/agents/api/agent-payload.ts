@@ -166,13 +166,10 @@ export type AgentCapabilities = {
   acp: { kind: string };
   auth: AgentAuthDescriptor;
   models: AgentModelsCapability;
-  effort: { kind: string };
   prompt: { kind: string };
   sessions: { kind: string };
   autoApprove: { kind: string };
   hooks: { kind: string; scope?: string };
-  mcp: { kind: string };
-  plugins: { kind: string };
   trust: { kind: string };
 };
 

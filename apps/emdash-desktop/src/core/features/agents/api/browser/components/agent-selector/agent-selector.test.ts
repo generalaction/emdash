@@ -8,13 +8,10 @@ const capabilities = (acpKind: string = 'none'): AgentCapabilities => ({
   acp: { kind: acpKind },
   auth: { kind: 'none' },
   models: { kind: 'none' },
-  effort: { kind: 'none' },
   prompt: { kind: 'none' },
   sessions: { kind: 'none' },
   autoApprove: { kind: 'none' },
   hooks: { kind: 'none' },
-  mcp: { kind: 'none' },
-  plugins: { kind: 'none' },
   trust: { kind: 'none' },
 });
 
