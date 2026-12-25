@@ -108,7 +108,9 @@ export class AgentHookInstaller {
         roots,
         isInstalled: async () =>
           everyAsync(roots, (root) =>
-            behavior.getHooksInstalled(createLocalPluginFs(root, { followLinks: descriptor.scope === 'global' }))
+            behavior.getHooksInstalled(
+              createLocalPluginFs(root, { followLinks: descriptor.scope === 'global' })
+            )
           ),
         install: async () => {
           for (const root of roots) {

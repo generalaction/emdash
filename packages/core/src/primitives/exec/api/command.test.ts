@@ -37,9 +37,7 @@ describe('quoteArg', () => {
     expect(quoteArg('plain', 'windows-cmd')).toBe('plain');
     expect(quoteArg('a b&%x!', 'windows-cmd')).toBe('"a b&"^%"x"^!"');
     expect(quoteArg('a&b', 'windows-cmd')).toBe('a^&b');
-    expect(quoteArg('a&b', 'windows-cmd', undefined, { windowsCmdEscapePasses: 2 })).toBe(
-      'a^^^&b'
-    );
+    expect(quoteArg('a&b', 'windows-cmd', undefined, { windowsCmdEscapePasses: 2 })).toBe('a^^^&b');
     expect(quoteArg('(x)', 'windows-cmd')).toBe('^(x^)');
     expect(quoteArg('100%', 'windows-cmd')).toBe('100^%');
     expect(quoteArg('%PATH%', 'windows-cmd')).toBe('^%PATH^%');

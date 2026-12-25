@@ -57,7 +57,10 @@ export type LocalPluginFs = PluginFs & {
   copy?(source: string, destination: string): Promise<void>;
 };
 
-export function createLocalPluginFs(root: string, options: { followLinks?: boolean } = {}): LocalPluginFs {
+export function createLocalPluginFs(
+  root: string,
+  options: { followLinks?: boolean } = {}
+): LocalPluginFs {
   const absRoot = resolve(root);
   const followLinks = options.followLinks ?? false;
 
@@ -103,7 +106,9 @@ export function createLocalPluginFs(root: string, options: { followLinks?: boole
       await retryWindowsTransient(() => fs.mkdir(dirname(target), { recursive: true }));
       const tmpPath = `${target}.${randomUUID()}.tmp`;
       try {
-        await retryWindowsTransient(() => fs.writeFile(tmpPath, content, { encoding: 'utf-8', mode }));
+        await retryWindowsTransient(() =>
+          fs.writeFile(tmpPath, content, { encoding: 'utf-8', mode })
+        );
         await retryWindowsTransient(() => fs.chmod(tmpPath, mode));
         await retryWindowsTransient(() => fs.rename(tmpPath, target));
       } catch (error: unknown) {
@@ -115,7 +120,8 @@ export function createLocalPluginFs(root: string, options: { followLinks?: boole
       const sourceAbs = resolveSafe(source);
       const destinationAbs = resolveSafe(destination);
       const stat = await fs.stat(sourceAbs);
-      if (!stat.isFile()) throw new Error(`Plugin fs: backup source is not a regular file: ${source}`);
+      if (!stat.isFile())
+        throw new Error(`Plugin fs: backup source is not a regular file: ${source}`);
       await retryWindowsTransient(() => fs.mkdir(dirname(destinationAbs), { recursive: true }));
       await retryWindowsTransient(() => fs.copyFile(sourceAbs, destinationAbs));
       await retryWindowsTransient(() => fs.chmod(destinationAbs, stat.mode & 0o7777));
