@@ -67,6 +67,11 @@ async function renderBlocks(
       continue;
     }
 
+    if (state.nestedCount >= options.maxBlocks) {
+      state.omitted = true;
+      break;
+    }
+
     if (!id) {
       state.omitted = true;
       continue;

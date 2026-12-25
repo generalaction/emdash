@@ -346,7 +346,10 @@ describe('notion issues plugin', () => {
         toggle: { rich_text: richText('Toggle') },
       },
     ] as unknown as Parameters<typeof formatNotionContext>[0];
-    const nestedBlocks = [paragraphBlock('nested-cap', 'Nested')] as unknown as typeof blocks;
+    const nestedBlocks = [
+      paragraphBlock('nested-cap-1', 'Nested 1'),
+      paragraphBlock('nested-cap-2', 'Nested 2'),
+    ] as unknown as typeof blocks;
     await expect(
       formatNotionContext(blocks, {
         maxBlocks: 1,

@@ -1,10 +1,5 @@
 export const OH_MY_PI_EXTENSION_CONTENT = `\
-import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
-
-async function notifyEmdash(
-  eventType: 'stop' | 'error' | 'notification' | 'session',
-  body: Record<string, unknown> = {}
-) {
+async function notifyEmdash(eventType, body = {}) {
   const port = process.env.EMDASH_HOOK_PORT;
   const token = process.env.EMDASH_HOOK_NONCE ?? process.env.EMDASH_HOOK_TOKEN;
   const ptyId = process.env.EMDASH_PTY_ID;
@@ -28,7 +23,7 @@ async function notifyEmdash(
   }
 }
 
-function errorMessage(error: unknown): string {
+function errorMessage(error) {
   if (error instanceof Error) return error.message;
   if (typeof error === 'string') return error;
   return 'Oh My Pi exited with an error';
@@ -36,13 +31,13 @@ function errorMessage(error: unknown): string {
 
 let stopNotified = false;
 
-async function notifyStopOnce(message: string) {
+async function notifyStopOnce(message) {
   if (stopNotified) return;
   stopNotified = true;
   await notifyEmdash('stop', { message });
 }
 
-export default function (pi: ExtensionAPI) {
+export default function (pi) {
   pi.on('session_start', async (_event, ctx) => {
     stopNotified = false;
     const sessionFile = ctx.sessionManager?.getSessionFile?.();
