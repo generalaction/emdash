@@ -2,6 +2,7 @@ import { basename, dirname, join } from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
 import { createConcurrencyLimiter } from '@emdash/shared/concurrency';
 import type { Logger } from '@emdash/shared/logger';
+import { publishStructural } from '@emdash/wire/state';
 import {
   generateSkillMd,
   isSkillFolderName,
@@ -9,10 +10,11 @@ import {
   isValidSkillName,
   parseFrontmatter,
   type CatalogSkill,
+  type CreateSkillInput,
+  type SkillInstallPayload,
 } from '#primitives/skills/api';
 import type { AgentConfigSkillsError } from '#runtimes/agent-config/api';
 import type { AgentConfigSkillsModel } from '#runtimes/agent-config/node/state/live-models';
-import { publishLiveModelState } from '#runtimes/agent-config/node/state/live-models';
 import type { PluginFs } from '#services/agent-plugins/api/plugins';
 import type { AgentConfigRuntimeDeps } from './types';
 
@@ -29,17 +31,6 @@ const AGENT_SKILL_DIRS = [
 ] as const;
 type AgentDir = (typeof AGENT_SKILL_DIRS)[number];
 
-type SkillInstallPayload = {
-  id: string;
-  installId?: string;
-  skillMdContent: string;
-  source?: CatalogSkill['source'];
-  sourceRef?: string;
-  catalogSkillId?: string;
-  skillShPath?: string;
-  iconUrl?: string;
-};
-
 type SkillShInstallRecord = {
   sourceRef: string;
   catalogSkillId: string;
@@ -47,7 +38,6 @@ type SkillShInstallRecord = {
 };
 
 export class AgentSkillsManager {
-  private list: CatalogSkill[] = [];
   private refreshQueue: Promise<void> = Promise.resolve();
   private skillShInstallsQueue: Promise<void> = Promise.resolve();
 
@@ -55,10 +45,6 @@ export class AgentSkillsManager {
     private readonly deps: AgentConfigRuntimeDeps,
     private readonly model: AgentConfigSkillsModel
   ) {}
-
-  async initialize(): Promise<void> {
-    await this.refresh();
-  }
 
   async refresh(): Promise<CatalogSkill[]> {
     const run = this.refreshQueue.then(() => this.refreshNow());
@@ -134,11 +120,9 @@ export class AgentSkillsManager {
     }
   }
 
-  async createSkill(input: {
-    name: string;
-    description: string;
-    content?: string;
-  }): Promise<Result<CatalogSkill[], AgentConfigSkillsError>> {
+  async createSkill(
+    input: CreateSkillInput
+  ): Promise<Result<CatalogSkill[], AgentConfigSkillsError>> {
     try {
       const dir = await writableSkillDirectory(this.deps.agentHost.fs, input.name);
       if (!dir.success) return dir;
@@ -157,9 +141,7 @@ export class AgentSkillsManager {
   }
 
   private publish(list: CatalogSkill[]): void {
-    const previous = this.list;
-    this.list = list;
-    publishLiveModelState(this.model.states.list, list, previous);
+    publishStructural(this.model.states.list, list);
   }
 
   private updateSkillShInstalls(

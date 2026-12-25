@@ -10,3 +10,4 @@ export {
   type Growth,
   type GrowthOptions,
 } from './measure-growth';
+export { mulberry32 } from './mulberry32';

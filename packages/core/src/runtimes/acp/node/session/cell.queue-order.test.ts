@@ -1,6 +1,6 @@
 /**
  * Queued prompts are sent in the order they were queued, and Stop during the agent's own
- * (unprompted) turn closes that turn and lets the queue continue (issue #3614, CE-Q1 and CE-Q2).
+ * (unprompted) turn closes that turn and lets the queue continue (issue #3614).
  */
 import { noopLogger } from '@emdash/shared/logger';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

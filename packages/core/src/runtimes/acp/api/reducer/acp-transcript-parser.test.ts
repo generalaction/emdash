@@ -2,8 +2,6 @@ import type { SessionUpdate } from '@agentclientprotocol/sdk';
 /**
  * Unit tests for AcpTranscriptParser.
  *
- * Uses hand-authored minimal SessionUpdate objects — no captured fixtures.
- * Fixture-driven provider-specific tests are a separate follow-up.
  */
 import { describe, expect, it } from 'vitest';
 import { SESSION_PLAN_ID } from '../models/plan';

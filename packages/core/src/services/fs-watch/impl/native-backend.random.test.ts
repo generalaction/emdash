@@ -1,7 +1,7 @@
 import type { Stats } from 'node:fs';
 import fsPromises from 'node:fs/promises';
 import type { Clock, TimerHandle } from '@emdash/shared/scheduling';
-import { createManualClock } from '@emdash/shared/testing';
+import { createManualClock, mulberry32 } from '@emdash/shared/testing';
 import type parcelWatcher from '@parcel/watcher';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { WatchHandle } from '#services/fs-watch/api';
@@ -38,17 +38,6 @@ type Consumer = {
   state: 'pending' | 'ready' | 'failed' | 'released';
   received: string[];
 };
-
-function random(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 /** A clock that knows which of its timers are still pending. */
 function trackedClock(): {
@@ -91,7 +80,7 @@ async function flush(): Promise<void> {
 }
 
 async function runSeed(seed: number): Promise<string[]> {
-  const next = random(seed);
+  const next = mulberry32(seed);
   const pick = <T>(items: readonly T[]): T | undefined =>
     items.length === 0 ? undefined : items[Math.floor(next() * items.length)];
   const violations: string[] = [];

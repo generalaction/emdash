@@ -2,7 +2,6 @@ import { LiveLogSource } from '@emdash/wire/live';
 import type { AgentTerminalHooks } from '#runtimes/acp/node/agent-ports/terminal-manager';
 
 type TerminalRecord = {
-  conversationId: string;
   truncated: boolean;
   log: LiveLogSource;
 };
@@ -27,7 +26,6 @@ export class TerminalLiveRegistry {
   readonly hooks: AgentTerminalHooks = {
     onTerminalCreated: ({ conversationId, terminalId }) => {
       this.byTerminal.set(terminalId, {
-        conversationId,
         truncated: false,
         log: new LiveLogSource(),
       });

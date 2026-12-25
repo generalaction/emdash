@@ -2,6 +2,7 @@ import type { SessionNotification } from '@agentclientprotocol/sdk';
 import { noopLogger } from '@emdash/shared/logger';
 import { describe, expect, it, vi } from 'vitest';
 import type { NormalizedEvent } from '#runtimes/acp/api';
+import { rng } from '#runtimes/acp/node/acp-test-support';
 import type { AcpConnectionContext } from '#runtimes/acp/node/connection/source';
 import {
   SessionRouter,
@@ -9,23 +10,6 @@ import {
   type PendingNewSession,
   type SessionRouteTarget,
 } from './session-router';
-
-/** Seeded PRNG (mulberry32): each seed replays the same interleaving. */
-function rng(seed: number) {
-  let a = seed >>> 0;
-  const next = () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-  return {
-    int: (n: number) => Math.floor(next() * n),
-    pick: <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!,
-    chance: (p: number) => next() < p,
-  };
-}
 
 const SEEDS = Number(process.env.ACP_RANDOM_SEEDS ?? 10000);
 const STEPS = 70;
@@ -244,7 +228,7 @@ function runSeed(seed: number): void {
         ? conv.retired.splice(r.int(conv.retired.length), 1)[0]!
         : `child-${ids++}`;
       announceChild(conv, childId);
-      if (!router.activeChildSessionIds(OWNERS[conv.ownerIndex], conv.id).includes(childId)) {
+      if (!router.childTranscriptRoute(OWNERS[conv.ownerIndex], conv.id, childId)?.active) {
         fail(`step ${step}: ${conv.id} could not take back its own child ${childId}`);
       }
     } else if ((action === 2 || action === 3) && children.length > 0) {

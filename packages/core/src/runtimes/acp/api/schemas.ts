@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { permissionDecisionSchema } from '#runtimes/acp/api/models/permissions';
-import { promptInputSchema, queuedPromptSchema } from '#runtimes/acp/api/models/prompt';
+import { promptInputSchema } from '#runtimes/acp/api/models/prompt';
 import { transcriptTurnSchema } from '#runtimes/acp/api/models/turns';
 import { acpSetOptionErrorSchema } from './errors';
 import { providerOptionValueSchema, providerOptionValuesSchema } from './models/config';
@@ -87,5 +87,3 @@ export const historyPageSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('unavailable') }),
 ]);
 export type HistoryPage = z.infer<typeof historyPageSchema>;
-
-export { queuedPromptSchema };

@@ -8,6 +8,21 @@ export { createToolCallItem } from './reducer/item-fold';
 // stream types. They are deliberately not re-exported here so this barrel stays
 // importable from browser programs; node consumers import the transport module
 // directly.
-export * from './reducer/index';
-
-export { acpWorker } from './worker';
+export {
+  makeDiffId,
+  makeMessageId,
+  makePlanId,
+  makeThinkingId,
+  makeToolId,
+  makeTurnId,
+} from './reducer/ids';
+export { AcpTranscriptParser } from './reducer/parser';
+export { SubagentTranscripts } from './reducer/subagent-transcripts';
+export type { AcpTranscriptParserDeps, ReplayEntry, ReplayResult } from './reducer/parser';
+export type {
+  EnrichHook,
+  NormalizedDiff,
+  NormalizedEvent,
+  NormalizedToolLocation,
+  NormalizedToolStatus,
+} from '#primitives/acp-transcript/api';

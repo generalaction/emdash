@@ -1,7 +1,3 @@
-export type MachineEffectDriverContext<Effect> = {
-  run(effects: readonly Effect[]): void;
-};
-
 export type MachineEffectDriverError<Effect> = {
   effect: Effect;
   error: unknown;
@@ -12,7 +8,7 @@ export type MachineEffectDrain<Effect> = {
 };
 
 export type MachineEffectDriverOptions<Effect> = {
-  interpret(effect: Effect, context: MachineEffectDriverContext<Effect>): void;
+  interpret(effect: Effect): void;
   onDrain?: (drain: MachineEffectDrain<Effect>) => void;
   onInterpreterError?: (error: MachineEffectDriverError<Effect>) => void;
 };
@@ -49,12 +45,6 @@ export function createMachineEffectDriver<Effect>(
     },
   };
 
-  const context: MachineEffectDriverContext<Effect> = {
-    run(effects) {
-      driver.run(effects);
-    },
-  };
-
   function drain(): void {
     if (draining) return;
     draining = true;
@@ -65,7 +55,7 @@ export function createMachineEffectDriver<Effect>(
         const effect = queue.shift()!;
         drained.push(effect);
         try {
-          options.interpret(effect, context);
+          options.interpret(effect);
         } catch (error) {
           options.onInterpreterError?.({ effect, error });
         }

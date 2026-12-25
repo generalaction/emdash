@@ -28,7 +28,6 @@ import type {
   NormalizedEvent,
   QueuedPrompt,
   SessionState,
-  TerminalState,
 } from '#runtimes/acp/api';
 import { ACP_UNAMBIGUOUS_START_ERROR_TYPES, acpErr } from '#runtimes/acp/api';
 import { acceptsProviderValue } from '#runtimes/acp/api/models/config';
@@ -692,10 +691,6 @@ export class SessionManager {
       : suspendedSessionState;
   }
 
-  getTerminals(conversationId: string): TerminalState[] {
-    return this.terminals.listByConversation(conversationId);
-  }
-
   getLiveModels(conversationId: string): SessionLiveModels | null {
     return this.retained.get(conversationId)?.projection ?? null;
   }
@@ -703,10 +698,6 @@ export class SessionManager {
   syncTerminals(conversationId: string): void {
     const record = this.recordForCallbacks(conversationId);
     if (record) record.conversation.syncRecord(record);
-  }
-
-  killAllTerminals(): Promise<void> {
-    return this.terminals.killAll();
   }
 
   private handleSessionUpdate(

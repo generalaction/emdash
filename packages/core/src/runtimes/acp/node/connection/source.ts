@@ -37,8 +37,6 @@ export interface AcpConnectionEntry extends AcpConnectionContext {
   mcpCapabilities: Required<Pick<McpCapabilities, 'http' | 'sse'>>;
 }
 
-export type PooledAcpProcess = AcpConnectionEntry;
-
 export interface CreateAcpConnectionSourceDeps {
   host: AcpConnectionProcessHost;
   agentHost: AgentPluginHost;
@@ -55,13 +53,13 @@ export interface AcpConnectionKey {
   env?: Record<string, string>;
 }
 
-export type AcpConnectionSource = ResourceCache<AcpConnectionKey, PooledAcpProcess>;
+export type AcpConnectionSource = ResourceCache<AcpConnectionKey, AcpConnectionEntry>;
 
 export function createAcpConnectionSource(
   deps: CreateAcpConnectionSourceDeps
 ): AcpConnectionSource {
   let nextGeneration = 0;
-  const source = createResourceCache<AcpConnectionKey, PooledAcpProcess>({
+  const source = createResourceCache<AcpConnectionKey, AcpConnectionEntry>({
     key: acpConnectionCacheKey,
     clock: deps.clock,
     idleTtlMs: deps.idleTtlMs,
@@ -117,7 +115,7 @@ async function provisionAcpConnection(
   generation: number,
   scope: Scope,
   onClosed: CreateAcpConnectionSourceDeps['onClosed']
-): Promise<PooledAcpProcess> {
+): Promise<AcpConnectionEntry> {
   const binding = deps.agentHost.resolveAcp(key.providerId);
   if (!binding) {
     throw acpErr.spawnFailed(

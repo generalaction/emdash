@@ -515,20 +515,15 @@ function key(s: ModelState): string {
 
 export type ExplorationResult = {
   states: number;
-  transitions: number;
   /** First (shortest) trace reaching a violation of each invariant. */
   counterexamples: Map<string, string[]>;
 };
 
-export function explore(
-  bounds: ModelBounds = DEFAULT_BOUNDS,
-  extraTransitionCheck?: (t: Transition) => Violation[]
-): ExplorationResult {
+export function explore(bounds: ModelBounds = DEFAULT_BOUNDS): ExplorationResult {
   const start = initialModel();
   const seen = new Map<string, string[]>([[key(start), []]]);
   const frontier: Array<{ s: ModelState; trace: string[] }> = [{ s: start, trace: [] }];
   const counterexamples = new Map<string, string[]>();
-  let transitions = 0;
   const record = (vs: Violation[], trace: string[]) => {
     for (const violation of vs) {
       if (!counterexamples.has(violation.invariant)) {
@@ -540,14 +535,12 @@ export function explore(
   while (frontier.length > 0) {
     const { s, trace } = frontier.shift()!;
     for (const t of successors(s, bounds)) {
-      transitions += 1;
       const nextTrace = [...trace, t.label];
       record(t.violations, nextTrace);
       if (t.sendPromptRequeued.length > 0) {
         const where = s.activated ? 'T5-sent-prompt-starts' : 'T5-sent-prompt-starts(activation)';
         record([{ invariant: where, detail: '' }], nextTrace);
       }
-      if (extraTransitionCheck) record(extraTransitionCheck(t), nextTrace);
       const k = key(t.next);
       if (seen.has(k)) continue;
       seen.set(k, nextTrace);
@@ -555,5 +548,5 @@ export function explore(
       frontier.push({ s: t.next, trace: nextTrace });
     }
   }
-  return { states: seen.size, transitions, counterexamples };
+  return { states: seen.size, counterexamples };
 }

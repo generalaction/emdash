@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { mulberry32 } from '@emdash/shared/testing';
 import parcelWatcher from '@parcel/watcher';
 import { describe, expect, it } from 'vitest';
 import {
@@ -64,18 +65,6 @@ const UNSAFE = [
   '**/a.b.*',
   '**/.*',
 ];
-
-/** Deterministic PRNG (mulberry32). */
-function random(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 const PATTERN_SEGMENTS = [
   'a',
@@ -200,7 +189,7 @@ describe('parcelIgnore', () => {
     const mismatches: string[] = [];
     let changedLists = 0;
     for (let seed = 1; seed <= 2_000; seed += 1) {
-      const next = random(seed);
+      const next = mulberry32(seed);
       const ignore = Array.from({ length: 1 + Math.floor(next() * 4) }, () => randomPattern(next));
       const rewrittenList = parcelIgnore(ignore);
       if (JSON.stringify(rewrittenList) !== JSON.stringify(ignore)) changedLists += 1;

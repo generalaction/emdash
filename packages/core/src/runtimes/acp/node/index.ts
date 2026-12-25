@@ -2,7 +2,7 @@ export { createAcpAgentConnection } from './connection/acp-agent-connection';
 export type { AcpAgentConnection, AcpConnectionError } from './connection/acp-agent-connection';
 export { AcpRuntime } from './runtime/runtime';
 export { SessionManager } from './runtime/session-manager';
-export type { AcpRuntimeDeps, AcpStartInput, ResolveAcpProvider } from './runtime/types';
+export type { AcpRuntimeDeps, AcpStartInput } from './runtime/types';
 export {
   acpConnectionCacheKey,
   createAcpConnectionSource,
@@ -21,7 +21,7 @@ export { SessionMachine, isPromptReady } from './machine/machine';
 export * from './state/live-models';
 export { createAcpController } from './api/controller';
 export { createAcpProcedures } from './api/procedures';
-export type { AcpProcedures, SessionDescriptorInput } from './api/procedures';
+
 export { acpComponentConfigSchema, createAcpComponent } from './component';
 export { AgentTerminalManager } from './agent-ports/terminal-manager';
 export type { AgentTerminalHooks as AgentTerminalListener } from './agent-ports/terminal-manager';

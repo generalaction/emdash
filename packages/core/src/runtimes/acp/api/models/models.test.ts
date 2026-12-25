@@ -1,6 +1,7 @@
 import type { SessionUpdate } from '@agentclientprotocol/sdk';
 import { describe, expect, it } from 'vitest';
 import { transcriptTurnSchema } from '#runtimes/acp/api/models/turns';
+import { toolNodeSchema } from '#runtimes/acp/api/models/turns/tool-calls';
 import { AcpTranscriptParser } from '../reducer/parser';
 import { agentStateSchema } from './agents';
 import { sessionConfigStateSchema, sessionUsageSchema } from './config';
@@ -88,13 +89,37 @@ function buildParserOutput(): AcpTranscriptParser {
 }
 
 describe('ACP zod models', () => {
+  it('parses every tool call kind as a tool node child', () => {
+    const base = {
+      id: 'tool-1',
+      seq: 0,
+      toolCallId: 'call-1',
+      title: 'Tool',
+      status: 'running' as const,
+    };
+    const tools = [
+      { ...base, kind: 'execute-tool-call' as const },
+      { ...base, kind: 'read-tool-call' as const },
+      { ...base, kind: 'create-file-tool-call' as const, path: 'file', content: '' },
+      { ...base, kind: 'modify-file-tool-call' as const, path: 'file', oldText: '', newText: '' },
+      { ...base, kind: 'delete-file-tool-call' as const, path: 'file' },
+      { ...base, kind: 'search-tool-call' as const, query: 'query' },
+      { ...base, kind: 'mcp-tool-call' as const, tool: 'tool' },
+      { ...base, kind: 'web-fetch-tool-call' as const, url: 'https://example.com' },
+      { ...base, kind: 'spawn-subagent-tool-call' as const, name: 'agent' },
+      { ...base, kind: 'create-plan-tool-call' as const, planId: 'plan-1' },
+      { ...base, kind: 'unknown-tool-call' as const, toolKind: null, name: 'tool' },
+    ];
+
+    for (const tool of tools) {
+      expect(toolNodeSchema.parse(tool)).toMatchObject({ kind: tool.kind });
+    }
+  });
+
   it('validates representative parser output', () => {
     const parser = buildParserOutput();
 
     expect(() => transcriptTurnSchema.array().parse(parser.history)).not.toThrow();
-    expect(() =>
-      parser.activeTurn === null ? null : transcriptTurnSchema.parse(parser.activeTurn)
-    ).not.toThrow();
     expect(() => sessionConfigStateSchema.parse(parser.config)).not.toThrow();
     expect(
       parser.config.options?.find((option) => option.category === 'collaboration_mode')

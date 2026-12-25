@@ -81,9 +81,7 @@ async function handedSilently() {
 describe('kept: returned once, in order, when the agent exits', () => {
   it('ends the session once per exit', async () => {
     const { rt, kill } = await workingWithTwoQueued();
-    const manager = (rt as unknown as { manager: { stop: (...args: unknown[]) => unknown } })
-      .manager;
-    const stop = vi.spyOn(manager, 'stop');
+    const stop = vi.spyOn(rt.manager, 'stop');
     await kill();
     expect(stop.mock.calls.filter(([, cause]) => cause === 'process-exited')).toHaveLength(1);
     await rt.dispose();
@@ -415,29 +413,17 @@ describe('the adapter lives but the CLI session is gone', () => {
 });
 
 describe('what this variant loses or leaves as before', () => {
-  it('a renderer reload alone loses nothing: the runtime still holds them', async () => {
-    const { rt, kill } = await workingWithTwoQueued();
+  it('app quit or runtime restart before the chat has taken them keeps them', async () => {
+    const { h, rt, input, kill } = await workingWithTwoQueued();
     await kill();
-    // A reloaded renderer reads the same live state again; nothing in the runtime changed.
-    expect(returnedTexts(rt)).toEqual(['queued one', 'queued two']);
     await rt.dispose();
+    const relaunched = new AcpRuntime(h.deps);
+    await relaunched.reconcile();
+    await relaunched.attachSession({ ...input, sessionId: 'session-1' });
+    expect(returnedTexts(relaunched)).toEqual(['queued one', 'queued two']);
+    expect(sentTexts(h)).toEqual(['first']);
+    await relaunched.dispose();
   });
-
-  it.each(['app quit', 'runtime restart'])(
-    '%s before the chat has taken them keeps them',
-    async () => {
-      const { h, rt, input, kill } = await workingWithTwoQueued();
-      await kill();
-      await rt.dispose(); // both end the runtime process that held them
-      const relaunched = new AcpRuntime(h.deps);
-      await relaunched.reconcile();
-      await relaunched.attachSession({ ...input, sessionId: 'session-1' });
-      // Held with the conversation's intent, so the next run publishes them again.
-      expect(returnedTexts(relaunched)).toEqual(['queued one', 'queued two']);
-      expect(sentTexts(h)).toEqual(['first']);
-      await relaunched.dispose();
-    }
-  );
 
   it('as on main: stopping the chat with messages queued sends them into the teardown', async () => {
     const { h, rt, turn, first } = await workingWithTwoQueued();

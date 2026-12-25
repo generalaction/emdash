@@ -6,7 +6,7 @@ import { LiveLogSource } from '@emdash/wire/live';
 import { type LeasedLiveModelProvider, type LiveSource } from '@emdash/wire/rpc';
 import { cell, expose, peek, type Cell } from '@emdash/wire/state';
 import type { IExecutionContext } from '#primitives/exec/api';
-import { resourceKeyFromFileRef, type HostFileRef } from '#primitives/path/api';
+import { resourceKeyFromFileRef } from '#primitives/path/api';
 import type {
   ResolvedShellProfile,
   TerminalShellAvailability,
@@ -30,11 +30,7 @@ import {
   SessionGitCredentialChannels,
   type ReleaseGitCredentialChannel,
 } from '#services/git-credential-channels/node';
-import {
-  wireTerminalUrlDetector,
-  type DetectedPreviewUrl,
-  type TerminalPortProbe,
-} from '#services/preview-detection/node';
+import { createPreviewTracker, type TerminalPortProbe } from '#services/preview-detection/node';
 import {
   buildTerminalEnv,
   findTmuxSessionNamesByIdentity,
@@ -64,27 +60,14 @@ const DEFAULT_ROWS = 24;
 type SessionsCell = Cell<Record<string, TerminalSessionState>>;
 type DevServersCell = Cell<Record<string, TerminalDevServer>>;
 
-type InteractiveTerminalConfig = {
-  key: TerminalKey;
-  spec: StartTerminalSpec;
-};
-
-type PreviewOutputSource = {
-  emitData(chunk: string): void;
-  emitExit(): void;
-  dispose(): void;
-};
-
 export type TerminalsRuntimeOptions = {
   spawner: PtySpawner;
   userEnv: () => Promise<UserShellEnv>;
-  exec?: IExecutionContext;
   createExecutionContext?: (env: UserShellEnv) => IExecutionContext;
   scope?: Scope;
   clock?: Clock;
   portProbe?: TerminalPortProbe;
   lifecycle?: TerminalsRuntimeLifecycleOptions;
-  shellResolver?: TerminalShellResolver;
   createShellResolver?: (env: UserShellEnv) => TerminalShellResolver;
   /** Returns a session's Git credential channel to the desktop once no session holds it. */
   releaseGitCredentialChannel?: ReleaseGitCredentialChannel;
@@ -112,20 +95,19 @@ export class TerminalsRuntime {
 
   private readonly registry: PtyRegistry;
   private readonly loadUserEnv: () => Promise<UserShellEnv>;
-  private readonly exec: IExecutionContext | undefined;
   private readonly createExecutionContext: ((env: UserShellEnv) => IExecutionContext) | undefined;
   private readonly scope: Scope;
   private readonly clock: Clock;
-  private readonly portProbe: TerminalPortProbe | undefined;
-  private readonly shellResolver: TerminalShellResolver | undefined;
   private readonly createShellResolver: ((env: UserShellEnv) => TerminalShellResolver) | undefined;
   private readonly logger: Logger;
   private readonly lifecycle: SessionLifecycle;
   private readonly logs = new Map<string, LiveLogSource>();
   private readonly sessionKeys = new Map<string, TerminalKey>();
-  private readonly interactiveConfigs = new Map<string, InteractiveTerminalConfig>();
+  private readonly interactiveConfigs = new Map<string, StartTerminalSpec>();
   private readonly startCounts = new Map<string, number>();
-  private readonly previewSources = new Map<string, PreviewOutputSource>();
+  private readonly previewTracker: ReturnType<
+    typeof createPreviewTracker<TerminalKey, TerminalDevServer>
+  >;
   private readonly gitCredentialChannels: SessionGitCredentialChannels;
   private readonly startMutex = new KeyedMutex();
 
@@ -134,18 +116,29 @@ export class TerminalsRuntime {
       onSessionChanged: (key, session) => this.syncSession(key, session),
     });
     this.loadUserEnv = options.userEnv;
-    this.exec = options.exec;
     this.createExecutionContext = options.createExecutionContext;
     this.scope = options.scope ?? createScope({ label: 'terminals-runtime' });
     this.clock = options.clock ?? systemClock;
-    this.portProbe = options.portProbe;
-    this.shellResolver = options.shellResolver;
     this.createShellResolver = options.createShellResolver;
     this.logger = options.logger ?? noopLogger;
     this.gitCredentialChannels = new SessionGitCredentialChannels(
       options.releaseGitCredentialChannel ?? (async () => {}),
       this.logger
     );
+    this.previewTracker = createPreviewTracker({
+      list: this.devServersList,
+      portProbe: options.portProbe,
+      now: () => this.clock.now(),
+      keyId: (key) => sessionKeyFor(key),
+      record: (key, server, detectedAt) => ({
+        key,
+        protocol: server.protocol,
+        host: server.host,
+        port: server.port,
+        urlPath: server.urlPath,
+        detectedAt,
+      }),
+    });
     this.lifecycle = createSessionLifecycle({
       name: 'TerminalsRuntime',
       logger: this.logger,
@@ -161,7 +154,7 @@ export class TerminalsRuntime {
       syncListEntry: (sessionKey, activity) => this.syncActivity(sessionKey, activity),
       deactivate: (sessionKey, cause) => this.killSession(sessionKey, cause),
       evictSteps: [
-        { name: 'preview-detection', run: (key) => this.closePreviewSource(key) },
+        { name: 'preview-detection', run: (key) => this.previewTracker.close(key) },
         {
           name: 'pty-registry',
           run: (key) => {
@@ -228,7 +221,7 @@ export class TerminalsRuntime {
     }
 
     this.sessionKeys.set(sessionKey, input.key);
-    this.interactiveConfigs.set(sessionKey, { key: input.key, spec: input.spec });
+    this.interactiveConfigs.set(sessionKey, input.spec);
     await this.gitCredentialChannels.hold(sessionKey, input.spec.gitCredentials);
 
     try {
@@ -342,8 +335,7 @@ export class TerminalsRuntime {
     this.lifecycle.dispose();
     this.registry.killAll();
     this.logs.clear();
-    for (const source of this.previewSources.values()) source.dispose();
-    this.previewSources.clear();
+    this.previewTracker.dispose();
     void this.sessionsHost.dispose();
     void this.devServersHost.dispose();
   }
@@ -379,9 +371,7 @@ export class TerminalsRuntime {
       gitCredentials: spec.gitCredentials,
     });
     let tmux: { name: string; identity?: string } | undefined;
-    if (spec.tmux && process.platform === 'win32') {
-      tmux = { name: makeTmuxSessionName(sessionKey, workspaceLabel(spec.cwd)) };
-    } else if (spec.tmux) {
+    if (spec.tmux && process.platform !== 'win32') {
       const resolvedTmux = await this.withExecutionContext((exec) =>
         resolveTmuxSession(exec, { identity: sessionKey, label: workspaceLabel(spec.cwd) })
       );
@@ -403,7 +393,7 @@ export class TerminalsRuntime {
       env,
     });
 
-    const tmuxBacked = Boolean(tmux) && process.platform !== 'win32';
+    const tmuxBacked = Boolean(tmux);
     if (this.scope.disposed) throw new Error('Terminal runtime is closed');
     return await this.registry.create(
       sessionKey,
@@ -419,7 +409,7 @@ export class TerminalsRuntime {
         tmux: tmuxBacked,
         onData: (chunk) => {
           this.lifecycle.recordOutput(sessionKey);
-          this.previewSourceFor(sessionKey, key).emitData(chunk);
+          this.previewTracker.sourceFor(key).emitData(chunk);
         },
         onExit: () => this.handleInteractiveExit(sessionKey, spec, tmuxBacked),
       }
@@ -431,7 +421,7 @@ export class TerminalsRuntime {
     spec: StartTerminalSpec,
     tmuxBacked: boolean
   ): void {
-    this.closePreviewSource(sessionKey);
+    this.previewTracker.close(sessionKey);
     // The exited entry is retained for its scrollback, but no process uses the
     // channel anymore; a restart starts with a new one. A tmux client's exit
     // (e.g. a detach) leaves the shell inside running with it, so the session
@@ -461,11 +451,11 @@ export class TerminalsRuntime {
 
   private async killTmuxForSession(sessionKey: string): Promise<void> {
     const config = this.interactiveConfigs.get(sessionKey);
-    if (!config?.spec.tmux || process.platform === 'win32') return;
+    if (!config?.tmux || process.platform === 'win32') return;
     await this.withExecutionContext(async (exec) => {
       const resolved = await resolveTmuxSession(exec, {
         identity: sessionKey,
-        label: workspaceLabel(config.spec.cwd),
+        label: workspaceLabel(config.cwd),
       });
       if (resolved.exists) await killTmuxSession(exec, resolved.name);
     });
@@ -474,18 +464,12 @@ export class TerminalsRuntime {
   private async shellResolverFor(
     userEnv?: UserShellEnv
   ): Promise<TerminalShellResolver | undefined> {
-    if (this.createShellResolver) {
-      return this.createShellResolver(userEnv ?? (await this.loadUserEnv()));
-    }
-    return this.shellResolver;
+    return this.createShellResolver?.(userEnv ?? (await this.loadUserEnv()));
   }
 
   private async withExecutionContext<T>(
     operation: (exec: IExecutionContext) => Promise<T>
   ): Promise<T | undefined> {
-    if (this.exec) {
-      return await operation(this.exec);
-    }
     if (!this.createExecutionContext) return;
 
     const exec = this.createExecutionContext(await this.loadUserEnv());
@@ -509,7 +493,7 @@ export class TerminalsRuntime {
   private syncSession(key: string, session: PtySession | null): void {
     this.sessionsList.update((previous) => {
       if (!session) {
-        this.closePreviewSource(key);
+        this.previewTracker.close(key);
         const existing = previous[key];
         if (!existing) return previous;
         return {
@@ -530,7 +514,7 @@ export class TerminalsRuntime {
         key: terminalKey,
         status: session.exited ? 'exited' : 'running',
         startCount: this.startCounts.get(key) ?? existing?.startCount ?? 1,
-        tmux: this.interactiveConfigs.get(key)?.spec.tmux,
+        tmux: this.interactiveConfigs.get(key)?.tmux,
         pid: session.getPid() || undefined, // ConPTY reports 0 until connected.
         cols: session.spec.cols,
         rows: session.spec.rows,
@@ -577,99 +561,14 @@ export class TerminalsRuntime {
   private removeSessionListEntry(sessionKey: string): void {
     this.sessionsList.update((previous) => omitKey(previous, sessionKey));
   }
-
-  private previewSourceFor(sessionKey: string, key: TerminalKey): PreviewOutputSource {
-    const existing = this.previewSources.get(sessionKey);
-    if (existing) return existing;
-
-    const dataHandlers: Array<(chunk: string) => void> = [];
-    const exitHandlers: Array<() => void> = [];
-    const stopDetector = wireTerminalUrlDetector({
-      pty: {
-        onData(handler) {
-          dataHandlers.push(handler);
-        },
-        onExit(handler) {
-          exitHandlers.push(handler);
-        },
-      },
-      ...(this.portProbe ? { portProbe: this.portProbe } : {}),
-      onDetected: (server) => this.upsertDevServer(sessionKey, key, server),
-      onSourceClosed: (event) => {
-        if (event.reason === 'local-probe-failed') {
-          this.removeDevServer(sessionKey, event.server);
-        } else {
-          this.pruneDevServersForSession(sessionKey);
-        }
-      },
-    });
-
-    const source: PreviewOutputSource = {
-      emitData(chunk) {
-        for (const handler of dataHandlers) handler(chunk);
-      },
-      emitExit() {
-        for (const handler of exitHandlers) handler();
-      },
-      dispose: stopDetector,
-    };
-    this.previewSources.set(sessionKey, source);
-    return source;
-  }
-
-  private closePreviewSource(sessionKey: string): void {
-    const source = this.previewSources.get(sessionKey);
-    if (source) {
-      source.emitExit();
-      source.dispose();
-      this.previewSources.delete(sessionKey);
-    }
-    this.pruneDevServersForSession(sessionKey);
-  }
-
-  private upsertDevServer(sessionKey: string, key: TerminalKey, server: DetectedPreviewUrl): void {
-    const id = devServerKeyFor(sessionKey, server);
-    const record: TerminalDevServer = {
-      key,
-      protocol: server.protocol,
-      host: server.host,
-      port: server.port,
-      urlPath: server.urlPath,
-      detectedAt: this.clock.now(),
-    };
-    this.devServersList.update((previous) => ({
-      ...previous,
-      [id]: record,
-    }));
-  }
-
-  private removeDevServer(sessionKey: string, server: DetectedPreviewUrl): void {
-    const id = devServerKeyFor(sessionKey, server);
-    this.devServersList.update((previous) => omitKey(previous, id));
-  }
-
-  private pruneDevServersForSession(sessionKey: string): void {
-    const prefix = `${sessionKey}:`;
-    this.devServersList.update((previous) =>
-      Object.fromEntries(Object.entries(previous).filter(([id]) => !id.startsWith(prefix)))
-    );
-  }
 }
 
 function workspaceLabel(path: string): string {
   return path.split(/[\\/]/u).filter(Boolean).at(-1) ?? 'workspace';
 }
 
-function scopeKeyFor(workspace: HostFileRef): string {
-  return resourceKeyFromFileRef(workspace);
-}
-
 function sessionKeyFor(key: TerminalKey): string {
-  return `${scopeKeyFor(key.workspace)}:${key.id}`;
-}
-
-function devServerKeyFor(sessionKey: string, server: DetectedPreviewUrl): string {
-  return `${sessionKey}:${server.protocol}:${server.port}`;
+  return `${resourceKeyFromFileRef(key.workspace)}:${key.id}`;
 }
 
 function omitKey<T>(record: Record<string, T>, key: string): Record<string, T> {

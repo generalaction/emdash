@@ -10,6 +10,7 @@ import { PassThrough } from 'node:stream';
 import type { Client } from '@agentclientprotocol/sdk';
 import { createScope } from '@emdash/shared/concurrency';
 import { noopLogger } from '@emdash/shared/logger';
+import { mulberry32 } from '@emdash/shared/testing';
 import { vi } from 'vitest';
 import type { CommandSpec } from '#primitives/exec/api';
 import type { HostDependencyResolver } from '#primitives/host-dependencies/api';
@@ -442,5 +443,14 @@ export function makeStartInput(
     cwd: '/tmp/workspace',
     sessionId: null,
     ...overrides,
+  };
+}
+
+export function rng(seed: number) {
+  const next = mulberry32(seed);
+  return {
+    int: (n: number) => Math.floor(next() * n),
+    pick: <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!,
+    chance: (p: number) => next() < p,
   };
 }

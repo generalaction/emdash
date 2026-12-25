@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import type { NormalizedEvent } from '#primitives/acp-transcript/api';
 import { transcriptTurnSchema } from '../models/turns/turn';
-import type { NormalizedEvent } from './normalized-event';
 import { AcpTranscriptParser } from './parser';
 
 const notice: NormalizedEvent = {

@@ -95,10 +95,9 @@ function toolNotif(
  * Explicitly exercises:
  * - multiple conversations on same processOwner
  * - SendMessage resume where `subagent_update(running)` arrives BEFORE `session_message`
- * - mid-run SendMessage steering
  * - suspend + reopen of a conversation reusing its persisted child agentId (optional toggle)
  * - concurrent beginLoad (including colliding child ids)
- * - Stop before/between/after announcements & links, plus failed cancels
+ * - Stop before/between/after announcements & links
  * - forged ids from another generation
  */
 function runIndependentRouterSeed(
@@ -143,7 +142,6 @@ function runIndependentRouterSeed(
     rootId: string;
     alive: boolean;
     nextCallNo: number;
-    callNo: Map<string, number>;
     stopMark: number;
     retiredChildIds: string[];
   }
@@ -156,9 +154,6 @@ function runIndependentRouterSeed(
     active: boolean;
     /** Number of cancels emitted for the child's current active run (reset on idle or new run above stopMark). */
     cancelsInActiveRun: number;
-    /** Call number that started the current active run (if known yet). */
-    runCallNo: number | null;
-    linkedLaunch: boolean;
     /** Pending SendMessage callId whose running state was announced before session_message. */
     pendingResumeCallId: string | null;
   }
@@ -169,7 +164,6 @@ function runIndependentRouterSeed(
       rootId: 'root-A',
       alive: true,
       nextCallNo: 0,
-      callNo: new Map(),
       stopMark: -1,
       retiredChildIds: [],
     },
@@ -178,7 +172,6 @@ function runIndependentRouterSeed(
       rootId: 'root-B',
       alive: true,
       nextCallNo: 0,
-      callNo: new Map(),
       stopMark: -1,
       retiredChildIds: [],
     },
@@ -210,7 +203,6 @@ function runIndependentRouterSeed(
       // Parent emits Agent call
       const callId = `ag-${seq++}`;
       const callNo = c.nextCallNo++;
-      c.callNo.set(callId, callNo);
       router.onSessionUpdate(conn, toolNotif(c.rootId, 'tool_call', callId), {
         kind: 'subagent',
         toolCallId: callId,
@@ -241,8 +233,6 @@ function runIndependentRouterSeed(
           alive: true,
           active: true,
           cancelsInActiveRun: 0,
-          runCallNo: launch.callNo,
-          linkedLaunch: true,
           pendingResumeCallId: null,
         };
         // A re-announced id is the same child again: its retired entry is superseded.
@@ -259,7 +249,7 @@ function runIndependentRouterSeed(
         const newDue = stopDueEvents.slice(dueBefore);
         if (reuseRetired) {
           // Verify the reopened child actually bound!
-          if (!router.activeChildSessionIds(owner, c.id).includes(childId)) {
+          if (!router.childTranscriptRoute(owner, c.id, childId)?.active) {
             return `seed ${seed} step ${step}: reopened conv ${c.id} could not rebind its own retired child ${childId}`;
           }
         }
@@ -429,8 +419,7 @@ function runIndependentRouterSeed(
         const ch = r.pick(liveIdle);
         const ownerConv = getConv(ch.ownerConv);
         const smId = `sm-${seq++}`;
-        const smNo = ownerConv.nextCallNo++;
-        ownerConv.callNo.set(smId, smNo);
+        ownerConv.nextCallNo++;
         router.onSessionUpdate(conn, toolNotif(ownerConv.rootId, 'tool_call', smId), {
           kind: 'tool_call',
           toolCallId: smId,
@@ -446,7 +435,6 @@ function runIndependentRouterSeed(
         });
         ch.active = true;
         ch.cancelsInActiveRun = 0;
-        ch.runCallNo = smNo;
         ch.pendingResumeCallId = smId;
       }
     } else if (op === 7 && options.includeResumeBeforeLink) {
@@ -488,7 +476,6 @@ function runIndependentRouterSeed(
         }
         router.unregister(owner, c.id);
         c.alive = false;
-        c.callNo.clear();
         c.nextCallNo = 0;
         c.stopMark = -1;
         for (const ch of children) {
@@ -511,13 +498,20 @@ function runIndependentRouterSeed(
 }
 
 describe("Router and Stop invariants under the second review's randomized scenarios", () => {
-  it('Router invariants (5,000 seeds, baseline)', () => {
+  it.each([
+    ['baseline', { includeResumeBeforeLink: false, includeReopenSameChildId: false }],
+    [
+      'with SendMessage resume before its link',
+      { includeResumeBeforeLink: true, includeReopenSameChildId: false },
+    ],
+    [
+      'with a reopen announcing the same child id',
+      { includeResumeBeforeLink: false, includeReopenSameChildId: true },
+    ],
+  ] as const)('Router invariants (5,000 seeds, %s)', (_title, options) => {
     const failures: string[] = [];
     for (let seed = 1; seed <= 5000; seed++) {
-      const err = runIndependentRouterSeed(seed, {
-        includeResumeBeforeLink: false,
-        includeReopenSameChildId: false,
-      });
+      const err = runIndependentRouterSeed(seed, options);
       if (err) {
         failures.push(err);
         if (failures.length >= 5) break;
@@ -526,37 +520,7 @@ describe("Router and Stop invariants under the second review's randomized scenar
     expect(failures).toEqual([]);
   });
 
-  it('Router invariants (5,000 seeds, with SendMessage resume before its link)', () => {
-    const failures: string[] = [];
-    for (let seed = 1; seed <= 5000; seed++) {
-      const err = runIndependentRouterSeed(seed, {
-        includeResumeBeforeLink: true,
-        includeReopenSameChildId: false,
-      });
-      if (err) {
-        failures.push(err);
-        if (failures.length >= 5) break;
-      }
-    }
-    expect(failures).toEqual([]);
-  });
-
-  it('Router invariants (5,000 seeds, with a reopen announcing the same child id)', () => {
-    const failures: string[] = [];
-    for (let seed = 1; seed <= 5000; seed++) {
-      const err = runIndependentRouterSeed(seed, {
-        includeResumeBeforeLink: false,
-        includeReopenSameChildId: true,
-      });
-      if (err) {
-        failures.push(err);
-        if (failures.length >= 5) break;
-      }
-    }
-    expect(failures).toEqual([]);
-  });
-
-  it('Runtime invariant (1,000 seeds): child traffic never alters parent turn/phase/queue/usage/backgroundAgentCount', async () => {
+  it('Runtime invariant (1,500 random steps): child traffic never alters parent turn/phase/queue/usage/backgroundAgentCount', async () => {
     const failures: string[] = [];
     type Meta = { parent?: string; agent?: boolean; background?: boolean; agentId?: string };
     const enrich = (event: NormalizedEvent, raw: SessionUpdate): NormalizedEvent => {

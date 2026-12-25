@@ -1,8 +1,8 @@
 import { hostRefSchema } from '@emdash/core/primitives/host/api';
+import { mcpServerSchema } from '@emdash/core/primitives/mcp/api';
 import {
   agentConfigMcpErrorSchema,
   mcpServerListSchema,
-  mcpServerSchema,
 } from '@emdash/core/runtimes/agent-config/api';
 import { runtimeResolveErrorSchema } from '@emdash/core/services/runtime-broker/api';
 import { defineContract, fallible, liveModel, liveState } from '@emdash/wire/rpc';

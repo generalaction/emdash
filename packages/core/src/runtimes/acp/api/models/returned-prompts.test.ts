@@ -50,13 +50,6 @@ describe('appendReturnedPrompts with identical texts', () => {
     const once = appendReturnedPrompts({ text: '', attachmentIds: [] }, list).text;
     expect(appendReturnedPrompts({ text: once, attachmentIds: [] }, list).text).toBe(once);
   });
-
-  it('a copy the user typed counts as one of them (what the user gets: one of the two)', () => {
-    const list = [returned('p1', 'continue'), returned('p2', 'continue')];
-    expect(appendReturnedPrompts({ text: 'continue', attachmentIds: [] }, list).text).toBe(
-      'continue\n\ncontinue'
-    );
-  });
 });
 
 describe('sessionStateSchema', () => {

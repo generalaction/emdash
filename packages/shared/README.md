@@ -98,3 +98,5 @@ job state, progress, retention, and remote client handles.
   to `log.warn`).
 - **Clock seam**: no raw `Date.now`/`setTimeout` outside `scheduling/clock.ts`;
   time-dependent primitives accept a `Clock`.
+
+- `mulberry32` provides a deterministic seeded random generator for tests.

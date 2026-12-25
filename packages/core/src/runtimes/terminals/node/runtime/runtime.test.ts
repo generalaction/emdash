@@ -210,7 +210,7 @@ describe('TerminalsRuntime', () => {
       spawner,
       scope,
       userEnv: async () => testUserEnv(),
-      shellResolver: new FakeShellResolver(),
+      createShellResolver: () => new FakeShellResolver(),
     });
     const upper = parseAbsolute('C:\\Repo', { profile: { style: 'win32' } });
     const lower = parseAbsolute('c:\\repo', { profile: { style: 'win32' } });
@@ -460,7 +460,7 @@ describe('TerminalsRuntime', () => {
         spawner,
         scope,
         userEnv: options.userEnv ?? (async () => testUserEnv()),
-        ...(options.tmux ? { exec: fakeExec() } : {}),
+        ...(options.tmux ? { createExecutionContext: () => fakeExec() } : {}),
         releaseGitCredentialChannel: async (nonce) => {
           released.push(nonce);
         },
@@ -696,7 +696,7 @@ describe('TerminalsRuntime', () => {
     const runtime = new TerminalsRuntime({
       spawner,
       userEnv: async () => testUserEnv(),
-      exec,
+      createExecutionContext: () => exec,
       scope,
     });
 
@@ -734,7 +734,7 @@ describe('TerminalsRuntime', () => {
     const runtime = new TerminalsRuntime({
       spawner,
       userEnv: async () => testUserEnv(),
-      exec,
+      createExecutionContext: () => exec,
       scope,
     });
 
@@ -767,7 +767,7 @@ describe('TerminalsRuntime', () => {
     const runtime = new TerminalsRuntime({
       spawner,
       userEnv: async () => testUserEnv(),
-      exec,
+      createExecutionContext: () => exec,
       scope,
     });
     const identity = 'project:task:terminal';
@@ -800,7 +800,7 @@ describe('TerminalsRuntime', () => {
     const runtime = new TerminalsRuntime({
       spawner,
       userEnv: async () => testUserEnv(),
-      exec,
+      createExecutionContext: () => exec,
       logger,
       scope,
     });
@@ -835,7 +835,7 @@ describe('TerminalsRuntime', () => {
     const runtime = new TerminalsRuntime({
       spawner,
       userEnv: async () => testUserEnv(),
-      exec,
+      createExecutionContext: () => exec,
       scope,
     });
 
@@ -866,7 +866,7 @@ describe('TerminalsRuntime', () => {
     const runtime = new TerminalsRuntime({
       spawner,
       userEnv: async () => testUserEnv(),
-      exec: fakeExec(),
+      createExecutionContext: () => fakeExec(),
       scope,
     });
     const key = { workspace: testWorkspace(), id: 'terminal-1' };
@@ -895,7 +895,7 @@ describe('TerminalsRuntime', () => {
     const runtime = new TerminalsRuntime({
       spawner,
       userEnv: async () => testUserEnv(),
-      exec,
+      createExecutionContext: () => exec,
       scope,
     });
 
@@ -927,7 +927,7 @@ describe('TerminalsRuntime', () => {
       spawner,
       userEnv: async () => testUserEnv(),
       scope,
-      shellResolver,
+      createShellResolver: () => shellResolver,
     });
     const workspace = testWorkspace();
 
@@ -953,7 +953,7 @@ describe('TerminalsRuntime', () => {
       spawner,
       userEnv: async () => testUserEnv(),
       scope,
-      shellResolver,
+      createShellResolver: () => shellResolver,
     });
     const workspace = testWorkspace();
 
@@ -978,7 +978,7 @@ describe('TerminalsRuntime', () => {
       spawner,
       userEnv: async () => testUserEnv(),
       scope,
-      shellResolver,
+      createShellResolver: () => shellResolver,
       logger: { ...noopLogger, warn },
     });
     const workspace = testWorkspace();
@@ -1006,7 +1006,7 @@ describe('TerminalsRuntime', () => {
       spawner,
       userEnv: async () => testUserEnv(),
       scope,
-      shellResolver: new FakeShellResolver({ availability }),
+      createShellResolver: () => new FakeShellResolver({ availability }),
     });
 
     await expect(runtime.getShellAvailability()).resolves.toEqual({
@@ -1059,7 +1059,7 @@ type RuntimeInternals = {
   sessionKeys: Map<string, unknown>;
   interactiveConfigs: Map<string, unknown>;
   startCounts: Map<string, unknown>;
-  previewSources: Map<string, unknown>;
+  previewTracker: { has(key: string): boolean };
   registry: { get(key: string): unknown };
 };
 
@@ -1072,7 +1072,7 @@ function leakContainers(runtime: TerminalsRuntime): LeakCheckContainer[] {
     mapContainer('sessionKeys', internals.sessionKeys),
     mapContainer('interactiveConfigs', internals.interactiveConfigs),
     mapContainer('startCounts', internals.startCounts),
-    mapContainer('previewSources', internals.previewSources),
+    { name: 'previewTracker', has: (key) => internals.previewTracker.has(key) },
     { name: 'ptyRegistry', has: (key) => internals.registry.get(key) !== undefined },
   ];
 }

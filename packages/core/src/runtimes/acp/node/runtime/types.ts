@@ -1,30 +1,14 @@
 import type { Logger } from '@emdash/shared/logger';
 import type { Clock } from '@emdash/shared/scheduling';
-import type {
-  AcpStartInputWire,
-  PromptAttachment,
-  PromptInput,
-  PromptPlacement,
-} from '#runtimes/acp/api';
+import type { AcpStartInputWire, PromptInput, PromptPlacement } from '#runtimes/acp/api';
 import type { AcpProcessHost } from '#runtimes/acp/api/transport';
-import type { AgentPluginHost, ResolvedAcpProvider } from '#services/agent-plugins/api/plugins';
+import type { ResolvePromptAttachment } from '#runtimes/acp/node/session/cell-deps';
+import type { AgentPluginHost } from '#services/agent-plugins/api/plugins';
 import type { ConversationLifecycleReporter } from '#services/conversation-reports/node';
 import type { SessionIntentStore } from '#services/session-intents/api';
 import type { IdlePolicyConfig } from '#services/session-lifecycle/api';
 
 export type AcpStartInput = AcpStartInputWire;
-
-export type ResolveAcpProvider = (providerId: string) => ResolvedAcpProvider | null;
-
-export interface ResolvedPromptAttachment {
-  data: string;
-  mimeType: string;
-}
-
-export type ResolvePromptAttachment = (
-  conversationId: string,
-  attachment: PromptAttachment
-) => Promise<ResolvedPromptAttachment>;
 
 export type AcpRuntimeProcessHost = Omit<AcpProcessHost, 'resolveSpawnContext'>;
 

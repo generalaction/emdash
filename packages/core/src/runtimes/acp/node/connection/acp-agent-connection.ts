@@ -123,7 +123,7 @@ export async function createAcpAgentConnection(
     logger.debug('createAcpAgentConnection: initialized', { supportsLoadSession, mcpCapabilities });
     void processClosed.then((closed) => {
       if (connectionScope.disposed) return;
-      onClosed(exitCodeFromClosed(closed));
+      onClosed(closed.exitCode);
     });
     return ok({ agent: connection, normalize, supportsLoadSession, mcpCapabilities });
   } catch (e) {
@@ -178,8 +178,4 @@ function failClosedBeforeReady(closed: ProcessClosed): never {
   throw new Error(
     `ACP agent process exited before initialize completed (code ${closed.exitCode ?? 'null'})`
   );
-}
-
-function exitCodeFromClosed(closed: ProcessClosed): number | null {
-  return closed.exitCode;
 }

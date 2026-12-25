@@ -449,7 +449,7 @@ describe('runtime domain forwarding', () => {
     const terminalsRuntime = new TerminalsRuntime({
       spawner,
       userEnv: async () => ({}),
-      shellResolver,
+      createShellResolver: () => shellResolver,
     });
     const terminals = createTestWire(
       terminalsContract,
