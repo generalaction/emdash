@@ -34,8 +34,15 @@ export function createGithubOperations(dependencies: {
           logger.warn('GitHub CLI account import failed', { error: imported.error });
           return { success: false, error: cliImportErrorMessage(imported.error) };
         }
-        const importedAccountIds = [...new Set(imported.data.map((account) => account.accountId))];
-        return { success: true, importedAccountIds };
+        const { accounts, unverifiedCount } = imported.data;
+        const importedAccountIds = [...new Set(accounts.map((account) => account.accountId))];
+        if (unverifiedCount === 0) return { success: true, importedAccountIds };
+        logger.warn('Some GitHub CLI accounts were not imported', { unverifiedCount });
+        return {
+          success: true,
+          importedAccountIds,
+          warning: `${unverifiedCount} GitHub CLI ${unverifiedCount === 1 ? 'account' : 'accounts'} could not be verified with GitHub. Check your connection and run gh auth status.`,
+        };
       }).unwrapOrElse((error) => {
         logger.error('Failed to import GitHub CLI accounts', { error });
         return { success: false, error: 'Failed to import GitHub CLI accounts' };

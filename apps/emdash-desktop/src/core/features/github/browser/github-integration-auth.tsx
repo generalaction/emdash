@@ -28,6 +28,14 @@ export function GitHubIntegrationAuth(props: IntegrationAuthUiProps) {
         return;
       }
 
+      if (result.warning) {
+        toast.warning('Some GitHub CLI accounts were not imported', {
+          description: result.warning,
+        });
+        onSuccess();
+        return;
+      }
+
       toast('GitHub CLI accounts imported', {
         description:
           result.importedAccountIds.length === 1

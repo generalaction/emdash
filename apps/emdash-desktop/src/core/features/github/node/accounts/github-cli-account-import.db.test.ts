@@ -78,7 +78,7 @@ describe('GitHubCliAccountImportService', () => {
       })
     );
 
-    const imported = unwrap(await service.importAccounts());
+    const imported = unwrap(await service.importAccounts()).accounts;
 
     expect(imported.map((account) => account.accountId)).toEqual([
       'github.com:42',
@@ -147,7 +147,7 @@ describe('GitHubCliAccountImportService', () => {
     );
   });
 
-  it('ignores CLI entries that cannot be resolved to a GitHub user', async () => {
+  it('imports the accounts GitHub confirms and counts the others', async () => {
     usersByToken.delete('gho_octocat');
     const service = makeService(
       JSON.stringify({
@@ -172,9 +172,10 @@ describe('GitHubCliAccountImportService', () => {
       })
     );
 
-    const imported = unwrap(await service.importAccounts());
+    const { accounts, unverifiedCount } = unwrap(await service.importAccounts());
 
-    expect(imported.map((account) => account.accountId)).toEqual(['github.com:42']);
+    expect(unverifiedCount).toBe(1);
+    expect(accounts.map((account) => account.accountId)).toEqual(['github.com:42']);
     await expect(fixture.registry.listAccounts(GITHUB_PROVIDER_ID)).resolves.toHaveLength(1);
   });
 
@@ -195,7 +196,7 @@ describe('GitHubCliAccountImportService', () => {
       })
     );
 
-    const imported = unwrap(await service.importAccounts());
+    const imported = unwrap(await service.importAccounts()).accounts;
 
     expect(imported.map((account) => account.accountId)).toEqual(['ghe.example.com:168']);
     expect(getAuthenticatedUser).toHaveBeenCalledWith('ghes_enterprise', 'ghe.example.com');
@@ -226,7 +227,7 @@ describe('GitHubCliAccountImportService', () => {
       })
     );
 
-    const imported = unwrap(await service.importAccounts());
+    const imported = unwrap(await service.importAccounts()).accounts;
 
     expect(imported.map((account) => account.accountId)).toEqual(['ghe.example.com:168']);
     expect(getAuthenticatedUser).toHaveBeenCalledWith('ghes_enterprise', 'ghe.example.com');
@@ -261,7 +262,7 @@ describe('GitHubCliAccountImportService', () => {
       })
     );
 
-    expect(unwrap(await service.importAccounts())).toMatchObject([
+    expect(unwrap(await service.importAccounts()).accounts).toMatchObject([
       { accountId: 'github.com:42', credentialSource: 'cli' },
     ]);
     await expect(fixture.registry.listAccounts(GITHUB_PROVIDER_ID)).resolves.toHaveLength(1);
@@ -329,6 +330,9 @@ describe('GitHubCliAccountImportService', () => {
   });
 
   it('succeeds with no accounts when gh is not signed in', async () => {
-    await expect(makeService('{}').importAccounts()).resolves.toEqual({ success: true, data: [] });
+    await expect(makeService('{}').importAccounts()).resolves.toEqual({
+      success: true,
+      data: { accounts: [], unverifiedCount: 0 },
+    });
   });
 });

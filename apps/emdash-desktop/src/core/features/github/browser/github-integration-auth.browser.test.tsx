@@ -1,5 +1,5 @@
 import '@emdash/ui/style.css';
-import { Dialog } from '@emdash/ui/react/primitives';
+import { Dialog, Toaster } from '@emdash/ui/react/primitives';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, render } from 'vitest-browser-react';
 import { page } from 'vitest/browser';
@@ -27,8 +27,7 @@ afterEach(async () => {
   await cleanup();
 });
 
-it('shows an error when the CLI import rejects', async () => {
-  mocks.importCliAccounts.mockRejectedValue(new Error('connection closed'));
+async function renderAuth() {
   const onSuccess = vi.fn();
   const metadata = {
     id: 'github',
@@ -36,17 +35,42 @@ it('shows an error when the CLI import rejects', async () => {
     auth: { methods: [{ kind: 'cli-import', cli: 'gh' }] },
   } as unknown as IntegrationProviderDescriptor;
   await render(
-    <Dialog.Root open>
-      <Dialog.Content>
-        <GitHubIntegrationAuth metadata={metadata} onSuccess={onSuccess} onClose={vi.fn()} />
-      </Dialog.Content>
-    </Dialog.Root>
+    <>
+      <Dialog.Root open>
+        <Dialog.Content>
+          <GitHubIntegrationAuth metadata={metadata} onSuccess={onSuccess} onClose={vi.fn()} />
+        </Dialog.Content>
+      </Dialog.Root>
+      <Toaster />
+    </>
   );
 
-  const importButton = page.getByRole('button', { name: 'Import from GitHub CLI' });
+  return { onSuccess, importButton: page.getByRole('button', { name: 'Import from GitHub CLI' }) };
+}
+
+it('shows an error when the CLI import rejects', async () => {
+  mocks.importCliAccounts.mockRejectedValue(new Error('connection closed'));
+  const { onSuccess, importButton } = await renderAuth();
   await importButton.click();
 
   await expect.element(page.getByRole('alert')).toHaveTextContent('connection closed');
   await expect.element(importButton).toBeEnabled();
   expect(onSuccess).not.toHaveBeenCalled();
+});
+
+it('warns when only some CLI accounts were imported', async () => {
+  const warning = '1 GitHub CLI account could not be verified.';
+  mocks.importCliAccounts.mockResolvedValue({
+    success: true,
+    importedAccountIds: ['github.com:42'],
+    warning,
+  });
+  const { onSuccess, importButton } = await renderAuth();
+  await importButton.click();
+
+  await expect
+    .element(page.getByText('Some GitHub CLI accounts were not imported'))
+    .toBeInTheDocument();
+  await expect.element(page.getByText(warning)).toBeInTheDocument();
+  expect(onSuccess).toHaveBeenCalledTimes(1);
 });

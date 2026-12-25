@@ -28,6 +28,12 @@ export type GitHubCliImportError =
   /** `gh` lists accounts, but GitHub confirmed none of them. */
   | { type: 'identity-lookup-failed' };
 
+export type GitHubCliImport = {
+  accounts: GitHubAccountSummary[];
+  /** How many accounts `gh` lists that GitHub did not confirm; they are not imported. */
+  unverifiedCount: number;
+};
+
 const GITHUB_CLI_AUTH_STATUS_TIMEOUT_MS = 5_000;
 
 function parseCliStatus(raw: string): GitHubCliAuthStatus {
@@ -60,15 +66,15 @@ export class GitHubCliAccountImportService {
   ) {}
 
   /** Succeeds without accounts when `gh` is not signed in. */
-  async importAccounts(): Promise<Result<GitHubAccountSummary[], GitHubCliImportError>> {
+  async importAccounts(): Promise<Result<GitHubCliImport, GitHubCliImportError>> {
     const status = await this.readCliStatus();
     if (!status.success) return status;
 
-    const imported: GitHubAccountSummary[] = [];
-    let unconfirmed = false;
+    const accounts: GitHubAccountSummary[] = [];
+    let unverifiedCount = 0;
     for (const entry of cliEntries(parseCliStatus(status.data))) {
       if (entry.state !== 'success') {
-        unconfirmed = true;
+        unverifiedCount += 1;
         continue;
       }
       if (typeof entry.token !== 'string' || entry.token.trim().length === 0) continue;
@@ -78,7 +84,7 @@ export class GitHubCliAccountImportService {
       const token = entry.token.trim();
       const user = await this.identityClient.getAuthenticatedUser(token, host);
       if (!user) {
-        unconfirmed = true;
+        unverifiedCount += 1;
         continue;
       }
 
@@ -93,10 +99,12 @@ export class GitHubCliAccountImportService {
           avatarUrl: user.avatar_url,
         },
       });
-      imported.push(account);
+      accounts.push(account);
     }
-    if (imported.length === 0 && unconfirmed) return err({ type: 'identity-lookup-failed' });
-    return ok(imported);
+    if (accounts.length === 0 && unverifiedCount > 0) {
+      return err({ type: 'identity-lookup-failed' });
+    }
+    return ok({ accounts, unverifiedCount });
   }
 
   private async readCliStatus(): Promise<Result<string, GitHubCliImportError>> {

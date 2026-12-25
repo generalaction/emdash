@@ -3,6 +3,7 @@ import type { Logger } from '@emdash/shared/logger';
 import { openRegistryFixture, type RegistryFixture } from '@tooling/utils/provider-accounts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { connectGitHubAccount } from './accounts/github-auth-connection';
+import { GitHubCliAccountImportService } from './accounts/github-cli-account-import';
 import { createGithubOperations } from './controller';
 
 describe('GitHub authentication shared connection lifecycle', () => {
@@ -26,21 +27,24 @@ describe('GitHub authentication shared connection lifecycle', () => {
     const operations = createGithubOperations({
       cliAccountImporter: {
         importAccounts: async () =>
-          ok([
-            (
-              await connectGitHubAccount(connections, {
-                accessToken: 'test-token',
-                credentialSource: 'cli',
-                providerAccount: {
-                  providerId: 'github',
-                  providerAccountId: '42',
-                  host: 'github.com',
-                  login: user.login,
-                  avatarUrl: user.avatar_url,
-                },
-              })
-            ).account,
-          ]),
+          ok({
+            accounts: [
+              (
+                await connectGitHubAccount(connections, {
+                  accessToken: 'test-token',
+                  credentialSource: 'cli',
+                  providerAccount: {
+                    providerId: 'github',
+                    providerAccountId: '42',
+                    host: 'github.com',
+                    login: user.login,
+                    avatarUrl: user.avatar_url,
+                  },
+                })
+              ).account,
+            ],
+            unverifiedCount: 0,
+          }),
       },
       logger,
       repositoryService: {} as never,
@@ -54,6 +58,39 @@ describe('GitHub authentication shared connection lifecycle', () => {
       provider: 'github',
     });
     expect(accountsChanged).toHaveBeenCalledExactlyOnceWith('github');
+  });
+
+  it('imports the accounts that work and says that another one was left out', async () => {
+    const logger = { error: vi.fn(), warn: vi.fn() };
+    const status = {
+      hosts: {
+        'github.com': [
+          { state: 'success', login: 'ada', token: 'token-ada' },
+          { state: 'success', login: 'bob', token: 'token-bob' },
+        ],
+      },
+    };
+    const operations = createGithubOperations({
+      cliAccountImporter: new GitHubCliAccountImportService(
+        fixture.connections,
+        async () => ({ stdout: JSON.stringify(status), stderr: '' }),
+        {
+          getAuthenticatedUser: async (token) =>
+            token === 'token-ada'
+              ? { id: 42, login: 'ada', name: 'Ada', email: '', avatar_url: '' }
+              : null,
+        }
+      ),
+      logger: logger as unknown as Logger,
+      repositoryService: {} as never,
+    });
+
+    await expect(operations.importCliAccounts()).resolves.toEqual({
+      success: true,
+      importedAccountIds: ['github.com:42'],
+      warning: expect.stringContaining('1 GitHub CLI account could not be verified'),
+    });
+    expect(await fixture.registry.listAccounts('github')).toHaveLength(1);
   });
 
   it.each([

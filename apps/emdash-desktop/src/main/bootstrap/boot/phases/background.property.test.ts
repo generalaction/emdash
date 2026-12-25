@@ -55,7 +55,7 @@ describe('bootBackground GitHub accounts', () => {
                 importAccounts: vi.fn(async () => {
                   order.push('cli');
                   if (cliFails) throw new Error('gh');
-                  return ok([]);
+                  return ok({ accounts: [], unverifiedCount: 0 });
                 }),
               },
             },
