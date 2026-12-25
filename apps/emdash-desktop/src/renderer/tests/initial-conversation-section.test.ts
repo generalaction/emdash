@@ -40,7 +40,6 @@ const mocks = vi.hoisted(() => ({
     insertMention: vi.fn(),
     prependMention: vi.fn(),
     removeMention: vi.fn(),
-    setMentionPending: vi.fn(),
   },
   lastChatComposerProps: null as unknown,
   updateAutomation: vi.fn(async () => {}),

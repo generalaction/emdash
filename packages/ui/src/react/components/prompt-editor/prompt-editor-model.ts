@@ -261,19 +261,6 @@ export class PromptEditorModel implements PromptEditorRef {
     this.editor.view.dispatch(tr);
   }
 
-  setMentionPending(id: string, pending: boolean): void {
-    if (!this.editor) return;
-    let changed = false;
-    const tr = this.editor.state.tr;
-    this.editor.state.doc.descendants((node, pos) => {
-      if (node.type.name !== 'mention' || node.attrs.id !== id || node.attrs.pending === pending)
-        return;
-      tr.setNodeMarkup(pos, undefined, { ...node.attrs, pending });
-      changed = true;
-    });
-    if (changed) this.editor.view.dispatch(tr);
-  }
-
   dispose(): void {
     if (this.view) this.detach(this.view);
     this.editor?.destroy();

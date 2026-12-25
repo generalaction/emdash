@@ -1,5 +1,4 @@
 import { formatHostRef, LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
-import type { PromptEditorRef } from '@emdash/ui/react/components';
 import { JSDOM } from 'jsdom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -32,24 +31,7 @@ import type {
 
 const mocks = vi.hoisted(() => ({
   getProjectSshConnectionId: vi.fn(),
-  setProviderOverride: vi.fn(),
-  editorText: '',
-  editorApi: {
-    focus: vi.fn(),
-    clear: vi.fn(),
-    getText: vi.fn(() => mocks.editorText),
-    setText: vi.fn((text: string) => {
-      mocks.editorText = text;
-    }),
-    insertMention: vi.fn(),
-    prependMention: vi.fn(),
-    removeMention: vi.fn(),
-    setMentionPending: vi.fn(),
-  },
-  lastChatComposerProps: null as unknown,
   updateAutomation: vi.fn(async () => {}),
-  missingBranch: false,
-  branchConflict: false,
   autoApproveKind: 'supported',
   providerId: 'claude',
   acpKind: 'supported',
@@ -160,16 +142,7 @@ vi.mock('@core/features/conversations/api/browser/provider-preferences', async (
 });
 
 vi.mock('@emdash/ui/react/components', () => ({
-  ChatComposer: (props: unknown) => {
-    mocks.lastChatComposerProps = props;
-    const { editorApiRef } = props as { editorApiRef?: React.Ref<PromptEditorRef> };
-    if (typeof editorApiRef === 'function') {
-      editorApiRef(mocks.editorApi as unknown as PromptEditorRef);
-    } else if (editorApiRef) {
-      editorApiRef.current = mocks.editorApi as unknown as PromptEditorRef;
-    }
-    return null;
-  },
+  ChatComposer: () => null,
 }));
 
 vi.mock('@core/features/integrations/contributions/browser/integration-icon', () => ({
@@ -254,7 +227,6 @@ vi.mock(
           : {
               providerId: mocks.agentsLoaded ? mocks.providerId : null,
               setProviderOverride: (providerId: string | null) => {
-                mocks.setProviderOverride(providerId);
                 if (providerId) mocks.providerId = providerId;
               },
               createDisabled: false,
