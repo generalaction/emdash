@@ -5,6 +5,7 @@ import { contentUnavailableCode, type FileContentModel, type FsError } from '#ru
 import { toFsError } from '#runtimes/files/node/api/errors';
 import {
   etagForStat,
+  isBinarySample,
   mimeTypeForPath,
   normalizeMaxBytes,
   readStrongSnapshot,
@@ -66,7 +67,7 @@ export class ContentReader {
             readonly: !(await isWritable(resolved.data.realPath)),
           };
           const content = decodeUtf8(bytes);
-          if (isBinary(bytes.subarray(0, BINARY_SAMPLE_BYTES)) || content === null) {
+          if (isBinarySample(bytes.subarray(0, BINARY_SAMPLE_BYTES)) || content === null) {
             return {
               ...base,
               kind: 'binary',
@@ -88,13 +89,6 @@ export class ContentReader {
     }
     throw new Error('ContentReader exhausted its read attempts');
   }
-}
-
-function isBinary(sample: Uint8Array): boolean {
-  if (sample.length >= 3 && sample[0] === 0xef && sample[1] === 0xbb && sample[2] === 0xbf) {
-    return false;
-  }
-  return sample.includes(0);
 }
 
 function decodeUtf8(bytes: Uint8Array): string | null {

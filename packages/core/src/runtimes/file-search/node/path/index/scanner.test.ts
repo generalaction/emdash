@@ -1,21 +1,12 @@
-import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
-import os from 'node:os';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { ROOT_RELATIVE_PATH } from '#primitives/path/api';
 import { DefaultFileSearchExclusions } from '../../exclusions';
-import { relativePath as relative } from '../../testing/paths';
+import { relativePath as relative, createTempRoots } from '../../testing/paths';
 import { NodePathScanner } from './scanner';
 
-const temporaryDirectories: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(
-    temporaryDirectories
-      .splice(0)
-      .map((directory) => rm(directory, { recursive: true, force: true }))
-  );
-});
+const createRoot = createTempRoots('emdash-file-search-scanner-');
 
 describe('NodePathScanner', () => {
   it('scans files and directories while pruning excluded segments', async () => {
@@ -62,12 +53,6 @@ describe('NodePathScanner', () => {
     }
   );
 });
-
-async function createRoot(): Promise<string> {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'emdash-file-search-scanner-'));
-  temporaryDirectories.push(root);
-  return realpath(root);
-}
 
 async function scan(root: string, relativeRoot: ReturnType<typeof relative>) {
   const entries = [];

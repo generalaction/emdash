@@ -1,9 +1,9 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { FileSearchExclusions } from '../../exclusions';
+import type { ExclusionMatcher } from '#primitives/exclusion-policy/api';
 import { affectedSubtrees } from './affected-subtrees';
 
-const exclusions: FileSearchExclusions = {
+const exclusions: ExclusionMatcher = {
   excludes: (relativePath) => relativePath === 'excluded' || relativePath.startsWith('excluded/'),
   ripgrepGlobs: () => [],
   watchIgnoreGlobs: () => [],

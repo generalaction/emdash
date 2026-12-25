@@ -1,6 +1,6 @@
 import type { ConcurrencyLimiter, Scope } from '@emdash/shared/concurrency';
+import type { ExclusionMatcher } from '#primitives/exclusion-policy/api';
 import type { IWatchService } from '#services/fs-watch/api';
-import type { FileSearchExclusions } from '../exclusions';
 import type { PathIndexStore } from '../path/index/path-index-store';
 import { RootIndex } from '../path/index/root-index';
 import type { PathScanner } from '../path/index/scanner';
@@ -24,7 +24,7 @@ export type CreateRegisteredRootOptions = Readonly<{
   indexStore: PathIndexStore;
   watcher: IWatchService;
   scanner: PathScanner;
-  exclusions: FileSearchExclusions;
+  exclusions: ExclusionMatcher;
   exclusionsFingerprint: string;
   scope: Scope;
   scanLimiter: ConcurrencyLimiter;

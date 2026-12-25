@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   folderListingSchema,
   isExpandableListingEntry,
-  isOpenableListingEntry,
   listingEntry,
   listingEntryKey,
   listingEntryName,
@@ -61,14 +60,11 @@ describe('folder listing state', () => {
     );
   });
 
-  it('treats folders and links to folders as expandable, files and links to files as openable', () => {
+  it('treats folders and links to folders as expandable', () => {
     expect(isExpandableListingEntry({ kind: 'directory' })).toBe(true);
     expect(isExpandableListingEntry({ kind: 'symlink', symlinkTargetKind: 'directory' })).toBe(
       true
     );
     expect(isExpandableListingEntry({ kind: 'symlink', symlinkTargetKind: 'missing' })).toBe(false);
-    expect(isOpenableListingEntry({ kind: 'file' })).toBe(true);
-    expect(isOpenableListingEntry({ kind: 'symlink', symlinkTargetKind: 'file' })).toBe(true);
-    expect(isOpenableListingEntry({ kind: 'directory' })).toBe(false);
   });
 });

@@ -1,22 +1,16 @@
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { RootPathPolicy } from '#runtimes/files/node/fs/path-policy';
-import { relativePath } from '#runtimes/files/node/testing/paths';
+import { makeRoot as makeTempRoot, relativePath } from '#runtimes/files/node/testing/paths';
 import { ContentReader } from './content-reader';
-
-const roots: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
 
 describe('ContentReader', () => {
   it('classifies EOL, over-limit, binary content, and unavailable files', async () => {
     const root = await makeRoot();
     await writeFile(path.join(root, 'text.txt'), 'a\r\nb\r\n');
     await writeFile(path.join(root, 'binary.bin'), new Uint8Array([1, 0, 2]));
+    await writeFile(path.join(root, 'bom-binary.bin'), new Uint8Array([0xef, 0xbb, 0xbf, 0]));
     await writeFile(path.join(root, 'invalid-utf8.bin'), new Uint8Array([0xc3, 0x28]));
     const paths = new RootPathPolicy(root);
 
@@ -39,6 +33,9 @@ describe('ContentReader', () => {
     await expect(
       new ContentReader(paths).read(relativePath('invalid-utf8.bin'))
     ).resolves.toMatchObject({ kind: 'binary', byteSize: 2 });
+    await expect(
+      new ContentReader(paths).read(relativePath('bom-binary.bin'))
+    ).resolves.toMatchObject({ kind: 'binary', byteSize: 4 });
     await expect(new ContentReader(paths).read(relativePath('missing.txt'))).resolves.toMatchObject(
       {
         kind: 'unavailable',
@@ -48,8 +45,4 @@ describe('ContentReader', () => {
   });
 });
 
-async function makeRoot(): Promise<string> {
-  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'emdash-content-reader-')));
-  roots.push(root);
-  return root;
-}
+const makeRoot = () => makeTempRoot('emdash-content-reader-');

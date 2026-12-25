@@ -5,11 +5,11 @@ import {
   toExpectedRootOrIndexError,
   toExpectedStoreError,
 } from './error-mapping';
+import { hostAbsolutePathFromNative } from './native-paths';
 import { RootWatchError } from './path/index/errors';
-import { hostPath as absolute } from './testing/paths';
 
 describe('file-search error mapping', () => {
-  const root = absolute('/workspace');
+  const root = hostAbsolutePathFromNative('/workspace');
 
   it('classifies storage failures from SQLite only', () => {
     expect(
@@ -55,7 +55,7 @@ describe('file-search error mapping', () => {
     expect(toExpectedContentScopeError(root, fileTooLarge, 'fallback')).toBeUndefined();
   });
 
-  it('maps root access precisely and treats watcher attachment failures as operational', () => {
+  it('maps root access and watcher attachment failures precisely', () => {
     expect(
       toExpectedRootAccessError(root, Object.assign(new Error('denied'), { code: 'EACCES' }))
     ).toMatchObject({ type: 'root-unavailable', reason: 'permission-denied' });

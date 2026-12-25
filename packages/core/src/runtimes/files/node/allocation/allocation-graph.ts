@@ -186,10 +186,6 @@ export class FilesAllocationGraph {
     }
   }
 
-  notifyActiveRoot(root: RootResource, changes: RootChange[]): void {
-    root.publishKnownChanges(changes);
-  }
-
   /**
    * Reflects a successful stateless fs mutation into the rest of the graph
    * before the mutation acks (spec §3.4) — the fs watcher covers external

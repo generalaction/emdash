@@ -5,6 +5,13 @@ import path from 'node:path';
 export const DEFAULT_MAX_BYTES = 200 * 1024;
 export const MAX_READ_BYTES = 100 * 1024 * 1024;
 
+export function isBinarySample(sample: Uint8Array): boolean {
+  if (sample.length >= 3 && sample[0] === 0xef && sample[1] === 0xbb && sample[2] === 0xbf) {
+    sample = sample.subarray(3);
+  }
+  return sample.includes(0);
+}
+
 export function normalizeMaxBytes(maxBytes: number | undefined): number {
   if (maxBytes === undefined) return DEFAULT_MAX_BYTES;
   return Math.min(Math.max(0, Math.floor(maxBytes)), MAX_READ_BYTES);

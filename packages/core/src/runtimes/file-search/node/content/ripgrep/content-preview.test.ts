@@ -86,7 +86,6 @@ describe('createContentSearchPreview', () => {
     const text = `${'a'.repeat(210_000)}lol${'b'.repeat(210_000)}`;
     const preview = createContentSearchPreview(text, [range(210_001, 210_004)]);
 
-    expect(preview.previewText.length).toBeLessThanOrEqual(16_384);
     expect(preview.previewText.length).toBeLessThan(1_100);
     expect(preview.locationsOmitted).toBe(false);
     assertLocationsSelectSourceText(text, preview);

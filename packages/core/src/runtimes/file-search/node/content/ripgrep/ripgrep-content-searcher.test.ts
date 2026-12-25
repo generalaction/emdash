@@ -1,26 +1,18 @@
 import { spawnSync } from 'node:child_process';
-import { chmod, mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
-import os from 'node:os';
+import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   CONTENT_SEARCH_MAX_PREVIEW_LENGTH,
   type ContentSearchProgress,
 } from '#runtimes/file-search/api';
 import { DefaultFileSearchExclusions } from '../../exclusions';
-import { hostPath as absolute } from '../../testing/paths';
+import { hostAbsolutePathFromNative } from '../../native-paths';
+import { createTempRoots } from '../../testing/paths';
 import { RipgrepContentSearcher } from './ripgrep-content-searcher';
 
 const hasRipgrep = spawnSync('rg', ['--version'], { stdio: 'ignore' }).status === 0;
-const temporaryDirectories: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(
-    temporaryDirectories
-      .splice(0)
-      .map((directory) => rm(directory, { recursive: true, force: true }))
-  );
-});
+const createRoot = createTempRoots('emdash-content-search-');
 
 describe('RipgrepContentSearcher', () => {
   it.skipIf(!hasRipgrep)(
@@ -35,7 +27,13 @@ describe('RipgrepContentSearcher', () => {
       const searcher = createSearcher();
 
       const result = await searcher.search(
-        { root: absolute(rootPath), rootPath, searchPath: rootPath, query: 'value', limit: 2 },
+        {
+          root: hostAbsolutePathFromNative(rootPath),
+          rootPath,
+          searchPath: rootPath,
+          query: 'value',
+          limit: 2,
+        },
         {
           signal: new AbortController().signal,
           onProgress: (update) => progress.push(update),
@@ -88,7 +86,7 @@ describe('RipgrepContentSearcher', () => {
 
     const result = await createSearcher().search(
       {
-        root: absolute(rootPath),
+        root: hostAbsolutePathFromNative(rootPath),
         rootPath,
         searchPath: rootPath,
         query: 'value',
@@ -110,7 +108,7 @@ describe('RipgrepContentSearcher', () => {
     await expect(
       createSearcher().search(
         {
-          root: absolute(rootPath),
+          root: hostAbsolutePathFromNative(rootPath),
           rootPath,
           searchPath: rootPath,
           query: 'not-present',
@@ -126,7 +124,13 @@ describe('RipgrepContentSearcher', () => {
     const result = await createSearcher({
       executable: path.join(rootPath, 'missing-ripgrep'),
     }).search(
-      { root: absolute(rootPath), rootPath, searchPath: rootPath, query: 'term', limit: 1_000 },
+      {
+        root: hostAbsolutePathFromNative(rootPath),
+        rootPath,
+        searchPath: rootPath,
+        query: 'term',
+        limit: 1_000,
+      },
       { signal: new AbortController().signal, onProgress: () => {} }
     );
 
@@ -144,7 +148,13 @@ describe('RipgrepContentSearcher', () => {
 
     await expect(
       createSearcher({ executable: process.execPath }).search(
-        { root: absolute(rootPath), rootPath, searchPath: rootPath, query: 'term', limit: 1_000 },
+        {
+          root: hostAbsolutePathFromNative(rootPath),
+          rootPath,
+          searchPath: rootPath,
+          query: 'term',
+          limit: 1_000,
+        },
         { signal: controller.signal, onProgress: () => {} }
       )
     ).rejects.toBe(cancellation);
@@ -165,7 +175,7 @@ describe('RipgrepContentSearcher', () => {
         await expect(
           createSearcher().search(
             {
-              root: absolute(rootPath),
+              root: hostAbsolutePathFromNative(rootPath),
               rootPath,
               searchPath: rootPath,
               query: 'VALUE',
@@ -193,7 +203,13 @@ describe('RipgrepContentSearcher', () => {
       for (let attempt = 0; attempt < 10; attempt += 1) {
         await expect(
           createSearcher().search(
-            { root: absolute(rootPath), rootPath, searchPath: rootPath, query: 'VALUE', limit: 1 },
+            {
+              root: hostAbsolutePathFromNative(rootPath),
+              rootPath,
+              searchPath: rootPath,
+              query: 'VALUE',
+              limit: 1,
+            },
             { signal: new AbortController().signal, onProgress: () => {} }
           )
         ).resolves.toMatchObject({ success: true, data: { complete: false } });
@@ -210,7 +226,13 @@ describe('RipgrepContentSearcher', () => {
       await writeFile(path.join(rootPath, 'generated-icon.ts'), `${line}\n`);
 
       const result = await createSearcher().search(
-        { root: absolute(rootPath), rootPath, searchPath: rootPath, query: 'lol', limit: 1_000 },
+        {
+          root: hostAbsolutePathFromNative(rootPath),
+          rootPath,
+          searchPath: rootPath,
+          query: 'lol',
+          limit: 1_000,
+        },
         { signal: new AbortController().signal, onProgress: () => {} }
       );
 
@@ -239,7 +261,13 @@ describe('RipgrepContentSearcher', () => {
     await writeFile(path.join(rootPath, 'old-mac.txt'), 'alpha\rbeta VALUE\rgamma');
 
     const result = await createSearcher().search(
-      { root: absolute(rootPath), rootPath, searchPath: rootPath, query: 'value', limit: 1_000 },
+      {
+        root: hostAbsolutePathFromNative(rootPath),
+        rootPath,
+        searchPath: rootPath,
+        query: 'value',
+        limit: 1_000,
+      },
       { signal: new AbortController().signal, onProgress: () => {} }
     );
 
@@ -276,7 +304,13 @@ describe('RipgrepContentSearcher', () => {
       await writeFile(path.join(rootPath, 'z-small.txt'), 'VALUE\n');
 
       const result = await createSearcher({ maxRecordBytes: 512 }).search(
-        { root: absolute(rootPath), rootPath, searchPath: rootPath, query: 'VALUE', limit: 1_000 },
+        {
+          root: hostAbsolutePathFromNative(rootPath),
+          rootPath,
+          searchPath: rootPath,
+          query: 'VALUE',
+          limit: 1_000,
+        },
         { signal: new AbortController().signal, onProgress: () => {} }
       );
 
@@ -298,7 +332,13 @@ describe('RipgrepContentSearcher', () => {
       await writeFile(path.join(rootPath, 'many-distant-matches.txt'), `${line}\n`);
 
       const result = await createSearcher().search(
-        { root: absolute(rootPath), rootPath, searchPath: rootPath, query: 'VALUE', limit: 1_000 },
+        {
+          root: hostAbsolutePathFromNative(rootPath),
+          rootPath,
+          searchPath: rootPath,
+          query: 'VALUE',
+          limit: 1_000,
+        },
         { signal: new AbortController().signal, onProgress: () => {} }
       );
 
@@ -325,7 +365,13 @@ describe('RipgrepContentSearcher', () => {
     const result = await createSearcher({
       env: async () => ({ ...process.env, RIPGREP_CONFIG_PATH: configPath }),
     }).search(
-      { root: absolute(rootPath), rootPath, searchPath: rootPath, query: 'VALUE', limit: 1_000 },
+      {
+        root: hostAbsolutePathFromNative(rootPath),
+        rootPath,
+        searchPath: rootPath,
+        query: 'VALUE',
+        limit: 1_000,
+      },
       { signal: new AbortController().signal, onProgress: () => {} }
     );
 
@@ -348,7 +394,7 @@ describe('RipgrepContentSearcher', () => {
       try {
         const result = await createSearcher().search(
           {
-            root: absolute(rootPath),
+            root: hostAbsolutePathFromNative(rootPath),
             rootPath,
             searchPath: rootPath,
             query: 'VALUE',
@@ -380,7 +426,13 @@ describe('RipgrepContentSearcher', () => {
 
     await expect(
       createSearcher().search(
-        { root: absolute(rootPath), rootPath, searchPath: rootPath, query: 'VALUE', limit: 1_000 },
+        {
+          root: hostAbsolutePathFromNative(rootPath),
+          rootPath,
+          searchPath: rootPath,
+          query: 'VALUE',
+          limit: 1_000,
+        },
         {
           signal: new AbortController().signal,
           onProgress: () => {
@@ -391,12 +443,6 @@ describe('RipgrepContentSearcher', () => {
     ).rejects.toBe(bug);
   });
 });
-
-async function createRoot(): Promise<string> {
-  const directory = await mkdtemp(path.join(os.tmpdir(), 'emdash-content-search-'));
-  temporaryDirectories.push(directory);
-  return realpath(directory);
-}
 
 function lineWithMatches(length: number, offsets: readonly number[], match: string): string {
   let line = '';

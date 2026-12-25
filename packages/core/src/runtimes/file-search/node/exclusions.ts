@@ -1,14 +1,12 @@
-import { DEFAULT_SEARCH_EXCLUDE, ExclusionPolicy } from '#primitives/exclusion-policy/api';
+import {
+  DEFAULT_SEARCH_EXCLUDE,
+  ExclusionPolicy,
+  type ExclusionMatcher,
+} from '#primitives/exclusion-policy/api';
 import type { PortableRelativePath } from '#primitives/path/api';
 
 /** One semantic exclusion policy compiled for scanners, watchers, and ripgrep. */
-export interface FileSearchExclusions {
-  excludes(path: PortableRelativePath): boolean;
-  ripgrepGlobs(): readonly string[];
-  watchIgnoreGlobs(): readonly string[];
-}
-
-export class DefaultFileSearchExclusions implements FileSearchExclusions {
+export class DefaultFileSearchExclusions implements ExclusionMatcher {
   private readonly policy: ExclusionPolicy;
 
   constructor(options: { caseSensitive?: boolean; patterns?: readonly string[] } = {}) {

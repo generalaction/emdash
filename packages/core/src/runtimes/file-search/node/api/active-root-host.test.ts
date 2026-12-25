@@ -9,6 +9,7 @@ import type Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { StoreHandle } from '#primitives/sqlite-store/api';
 import { fileSearchContract } from '#runtimes/file-search/api';
+import { hostAbsolutePathFromNative } from '../native-paths';
 import type { RootIndex, RootIndexStatus } from '../path/index/root-index';
 import type { WatchSupervisorHealth } from '../path/index/watch-supervisor';
 import type { RegisteredRoot, StoredFileSearchRoot } from '../root/registered-root';
@@ -16,7 +17,6 @@ import { NodeFileSearchRootResolver } from '../root/root-identity';
 import { FileSearchRootRegistry } from '../root/root-registry';
 import { SqliteFileSearchStore } from '../storage/sqlite-file-search-store';
 import { fileSearchStore, type FileSearchDb } from '../storage/store';
-import { hostPath as absolute } from '../testing/paths';
 import { createActiveRootHost } from './active-root-host';
 import { createFileSearchController } from './controller';
 import type { FileSearchRuntimeApi } from './procedures';
@@ -30,7 +30,7 @@ afterEach(async () => {
 describe('createActiveRootHost', () => {
   it('publishes active status derived from the index cells', async () => {
     const rootPath = await createRoot();
-    const root = absolute(rootPath);
+    const root = hostAbsolutePathFromNative(rootPath);
     const wire = createWire((record, scope, fingerprint) => ({
       record,
       scope,
@@ -55,7 +55,7 @@ describe('createActiveRootHost', () => {
 
   it('reports acquisition failures through the failed status phase', async () => {
     const rootPath = await createRoot();
-    const missing = absolute(path.join(rootPath, 'missing'));
+    const missing = hostAbsolutePathFromNative(path.join(rootPath, 'missing'));
     const wire = createWire();
 
     await expect(

@@ -5,7 +5,7 @@ import { err, ok, type Result } from '@emdash/shared';
 import { createScope, type Scope } from '@emdash/shared/concurrency';
 import { retrySchedules } from '@emdash/shared/scheduling';
 import { deferred, ManualClock } from '@emdash/shared/testing';
-import { observe, type Readable } from '@emdash/wire/state';
+import { observe, peek, type Readable } from '@emdash/wire/state';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PortableRelativePath } from '#primitives/path/api';
 import type { PathSearchHit, PathSearchInput } from '#runtimes/file-search/api';
@@ -646,7 +646,7 @@ describe('RootIndex', () => {
 
     expect(index.status).toEqual({ kind: 'ready' });
     expect(hits(store)).toEqual([{ path: 'app.ts', kind: 'file' }]);
-    expect(index.watcherHealth).toBe('attaching');
+    expect(peek(index.watcherHealthChanges)).toBe('attaching');
     expect(watchStarts).toBe(1);
   });
 

@@ -6,6 +6,7 @@ import {
   type Scope,
 } from '@emdash/shared/concurrency';
 import { canonicalExclusionPatterns } from '#primitives/exclusion-policy/api';
+import type { ExclusionMatcher } from '#primitives/exclusion-policy/api';
 import type { HostAbsolutePath } from '#primitives/path/api';
 import type {
   FileSearchAcquireRootError,
@@ -19,7 +20,6 @@ import {
   toExpectedRootOrIndexError,
   toExpectedStoreError,
 } from '../error-mapping';
-import type { FileSearchExclusions } from '../exclusions';
 import { hostAbsolutePathFromNative } from '../native-paths';
 import type { RegisteredRoot, StoredFileSearchRoot } from './registered-root';
 import type { NodeFileSearchRootResolver, ResolvedFileSearchRoot } from './root-identity';
@@ -61,11 +61,11 @@ type FileSearchRootRegistryOptions = {
   createRoot: (
     record: StoredFileSearchRoot,
     scope: Scope,
-    exclusions: FileSearchExclusions,
+    exclusions: ExclusionMatcher,
     exclusionsFingerprint: string
   ) => RegisteredRoot;
   /** Compile a canonical pattern list into a matcher. */
-  compileExclusions(patterns: readonly string[]): FileSearchExclusions;
+  compileExclusions(patterns: readonly string[]): ExclusionMatcher;
   /** Patterns used when input has no exclusions. */
   defaultExclusionPatterns: readonly string[];
   probeRootMissing?: (root: HostAbsolutePath) => Promise<boolean>;

@@ -11,16 +11,15 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { ok } from '@emdash/shared';
 import { client, connect, memoryTransportPair, serve } from '@emdash/wire/rpc';
 import { peek } from '@emdash/wire/state';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { ROOT_RELATIVE_PATH } from '#primitives/path/api';
 import { filesContract, listingEntryKey, type FolderListing } from '#runtimes/files/api';
 import { createFilesController } from '#runtimes/files/node/api/controller';
 import { FilesRuntime } from '#runtimes/files/node/files-runtime';
-import { runtimeRoot } from '#runtimes/files/node/testing/paths';
-import type { IWatchService } from '#services/fs-watch/api';
+import { makeRoot, runtimeRoot } from '#runtimes/files/node/testing/paths';
+import { SilentWatcher } from '#runtimes/files/node/testing/watchers';
 import { FilesAllocationGraph } from './allocation-graph';
 import { resolveAbsoluteFileLocation, resolveRootIdentity } from './identity';
 
@@ -139,12 +138,6 @@ const OPERATIONS: Operation[] = [
     },
   },
 ];
-
-const cleanup: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(cleanup.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
-});
 
 /**
  * Why two look-alike names cannot be two directories under the temp directory, or null when they
@@ -355,9 +348,7 @@ describe('files root identity of one directory', () => {
 type Layout = { project: string; sibling: string };
 
 async function makeBase(): Promise<string> {
-  const base = await realpath(await mkdtemp(path.join(tmpdir(), 'emdash-files-rootid-')));
-  cleanup.push(base);
-  return base;
+  return makeRoot('emdash-files-rootid-');
 }
 
 async function makeLayout(project: string, sibling: string): Promise<Layout> {
@@ -397,13 +388,4 @@ async function makeRuntime() {
       await runtime.dispose();
     },
   };
-}
-
-/** Accepts watch registrations but never reports any filesystem events. */
-class SilentWatcher implements IWatchService {
-  watch() {
-    return { ready: async () => ok(undefined), release: async () => {} };
-  }
-
-  async dispose(): Promise<void> {}
 }

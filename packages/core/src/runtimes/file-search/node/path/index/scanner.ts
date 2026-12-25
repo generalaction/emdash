@@ -1,18 +1,18 @@
 import { lstat, readdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { throwIfAborted } from '@emdash/shared/scheduling';
+import type { ExclusionMatcher } from '#primitives/exclusion-policy/api';
 import {
   joinPortableRelativePath,
   portableRelativePathParts,
   type PortableRelativePath,
 } from '#primitives/path/api';
-import type { FileSearchExclusions } from '../../exclusions';
 import { containsNativePath, sameNativePath } from '../../native-paths';
 import type { PathIndexEntry } from './path-index-store';
 
 export type PathScanOptions = Readonly<{
   signal: AbortSignal;
-  exclusions: FileSearchExclusions;
+  exclusions: ExclusionMatcher;
 }>;
 
 /** Traversal port for full-root and subtree scans. */

@@ -283,7 +283,6 @@ export class FileSystemRuntime {
             resolved.data.realPath,
             constants.O_RDONLY | constants.O_NONBLOCK
           );
-          let result: { meta: ReadBytesMeta; source: BlobSource } | undefined;
           try {
             const before = await handle.stat();
             if (before.isDirectory()) {
@@ -297,7 +296,7 @@ export class FileSystemRuntime {
               if (attempt === 0) continue;
               return err(changedWhileReading(relative));
             }
-            result = {
+            return ok({
               meta: {
                 name: path.basename(relative) || path.basename(resolved.data.realPath),
                 mimeType: mimeTypeForPath(relative) ?? 'application/octet-stream',
@@ -308,11 +307,10 @@ export class FileSystemRuntime {
                 etag: snapshot.etag,
               },
               source: bufferBlobSource(snapshot.bytes),
-            };
+            });
           } finally {
             await handle.close();
           }
-          if (result) return ok(result);
         } catch (error) {
           return err(toFsError(error, relative));
         }
@@ -388,7 +386,7 @@ export class FileSystemRuntime {
         }
       );
       if (!written.success) return written;
-      this.allocations.notifyActiveRoot(root, [written.data.change]);
+      root.publishKnownChanges([written.data.change]);
       await this.allocations.reflectMutation(
         [root],
         toAbsoluteChanges(root, [written.data.change])
@@ -401,9 +399,7 @@ export class FileSystemRuntime {
     input: AbsolutePathKey & { options?: { includeSymlinkFiles?: boolean } },
     context: LiveJobContext<PathBatch>
   ): Promise<Result<PathList, FsError>> {
-    return this.run(input.path, (root) =>
-      enumerateFiles(root, ROOT_RELATIVE_PATH, input.options ?? {}, context)
-    );
+    return this.run(input.path, (root) => enumerateFiles(root, input.options ?? {}, context));
   }
 
   /**
@@ -487,8 +483,8 @@ export class FileSystemRuntime {
     return this.runAtPair(input, async (from, to) => {
       const moved = await moveBetweenRoots(from, to);
       if (!moved.success) return moved;
-      this.allocations.notifyActiveRoot(from.root, moved.data.source);
-      this.allocations.notifyActiveRoot(to.root, moved.data.target);
+      from.root.publishKnownChanges(moved.data.source);
+      to.root.publishKnownChanges(moved.data.target);
       await this.allocations.reflectMutation(
         [from.root, to.root],
         [
@@ -504,7 +500,7 @@ export class FileSystemRuntime {
     return this.runAtPair(input, async (from, to) => {
       const copied = await copyBetweenRoots(from, to);
       if (!copied.success) return copied;
-      this.allocations.notifyActiveRoot(to.root, copied.data.target);
+      to.root.publishKnownChanges(copied.data.target);
       await this.allocations.reflectMutation(
         [to.root],
         toAbsoluteChanges(to.root, copied.data.target)
@@ -555,7 +551,7 @@ export class FileSystemRuntime {
     return this.runAt(key, async (root, relative) => {
       const result = await operation(root, relative);
       if (!result.success) return result;
-      this.allocations.notifyActiveRoot(root, result.data);
+      root.publishKnownChanges(result.data);
       await this.allocations.reflectMutation([root], toAbsoluteChanges(root, result.data));
       return ok<void>();
     });

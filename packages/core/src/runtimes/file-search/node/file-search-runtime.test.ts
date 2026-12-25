@@ -1,14 +1,14 @@
 import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { ok } from '@emdash/shared';
 import type Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { StoreHandle } from '#primitives/sqlite-store/api';
 import type { IWatchService } from '#services/fs-watch/api';
 import { FileSearchRuntime } from './file-search-runtime';
+import { hostAbsolutePathFromNative } from './native-paths';
 import { fileSearchStore, type FileSearchDb } from './storage/store';
-import { hostPath as absolute } from './testing/paths';
+import { NoopWatchService } from './testing/watch';
 
 const cleanups: Array<() => void | Promise<void>> = [];
 
@@ -22,7 +22,7 @@ describe('FileSearchRuntime', () => {
     await mkdir(path.join(rootPath, 'src'));
     await writeFile(path.join(rootPath, 'src', 'index.ts'), 'export {}');
     const runtime = createRuntime();
-    const root = absolute(rootPath);
+    const root = hostAbsolutePathFromNative(rootPath);
 
     await expect(
       runtime.searchPaths({ root, query: '', kinds: ['file', 'directory'] })
@@ -62,7 +62,7 @@ describe('FileSearchRuntime', () => {
     const databasePath = path.join(parent, 'file-search.db');
     await mkdir(rootPath);
     await writeFile(path.join(rootPath, 'restored.ts'), 'export {}');
-    const root = absolute(rootPath);
+    const root = hostAbsolutePathFromNative(rootPath);
 
     const first = createRuntime(databasePath);
     const lease = first.activeRoots.acquireState({ root }, 'status');
@@ -85,14 +85,6 @@ describe('FileSearchRuntime', () => {
     expect(watcher.watchCount).toBe(0);
   });
 });
-
-class NoopWatchService implements IWatchService {
-  watch() {
-    return { ready: async () => ok(undefined), release: async () => {} };
-  }
-
-  async dispose(): Promise<void> {}
-}
 
 class CountingWatchService extends NoopWatchService {
   watchCount = 0;

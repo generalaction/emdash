@@ -1,22 +1,16 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ok } from '@emdash/shared';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { FilesRuntime } from '#runtimes/files/node/files-runtime';
 import { runtimeRoot } from '#runtimes/files/node/testing/paths';
-import type { IWatchService } from '#services/fs-watch/api';
-
-const roots: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
+import { makeRoot as makeTempRoot } from '#runtimes/files/node/testing/paths';
+import { SilentWatcher } from '#runtimes/files/node/testing/watchers';
 
 describe('FileSystemRuntime', () => {
   it('applies mutation overwrite and deletion rules', async () => {
     const root = await makeRoot();
-    const runtime = new FilesRuntime({ watcher: noopWatcher(), idleTtlMs: 0 });
+    const runtime = new FilesRuntime({ watcher: new SilentWatcher(), idleTtlMs: 0 });
 
     try {
       await expect(
@@ -55,7 +49,7 @@ describe('FileSystemRuntime', () => {
     } catch {
       return;
     }
-    const runtime = new FilesRuntime({ watcher: noopWatcher(), idleTtlMs: 0 });
+    const runtime = new FilesRuntime({ watcher: new SilentWatcher(), idleTtlMs: 0 });
 
     try {
       await expect(
@@ -72,7 +66,7 @@ describe('FileSystemRuntime', () => {
     const binary = Buffer.alloc(3 * 1024 * 1024, 0x41);
     binary[5] = 0;
     await writeFile(path.join(root, 'data.bin'), binary);
-    const runtime = new FilesRuntime({ watcher: noopWatcher(), idleTtlMs: 0 });
+    const runtime = new FilesRuntime({ watcher: new SilentWatcher(), idleTtlMs: 0 });
 
     try {
       const read = await runtime.fs.readText({
@@ -100,7 +94,7 @@ describe('FileSystemRuntime', () => {
       path.join(root, 'bom.txt'),
       Buffer.concat([bytes.subarray(0, 3), Buffer.from('text\n')])
     );
-    const runtime = new FilesRuntime({ watcher: noopWatcher(), idleTtlMs: 0 });
+    const runtime = new FilesRuntime({ watcher: new SilentWatcher(), idleTtlMs: 0 });
 
     try {
       const binary = await runtime.fs.readText({ path: runtimeRoot(path.join(root, 'bom.bin')) });
@@ -116,7 +110,7 @@ describe('FileSystemRuntime', () => {
     const root = await makeRoot();
     await writeFile(path.join(root, 'large.txt'), 'line\n'.repeat(1_000_000));
     await writeFile(path.join(root, 'small.txt'), 'one\ntwo\n');
-    const runtime = new FilesRuntime({ watcher: noopWatcher(), idleTtlMs: 0 });
+    const runtime = new FilesRuntime({ watcher: new SilentWatcher(), idleTtlMs: 0 });
 
     try {
       const large = await runtime.fs.readText({
@@ -151,7 +145,7 @@ describe('FileSystemRuntime', () => {
     const file = path.join(root, 'large.txt');
     await writeFile(file, 'line\n'.repeat(100_000));
     const key = { path: runtimeRoot(file) };
-    const runtime = new FilesRuntime({ watcher: noopWatcher(), idleTtlMs: 0 });
+    const runtime = new FilesRuntime({ watcher: new SilentWatcher(), idleTtlMs: 0 });
 
     try {
       for (const maxBytes of [1024, 0]) {
@@ -196,7 +190,7 @@ describe('FileSystemRuntime', () => {
   it('serializes conditional writes against the same ETag', async () => {
     const root = await makeRoot();
     await writeFile(path.join(root, 'file.txt'), 'before');
-    const runtime = new FilesRuntime({ watcher: noopWatcher(), idleTtlMs: 0 });
+    const runtime = new FilesRuntime({ watcher: new SilentWatcher(), idleTtlMs: 0 });
 
     try {
       const read = await runtime.fs.readText({
@@ -233,15 +227,4 @@ describe('FileSystemRuntime', () => {
   });
 });
 
-async function makeRoot(): Promise<string> {
-  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'emdash-file-system-')));
-  roots.push(root);
-  return root;
-}
-
-function noopWatcher(): IWatchService {
-  return {
-    watch: () => ({ ready: async () => ok(undefined), release: async () => {} }),
-    dispose: async () => {},
-  };
-}
+const makeRoot = () => makeTempRoot('emdash-file-system-');
