@@ -1,6 +1,8 @@
 import { createManualClock, type ManualClock } from '@emdash/shared/testing';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
+import type { LiveSnapshot, LiveUpdate } from '../api/channel';
+import { WireError } from '../api/protocol';
 import {
   connect,
   defineContract,
@@ -10,8 +12,6 @@ import {
   memoryTransportPair,
   serve,
 } from '../rpc';
-import type { LiveSnapshot, LiveUpdate } from '../api/channel';
-import { WireError } from '../api/protocol';
 import { client as wireClient } from '../rpc/client';
 import { createController } from '../rpc/controller';
 import { resyncMarkStale, resyncRetry } from './follower';

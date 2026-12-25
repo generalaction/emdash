@@ -3,10 +3,10 @@ import { createScope } from '@emdash/shared/concurrency';
 import { createManualClock } from '@emdash/shared/testing';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { liveModel, liveState, mutation } from '../rpc';
 import type { LiveUpdate } from '../api/channel';
 import type { LiveModelClientHandle } from '../api/client';
 import { LiveStateSource } from '../live/state/source';
+import { liveModel, liveState, mutation } from '../rpc';
 import {
   batch,
   cell,

@@ -12,7 +12,6 @@ export const sessionKeySchema = z.object({ sessionId: z.string() });
 export const noteSchema = z.object({ id: z.string(), text: z.string() });
 export const notesStateSchema = z.object({ notes: z.array(noteSchema) });
 
-
 export const notesApi = defineContract({
   activity: liveLog({ key: sessionKeySchema }),
   session: liveModel({
