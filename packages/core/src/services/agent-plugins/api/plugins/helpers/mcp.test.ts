@@ -13,6 +13,7 @@ import {
   mimocodeMcpAdapter,
   opencodeMcpAdapter,
   passthroughMcpAdapter,
+  qwenMcpAdapter,
 } from './mcp';
 import { memoryFs } from './test-support';
 
@@ -43,6 +44,19 @@ describe('createMcpAdapter name precedence', () => {
     await expect(adapter.readServers(fs)).resolves.toEqual([
       { name: 'local', command: 'node' },
       { name: 'docs', url: 'old' },
+    ]);
+  });
+});
+
+describe('qwenMcpAdapter defaults', () => {
+  it('reads the Qwen settings path by default', async () => {
+    const fs = memoryFs({
+      '.qwen/settings.json': jsonFile({ mcpServers: { docs: { command: 'node' } } }),
+      '.gemini/settings.json': jsonFile({ mcpServers: { wrong: { command: 'gemini' } } }),
+    });
+
+    await expect(qwenMcpAdapter().readServers(fs)).resolves.toEqual([
+      { name: 'docs', command: 'node' },
     ]);
   });
 });

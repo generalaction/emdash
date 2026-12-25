@@ -59,6 +59,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe('parseEnvOutput', () => {
@@ -180,11 +181,12 @@ describe('captureShellEnv', () => {
     const child = new FakeChild();
     spawnMock.mockReturnValueOnce(child);
 
-    await expect(
-      captureShellEnv({ baseEnv: { SHELL: '/bin/bash' }, timeoutMs: 1 })
-    ).resolves.toEqual({
+    vi.useFakeTimers();
+    const capture = captureShellEnv({ baseEnv: { SHELL: '/bin/bash' } });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(capture).resolves.toEqual({
       success: false,
-      error: { type: 'capture-failed', shell: '/bin/bash', message: 'Timed out after 1ms' },
+      error: { type: 'capture-failed', shell: '/bin/bash', message: 'Timed out after 5000ms' },
     });
     expect(process.kill).toHaveBeenCalledWith(-child.pid, 'SIGKILL');
     expect(child.kill).not.toHaveBeenCalled();
