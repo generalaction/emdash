@@ -1,7 +1,7 @@
 import type { WebContents } from 'electron';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { browserEvents } from '@core/features/browser/node';
-import { desktopHostEvents } from '@core/features/workbench/node';
+import { desktopHostEvents } from '@core/features/workbench/node/event-host';
 import { BrowserWebContentsRegistry } from './browser-webcontents-registry';
 
 const sessionsByPartition = new Map<string, object>();
@@ -24,7 +24,7 @@ vi.mock('@core/features/browser/node', () => ({
     emit: vi.fn(),
   },
 }));
-vi.mock('@core/features/workbench/node', () => ({
+vi.mock('@core/features/workbench/node/event-host', () => ({
   desktopHostEvents: {
     emit: vi.fn(),
   },

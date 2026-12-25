@@ -1,5 +1,5 @@
 import { shell, type BrowserWindow } from 'electron';
-import { desktopHostEvents } from '@core/features/workbench/node';
+import { desktopHostEvents } from '@core/features/workbench/node/event-host';
 import { isInternalAppUrl } from '@main/host/external-link-policy';
 import { getMainWindow } from '@main/host/window';
 import { log } from '@main/lib/logger';

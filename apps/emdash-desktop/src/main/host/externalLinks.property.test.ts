@@ -20,7 +20,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('electron', () => ({ shell: { openExternal: mocks.openExternal } }));
-vi.mock('@core/features/workbench/node', () => ({ desktopHostEvents: { emit: mocks.emit } }));
+vi.mock('@core/features/workbench/node/event-host', () => ({
+  desktopHostEvents: { emit: mocks.emit },
+}));
 vi.mock('@main/host/window', () => ({ getMainWindow: () => mocks.mainWindow }));
 vi.mock('@main/lib/logger', () => ({ log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
 

@@ -33,7 +33,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('electron', () => ({
   app: { exit: vi.fn(), on: vi.fn() },
 }));
-vi.mock('@core/features/workbench/node', () => ({
+vi.mock('@core/features/workbench/node/event-host', () => ({
   desktopHostEvents: { emit: vi.fn() },
 }));
 vi.mock('@core/services/pull-requests/node/pull-requests-registration', () => ({

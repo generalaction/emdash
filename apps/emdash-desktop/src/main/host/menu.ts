@@ -1,5 +1,5 @@
 import { app, clipboard, Menu, shell } from 'electron';
-import { desktopHostEvents } from '@core/features/workbench/node';
+import { desktopHostEvents } from '@core/features/workbench/node/event-host';
 import { MENU_ITEMS } from '@core/manifests/shared/menu-items';
 import {
   resolveEffectiveChord,

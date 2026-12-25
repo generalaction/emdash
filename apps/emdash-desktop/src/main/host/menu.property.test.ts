@@ -35,7 +35,9 @@ vi.mock('electron', () => ({
     setApplicationMenu: vi.fn(),
   },
 }));
-vi.mock('@core/features/workbench/node', () => ({ desktopHostEvents: { emit: vi.fn() } }));
+vi.mock('@core/features/workbench/node/event-host', () => ({
+  desktopHostEvents: { emit: vi.fn() },
+}));
 vi.mock('@main/lib/telemetry', () => ({ telemetryService: { getInstanceId: () => 'id' } }));
 
 type Item = {
