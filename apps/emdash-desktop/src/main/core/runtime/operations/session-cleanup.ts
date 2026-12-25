@@ -4,7 +4,7 @@ import {
   type HostRef,
   type SerializedHostRef,
 } from '@emdash/core/primitives/host/api';
-import { and, eq, inArray, isNull, ne, or } from 'drizzle-orm';
+import { and, eq, isNull, ne, or } from 'drizzle-orm';
 import { hostFileRefFromNativePath } from '@core/primitives/desktop-runtime/api';
 import { makePtySessionId } from '@core/primitives/pty/api';
 import type { AppDb } from '@core/services/app-db/node/db';
@@ -24,7 +24,7 @@ export type LifecycleSessionTargets = {
 
 /** The task being deleted plus the host its sessions live on — all this module needs. */
 export type LifecycleSessionScope = {
-  taskId?: string | null;
+  taskId: string;
   projectId?: string | null;
   hostRef: SerializedHostRef;
 };
@@ -54,10 +54,8 @@ type SessionTargetSets = {
  * verb kills sessions under the worktree path).
  */
 export async function resolveLifecycleSessionTargets(
-  _dependencies: SessionCleanupDependencies,
   db: AppDb,
-  operation: LifecycleSessionScope,
-  _context: LifecycleSessionContext
+  operation: LifecycleSessionScope
 ): Promise<LifecycleSessionTargets> {
   const targets: SessionTargetSets = {
     acpConversationIds: new Set(),
@@ -65,46 +63,43 @@ export async function resolveLifecycleSessionTargets(
     terminalSessionIds: new Set(),
     tmuxSessionIdentities: new Set(),
   };
-  const taskIds = operation.taskId ? [operation.taskId] : [];
-  if (taskIds.length > 0) {
-    const [acpRows, tuiRows, terminalRows] = await Promise.all([
-      db
-        .select({
-          id: conversations.id,
-          taskId: conversations.taskId,
-          projectId: conversations.projectId,
-        })
-        .from(conversations)
-        .where(and(inArray(conversations.taskId, taskIds), eq(conversations.type, 'acp'))),
-      db
-        .select({
-          id: conversations.id,
-          taskId: conversations.taskId,
-          projectId: conversations.projectId,
-        })
-        .from(conversations)
-        .where(
-          and(
-            inArray(conversations.taskId, taskIds),
-            or(ne(conversations.type, 'acp'), isNull(conversations.type))
-          )
-        ),
-      db
-        .select({ id: terminals.id, taskId: terminals.taskId, projectId: terminals.projectId })
-        .from(terminals)
-        .where(inArray(terminals.taskId, taskIds)),
-    ]);
+  const [acpRows, tuiRows, terminalRows] = await Promise.all([
+    db
+      .select({
+        id: conversations.id,
+        taskId: conversations.taskId,
+        projectId: conversations.projectId,
+      })
+      .from(conversations)
+      .where(and(eq(conversations.taskId, operation.taskId), eq(conversations.type, 'acp'))),
+    db
+      .select({
+        id: conversations.id,
+        taskId: conversations.taskId,
+        projectId: conversations.projectId,
+      })
+      .from(conversations)
+      .where(
+        and(
+          eq(conversations.taskId, operation.taskId),
+          or(ne(conversations.type, 'acp'), isNull(conversations.type))
+        )
+      ),
+    db
+      .select({ id: terminals.id, taskId: terminals.taskId, projectId: terminals.projectId })
+      .from(terminals)
+      .where(eq(terminals.taskId, operation.taskId)),
+  ]);
 
-    for (const row of acpRows) targets.acpConversationIds.add(row.id);
-    for (const row of tuiRows) targets.tuiConversationIds.add(row.id);
-    for (const row of terminalRows) {
-      targets.terminalSessionIds.add(makePtySessionId(row.projectId, row.taskId, row.id));
-    }
-    for (const row of [...acpRows, ...tuiRows, ...terminalRows]) {
-      if (row.projectId === null || row.taskId === null) continue;
-      const identity = makePtySessionId(row.projectId, row.taskId, row.id);
-      targets.tmuxSessionIdentities.add(identity);
-    }
+  for (const row of acpRows) targets.acpConversationIds.add(row.id);
+  for (const row of tuiRows) targets.tuiConversationIds.add(row.id);
+  for (const row of terminalRows) {
+    targets.terminalSessionIds.add(makePtySessionId(row.projectId, row.taskId, row.id));
+  }
+  for (const row of [...acpRows, ...tuiRows, ...terminalRows]) {
+    if (row.projectId === null || row.taskId === null) continue;
+    const identity = makePtySessionId(row.projectId, row.taskId, row.id);
+    targets.tmuxSessionIdentities.add(identity);
   }
 
   return toArrays(targets);
@@ -112,7 +107,6 @@ export async function resolveLifecycleSessionTargets(
 
 export async function killLifecycleAcpSessions(
   dependencies: SessionCleanupDependencies,
-  _db: AppDb,
   operation: LifecycleSessionScope,
   targets: LifecycleSessionTargets
 ): Promise<void> {
@@ -128,7 +122,6 @@ export async function killLifecycleAcpSessions(
 
 export async function killLifecycleTerminalSessions(
   dependencies: SessionCleanupDependencies,
-  _db: AppDb,
   operation: LifecycleSessionScope,
   context: LifecycleSessionContext,
   targets: LifecycleSessionTargets

@@ -178,6 +178,20 @@ describe('ProviderAccountRegistry', () => {
     await expect(fixture.registry.listAccounts('github')).resolves.toEqual([]);
   });
 
+  it('removes only the given provider when two providers share an account id', async () => {
+    await upsert('linear', 'default', 'linear-secret');
+    await upsert('jira', 'default', 'jira-secret');
+
+    await expect(fixture.registry.removeAccount('jira', 'default')).resolves.toMatchObject({
+      providerId: 'jira',
+    });
+
+    await expect(fixture.registry.resolveSecret('jira', 'default')).resolves.toBeNull();
+    await expect(fixture.registry.resolveSecret('linear', 'default')).resolves.toBe(
+      'linear-secret'
+    );
+  });
+
   it('returns null when removing an unknown account', async () => {
     await expect(
       fixture.registry.removeAccount('github', 'github.com:missing')

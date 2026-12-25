@@ -15,11 +15,6 @@ export type AgentStatusServiceHooks = {
   'agent:event': (event: AgentEvent) => void | Promise<void>;
 };
 
-export type ApplyAgentStatusSignalOptions = {
-  deliver?: boolean;
-  preserveSeen?: boolean;
-};
-
 type ConversationContext = {
   projectId: string;
   taskId: string;
@@ -64,26 +59,19 @@ export class AgentStatusService implements Hookable<AgentStatusServiceHooks> {
     return this.hooks.on(name, handler);
   }
 
-  applySignal(
-    signal: AgentStatusSignal,
-    options: ApplyAgentStatusSignalOptions = {}
-  ): Promise<void> {
-    return this.enqueue(signal.conversationId, () => this.applySignalQueued(signal, options));
+  applySignal(signal: AgentStatusSignal): Promise<void> {
+    return this.enqueue(signal.conversationId, () => this.applySignalQueued(signal, false));
   }
 
   cacheSignal(signal: AgentStatusSignal): Promise<void> {
-    return this.applySignal(signal, { deliver: false, preserveSeen: true });
+    return this.enqueue(signal.conversationId, () => this.applySignalQueued(signal, true));
   }
 
   resetToIdle(params: { conversationId: string }): Promise<void> {
     return this.enqueue(params.conversationId, () => this.resetToIdleQueued(params.conversationId));
   }
 
-  private async applySignalQueued(
-    signal: AgentStatusSignal,
-    options: ApplyAgentStatusSignalOptions
-  ): Promise<void> {
-    const deliver = options.deliver ?? true;
+  private async applySignalQueued(signal: AgentStatusSignal, cacheOnly: boolean): Promise<void> {
     const status = deriveAgentStatus(signal);
     let context: ConversationContext;
 
@@ -94,7 +82,7 @@ export class AgentStatusService implements Hookable<AgentStatusServiceHooks> {
       const [row] = await getAppDb()
         .update(conversations)
         .set(
-          options.preserveSeen
+          cacheOnly
             ? { agentStatus: status }
             : { agentStatus: status, agentStatusSeen: derivedSeen }
         )
@@ -127,7 +115,7 @@ export class AgentStatusService implements Hookable<AgentStatusServiceHooks> {
       context = { projectId: row.projectId, taskId: row.taskId, providerId: row.providerId };
     }
 
-    if (deliver) {
+    if (!cacheOnly) {
       this.hooks.callHookBackground('agent:event', {
         ...signal,
         providerId: signal.providerId ?? context.providerId ?? undefined,
