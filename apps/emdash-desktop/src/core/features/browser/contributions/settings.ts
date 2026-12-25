@@ -44,12 +44,3 @@ export const browserSettingsContribution = defineSettingsContribution<'browser',
     profiles: DEFAULT_BROWSER_PROFILES,
   },
 });
-
-export const browserPreviewSettingsContribution = defineSettingsContribution<
-  'browserPreview',
-  { enabled: boolean }
->({
-  key: 'browserPreview',
-  schema: z.object({ enabled: z.boolean() }),
-  defaults: { enabled: true },
-});
