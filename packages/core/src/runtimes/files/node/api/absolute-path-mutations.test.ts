@@ -189,7 +189,9 @@ describe('files runtime fs mutations', () => {
 
       expect(results).toHaveLength(6);
       expect(results.every((result) => !result.success)).toBe(true);
-      expect(results.every((result) => result.error.type === 'already-exists')).toBe(true);
+      expect(
+        results.every((result) => !result.success && result.error.type === 'already-exists')
+      ).toBe(true);
     } finally {
       await dispose();
     }
