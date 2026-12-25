@@ -46,7 +46,7 @@ import { decodeSessionUpdate } from './decode';
 import { routeEvent, type ToolEvent, type ToolOwner } from './event-routing';
 import { makeMessageId, makeTurnId } from './ids';
 import { foldItem, finalizeItems, type FoldEvent } from './item-fold';
-import type { EnrichHook, NormalizedEvent } from './normalized-event';
+import type { EnrichHook, NormalizedEvent } from '#primitives/acp-transcript/api';
 
 // The invariant check below reads NODE_ENV, which bundlers statically replace
 // in browser builds; the structural declaration keeps this isomorphic reducer

@@ -27,7 +27,7 @@ import {
   createAcpConnectionSource,
   type AcpConnectionSource,
 } from '#runtimes/acp/node/connection/source';
-import type { SessionLiveModels, SessionsListModel } from '#runtimes/acp/node/state/live-models';
+import type { SessionLiveModels } from '#runtimes/acp/node/state/live-models';
 import { SessionManager } from './session-manager';
 import { TerminalLiveRegistry } from './terminal-live-registry';
 import type { AcpRuntimeDeps, AcpStartInput } from './types';
@@ -159,10 +159,6 @@ export class AcpRuntime {
 
   sessionLiveModels(conversationId: string): SessionLiveModels | null {
     return this.manager.getLiveModels(conversationId);
-  }
-
-  sessionsListLiveModel(): SessionsListModel {
-    return this.manager.sessionsList;
   }
 
   sessionLiveHost() {

@@ -1,7 +1,7 @@
 /**
  * Converts raw ACP SDK SessionUpdate notifications into the parser's internal
  * NormalizedEvent vocabulary. Stateless and pure; handles all ACP-specific
- * decoding:
+ * decoding.
  */
 
 import type { SessionUpdate, ToolCallContent, ToolCallLocation } from '@agentclientprotocol/sdk';
@@ -11,7 +11,7 @@ import type {
   NormalizedEvent,
   NormalizedToolLocation,
   NormalizedToolStatus,
-} from './normalized-event';
+} from '#primitives/acp-transcript/api';
 
 function extractDiffs(
   content: ReadonlyArray<ToolCallContent> | null | undefined

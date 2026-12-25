@@ -1,4 +1,4 @@
-import type { NormalizedEvent } from './normalized-event';
+import type { NormalizedEvent } from '#primitives/acp-transcript/api';
 
 export type ToolEvent = Extract<NormalizedEvent, { parentToolCallId: string | null }>;
 

@@ -28,15 +28,14 @@ const CONVERSATION = 'conv-persisted';
 
 const input = () => makeStartInput({ conversationId: CONVERSATION });
 
-function persisted(intents: SessionIntentStore) {
-  const snapshots = intents as SessionIntentStore & {
-    snapshot(): { conversationId: string; status: string; payload: unknown }[];
-  };
-  return snapshots.snapshot().find((intent) => intent.conversationId === CONVERSATION);
+type MemorySessionIntentStore = ReturnType<typeof createMemorySessionIntentStore>;
+
+function persisted(intents: MemorySessionIntentStore) {
+  return intents.snapshot().find((intent) => intent.conversationId === CONVERSATION);
 }
 
 /** The prompts written with the intent: handed back in memory, not taken by the composer yet. */
-function persistedTexts(intents: SessionIntentStore): string[] {
+function persistedTexts(intents: MemorySessionIntentStore): string[] {
   const payload = persisted(intents)?.payload as { heldPrompts?: { text: string }[] } | undefined;
   return payload?.heldPrompts?.map((prompt) => prompt.text) ?? [];
 }

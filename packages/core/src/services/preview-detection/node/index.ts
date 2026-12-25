@@ -9,3 +9,8 @@ export {
   type TerminalOutputSource,
   type TerminalPortProbe,
 } from './url-detector';
+export {
+  createPreviewTracker,
+  type PreviewTrackerOptions,
+  type PreviewTrackerSource,
+} from './preview-tracker';

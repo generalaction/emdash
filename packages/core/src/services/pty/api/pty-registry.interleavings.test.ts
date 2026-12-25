@@ -37,7 +37,6 @@ interface Create {
   session?: PtySession;
   error?: Error;
   exits: number;
-  changes: number;
 }
 
 describe('PtyRegistry randomized interleavings', () => {
@@ -67,8 +66,6 @@ describe('PtyRegistry randomized interleavings', () => {
         },
         {
           onSessionChanged: (key, session) => {
-            const owner = creates.find((c) => c.session !== undefined && c.session === session);
-            if (owner) owner.changes += 1;
             if (session) expect(registry.get(key)).toBe(session);
           },
         }
@@ -105,7 +102,6 @@ describe('PtyRegistry randomized interleavings', () => {
               replace: random() < 0.8,
               settled: false,
               exits: 0,
-              changes: 0,
             };
             creates.push(create);
             trail.push(`create${create.replace ? '' : '!'}(${key})#${create.id}`);

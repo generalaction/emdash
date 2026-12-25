@@ -32,7 +32,7 @@ import type {
   NormalizedEvent,
   NormalizedToolLocation,
   NormalizedToolStatus,
-} from './normalized-event';
+} from '#primitives/acp-transcript/api';
 import { toolRunStatus, wrapToolRuns } from './tool-runs';
 
 export type FoldEvent =

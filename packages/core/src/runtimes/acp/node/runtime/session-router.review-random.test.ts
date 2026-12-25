@@ -98,7 +98,7 @@ function toolNotif(
  * - mid-run SendMessage steering
  * - suspend + reopen of a conversation reusing its persisted child agentId (optional toggle)
  * - concurrent beginLoad (including colliding child ids)
- * - Stop before/between/after announcements & links, plus failed cancels
+ * - Stop before/between/after announcements & links
  * - forged ids from another generation
  */
 function runIndependentRouterSeed(
@@ -429,7 +429,7 @@ function runIndependentRouterSeed(
         const ch = r.pick(liveIdle);
         const ownerConv = getConv(ch.ownerConv);
         const smId = `sm-${seq++}`;
-        const smNo = ownerConv.nextCallNo++;
+        ownerConv.nextCallNo++;
         ownerConv.callNo.set(smId, smNo);
         router.onSessionUpdate(conn, toolNotif(ownerConv.rootId, 'tool_call', smId), {
           kind: 'tool_call',
@@ -511,13 +511,14 @@ function runIndependentRouterSeed(
 }
 
 describe("Router and Stop invariants under the second review's randomized scenarios", () => {
-  it('Router invariants (5,000 seeds, baseline)', () => {
+  it.each([
+    ['baseline', { includeResumeBeforeLink: false, includeReopenSameChildId: false }],
+    ['with SendMessage resume before its link', { includeResumeBeforeLink: true, includeReopenSameChildId: false }],
+    ['with a reopen announcing the same child id', { includeResumeBeforeLink: false, includeReopenSameChildId: true }],
+  ] as const)('Router invariants (5,000 seeds, %s)', (_title, options) => {
     const failures: string[] = [];
     for (let seed = 1; seed <= 5000; seed++) {
-      const err = runIndependentRouterSeed(seed, {
-        includeResumeBeforeLink: false,
-        includeReopenSameChildId: false,
-      });
+      const err = runIndependentRouterSeed(seed, options);
       if (err) {
         failures.push(err);
         if (failures.length >= 5) break;
@@ -526,37 +527,7 @@ describe("Router and Stop invariants under the second review's randomized scenar
     expect(failures).toEqual([]);
   });
 
-  it('Router invariants (5,000 seeds, with SendMessage resume before its link)', () => {
-    const failures: string[] = [];
-    for (let seed = 1; seed <= 5000; seed++) {
-      const err = runIndependentRouterSeed(seed, {
-        includeResumeBeforeLink: true,
-        includeReopenSameChildId: false,
-      });
-      if (err) {
-        failures.push(err);
-        if (failures.length >= 5) break;
-      }
-    }
-    expect(failures).toEqual([]);
-  });
-
-  it('Router invariants (5,000 seeds, with a reopen announcing the same child id)', () => {
-    const failures: string[] = [];
-    for (let seed = 1; seed <= 5000; seed++) {
-      const err = runIndependentRouterSeed(seed, {
-        includeResumeBeforeLink: false,
-        includeReopenSameChildId: true,
-      });
-      if (err) {
-        failures.push(err);
-        if (failures.length >= 5) break;
-      }
-    }
-    expect(failures).toEqual([]);
-  });
-
-  it('Runtime invariant (1,000 seeds): child traffic never alters parent turn/phase/queue/usage/backgroundAgentCount', async () => {
+  it('Runtime invariant (1,500 random steps): child traffic never alters parent turn/phase/queue/usage/backgroundAgentCount', async () => {
     const failures: string[] = [];
     type Meta = { parent?: string; agent?: boolean; background?: boolean; agentId?: string };
     const enrich = (event: NormalizedEvent, raw: SessionUpdate): NormalizedEvent => {

@@ -45,7 +45,7 @@ import {
   SessionMachine,
   type SessionMachineContext,
 } from '#runtimes/acp/node/machine/machine';
-import { createMachineEffectDriver, type MachineEffectDriver } from '../machine/primitive';
+import { createMachineEffectDriver, type MachineEffectDriver } from '../machine/primitive/machine-effects';
 import type { PromptAcceptance, SessionCellDeps, SessionPromptResult } from './cell-deps';
 import { PermissionBroker } from './permission-broker';
 import { RawAcpLog, type RawAcpEvent } from './raw-log';
@@ -930,7 +930,7 @@ export class SessionCell {
 
   /**
    * The last state of each subagent before this cell goes away: its row with any open run
-   * marked `unknown` (no longer observed), its config and its committed transcript position.
+   * marked `unknown` (no longer observed) and its config.
    */
   subagentFinalSnapshots(): Array<{
     sessionId: string;

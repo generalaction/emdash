@@ -12,13 +12,7 @@ describe('SessionMaterializer', () => {
     const h = makeAcpHarness();
     h.agent.loadSession.mockRejectedValueOnce(new Error('session file is gone'));
     const setup = materializerHarness(h, { effort: 'high', collaborationMode: 'plan' });
-    const result = await setup.materializer.materialize(
-      setup.entry,
-      setup.entry.descriptor,
-      1,
-      setup.scope,
-      setup.controller.signal
-    );
+    const result = await setup.materialize();
     expect(result).toMatchObject({ success: false, error: { type: 'invalid_state' } });
     expect(h.agent.newSession).not.toHaveBeenCalled();
     expect(setup.entry.descriptor.sessionId).toBe('retained-session');
@@ -36,13 +30,7 @@ describe('SessionMaterializer', () => {
     const env = { CLAUDE_CONFIG_DIR: '/tmp/claude-alt' };
     const setup = materializerHarness(h, {}, { env });
 
-    const result = await setup.materializer.materialize(
-      setup.entry,
-      setup.entry.descriptor,
-      1,
-      setup.scope,
-      setup.controller.signal
-    );
+    const result = await setup.materialize();
 
     expect(result.success).toBe(true);
     expect(readMcpServers).toHaveBeenCalledWith(setup.entry.descriptor.providerId, env);
@@ -64,13 +52,7 @@ describe('SessionMaterializer', () => {
       const created = materializerHarness(h, {}, { sessionId: null });
       try {
         for (const setup of [loaded, created]) {
-          const result = await setup.materializer.materialize(
-            setup.entry,
-            setup.entry.descriptor,
-            1,
-            setup.scope,
-            setup.controller.signal
-          );
+          const result = await setup.materialize();
           expect(result.success).toBe(true);
         }
         expect(h.agent.loadSession).toHaveBeenCalledWith(
@@ -107,14 +89,7 @@ describe('SessionMaterializer', () => {
       )
       .mockRejectedValueOnce(new Error(`failed with ${secret}`));
     const setup = materializerHarness(h);
-    const materialize = () =>
-      setup.materializer.materialize(
-        setup.entry,
-        setup.entry.descriptor,
-        1,
-        setup.scope,
-        setup.controller.signal
-      );
+    const materialize = setup.materialize;
     try {
       expect(await materialize()).toEqual({
         success: false,
@@ -138,13 +113,7 @@ describe('SessionMaterializer', () => {
     const setup = materializerHarness(h, {}, { sessionId: undefined });
     setup.refusedSessionIds.add('session-1');
 
-    const result = await setup.materializer.materialize(
-      setup.entry,
-      setup.entry.descriptor,
-      1,
-      setup.scope,
-      setup.controller.signal
-    );
+    const result = await setup.materialize();
 
     expect(result).toMatchObject({ success: false, error: { type: 'invalid_state' } });
     expect(setup.discarded).toHaveLength(1);
@@ -164,13 +133,7 @@ describe('SessionMaterializer', () => {
     );
     const setup = materializerHarness(h);
     try {
-      await setup.materializer.materialize(
-        setup.entry,
-        setup.entry.descriptor,
-        1,
-        setup.scope,
-        setup.controller.signal
-      );
+      await setup.materialize();
       expect(warn).toHaveBeenCalledWith(
         'SessionMaterializer: failed to restore existing session',
         expect.objectContaining({
@@ -191,13 +154,7 @@ describe('SessionMaterializer', () => {
     h.agent.loadSession.mockResolvedValueOnce({});
     const setup = materializerHarness(h);
 
-    const result = await setup.materializer.materialize(
-      setup.entry,
-      setup.entry.descriptor,
-      1,
-      setup.scope,
-      setup.controller.signal
-    );
+    const result = await setup.materialize();
 
     expect(result.success).toBe(true);
     if (!result.success) return;
@@ -219,13 +176,7 @@ describe('SessionMaterializer', () => {
     h.agent.newSession = vi.fn(() => new Promise<never>(() => {}));
     const setup = materializerHarness(h, {}, { sessionId: null });
 
-    const pending = setup.materializer.materialize(
-      setup.entry,
-      setup.entry.descriptor,
-      1,
-      setup.scope,
-      setup.controller.signal
-    );
+    const pending = setup.materialize();
     await vi.waitFor(() => expect(h.agent.newSession).toHaveBeenCalledTimes(1));
     setup.current.value = false;
     setup.controller.abort(new Error('conversation killed'));
@@ -254,13 +205,7 @@ describe('SessionMaterializer', () => {
       descriptor: secondInput,
     } as ConversationHandle;
 
-    const first = setup.materializer.materialize(
-      setup.entry,
-      setup.entry.descriptor,
-      1,
-      setup.scope,
-      setup.controller.signal
-    );
+    const first = setup.materialize();
     await vi.waitFor(() => expect(h.agent.loadSession).toHaveBeenCalledTimes(1));
     const second = setup.materializer.materialize(
       secondEntry,
@@ -299,13 +244,7 @@ describe('SessionMaterializer', () => {
       descriptor: secondInput,
     } as ConversationHandle;
 
-    const first = setup.materializer.materialize(
-      setup.entry,
-      setup.entry.descriptor,
-      1,
-      setup.scope,
-      setup.controller.signal
-    );
+    const first = setup.materialize();
     const second = setup.materializer.materialize(
       secondEntry,
       secondEntry.descriptor,
@@ -406,8 +345,12 @@ function materializerHarness(
     callbacks
   );
 
+  const materialize = (target: ConversationHandle = entry) =>
+    materializer.materialize(target, target.descriptor, 1, scope, controller.signal);
+
   return {
     materializer,
+    materialize,
     entry,
     scope,
     controller,

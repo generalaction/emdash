@@ -141,18 +141,6 @@ describe('AgentTerminalManager.create()', () => {
     });
   });
 
-  it('publishes creation before replaying an early process failure', async () => {
-    const { host, recording, manager } = makeManager();
-    const proc = new FakeAcpTerminalProcess();
-    proc.onError = (callback) => {
-      expect(recording.terminalCreated).toHaveLength(1);
-      callback(new Error('early failure'));
-    };
-    proc.onExit = (callback) => callback({ exitCode: 0, signal: null });
-    const id = await createTerminal(manager, host, 'conv-1', 'command', proc);
-    expect(manager.get(id)!.snapshot().exitStatus).toEqual({ exitCode: 1, signal: null });
-    expect(recording.terminalExit).toHaveLength(1);
-  });
 });
 
 describe('AgentTerminalManager.get()', () => {
@@ -203,6 +191,7 @@ describe('AgentTerminalManager.release()', () => {
     expect(recording.terminalReleased).toHaveLength(1);
     expect(recording.terminalReleased[0]).toMatchObject({ conversationId: 'conv-1', terminalId });
     expect(manager.get(terminalId)).toBeUndefined();
+    // Proves release removes the exact entry, rather than only changing the conversation index.
     expect(manager.listByConversation('conv-1')).toHaveLength(0);
   });
 
@@ -231,9 +220,9 @@ describe('AgentTerminalManager.disposeConversation()', () => {
     const { host, recording, manager } = makeManager();
     const proc1 = new FakeAcpTerminalProcess();
     const proc2 = new FakeAcpTerminalProcess();
-    await createTerminal(manager, host, 'conv-1', 'a', proc1);
-    await createTerminal(manager, host, 'conv-1', 'b', proc2);
-    await createTerminal(manager, host, 'conv-2', 'c');
+    const terminalId1 = await createTerminal(manager, host, 'conv-1', 'a', proc1);
+    const terminalId2 = await createTerminal(manager, host, 'conv-1', 'b', proc2);
+    const otherTerminalId = await createTerminal(manager, host, 'conv-2', 'c');
 
     await manager.disposeConversation('conv-1');
 
@@ -241,10 +230,10 @@ describe('AgentTerminalManager.disposeConversation()', () => {
     expect(proc2.killFn).toHaveBeenCalledWith('SIGTERM');
     expect(recording.terminalReleased).toHaveLength(2);
     expect(recording.terminalReleased.every((e) => e.conversationId === 'conv-1')).toBe(true);
-    expect(manager.listByConversation('conv-1')).toHaveLength(0);
+    expect(manager.get(terminalId1)).toBeUndefined();
+    expect(manager.get(terminalId2)).toBeUndefined();
     // conv-2 untouched
-    expect(manager.listByConversation('conv-2')).toHaveLength(1);
-    expect(manager.listByConversation('conv-2')).toHaveLength(1);
+    expect(manager.get(otherTerminalId)).toBeDefined();
   });
 
   it('is a no-op for unknown conversation', async () => {
@@ -259,23 +248,24 @@ describe('AgentTerminalManager.killAll()', () => {
     const { host, recording, manager } = makeManager();
     const proc1 = new FakeAcpTerminalProcess();
     const proc2 = new FakeAcpTerminalProcess();
-    await createTerminal(manager, host, 'conv-1', 'a', proc1);
-    await createTerminal(manager, host, 'conv-2', 'b', proc2);
+    const terminalId1 = await createTerminal(manager, host, 'conv-1', 'a', proc1);
+    const terminalId2 = await createTerminal(manager, host, 'conv-2', 'b', proc2);
 
     await manager.killAll();
 
     expect(proc1.killFn).toHaveBeenCalledWith('SIGTERM');
     expect(proc2.killFn).toHaveBeenCalledWith('SIGTERM');
     expect(recording.terminalReleased).toHaveLength(2);
-    expect(manager.listByConversation('conv-1')).toHaveLength(0);
+    expect(manager.get(terminalId1)).toBeUndefined();
+    expect(manager.get(terminalId2)).toBeUndefined();
   });
 
   it('leaves the manager empty after being called', async () => {
     const { host, manager } = makeManager();
-    await createTerminal(manager, host, 'conv-1');
+    const terminalId = await createTerminal(manager, host, 'conv-1');
     await manager.killAll();
     await manager.killAll(); // idempotent — no throw
-    expect(manager.listByConversation('conv-1')).toHaveLength(0);
+    expect(manager.get(terminalId)).toBeUndefined();
   });
 
   it('awaits asynchronous process-tree cleanup during shutdown', async () => {

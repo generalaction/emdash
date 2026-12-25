@@ -38,7 +38,7 @@ import type { PlanState } from '../models/plan';
 import type { TranscriptSnapshot, TranscriptPosition } from '../models/transcript';
 import type { TranscriptSubagent, TranscriptTurn, TranscriptTurnOutcome } from '../models/turns';
 import { routeEvent } from './event-routing';
-import type { EnrichHook, NormalizedEvent } from './normalized-event';
+import type { EnrichHook, NormalizedEvent } from '#primitives/acp-transcript/api';
 import { initialState, reduce, type ParserState, type ReducerDeps } from './reducer';
 
 export interface AcpTranscriptParserDeps {
@@ -191,15 +191,12 @@ export class AcpTranscriptParser {
   }
 
   /**
-   * Fold a finite iterable of SessionUpdates and return all four slices.
+   * Fold a finite iterable of updates and return the final state.
    *
    * The trailing active transcript turn (if any) is closed at EOF — there is
    * no stopReason available during replay. Config / usage / title are returned
    * as-of the last update seen.
    *
-   * @param updates  An iterable of raw ACP SessionUpdate notifications.
-   * @param deps     conversationId + optional EnrichHook.
-   * @returns        { committed, active, config, usage, title }
    */
   static replay(updates: Iterable<ReplayEntry>, deps: AcpTranscriptParserDeps): ReplayResult {
     const parser = new AcpTranscriptParser(deps);

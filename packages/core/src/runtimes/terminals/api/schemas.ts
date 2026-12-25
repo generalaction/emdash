@@ -116,8 +116,6 @@ export type TerminalSessionState = z.infer<typeof terminalSessionStateSchema>;
 
 export const terminalSessionListSchema = z.record(z.string(), terminalSessionStateSchema);
 
-export type TerminalSessionList = z.infer<typeof terminalSessionListSchema>;
-
 export const terminalDataInputSchema = z.object({
   key: terminalKeySchema,
   data: z.string(),

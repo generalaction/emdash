@@ -402,6 +402,7 @@ describe('SessionRouter', () => {
         router.onSessionUpdate(connection, notification('child', 'tool_call'), tool('c1', null));
 
         expect(target.onSessionUpdate).not.toHaveBeenCalled();
+        expect(target.onChildSessionUpdate).not.toHaveBeenCalled();
         expect(ids(router.requestStop(owner, 'conversation-a'))).toEqual([]);
       });
 
@@ -412,6 +413,7 @@ describe('SessionRouter', () => {
         router.onSessionUpdate(connection, notification('child', 'tool_call'), tool('c1', null));
 
         expect(target.onSessionUpdate).not.toHaveBeenCalled();
+        expect(target.onChildSessionUpdate).not.toHaveBeenCalled();
       });
     });
 

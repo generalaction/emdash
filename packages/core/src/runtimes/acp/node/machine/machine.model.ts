@@ -515,7 +515,6 @@ function key(s: ModelState): string {
 
 export type ExplorationResult = {
   states: number;
-  transitions: number;
   /** First (shortest) trace reaching a violation of each invariant. */
   counterexamples: Map<string, string[]>;
 };
@@ -525,7 +524,6 @@ export function explore(bounds: ModelBounds = DEFAULT_BOUNDS): ExplorationResult
   const seen = new Map<string, string[]>([[key(start), []]]);
   const frontier: Array<{ s: ModelState; trace: string[] }> = [{ s: start, trace: [] }];
   const counterexamples = new Map<string, string[]>();
-  let transitions = 0;
   const record = (vs: Violation[], trace: string[]) => {
     for (const violation of vs) {
       if (!counterexamples.has(violation.invariant)) {
@@ -537,7 +535,6 @@ export function explore(bounds: ModelBounds = DEFAULT_BOUNDS): ExplorationResult
   while (frontier.length > 0) {
     const { s, trace } = frontier.shift()!;
     for (const t of successors(s, bounds)) {
-      transitions += 1;
       const nextTrace = [...trace, t.label];
       record(t.violations, nextTrace);
       if (t.sendPromptRequeued.length > 0) {
@@ -551,5 +548,5 @@ export function explore(bounds: ModelBounds = DEFAULT_BOUNDS): ExplorationResult
       frontier.push({ s: t.next, trace: nextTrace });
     }
   }
-  return { states: seen.size, transitions, counterexamples };
+  return { states: seen.size, counterexamples };
 }

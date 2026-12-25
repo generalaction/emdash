@@ -81,9 +81,7 @@ async function handedSilently() {
 describe('kept: returned once, in order, when the agent exits', () => {
   it('ends the session once per exit', async () => {
     const { rt, kill } = await workingWithTwoQueued();
-    const manager = (rt as unknown as { manager: { stop: (...args: unknown[]) => unknown } })
-      .manager;
-    const stop = vi.spyOn(manager, 'stop');
+    const stop = vi.spyOn(rt.manager, 'stop');
     await kill();
     expect(stop.mock.calls.filter(([, cause]) => cause === 'process-exited')).toHaveLength(1);
     await rt.dispose();

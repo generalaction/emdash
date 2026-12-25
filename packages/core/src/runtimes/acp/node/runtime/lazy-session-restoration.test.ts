@@ -25,7 +25,7 @@ describe('lazy ACP session restoration', () => {
 
     expect(runtime.manager.inspect().retained).toEqual([]);
     expect(runtime.manager.inspect().indexedSuspended).toEqual(['conv-one', 'conv-two']);
-    expect(peek(runtime.sessionsListLiveModel().states.list)).toMatchObject({
+    expect(peek(runtime.manager.sessionsList.states.list)).toMatchObject({
       'conv-one': {
         conversationId: 'conv-one',
         providerId: 'claude',
@@ -68,7 +68,7 @@ describe('lazy ACP session restoration', () => {
 
     await runtime.reconcile();
 
-    expect(Object.keys(peek(runtime.sessionsListLiveModel().states.list)).sort()).toEqual([
+    expect(Object.keys(peek(runtime.manager.sessionsList.states.list)).sort()).toEqual([
       'conv-one',
       'conv-two',
     ]);
@@ -92,7 +92,7 @@ describe('lazy ACP session restoration', () => {
     expect(intents.snapshot()).toEqual([]);
     expect(runtime.manager.inspect().retained).toEqual([]);
     expect(runtime.manager.inspect().indexedSuspended).toEqual([]);
-    expect(peek(runtime.sessionsListLiveModel().states.list)).not.toHaveProperty('conv-cleanup');
+    expect(peek(runtime.manager.sessionsList.states.list)).not.toHaveProperty('conv-cleanup');
     expect(harness.agent.loadSession).not.toHaveBeenCalled();
     expect(harness.agent.closeSession).not.toHaveBeenCalled();
 
@@ -136,7 +136,7 @@ describe('lazy ACP session restoration', () => {
       },
     });
     expect(runtime.manager.inspect().indexedSuspended).toEqual(['conv-delete-retry']);
-    expect(peek(runtime.sessionsListLiveModel().states.list)).toHaveProperty('conv-delete-retry');
+    expect(peek(runtime.manager.sessionsList.states.list)).toHaveProperty('conv-delete-retry');
     expect(persistedIntents.snapshot()).toHaveLength(1);
 
     await runtime.reconcile();
@@ -147,7 +147,7 @@ describe('lazy ACP session restoration', () => {
     expect(retried.success).toBe(true);
     expect(persistedIntents.snapshot()).toEqual([]);
     expect(runtime.manager.inspect().indexedSuspended).toEqual([]);
-    expect(peek(runtime.sessionsListLiveModel().states.list)).not.toHaveProperty(
+    expect(peek(runtime.manager.sessionsList.states.list)).not.toHaveProperty(
       'conv-delete-retry'
     );
     expect(harness.agent.loadSession).not.toHaveBeenCalled();

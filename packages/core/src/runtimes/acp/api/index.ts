@@ -9,5 +9,12 @@ export { createToolCallItem } from './reducer/item-fold';
 // importable from browser programs; node consumers import the transport module
 // directly.
 export * from './reducer/index';
+export type {
+  EnrichHook,
+  NormalizedDiff,
+  NormalizedEvent,
+  NormalizedToolLocation,
+  NormalizedToolStatus,
+} from '#primitives/acp-transcript/api';
 
 export { acpWorker } from './worker';

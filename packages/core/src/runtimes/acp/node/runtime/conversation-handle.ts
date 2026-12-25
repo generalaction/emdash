@@ -588,10 +588,6 @@ export class ConversationHandle {
     this.updateDescriptor({ options });
   }
 
-  updateProviderSessionId(sessionId: string): void {
-    this.updateDescriptor({ sessionId });
-  }
-
   refreshDescriptor(descriptor: AcpStartInput): void {
     if (!this.isCurrent()) return;
     if (

@@ -10,7 +10,7 @@ import type {
   StopReason,
 } from '#runtimes/acp/api';
 import { acpErr, makeTurnId } from '#runtimes/acp/api';
-import { createMachine, type Machine, type MachineBatch } from './primitive';
+import { createMachine, type Machine, type MachineBatch } from './primitive/machine';
 
 export type SessionPhase =
   | { kind: 'starting' }
@@ -566,9 +566,6 @@ export class SessionMachine {
   get nextTurnIndex(): number {
     return this.machine.current().nextTurnIndex;
   }
-  get lastStopReason(): StopReason | null {
-    return this.machine.current().lastStopReason;
-  }
   get queuedPrompts(): readonly QueuedPrompt[] {
     return this.machine.current().queuedPrompts;
   }
@@ -577,26 +574,6 @@ export class SessionMachine {
   }
   get holdsAgentTurn(): boolean {
     return holdsAgentTurn(this.machine.current());
-  }
-  get backgroundAgentCount(): number {
-    return this.machine.current().backgroundAgentCount;
-  }
-  get isWorking(): boolean {
-    const phase = this.machine.current().phase;
-    return phase.kind === 'working' || phase.kind === 'cancelling';
-  }
-  get canSubmit(): boolean {
-    return isPromptReady(this.lifecycle);
-  }
-  get canCancel(): boolean {
-    const state = this.machine.current();
-    return (
-      state.phase.kind === 'working' || state.agentTurnActive || state.backgroundAgentCount > 0
-    );
-  }
-  get isGenerating(): boolean {
-    const state = this.machine.current();
-    return this.isWorking || state.agentTurnActive || state.backgroundAgentCount > 0;
   }
 
   dispatch(
@@ -625,4 +602,3 @@ export class SessionMachine {
     return this.machine.subscribe(listener);
   }
 }
-// The state machine for the ACP Session

@@ -115,6 +115,17 @@ async function runSeed(seed: number): Promise<void> {
         state: { state },
       } as SessionUpdate,
     });
+  const link = (childId: string, messageId: string | null, text: string) =>
+    send({
+      sessionId: childId,
+      update: {
+        sessionUpdate: 'session_message',
+        messageId,
+        senderSessionId: 'session-1',
+        recipientSessionId: childId,
+        content: [{ type: 'text', text }],
+      } as unknown as SessionUpdate,
+    });
   const parentCall = async (meta: Meta) => {
     const toolCallId = `call-${ids++}`;
     await send({
@@ -161,16 +172,7 @@ async function runSeed(seed: number): Promise<void> {
         await announce(childId, 'running');
         const child: Child = { id: childId, runCall: null, active: true, cancels: 0, pending: [] };
         children.push(child);
-        await send({
-          sessionId: childId,
-          update: {
-            sessionUpdate: 'session_message',
-            messageId: callId,
-            senderSessionId: 'session-1',
-            recipientSessionId: childId,
-            content: [{ type: 'text', text: 'prompt' }],
-          } as unknown as SessionUpdate,
-        });
+        await link(childId, callId, 'prompt');
         child.runCall = callId;
         // A run whose call existed at a Stop is cancelled as soon as it is linked.
         const run = callNumbers.get(callId)!;
@@ -197,16 +199,7 @@ async function runSeed(seed: number): Promise<void> {
       };
       children.push(child);
       if (!resultFirst || r.chance(0.5)) {
-        await send({
-          sessionId: childId,
-          update: {
-            sessionUpdate: 'session_message',
-            messageId: callId,
-            senderSessionId: 'session-1',
-            recipientSessionId: childId,
-            content: [{ type: 'text', text: 'prompt' }],
-          } as unknown as SessionUpdate,
-        });
+        await link(childId, callId, 'prompt');
         child.runCall = callId;
       }
     } else if (action === 2 || action === 3) {
@@ -315,16 +308,7 @@ async function runSeed(seed: number): Promise<void> {
           await announce(child.id, 'running');
           child.active = true;
         } else {
-          await send({
-            sessionId: child.id,
-            update: {
-              sessionUpdate: 'session_message',
-              messageId: child.runCall,
-              senderSessionId: 'session-1',
-              recipientSessionId: child.id,
-              content: [{ type: 'text', text: 'again' }],
-            } as unknown as SessionUpdate,
-          });
+          await link(child.id, child.runCall, 'again');
         }
       }
     } else if (action === 11 && r.chance(0.15)) {
@@ -347,16 +331,7 @@ async function runSeed(seed: number): Promise<void> {
       for (const old of reopened) {
         const launch = await parentCall({ agent: true });
         await announce(old.id, 'running');
-        await send({
-          sessionId: old.id,
-          update: {
-            sessionUpdate: 'session_message',
-            messageId: launch,
-            senderSessionId: 'session-1',
-            recipientSessionId: old.id,
-            content: [{ type: 'text', text: 'replayed' }],
-          } as unknown as SessionUpdate,
-        });
+        await link(old.id, launch, 'replayed');
         children.push({ id: old.id, runCall: launch, active: true, cancels: 0, pending: [] });
       }
       if (reopened.length > 0) {
@@ -378,7 +353,7 @@ async function runSeed(seed: number): Promise<void> {
       await vi.advanceTimersByTimeAsync(300);
       await tick();
     } else if (action === 9 && r.chance(0.1)) {
-      // Teardown: nothing reaches the conversation afterwards (invariant 4).
+      // Teardown: late child traffic does not trigger another cancellation.
       const suspended = rt.stopSession(conversationId);
       for (let round = 0; round < 50 && prompts.length > 0; round++) {
         while (prompts.length > 0) prompts.shift()!.resolve({ stopReason: 'cancelled' });

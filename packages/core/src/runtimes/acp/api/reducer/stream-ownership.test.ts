@@ -1,7 +1,7 @@
 import type { SessionUpdate } from '@agentclientprotocol/sdk';
 import { describe, expect, it } from 'vitest';
 import type { TranscriptItem, ToolNode } from '../models/turns';
-import type { NormalizedEvent } from './normalized-event';
+import type { NormalizedEvent } from '#primitives/acp-transcript/api';
 import { AcpTranscriptParser } from './parser';
 
 const text = (value: string, messageId: string | null = null): NormalizedEvent => ({
