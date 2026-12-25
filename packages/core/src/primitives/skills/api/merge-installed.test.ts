@@ -38,7 +38,6 @@ describe('mergeSkillsInstalledState', () => {
         skill({
           id: installId,
           installId,
-          source: 'skillssh',
           displayName: 'React Local',
           installed: true,
           localPath: `/home/ada/.agentskills/${installId}`,
@@ -53,69 +52,11 @@ describe('mergeSkillsInstalledState', () => {
     });
   });
 
-  it('keeps the installed folder id when catalog metadata differs', () => {
-    const merged = mergeSkillsInstalledState(
-      catalog([
-        skill({
-          id: 'skillssh:owner/repo/pdf',
-          source: 'skillssh',
-          sourceRef: 'owner/repo',
-          catalogSkillId: 'pdf',
-          installId: 'catalog-name',
-        }),
-      ]),
-      [
-        skill({
-          id: 'pdf',
-          installId: 'actual-folder',
-          source: 'skillssh',
-          sourceRef: 'owner/repo',
-          catalogSkillId: 'pdf',
-          installed: true,
-          localPath: '/home/ada/.agentskills/actual-folder',
-        }),
-      ]
-    );
-
-    expect(merged.skills[0]).toMatchObject({ installed: true, installId: 'actual-folder' });
-  });
-
   it('keeps local-only skills not present in the catalog', () => {
     const local = skill({ id: 'local-skill', installed: true, source: 'local' });
     const merged = mergeSkillsInstalledState(catalog([skill({ id: 'catalog-skill' })]), [local]);
 
     expect(merged.skills.map((entry) => entry.id)).toEqual(['catalog-skill', 'local-skill']);
-  });
-
-  it('does not let a Skills.sh skill claim a built-in with the same short name', () => {
-    const merged = mergeSkillsInstalledState(
-      catalog([
-        skill({ id: 'pdf', source: 'openai' }),
-        skill({
-          id: 'skillssh:owner/repo/pdf',
-          source: 'skillssh',
-          sourceRef: 'owner/repo',
-          catalogSkillId: 'pdf',
-          installId: 'skillssh-owner-repo-pdf-ab12cd34',
-        }),
-      ]),
-      [
-        skill({
-          id: 'pdf',
-          installId: 'skillssh-owner-repo-pdf-ab12cd34',
-          source: 'skillssh',
-          installed: true,
-          localPath: '/home/ada/.agentskills/skillssh-owner-repo-pdf-ab12cd34',
-        }),
-      ]
-    );
-
-    expect(merged.skills[0]).toMatchObject({ id: 'pdf', installed: false });
-    expect(merged.skills[1]).toMatchObject({
-      id: 'skillssh:owner/repo/pdf',
-      installed: true,
-      installId: 'skillssh-owner-repo-pdf-ab12cd34',
-    });
   });
 });
 

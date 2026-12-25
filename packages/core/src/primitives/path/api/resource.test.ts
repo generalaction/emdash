@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LOCAL_HOST_REF } from '#primitives/host/api';
+import { hostRef, LOCAL_HOST_REF } from '#primitives/host/api';
 import {
   containsHostFileRef,
   decodeResourceUri,
@@ -53,10 +53,14 @@ describe('host file resources', () => {
     expect(decodeResourceUri(uri)).toEqual({ success: true, data: ref });
   });
 
-  it('rejects unsupported resource URI versions', () => {
-    expect(decodeResourceUri('emdash-file://remote-1/v1/posix/repo/index.ts')).toMatchObject({
-      success: false,
-      error: { type: 'invalid-uri', message: 'Unsupported resource URI version' },
+  it('decodes legacy v1 resource URIs', () => {
+    const path = parseAbsolute('/repo/index.ts', { profile: { style: 'posix' } });
+    expect(path.success).toBe(true);
+    if (!path.success) return;
+
+    expect(decodeResourceUri('emdash-file://remote-1/v1/posix/repo/index.ts')).toEqual({
+      success: true,
+      data: hostFileRef(hostRef('remote', 'remote-1'), path.data),
     });
   });
 

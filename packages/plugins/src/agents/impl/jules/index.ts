@@ -20,6 +20,7 @@ export const plugin = definePlugin(
     hostDependency: npmDependency({
       id: 'jules',
       package: '@google/jules',
+      versionArgs: ['version'],
     }),
     prompt: {
       kind: 'pty-only',

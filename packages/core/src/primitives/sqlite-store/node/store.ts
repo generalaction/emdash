@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { log, type Logger } from '@emdash/shared/logger';
+import { noopLogger, type Logger } from '@emdash/shared/logger';
 import type {
   DerivedSqliteStore,
   DerivedStoreConfig,
@@ -56,7 +56,7 @@ function openStoreConnection<TDb, TNative, TSchemaResult>(
   onClosed: () => void,
   options: OpenOptions = {}
 ): StoreHandle<TDb, TNative> {
-  const logger = config.logger ?? log;
+  const logger = config.logger ?? noopLogger;
   const connection = config.driver.open(path);
   let closed = false;
 
@@ -179,7 +179,7 @@ export function defineDurableSqliteStore<TDb = SqliteConnection, TNative = unkno
         ...handle,
         migrateToLatest() {
           if (closed) throw new Error(`SQLite store ${config.name} is closed`);
-          migrateDurable(handle.connection, config, config.logger ?? log);
+          migrateDurable(handle.connection, config, config.logger ?? noopLogger);
           handle.connection.exec('PRAGMA foreign_keys = ON');
           runPostMigrate(handle.connection);
           runInvariants(handle.connection);
@@ -196,7 +196,7 @@ export function defineDurableSqliteStore<TDb = SqliteConnection, TNative = unkno
       if (openPaths.has(trackedPath)) {
         throw new Error(`Cannot restore SQLite store ${config.name} while it is open`);
       }
-      restoreLatestBackup(path, config.logger ?? log);
+      restoreLatestBackup(path, config.logger ?? noopLogger);
     },
   };
 }

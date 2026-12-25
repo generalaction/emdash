@@ -46,7 +46,7 @@ export function createAgentConfigComponent(options: CreateAgentConfigComponentOp
         registry: options.pluginRegistry,
         exec,
         dependencies: dependencyResolver,
-        fs: createLocalPluginFs(homeDir, { followLinks: true }),
+        fs: createLocalPluginFs(homeDir),
         env,
         homeDir,
       });

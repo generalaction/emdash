@@ -60,7 +60,6 @@ export function buildStatusState(
   for (const entry of entries) {
     // For renames the parser puts the new path in `rename` and the original in `path`.
     const currentPath = toPortablePath(entry.rename ?? entry.path);
-    if (!currentPath) continue;
     const isConflicted = isConflictCode(entry.x, entry.y);
     const fileStatus: FileGitStatus = {
       path: currentPath,
@@ -68,11 +67,7 @@ export function buildStatusState(
       worktree: codeToStatus(entry.y),
       isConflicted,
     };
-    if (entry.rename) {
-      const originalPath = toPortablePath(entry.path);
-      if (!originalPath) continue;
-      fileStatus.origPath = originalPath;
-    }
+    if (entry.rename) fileStatus.origPath = toPortablePath(entry.path);
     record[currentPath] = fileStatus;
 
     if (isConflicted) {
@@ -108,9 +103,12 @@ async function attachUntrackedStats(
   }
 }
 
-function toPortablePath(filePath: string): PortableRelativePath | null {
+function toPortablePath(filePath: string): PortableRelativePath {
   const parsed = parsePortableRelativePath(filePath, { unicodeNormalization: 'preserve' });
-  return parsed.success && parsed.data ? parsed.data : null;
+  if (!parsed.success || !parsed.data) {
+    throw new Error(parsed.success ? 'Git returned an empty file path' : parsed.error.message);
+  }
+  return parsed.data;
 }
 
 /** In-progress operation detection via the worktree git dir's state files. */

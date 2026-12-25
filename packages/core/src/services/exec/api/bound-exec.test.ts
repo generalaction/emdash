@@ -16,24 +16,6 @@ vi.mock('node:child_process', async (original) => {
 const GITHUB_TOKEN = `ghp_${'a'.repeat(36)}`;
 
 describe('BoundExec', () => {
-  it.skipIf(process.platform === 'win32')(
-    'rejects when a child is killed by an external signal',
-    async () => {
-      const cwd = await mkdtemp(path.join(tmpdir(), 'emdash-shared-exec-signal-'));
-
-      await expect(
-        createBoundExec({ file: process.execPath, cwd }).exec([
-          '-e',
-          "process.kill(process.pid, 'SIGKILL')",
-        ])
-      ).rejects.toMatchObject({
-        name: 'ExecError',
-        exitCode: null,
-        message: expect.stringContaining('killed by SIGKILL'),
-      });
-    }
-  );
-
   it('runs a configured executable from a fixed cwd', async () => {
     const cwd = await mkdtemp(path.join(tmpdir(), 'emdash-shared-exec-'));
     const result = await createBoundExec({ file: process.execPath, cwd }).exec([

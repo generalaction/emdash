@@ -1,7 +1,6 @@
 import { parse as parseTOML, stringify as stringifyTOML } from 'smol-toml';
 import type { PluginFs } from '#primitives/plugin-fs/api';
 import type { McpServerRegistration } from '#services/agent-plugins/api/plugins/capabilities/mcp';
-import { backupTomlConfig } from './hook-config';
 
 // ── Internal helpers ────────────────────────────────────────────────────────
 
@@ -173,7 +172,6 @@ export function createMcpAdapter(shape: McpConfigShape) {
     setServers(parsed, filtered, serversKey, serversKeyIsLiteral);
     const output =
       shape.format === 'json' ? JSON.stringify(parsed, null, 2) + '\n' : stringifyTOML(parsed);
-    if (shape.format === 'toml') await backupTomlConfig(fs, filePath);
     await fs.write(filePath, output);
   }
 
@@ -224,7 +222,6 @@ export function createMcpAdapter(shape: McpConfigShape) {
       setServers(parsed, native);
       const output =
         shape.format === 'json' ? JSON.stringify(parsed, null, 2) + '\n' : stringifyTOML(parsed);
-      if (shape.format === 'toml') await backupTomlConfig(fs, shape.configPath);
       await fs.write(shape.configPath, output);
     },
     async removeServer(fs: PluginFs, name: string): Promise<void> {

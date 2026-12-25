@@ -30,6 +30,7 @@ export const plugin = definePlugin(
       id: 'commandcode',
       package: 'command-code',
       binaryNames: ['command-code', 'commandcode', 'cmdc'],
+      versionSuffix: '@latest',
     }),
     prompt: {
       kind: 'argv',

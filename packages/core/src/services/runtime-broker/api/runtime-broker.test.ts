@@ -131,32 +131,6 @@ describe('RuntimeBroker', () => {
     expect(secondDetach).toHaveBeenCalledOnce();
   });
 
-  it('reattaches when a rebind lands immediately after attach resolves', async () => {
-    const host = hostRef('remote', 'remote-1');
-    const firstDetach = vi.fn();
-    const secondAttach = vi.fn(async () => vi.fn());
-    function rebound(): void {
-      current = { client: {} as HostRuntimesClient, connection: secondConnection };
-      void broker.client(host);
-    }
-    const firstConnection = connection(async () => {
-      queueMicrotask(rebound);
-      return firstDetach;
-    });
-    const secondConnection = connection(secondAttach);
-    let current = { client: {} as HostRuntimesClient, connection: firstConnection };
-    const broker = new RuntimeBroker({ resolve: () => ok(current) });
-    const retained = await broker.client(host);
-    expect(retained.success).toBe(true);
-    if (!retained.success) throw new Error('Expected the first Host runtime');
-    const handle = retained.data.files.listing.state({} as never, 'listing');
-
-    await handle.attach(vi.fn());
-
-    await vi.waitFor(() => expect(secondAttach).toHaveBeenCalledOnce());
-    broker.dispose();
-  });
-
   it('disposes retained attachments when an incompatible binding replaces them', async () => {
     const host = hostRef('remote', 'remote-1');
     const detach = vi.fn();

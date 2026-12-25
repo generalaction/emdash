@@ -59,14 +59,6 @@ type AnyVersionEntry = {
 
 type VersionMap = Record<string, AnyVersionEntry>;
 
-const NESTED_VERSIONED_SCHEMA = Symbol('nested-versioned-schema');
-type NestedVersionedSchema = { [NESTED_VERSIONED_SCHEMA]?: VersionedSchema<unknown> };
-
-type NestedUpgradeResult =
-  | { status: 'ok'; value: unknown }
-  | { status: 'needs-context' }
-  | { status: 'invalid'; reason: string };
-
 // ---------------------------------------------------------------------------
 // VersionedSchema class
 // ---------------------------------------------------------------------------
@@ -174,13 +166,6 @@ export class VersionedSchema<TLatest> {
         };
       }
       current = parsed.data;
-    } else {
-      const nested = upgradeNestedFields(entry.schema, data);
-      if (nested.status === 'needs-context') {
-        return { status: 'needs-context', version: resolvedVersion, raw: data };
-      }
-      if (nested.status === 'invalid') return { status: 'invalid', reason: nested.reason };
-      current = nested.value;
     }
 
     // Fast path: already at the latest version.
@@ -224,12 +209,7 @@ export class VersionedSchema<TLatest> {
         }
         current = check.data;
       } else {
-        const nested = upgradeNestedFields(nextEntry.schema, upgraded);
-        if (nested.status === 'needs-context') {
-          return { status: 'needs-context', version: resolvedVersion, raw: data };
-        }
-        if (nested.status === 'invalid') return { status: 'invalid', reason: nested.reason };
-        current = nested.value;
+        current = upgraded;
       }
     }
 
@@ -264,64 +244,23 @@ export class VersionedSchema<TLatest> {
    * be used with `z.encode()` — writes must go through `serialize()` / `toDriver`.
    */
   asNested(): z.ZodType<TLatest> {
-    const nested = z
+    return z
       .custom<unknown>((val) => {
         if (typeof val !== 'object' || val === null) return false;
         const result = this.safeParse(val);
         return result.status === 'ok' || result.status === 'needs-context';
       })
-      .transform((val, ctx) => {
+      .transform((val) => {
         const result = this.safeParse(val);
         if (result.status === 'ok') return result.data;
         // needs-context reached here — the parent's up() is responsible for handling null
-        ctx.addIssue({
-          code: 'custom',
-          message: `Nested versioned schema requires context to upgrade from version '${
+        throw new Error(
+          `Nested versioned schema requires context to upgrade from version '${
             result.status === 'needs-context' ? result.version : 'unknown'
-          }'`,
-        });
-        return z.NEVER;
+          }'`
+        );
       }) as unknown as z.ZodType<TLatest>;
-    Object.defineProperty(nested, NESTED_VERSIONED_SCHEMA, { value: this });
-    return nested;
   }
-}
-
-function upgradeNestedFields(schema: z.ZodType, value: unknown): NestedUpgradeResult {
-  const nested = (schema as z.ZodType & NestedVersionedSchema)[NESTED_VERSIONED_SCHEMA];
-  if (nested) {
-    const result = nested.safeParse(value);
-    if (result.status === 'ok') return { status: 'ok', value: result.data };
-    if (result.status === 'needs-context') return { status: 'needs-context' };
-    return { status: 'invalid', reason: result.status };
-  }
-
-  const shape = objectShape(schema);
-  if (!shape || typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return { status: 'ok', value };
-  }
-
-  let output: Record<string, unknown> | undefined;
-  for (const [key, childSchema] of Object.entries(shape)) {
-    if (!(key in value)) continue;
-    const child = upgradeNestedFields(childSchema, (value as Record<string, unknown>)[key]);
-    if (child.status !== 'ok') return child;
-    if (child.value !== (value as Record<string, unknown>)[key]) {
-      output ??= { ...(value as Record<string, unknown>) };
-      output[key] = child.value;
-    }
-  }
-  return { status: 'ok', value: output ?? value };
-}
-
-function objectShape(schema: z.ZodType): Record<string, z.ZodType> | undefined {
-  const definition = (schema as unknown as { _def?: { type?: unknown; shape?: unknown } })._def;
-  if (definition?.type !== 'object') return undefined;
-  const shape =
-    typeof definition.shape === 'function'
-      ? (definition.shape as () => unknown)()
-      : definition.shape;
-  return shape && typeof shape === 'object' ? (shape as Record<string, z.ZodType>) : undefined;
 }
 
 // ---------------------------------------------------------------------------

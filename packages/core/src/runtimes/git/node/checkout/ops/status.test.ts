@@ -120,24 +120,3 @@ describe('computeStatusState untracked stats', () => {
     );
   });
 });
-
-describe.skipIf(process.platform === 'win32')(
-  'computeStatusState with Windows-looking names',
-  () => {
-    it('skips an unrepresentable path instead of failing the whole status', async () => {
-      const repo = await repoWithUnusualFiles();
-      await writeFile(path.join(repo, 'C:\\x.txt'), 'windows-looking\n');
-      await writeFile(path.join(repo, 'ok.txt'), 'ok\n');
-
-      const state = await computeStatusState(
-        createBoundExec({ file: 'git', cwd: repo }),
-        path.join(repo, '.git')
-      );
-
-      expect(state.kind).toBe('ok');
-      if (state.kind !== 'ok') return;
-      expect(state.entries).toHaveProperty('ok.txt');
-      expect(Object.keys(state.entries)).not.toContain('C:\\x.txt');
-    });
-  }
-);

@@ -1,23 +1,11 @@
-import { EventEmitter } from 'node:events';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const spawnSyncMock = vi.fn();
-const spawnMock = vi.fn(() => {
-  const result = spawnSyncMock();
-  return childResult(
-    {
-      status: result.status,
-      stdout: result.stdout,
-      stderr: result.stderr,
-    },
-    result.error
-  );
-});
 const existsSyncMock = vi.fn();
 const userInfoMock = vi.fn();
 
 vi.mock('node:child_process', () => ({
-  spawn: spawnMock,
+  spawnSync: spawnSyncMock,
 }));
 
 vi.mock('node:fs', () => ({
@@ -33,27 +21,6 @@ vi.mock('node:os', () => ({
 }));
 
 const { createShellEnvManager } = await import('./manager');
-
-class FakeChild extends EventEmitter {
-  readonly stdout = Object.assign(new EventEmitter(), { setEncoding: vi.fn() });
-  readonly stderr = Object.assign(new EventEmitter(), { setEncoding: vi.fn() });
-  readonly pid = process.pid;
-  kill = vi.fn();
-}
-
-function childResult(
-  result: { stdout?: string; stderr?: string; status?: number | null },
-  error?: Error
-): FakeChild {
-  const child = new FakeChild();
-  queueMicrotask(() => {
-    if (result.stdout) child.stdout.emit('data', result.stdout);
-    if (result.stderr) child.stderr.emit('data', result.stderr);
-    if (error) child.emit('error', error);
-    child.emit('close', result.status ?? null, null);
-  });
-  return child;
-}
 
 beforeEach(() => {
   spawnSyncMock.mockReset();

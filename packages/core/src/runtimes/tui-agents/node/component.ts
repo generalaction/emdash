@@ -67,7 +67,7 @@ export function createTuiAgentsComponent(options: CreateTuiAgentsComponentOption
         registry: options.pluginRegistry,
         exec,
         dependencies: dependencyResolver,
-        fs: createLocalPluginFs(homeDir, { followLinks: true }),
+        fs: createLocalPluginFs(homeDir),
         env,
         homeDir,
       });

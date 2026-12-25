@@ -74,7 +74,7 @@ type GlobPattern = Readonly<{
   matcher: Minimatch;
 }>;
 
-const GLOB_MAGIC_PATTERN = /[*?[\]{}()]|[!+@](?=\()/u;
+const GLOB_MAGIC_PATTERN = /[*?[\]{}()!+@]/u;
 
 export class ExclusionPolicy implements ExclusionMatcher {
   private readonly segments: readonly string[];
@@ -96,10 +96,9 @@ export class ExclusionPolicy implements ExclusionMatcher {
       if (isBareSegmentPattern(pattern)) {
         segments.push(pattern);
       } else {
-        const matcherPattern = pattern.includes('/') ? pattern : `**/${pattern}`;
         globPatterns.push({
           pattern,
-          matcher: new Minimatch(matcherPattern, {
+          matcher: new Minimatch(pattern, {
             dot: true,
             nocase: !caseSensitive,
             nobrace: false,
@@ -141,9 +140,7 @@ export class ExclusionPolicy implements ExclusionMatcher {
         `**/${segment}`,
         `**/${segment}/**`,
       ]),
-      ...this.globPatterns.flatMap(({ pattern }) =>
-        positiveGlobPair(pattern.includes('/') ? pattern : `**/${pattern}`)
-      ),
+      ...this.globPatterns.flatMap(({ pattern }) => positiveGlobPair(pattern)),
     ];
   }
 }

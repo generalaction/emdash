@@ -52,17 +52,8 @@ async function readWithWindowsRetry(abs: string): Promise<string> {
   }
 }
 
-export type LocalPluginFs = PluginFs & {
-  /** Copy a file while preserving its mode. Used for user-config backups. */
-  copy?(source: string, destination: string): Promise<void>;
-};
-
-export function createLocalPluginFs(
-  root: string,
-  options: { followLinks?: boolean } = {}
-): LocalPluginFs {
+export function createLocalPluginFs(root: string): PluginFs {
   const absRoot = resolve(root);
-  const followLinks = options.followLinks ?? false;
 
   function resolveSafe(path: string): string {
     const abs = resolve(join(absRoot, path));
@@ -84,47 +75,16 @@ export function createLocalPluginFs(
       }
     },
     async write(path: string, content: string): Promise<void> {
-      const requested = resolveSafe(path);
-      let target = requested;
-      let mode = 0o600;
+      const abs = resolveSafe(path);
+      await retryWindowsTransient(() => fs.mkdir(dirname(abs), { recursive: true }));
+      const tmpPath = `${abs}.${randomUUID()}.tmp`;
       try {
-        const linkStat = await fs.lstat(requested);
-        if (followLinks && linkStat.isSymbolicLink()) {
-          const real = await fs.realpath(requested);
-          const realStat = await fs.stat(real);
-          if (!realStat.isFile()) {
-            throw new Error(`Plugin fs: symlink target is not a regular file: ${path}`);
-          }
-          target = real;
-          mode = realStat.mode & 0o7777;
-        } else {
-          mode = (await fs.stat(requested)).mode & 0o7777;
-        }
-      } catch (error: unknown) {
-        if (!isFileNotFoundException(error)) throw error;
-      }
-      await retryWindowsTransient(() => fs.mkdir(dirname(target), { recursive: true }));
-      const tmpPath = `${target}.${randomUUID()}.tmp`;
-      try {
-        await retryWindowsTransient(() =>
-          fs.writeFile(tmpPath, content, { encoding: 'utf-8', mode })
-        );
-        await retryWindowsTransient(() => fs.chmod(tmpPath, mode));
-        await retryWindowsTransient(() => fs.rename(tmpPath, target));
+        await retryWindowsTransient(() => fs.writeFile(tmpPath, content, 'utf-8'));
+        await retryWindowsTransient(() => fs.rename(tmpPath, abs));
       } catch (error: unknown) {
         await fs.rm(tmpPath, { force: true }).catch(() => {});
         throw error;
       }
-    },
-    async copy(source: string, destination: string): Promise<void> {
-      const sourceAbs = resolveSafe(source);
-      const destinationAbs = resolveSafe(destination);
-      const stat = await fs.stat(sourceAbs);
-      if (!stat.isFile())
-        throw new Error(`Plugin fs: backup source is not a regular file: ${source}`);
-      await retryWindowsTransient(() => fs.mkdir(dirname(destinationAbs), { recursive: true }));
-      await retryWindowsTransient(() => fs.copyFile(sourceAbs, destinationAbs));
-      await retryWindowsTransient(() => fs.chmod(destinationAbs, stat.mode & 0o7777));
     },
     async delete(path: string): Promise<void> {
       const abs = resolveSafe(path);

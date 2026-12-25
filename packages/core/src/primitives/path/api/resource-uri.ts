@@ -7,6 +7,7 @@ import type { HostAbsolutePath, HostFileRef, HostPathRoot, ResourceUri } from '.
 
 const URI_PREFIX = 'emdash-file://';
 const URI_VERSION = 'v2';
+const LEGACY_URI_VERSION = 'v1';
 
 export function encodeResourceUri(ref: HostFileRef): ResourceUri {
   const rootParts = rootUriParts(ref.path.root);
@@ -62,7 +63,21 @@ function parseUriHeader(
     }
   }
 
-  return err(invalidUri(input, 'Unsupported resource URI version'));
+  const [encodedId, version, rootKind, ...rootAndSegments] = parts;
+  if (version !== LEGACY_URI_VERSION || !encodedId || !rootKind) {
+    return err(invalidUri(input, 'Unsupported resource URI version'));
+  }
+  const decodedId = decodeUriComponent(encodedId, input);
+  if (!decodedId.success) return decodedId;
+  try {
+    return ok({
+      host: hostRef(decodedId.data === 'local' ? 'local' : 'remote', decodedId.data),
+      rootKind,
+      rootAndSegments,
+    });
+  } catch (error) {
+    return err(invalidUri(input, error instanceof Error ? error.message : String(error)));
+  }
 }
 
 export function tryDecodeResourceUri(input: string): HostFileRef | null {

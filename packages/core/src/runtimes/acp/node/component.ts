@@ -69,7 +69,7 @@ export function createAcpComponent(options: CreateAcpComponentOptions) {
         registry: options.pluginRegistry,
         exec,
         dependencies: dependencyResolver,
-        fs: createLocalPluginFs(homeDir, { followLinks: true }),
+        fs: createLocalPluginFs(homeDir),
         env,
         homeDir,
       });

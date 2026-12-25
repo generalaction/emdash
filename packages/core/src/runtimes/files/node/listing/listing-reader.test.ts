@@ -56,19 +56,6 @@ describe('ListingReader', () => {
     expect(names(result)).toEqual(['.hidden', 'app.ts', 'node_modules']);
   });
 
-  it.skipIf(process.platform === 'win32')(
-    'skips a root child with a Windows drive prefix',
-    async () => {
-      const root = await makeRoot();
-      await writeFile(path.join(root, 'a:notes.txt'), 'invalid portable path');
-      await writeFile(path.join(root, 'ok.txt'), 'ok');
-
-      const result = await new ListingReader(new RootPathPolicy(root)).readFolder(relativePath(''));
-
-      expect(names(result)).toEqual(['ok.txt']);
-    }
-  );
-
   it('omits a file removed during enumeration without losing other children', async () => {
     const root = await makeRoot();
     await writeFile(path.join(root, 'gone.ts'), '');

@@ -6,7 +6,7 @@ export function mergeSkillsInstalledState(
   catalog: CatalogIndex,
   installed: readonly CatalogSkill[]
 ): CatalogIndex {
-  const installedMap = new Map(installed.map((skill, index) => [index, skill]));
+  const installedMap = new Map(installed.map((skill) => [skill.id, skill]));
   const seen = new Set<string>();
   const dedupedSkills = catalog.skills.filter((skill) => {
     if (seen.has(skill.id)) return false;
@@ -17,10 +17,9 @@ export function mergeSkillsInstalledState(
   const mergedSkills: CatalogSkill[] = dedupedSkills.map((skill) => {
     const installNames = getSkillInstallNameCandidates(skill);
     const installName = installNames[0] ?? skill.id;
-    const localEntry = [...installedMap.entries()].find(([, candidate]) =>
-      matchesInstalledSkill(skill, candidate, installNames)
-    );
-    const local = localEntry?.[1];
+    const local =
+      installedMap.get(skill.id) ??
+      installNames.map((name) => installedMap.get(name)).find(Boolean);
     if (!local) {
       return {
         ...skill,
@@ -29,10 +28,10 @@ export function mergeSkillsInstalledState(
       };
     }
 
-    if (localEntry) installedMap.delete(localEntry[0]);
+    installedMap.delete(local.id);
     return {
       ...skill,
-      installId: local.installId ?? (installName !== skill.id ? installName : skill.installId),
+      installId: installName !== skill.id ? installName : skill.installId,
       displayName: local.displayName || skill.displayName,
       description: local.description || skill.description,
       frontmatter: { ...skill.frontmatter, ...local.frontmatter },
@@ -47,23 +46,6 @@ export function mergeSkillsInstalledState(
   }
 
   return { ...catalog, skills: mergedSkills };
-}
-
-function matchesInstalledSkill(
-  catalogSkill: CatalogSkill,
-  installedSkill: CatalogSkill,
-  installNames: readonly string[]
-): boolean {
-  if (catalogSkill.source !== installedSkill.source) return false;
-  if (catalogSkill.source !== 'skillssh') return installedSkill.id === catalogSkill.id;
-  if (installedSkill.installId && installNames.includes(installedSkill.installId)) return true;
-  if (installNames.includes(installedSkill.id)) return true;
-  return (
-    catalogSkill.sourceRef !== undefined &&
-    catalogSkill.catalogSkillId !== undefined &&
-    installedSkill.sourceRef === catalogSkill.sourceRef &&
-    installedSkill.catalogSkillId === catalogSkill.catalogSkillId
-  );
 }
 
 export function getSkillInstallNameCandidates(skill: CatalogSkill): string[] {
