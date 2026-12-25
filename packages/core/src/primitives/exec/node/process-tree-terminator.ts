@@ -64,13 +64,24 @@ export class ProcessTreeTerminator {
 
   private async terminateOnce(signal: NodeJS.Signals): Promise<void> {
     const pid = this.target.pid;
-    if (!isValidPid(pid) || this.target.isExited()) return;
+    if (!isValidPid(pid)) return;
 
     if (this.platform === 'win32') {
+      if (this.target.isExited()) return;
       await this.terminateWindows(pid, signal);
       return;
     }
 
+    if (this.processGroup) {
+      // A detached descendant that calls setsid(2) can escape this process group.
+      this.signalPosix(pid, signal);
+      if (signal === 'SIGKILL' || (await this.waitForExit(pid, this.graceMs))) return;
+      this.signalPosix(pid, 'SIGKILL');
+      await this.waitForExit(pid, this.graceMs);
+      return;
+    }
+
+    if (this.target.isExited()) return;
     this.signalPosix(pid, signal);
     if (signal === 'SIGKILL' || (await this.waitForExit(pid, this.graceMs))) return;
     this.signalPosix(pid, 'SIGKILL');

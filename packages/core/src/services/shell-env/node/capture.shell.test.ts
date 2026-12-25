@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -70,21 +70,47 @@ describe.skipIf(process.platform === 'win32')('captureShellEnv with a real shell
   });
 
   it('settles on timeout when a startup process keeps stdout open', async () => {
-    await writeFile(path.join(home, '.profile'), 'sleep 12 &\n');
+    const pidPath = path.join(home, 'background.pid');
+    await writeFile(path.join(home, '.profile'), `sleep 31 & echo $! > "${pidPath}"\n`);
     const started = Date.now();
-    const result = await captureShellEnv({
-      baseEnv: { HOME: home, PATH: process.env.PATH, SHELL: '/bin/sh' },
-      timeoutMs: 1000,
-    });
+    try {
+      const result = await captureShellEnv({
+        baseEnv: { HOME: home, PATH: process.env.PATH, SHELL: '/bin/sh' },
+        timeoutMs: 1000,
+      });
 
-    expect(result).toEqual({
-      success: false,
-      error: {
-        type: 'capture-failed',
-        shell: '/bin/sh',
-        message: 'Timed out after 1000ms',
-      },
-    });
-    expect(Date.now() - started).toBeLessThan(5000);
+      expect(result).toEqual({
+        success: false,
+        error: {
+          type: 'capture-failed',
+          shell: '/bin/sh',
+          message: 'Timed out after 1000ms',
+        },
+      });
+      expect(Date.now() - started).toBeLessThan(5000);
+
+      const pid = Number((await readFile(pidPath, 'utf8')).trim());
+      await expectProcessGone(pid);
+    } finally {
+      try {
+        const pid = Number((await readFile(pidPath, 'utf8')).trim());
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        // The timeout path should already have killed the background process.
+      }
+    }
   });
 });
+
+async function expectProcessGone(pid: number): Promise<void> {
+  const deadline = Date.now() + 2000;
+  while (Date.now() < deadline) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  expect(() => process.kill(pid, 0)).toThrow();
+}

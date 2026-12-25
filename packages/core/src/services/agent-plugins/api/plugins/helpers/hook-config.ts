@@ -66,16 +66,43 @@ export async function backupTomlConfig(fs: PluginFs, path: string): Promise<void
 }
 
 function hasTomlComment(content: string): boolean {
-  for (const line of content.split(/\r?\n/u)) {
-    let basic = false;
-    let literal = false;
-    let escaped = false;
-    for (const character of line) {
-      if (character === '"' && !literal && !escaped) basic = !basic;
-      else if (character === "'" && !basic) literal = !literal;
-      else if (character === '#' && !basic && !literal) return true;
-      escaped = character === '\\' && !escaped;
-      if (character !== '\\') escaped = false;
+  let mode: 'none' | 'basic' | 'literal' | 'multiline-basic' | 'multiline-literal' = 'none';
+  for (let index = 0; index < content.length; index += 1) {
+    if (mode === 'multiline-basic') {
+      if (content.startsWith('"""', index)) {
+        mode = 'none';
+        index += 2;
+      }
+      continue;
+    }
+    if (mode === 'multiline-literal') {
+      if (content.startsWith("'''", index)) {
+        mode = 'none';
+        index += 2;
+      }
+      continue;
+    }
+    if (mode === 'basic') {
+      if (content[index] === '\\') index += 1;
+      else if (content[index] === '"') mode = 'none';
+      continue;
+    }
+    if (mode === 'literal') {
+      if (content[index] === "'") mode = 'none';
+      continue;
+    }
+    if (content.startsWith('"""', index)) {
+      mode = 'multiline-basic';
+      index += 2;
+    } else if (content.startsWith("'''", index)) {
+      mode = 'multiline-literal';
+      index += 2;
+    } else if (content[index] === '"') {
+      mode = 'basic';
+    } else if (content[index] === "'") {
+      mode = 'literal';
+    } else if (content[index] === '#') {
+      return true;
     }
   }
   return false;

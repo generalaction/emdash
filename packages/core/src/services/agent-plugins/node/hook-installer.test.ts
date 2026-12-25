@@ -147,6 +147,43 @@ describe('AgentHookInstaller', () => {
       'installed'
     );
   });
+
+  it('does not follow symlinked workspace hook files', async () => {
+    const homeDir = await makeTempDir();
+    const workspaceRoot = path.join(homeDir, 'workspace');
+    const outsideRoot = path.join(homeDir, 'outside');
+    await nodeFs.mkdir(workspaceRoot);
+    await nodeFs.mkdir(outsideRoot);
+    await nodeFs.writeFile(path.join(outsideRoot, 'hooks.json'), 'outside');
+    await nodeFs.symlink(
+      path.join(outsideRoot, 'hooks.json'),
+      path.join(workspaceRoot, 'hooks.json')
+    );
+    const behavior = hookBehavior({
+      resolveConfigRoots: () => [workspaceRoot],
+      writeHooks: async (fs) => {
+        await fs.write('hooks.json', 'installed');
+        return ['hooks.json'];
+      },
+    });
+    const installer = createInstaller(homeDir, {}, [
+      hookProvider('workspace-hooks', behavior, 'workspace'),
+    ]);
+
+    await expect(
+      installer.ensureHooksInstalled({
+        providerId: 'workspace-hooks',
+        workspacePath: workspaceRoot,
+      })
+    ).resolves.toBe(true);
+
+    await expect(nodeFs.readFile(path.join(outsideRoot, 'hooks.json'), 'utf8')).resolves.toBe(
+      'outside'
+    );
+    expect((await nodeFs.lstat(path.join(workspaceRoot, 'hooks.json'))).isSymbolicLink()).toBe(
+      true
+    );
+  });
 });
 
 function hookBehavior(overrides: Partial<IHooksBehavior>): IHooksBehavior {
@@ -160,11 +197,15 @@ function hookBehavior(overrides: Partial<IHooksBehavior>): IHooksBehavior {
   };
 }
 
-function hookProvider(id: string, behavior: IHooksBehavior): CLIAgentPluginProvider {
+function hookProvider(
+  id: string,
+  behavior: IHooksBehavior,
+  scope: 'global' | 'workspace' = 'global'
+): CLIAgentPluginProvider {
   return {
     metadata: { id, name: id, description: id, websiteUrl: 'https://example.com' },
     capabilities: {
-      hooks: { kind: 'config', scope: 'global', supportedEvents: ['start'] },
+      hooks: { kind: 'config', scope, supportedEvents: ['start'] },
       prompt: { kind: 'argv' },
       hostDependency: { id, binaryNames: [id] },
     },

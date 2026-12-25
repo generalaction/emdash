@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PluginFs } from '#primitives/plugin-fs/api';
 import {
+  backupTomlConfig,
   buildFlatJsonHookConfig,
   buildFlatTomlHookConfig,
   buildNestedJsonHookConfig,
@@ -14,7 +15,7 @@ function configFs(content: string): PluginFs {
     read: async () => content,
     write: vi.fn(async () => {}),
     delete: async () => {},
-    exists: async () => true,
+    exists: async () => false,
     list: async () => [],
   };
 }
@@ -46,6 +47,14 @@ describe('hook config parsing', () => {
       'expected "hooks" to be an array of objects'
     );
     expect(fs.write).not.toHaveBeenCalled();
+  });
+
+  it('backs up comments after a closing triple-quoted TOML string', async () => {
+    const fs = configFs('description = """value""" # keep\n');
+
+    await backupTomlConfig(fs, 'config.toml');
+
+    expect(fs.write).toHaveBeenCalledWith('config.toml.bak', 'description = """value""" # keep\n');
   });
 
   it('does not overwrite a structurally incompatible JSON hooks field', async () => {
