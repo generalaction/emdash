@@ -1,5 +1,5 @@
 import type { NativeInvocation, ShellFamily } from '#primitives/exec/api';
-import { resolveCmdExecutable } from './executable-launch';
+import { resolveCmdExecutable, wrapCmdExeCommandLine } from './executable-launch';
 
 /** Plan an explicitly requested shell script; never infer shell syntax from an executable. */
 export function planShellLaunch({
@@ -18,7 +18,7 @@ export function planShellLaunch({
   const args = shellProfile?.commandArgs ?? (windows ? ['/d', '/s', '/c'] : ['-c']);
   const family = shellProfile?.family ?? (windows ? 'windows-cmd' : 'posix');
   if (family === 'windows-cmd') {
-    const wrapped = commandLine.startsWith('"') ? `"${commandLine}"` : commandLine;
+    const wrapped = wrapCmdExeCommandLine(commandLine);
     return {
       kind: 'windows-command-line',
       executable,

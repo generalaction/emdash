@@ -27,8 +27,6 @@ export function npmDependency(opts: {
   /** Binary names to probe; defaults to [opts.id]. */
   binaryNames?: string[];
   installFlags?: string;
-  /** @deprecated Package-manager install metadata is no longer used. */
-  versionSuffix?: string;
   recommended?: boolean;
   /** Optional link to documentation shown in the UI. */
   installDocs?: string;
