@@ -560,3 +560,17 @@ describe('task list checkboxes', () => {
     ]);
   });
 });
+
+describe('footnotes', () => {
+  const plain = (markdown: string) =>
+    parseMarkdownToBlocks('t', markdown, nullProvider).map(blockPlainText);
+
+  it('footnotes keep marker and note text', () => {
+    expect(plain('a[^1]\n\n[^1]: note')).toEqual(['a[1]', '[1] note']);
+  });
+
+  it('keeps every block of a note, and the marker when the note starts with code', () => {
+    expect(plain('a[^n]\n\n[^n]: first\n\n    second')).toEqual(['a[n]', '[n] first', 'second']);
+    expect(plain('a[^c]\n\n[^c]:\n    ```\n    x\n    ```')).toEqual(['a[c]', '[c]', 'x']);
+  });
+});
