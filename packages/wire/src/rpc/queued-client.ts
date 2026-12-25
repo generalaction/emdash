@@ -193,7 +193,12 @@ function waitForReady(
   ready: () => Promise<unknown>,
   options: QueueCallOptions | undefined
 ): Promise<unknown> {
-  const pending = Promise.resolve().then(ready);
+  let pending: Promise<unknown>;
+  try {
+    pending = ready();
+  } catch (error) {
+    pending = Promise.reject(error);
+  }
   pending.catch(() => {});
   const timeoutMs = options?.timeoutMs;
   if (!options?.signal && !(timeoutMs !== undefined && timeoutMs > 0)) return pending;

@@ -182,9 +182,14 @@ describe('createBlobProducer', () => {
 
     await clock.advanceBy(30_000);
     await expect(pending).rejects.toMatchObject({ code: 'TIMEOUT' });
-    expect(posts).toContainEqual(
-      expect.objectContaining({ kind: 'blob-error', channel: 'c', error: { code: 'TIMEOUT' } })
-    );
+    expect(
+      posts.some(
+        (message) =>
+          message.kind === 'blob-error' &&
+          message.channel === 'c' &&
+          message.error.code === 'TIMEOUT'
+      )
+    ).toBe(true);
     producer.close();
   });
 });
