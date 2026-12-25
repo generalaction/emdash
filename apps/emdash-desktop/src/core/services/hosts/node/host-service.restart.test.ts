@@ -31,7 +31,7 @@ vi.mock('./workspace-server/connect/ssh-streamlocal-transport', () => ({
   openSshWorkspaceServerTransport: async () => {
     remote.dials++;
     sshCall('probe');
-    if (!remote.running) throw new Error('open failed: connect failed');
+    if (!remote.running) throw new Error('(SSH) Channel open failure: open failed');
     return await peer.openTransport();
   },
 }));
@@ -51,7 +51,7 @@ const proxy = {
     async (command: { command: string; args: string[] }, options?: { signal?: AbortSignal }) => {
       if (command.args[1]?.includes('uname -s')) return framed('Linux\n');
       if (command.args[1]?.includes('"$HOME"')) return framed('/home/dev');
-      if (command.args[1]?.includes('command -v curl'))
+      if (command.args[1]?.includes('curl -fsSL -- "$1"'))
         return framed(
           JSON.stringify({ artifactVersion: '1.2.3', protocolVersion: PROTOCOL_VERSION })
         );
@@ -199,7 +199,7 @@ describe('Host service when the workspace server stops', () => {
     await vi.advanceTimersByTimeAsync(180_000);
     expect(await update).toMatchObject({
       name: 'WorkspaceServerDaemonError',
-      message: expect.stringMatching(/connect ENOENT.*last probe: open failed/),
+      message: expect.stringMatching(/last probe: .*open failed/),
     });
     await refresh;
     expect(peek(entry.service.server.state)).toMatchObject({ status: 'stopped' });
@@ -209,7 +209,7 @@ describe('Host service when the workspace server stops', () => {
       expect.stringContaining('recovery stopped'),
       expect.objectContaining({
         host: hostRef('remote', 'ssh-1'),
-        error: expect.stringContaining('open failed: connect failed'),
+        error: expect.stringContaining('(SSH) Channel open failure: open failed'),
       })
     );
     await updatedDaemonListens();

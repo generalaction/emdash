@@ -10,6 +10,7 @@ import {
   type DeleteWorktreeExecution,
 } from './delete-worktree';
 import { createRegistryGitContext } from './git-context';
+import { WorktreeWriteLocks } from './git-schedule';
 
 // A `git worktree remove --force` that fails part-way (a busy or unwritable file) has already
 // deleted the worktree's admin entry, so the directory stays with a `.git` file git no longer
@@ -150,6 +151,36 @@ describe('deleting a worktree left behind by a failed removal', () => {
     );
     expect(isCreatedByRegistry({ ...created, lastCreateOutcome: null })).toBe(false);
   });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'returns a failure when the late path check is unreadable',
+    async () => {
+      const worktree = path.join(root, 'late-path-check');
+      git(repo, 'worktree', 'add', '-b', 'late-path-check', worktree, 'main');
+      const mode = (await fs.stat(root)).mode & 0o777;
+      class UnreadablePathLocks extends WorktreeWriteLocks {
+        override async withWriter<T>(key: string, task: () => Promise<T> | T): Promise<T> {
+          void key;
+          await fs.chmod(root, 0o000);
+          try {
+            return await task();
+          } finally {
+            await fs.chmod(root, mode);
+          }
+        }
+      }
+      const context = { ...gitContext, locks: new UnreadablePathLocks() };
+
+      await expect(
+        executeDeleteWorktree(execution(worktree, { git: context }))
+      ).resolves.toMatchObject({
+        status: 'failed',
+        class: 'transient',
+        message: expect.stringContaining('EACCES'),
+      });
+      expect(await exists(worktree)).toBe(true);
+    }
+  );
 });
 
 describe('leftover refusals', () => {
@@ -224,6 +255,23 @@ describe('leftover refusals', () => {
     await fs.mkdir(adminEntry, { recursive: true });
     expect(await refusal(leftover)).toBe(`git still has its admin entry ${adminEntry}`);
   });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'an unreadable admin entry refuses removal',
+    async () => {
+      const leftover = await makeLeftover(repo, path.join(root, 'wt'));
+      const adminParent = path.join(repo, '.git', 'worktrees');
+      await fs.chmod(adminParent, 0o000);
+      try {
+        const result = await executeDeleteWorktree(execution(leftover));
+        expect(result).toMatchObject({ status: 'failed' });
+        expect(result.status === 'failed' && result.message).toContain('could not be checked');
+        expect(await exists(leftover)).toBe(true);
+      } finally {
+        await fs.chmod(adminParent, 0o755);
+      }
+    }
+  );
 
   it('a worktree git lists that it is, contains or sits inside, also of other repositories', async () => {
     // Listed itself: a live worktree whose .git file was pointed at a missing entry.
@@ -314,6 +362,23 @@ describe('leftover refusals', () => {
       await fs.chmod(locked, 0o755);
     }
   });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'a filesystem error during path validation is a classified failure',
+    async () => {
+      const locked = path.join(root, 'locked');
+      await fs.mkdir(locked);
+      await fs.chmod(locked, 0o000);
+      try {
+        const result = await executeDeleteWorktree(
+          execution(path.join(locked, 'worktree'), { worktreePath: path.join(locked, 'worktree') })
+        );
+        expect(result).toMatchObject({ status: 'failed', class: 'transient' });
+      } finally {
+        await fs.chmod(locked, 0o755);
+      }
+    }
+  );
 
   // Needs mount privileges, e.g. `unshare -rm pnpm exec vitest run <this file>`; skipped otherwise.
   it.skipIf(!canMount())('a mount point below it', async () => {

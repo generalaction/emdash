@@ -84,7 +84,7 @@ export const KeyValueSection: React.FC<KeyValueSectionProps> = ({
                 type="button"
                 variant="ghost"
                 icon
-                className="text-muted-foreground hover:text-destructive h-8 w-8 shrink-0"
+                className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive"
                 onClick={() => onChange(entries.filter((_, j) => j !== i))}
               >
                 <X className="h-3 w-3" />
