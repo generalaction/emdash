@@ -13,6 +13,15 @@ function execError(stderr: string, exitCode = 128, stdout = ''): ExecError {
 }
 
 describe('checkout failures', () => {
+  it('recognizes the ls-tree diagnostic for an unborn HEAD', () => {
+    expect(checkoutFailures.isUnbornHead(execError('fatal: Not a valid object name HEAD'))).toBe(
+      true
+    );
+    expect(checkoutFailures.isUnbornHead(execError('fatal: Not a valid object name HEAD:a.txt'))).toBe(
+      false
+    );
+  });
+
   it('maps checkout operation failures to their declared variants', () => {
     expect(
       checkoutFailures.commit(execError('nothing to commit, working tree clean'))

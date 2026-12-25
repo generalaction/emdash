@@ -151,8 +151,8 @@ function withMutationLocks<T>(locks: readonly MutationLock[], run: () => Promise
   const ordered = [...locks]
     .sort(
       (left, right) =>
-        left.path.localeCompare(right.path) ||
-        left.root.identity.rootId.localeCompare(right.root.identity.rootId)
+        compareStrings(left.path, right.path) ||
+        compareStrings(left.root.identity.rootId, right.root.identity.rootId)
     )
     .filter(
       (lock, index, all) =>
@@ -167,6 +167,12 @@ function withMutationLocks<T>(locks: readonly MutationLock[], run: () => Promise
     return lock.root.runFileMutation(lock.path, () => acquire(index + 1));
   };
   return acquire(0);
+}
+
+function compareStrings(left: string, right: string): number {
+  if (left < right) return -1;
+  if (left > right) return 1;
+  return 0;
 }
 
 export async function deleteInRoot(
