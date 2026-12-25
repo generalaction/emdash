@@ -104,44 +104,49 @@ describe('team config review', () => {
     expect(revokeTeamConfigApproval).toHaveBeenCalledOnce();
   });
 
-  const scriptsGuidance = [
+  const startupGuidance = [
     'automatically for new tasks, following the auto-run settings below',
     'run skipped scripts from its Scripts tab, or click a skipped step in Activity',
+  ];
+  const teardownGuidance = [
+    'The teardown script runs when a task is archived or its worktree is deleted',
+    "You can also run it from a task's Scripts tab",
   ];
   const shellSetupGuidance = [
     'Shell setup runs in new terminals, including those in open tasks',
     "Terminals that are already open don't change",
   ];
+  const allGuidance = [...startupGuidance, ...teardownGuidance, ...shellSetupGuidance];
 
   it.each([
     {
-      name: 'lifecycle scripts only',
+      name: 'startup scripts only',
       approved: { setup: 'pnpm install', run: 'pnpm dev' },
-      shown: scriptsGuidance,
-      hidden: shellSetupGuidance,
+      shown: startupGuidance,
     },
     {
-      name: 'a single lifecycle script',
+      name: 'prepare only',
+      approved: { prepare: 'pnpm install' },
+      shown: startupGuidance,
+    },
+    {
+      name: 'teardown only',
       approved: { teardown: 'docker compose down' },
-      shown: scriptsGuidance,
-      hidden: shellSetupGuidance,
+      shown: teardownGuidance,
     },
     {
       name: 'shell setup only',
       approved: { shellSetup: 'source .env.sh' },
       shown: shellSetupGuidance,
-      hidden: scriptsGuidance,
     },
     {
-      name: 'lifecycle scripts and shell setup',
+      name: 'every command',
       approved: commands,
-      shown: [...scriptsGuidance, ...shellSetupGuidance],
-      hidden: [],
+      shown: allGuidance,
     },
-  ])('says when approved commands run: $name', async ({ approved, shown, hidden }) => {
+  ])('says when approved commands run: $name', async ({ approved, shown }) => {
     await render({ teamConfig: { status: 'approved', digest: 'd', commands: approved } });
-    for (const text of shown) expect(host.textContent).toContain(text);
-    for (const text of hidden) expect(host.textContent).not.toContain(text);
+    expect(allGuidance.filter((text) => host.textContent.includes(text))).toEqual(shown);
     expect(shownCommands()).toEqual(approved);
     expect(host.textContent).toContain('Approval covers only these commands');
     expect(button('Revoke approval')).toBeDefined();
@@ -153,9 +158,7 @@ describe('team config review', () => {
       teamConfigBlock: 'approval-required',
     });
     expect(host.textContent).toContain('Emdash skips them on this machine until you approve them.');
-    for (const text of [...scriptsGuidance, ...shellSetupGuidance]) {
-      expect(host.textContent).not.toContain(text);
-    }
+    expect(allGuidance.filter((text) => host.textContent.includes(text))).toEqual([]);
   });
 
   it('renders nothing without commands and asks for an update on an older Host', async () => {

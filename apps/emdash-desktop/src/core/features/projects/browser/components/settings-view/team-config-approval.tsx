@@ -117,15 +117,21 @@ export function TeamConfigApproval({
 
 /** Approving starts nothing by itself, so this says when each kind of command runs next. */
 function ApprovedCommandsGuidance({ commands }: { commands: EmdashExecutableConfig }) {
-  const { shellSetup, ...scripts } = commands;
-  const hasScripts = Object.values(scripts).some((command) => command !== undefined);
+  const { prepare, setup, run, teardown, shellSetup } = commands;
+  const hasStartupScripts = [prepare, setup, run].some((command) => command !== undefined);
   return (
     <>
-      {hasScripts ? (
+      {hasStartupScripts ? (
         <Alert.Description>
           Emdash runs these scripts automatically for new tasks, following the auto-run settings
           below. In a task that is already open, run skipped scripts from its Scripts tab, or click
           a skipped step in Activity to open it there.
+        </Alert.Description>
+      ) : null}
+      {teardown !== undefined ? (
+        <Alert.Description>
+          The teardown script runs when a task is archived or its worktree is deleted. You can also
+          run it from a task&apos;s Scripts tab.
         </Alert.Description>
       ) : null}
       {shellSetup !== undefined ? (
