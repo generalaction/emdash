@@ -38,15 +38,6 @@ export class AppDbKeyValueStore<TSchema extends Record<string, unknown>> {
     return JSON.parse(row.value) as TSchema[K];
   }
 
-  async set<K extends keyof TSchema & string>(key: K, value: TSchema[K]): Promise<void> {
-    try {
-      await this.write(key, value);
-    } catch (error) {
-      // Not the value: it can be user content, such as the prompt library.
-      this.logger?.error('Failed to set KV', { key, error });
-    }
-  }
-
   async setOrThrow<K extends keyof TSchema & string>(key: K, value: TSchema[K]): Promise<void> {
     await this.write(key, value);
   }

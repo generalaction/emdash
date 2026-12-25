@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { JsonObject } from '@core/primitives/json/api';
 import type { MementoHandle } from '@core/primitives/mementos/browser';
+import { handle } from '@core/primitives/mementos/browser/testing';
 import type { Resolution } from '../api';
 import {
   workbenchHistoryMemento,
@@ -37,26 +38,6 @@ vi.mock('@core/primitives/modals/react/modal-store', () => ({
 vi.mock('@core/primitives/telemetry/browser/focus-tracker', () => ({
   focusTracker: { transition: vi.fn(() => null) },
 }));
-
-function handle<T>(value: T, options: { hasStoredValue?: boolean } = {}): MementoHandle<T> {
-  let current = value;
-  return {
-    get value() {
-      return current;
-    },
-    ready: Promise.resolve(),
-    isPending: false,
-    hasStoredValue: options.hasStoredValue ?? true,
-    read: () => current,
-    update: (next) => {
-      current = typeof next === 'function' ? (next as (previous: T) => T)(current) : next;
-    },
-    reset: async () => {},
-    flush: async () => {},
-    autoPersist: () => (() => {}) as ReturnType<MementoHandle<T>['autoPersist']>,
-    dispose: async () => {},
-  };
-}
 
 function historyHandle(
   state: WorkbenchHistoryState = workbenchHistoryMemento.default,

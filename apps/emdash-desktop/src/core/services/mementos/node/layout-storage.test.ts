@@ -89,7 +89,6 @@ describe('createLayoutStorage', () => {
     await setup.client.flush();
 
     expect(storage.getItem(SIDEBAR_KEY)).toBe(beforeEcho);
-    expect(storage.getItem(SIDEBAR_KEY)).toBe(storage.getItem(SIDEBAR_KEY));
   });
 
   it('writes through the debounced memento path', async () => {

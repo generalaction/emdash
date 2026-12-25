@@ -11,6 +11,7 @@ export function usePromptLibrary() {
     queryKey: promptLibraryQueryKey,
     queryFn: async () => (await getPromptLibraryClient()).get(),
     staleTime: 5 * 60_000,
+    onError: () => toast.error('Could not load prompts'),
   });
 
   const updateMutation = useMutation<
