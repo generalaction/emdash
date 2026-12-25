@@ -57,7 +57,6 @@ export interface UpdateState {
   error?: string;
   errorDetails?: string;
   rollbackVersion?: string;
-  releaseNotes?: string;
 }
 
 export interface UpdateNotificationPublisher {
@@ -371,48 +370,6 @@ export class UpdateService implements Disposable {
       }
     };
     setTimeout(() => void install(), 250);
-  }
-
-  async fetchReleaseNotes(): Promise<string | null> {
-    try {
-      if (!this.updateState.updateInfo) {
-        return null;
-      }
-
-      const releaseNotes = this.updateState.updateInfo.releaseNotes;
-      if (releaseNotes) {
-        const normalizedReleaseNotes =
-          typeof releaseNotes === 'string'
-            ? releaseNotes
-            : releaseNotes
-                .map((note) => note.note)
-                .filter((note): note is string => typeof note === 'string' && note.length > 0)
-                .join('\n\n');
-        if (normalizedReleaseNotes) {
-          this.updateState.releaseNotes = normalizedReleaseNotes;
-          return normalizedReleaseNotes;
-        }
-      }
-
-      const version = this.updateState.availableVersion;
-      if (!version) return null;
-
-      const response = await fetch(
-        `https://api.github.com/repos/generalaction/emdash/releases/tags/v${version}`
-      );
-
-      if (response.ok) {
-        const data = (await response.json()) as { body?: string };
-        const notes = data.body || 'No release notes available';
-        this.updateState.releaseNotes = notes;
-        return notes;
-      }
-
-      return null;
-    } catch (error) {
-      log.error('Failed to fetch release notes:', error);
-      return null;
-    }
   }
 
   getState(): UpdateState {
