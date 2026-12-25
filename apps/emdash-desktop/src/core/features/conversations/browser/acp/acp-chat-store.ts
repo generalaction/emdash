@@ -112,6 +112,9 @@ type UnconfirmedPrompt = {
   reattached: boolean;
 };
 
+/** The open chat of each conversation. */
+const openStores = new Map<string, AcpChatStore>();
+
 export class AcpChatStore {
   readonly chatContext: ChatContext;
   readonly chatState: ChatState;
@@ -127,7 +130,7 @@ export class AcpChatStore {
     return this._draftText.get();
   }
   get draftExceedsSaveLimit(): boolean {
-    return this.draftText.length > ACP_DRAFT_MAX_LENGTH;
+    return this._uncutDraft.text.length > ACP_DRAFT_MAX_LENGTH;
   }
   draftAttachments: AcpPromptAttachment[] = [];
   private _unconfirmedPrompts = observable.box<readonly UnconfirmedPrompt[]>([], { deep: false });
@@ -169,6 +172,7 @@ export class AcpChatStore {
     readonly taskId: string,
     readonly hostAccess?: ProjectHostAccess
   ) {
+    openStores.set(conversationId, this);
     const manager = conversationRegistry.get(taskId);
     const conversation = manager?.conversations.get(conversationId)?.data;
     const handoff = manager?.pendingAcpReturns?.get(conversationId);
@@ -263,7 +267,7 @@ export class AcpChatStore {
         }
       }
     );
-    const draftValue = () => this._draftValue(this.draftText.slice(0, ACP_DRAFT_MAX_LENGTH));
+    const draftValue = () => cutDraft(this._uncutDraft);
     const restore = (stored: AcpDraftState) =>
       runInAction(() => {
         this.composerModel.setText(stored.text);
@@ -281,7 +285,13 @@ export class AcpChatStore {
       : this._draftSpace.ready;
     void ready.then(
       () => {
-        if (!seed && !this._disposed && this.draftText === '' && !this.draftAttachments.length) {
+        if (
+          !seed &&
+          !this._disposed &&
+          this.draftText === '' &&
+          !this.draftAttachments.length &&
+          !this.unconfirmedPromptIds.length
+        ) {
           restore(this._draftHandle.value);
         }
         void this._rehydrateDraftAttachmentPreviews();
@@ -694,16 +704,17 @@ export class AcpChatStore {
     void this._exportTranscript(kind);
   }
 
-  private _draftValue(text: string): AcpDraftState {
-    return {
+  /**
+   * The draft to save: the composer, then the prompts not known to have arrived. The composer does
+   * not show those yet, but closing the chat or quitting must not lose them.
+   */
+  private get _uncutDraft(): AcpDraftState {
+    const composer: AcpDraftState = {
       version: '1',
-      text,
-      attachments: this.draftAttachments.map(({ ref }) => ({
-        id: ref.id,
-        mimeType: ref.mimeType,
-        name: ref.name,
-      })),
+      text: this.draftText,
+      attachments: this.draftAttachments.map(toDraftAttachment),
     };
+    return withPrompts(composer, this._unconfirmedPrompts.get());
   }
 
   rememberQueuedPrompts(): void {
@@ -739,7 +750,7 @@ export class AcpChatStore {
       new ClosedQueue(
         ids,
         generation,
-        this._draftHandle.hasStoredValue ? this._draftValue(this.draftText) : null,
+        this._draftHandle.hasStoredValue ? this._uncutDraft : null,
         edit && ids.has(edit.prompt.id) ? { id: edit.prompt.id, text: edit.text } : undefined
       )
     );
@@ -747,6 +758,7 @@ export class AcpChatStore {
 
   dispose(): void {
     this._disposed = true;
+    if (openStores.get(this.conversationId) === this) openStores.delete(this.conversationId);
     this._disposeHostReaction();
     unregisterConversationCommands(this.conversationId, this._commandNames);
     this._unsubs.splice(0).forEach((unsub) => unsub());
@@ -992,33 +1004,37 @@ export class AcpChatStore {
       return 'accepted';
     } catch (error) {
       if (error instanceof AcpPromptDeliveryUnknownError) {
-        if (this._disposed) return 'unknown';
-        runInAction(() => {
-          this._unconfirmedPrompts.set([
-            ...this._unconfirmedPrompts.get(),
-            {
-              id: error.promptId,
-              text,
-              attachments,
-              sameTextBefore,
-              idsBefore,
-              reattached: false,
-            },
-          ]);
-          this._syncMessageCount();
-        });
-        // Reattach to learn whether it arrived. While the host is away, its return does this.
-        const host = this.hostAccess?.state;
-        if (this.unconfirmedPromptIds.length > 0 && this.session && host?.kind !== 'degraded') {
-          this._recoverAttachment(
-            this.session,
-            host?.kind === 'ready' ? host.hostGeneration : undefined
-          );
-        }
+        const prompt: UnconfirmedPrompt = {
+          id: error.promptId,
+          text,
+          attachments,
+          sameTextBefore,
+          idsBefore,
+          reattached: false,
+        };
+        // Closed during the send: hand it to the reopened chat, or else to the saved draft.
+        const store = this._disposed ? openStores.get(this.conversationId) : this;
+        if (store) store._trackUnconfirmed(prompt);
+        else void addToSavedDraft(this.conversationId, prompt);
         return 'unknown';
       }
       this._toastError('Failed to send message', error);
       return 'rejected';
+    }
+  }
+
+  private _trackUnconfirmed(prompt: UnconfirmedPrompt): void {
+    runInAction(() => {
+      this._unconfirmedPrompts.set([...this._unconfirmedPrompts.get(), prompt]);
+      this._syncMessageCount();
+    });
+    // Reattach to learn whether it arrived. While the host is away, its return does this.
+    const host = this.hostAccess?.state;
+    if (this.unconfirmedPromptIds.length > 0 && this.session && host?.kind !== 'degraded') {
+      this._recoverAttachment(
+        this.session,
+        host?.kind === 'ready' ? host.hostGeneration : undefined
+      );
     }
   }
 
@@ -1317,10 +1333,7 @@ export class AcpChatStore {
     const lost = unconfirmed.filter((prompt) => prompt.reattached);
     if (this._disposed || lost.length === 0) return;
     this._unconfirmedPrompts.set(unconfirmed.filter((prompt) => !prompt.reattached));
-    const { text } = appendReturnedPrompts(
-      { text: this.draftText, attachmentIds: [] },
-      lost.map((prompt) => ({ id: prompt.id, text: prompt.text, createdAt: 0, updatedAt: 0 }))
-    );
+    const text = appendPrompts(this.draftText, lost);
     if (text !== this.draftText) this.composerModel.setText(text);
     this.addDraftAttachments(lost.flatMap((prompt) => prompt.attachments));
     const pending = this.chatState.session.state.pendingPrompt;
@@ -1339,6 +1352,53 @@ export class AcpChatStore {
     const message =
       error && typeof error === 'object' && 'message' in error ? error.message : undefined;
     toast.error(title, { description: typeof message === 'string' ? message : undefined });
+  }
+}
+
+function toDraftAttachment({ ref }: AcpPromptAttachment): AcpDraftState['attachments'][number] {
+  return { id: ref.id, mimeType: ref.mimeType, name: ref.name };
+}
+
+function appendPrompts(text: string, prompts: readonly UnconfirmedPrompt[]): string {
+  return appendReturnedPrompts(
+    { text, attachmentIds: [] },
+    prompts.map((prompt) => ({ id: prompt.id, text: prompt.text, createdAt: 0, updatedAt: 0 }))
+  ).text;
+}
+
+function withPrompts(draft: AcpDraftState, prompts: readonly UnconfirmedPrompt[]): AcpDraftState {
+  if (prompts.length === 0) return draft;
+  const attachments = new Map(
+    [...draft.attachments, ...prompts.flatMap((p) => p.attachments.map(toDraftAttachment))].map(
+      (attachment) => [attachment.id, attachment]
+    )
+  );
+  return {
+    ...draft,
+    text: appendPrompts(draft.text, prompts),
+    attachments: [...attachments.values()],
+  };
+}
+
+function cutDraft(draft: AcpDraftState): AcpDraftState {
+  return { ...draft, text: draft.text.slice(0, ACP_DRAFT_MAX_LENGTH) };
+}
+
+async function addToSavedDraft(conversationId: string, prompt: UnconfirmedPrompt): Promise<void> {
+  const client = getMementoClient();
+  try {
+    const draft = client.createPersistentHandle(
+      conversationSubject({ conversationId }),
+      acpDraftMemento
+    );
+    try {
+      await draft.ready;
+      draft.update(cutDraft(withPrompts(draft.value, [prompt])));
+    } finally {
+      await draft.dispose();
+    }
+  } catch (error) {
+    client.reportError(error);
   }
 }
 
