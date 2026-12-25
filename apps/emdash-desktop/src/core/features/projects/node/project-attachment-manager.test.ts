@@ -651,7 +651,7 @@ describe('ProjectAttachmentManager', () => {
     await scope.dispose();
   });
 
-  it('disposes a late Provider when the Project base ref changed during attachment', async () => {
+  it('retries an attempt rejected for a changed record on the same generation', async () => {
     const scope = createScope({ label: 'project-attachment-manager-test' });
     const availability = createWorkerHostAvailability({
       scope,
@@ -659,8 +659,12 @@ describe('ProjectAttachmentManager', () => {
     });
     let project = sshProject();
     const provider = projectProvider();
+    const currentProvider = projectProvider();
     const opened = deferred<ReturnType<typeof ok<ProjectProvider>>>();
-    const open = vi.fn(() => opened.promise);
+    const open = vi
+      .fn<ProjectAttachmentAdapter['open']>()
+      .mockImplementationOnce(() => opened.promise)
+      .mockResolvedValueOnce(ok(currentProvider));
     const manager = createProjectAttachmentManager({
       scope,
       availability,
@@ -682,11 +686,12 @@ describe('ProjectAttachmentManager', () => {
     opened.resolve(ok(provider));
 
     await vi.waitFor(() => expect(provider.dispose).toHaveBeenCalledOnce());
-    expect(peek(state)).toEqual({
-      kind: 'absent',
-      attemptedHostGeneration: 1,
-    });
-    expect(manager.requireAttached(project.id).success).toBe(false);
+    await vi.waitFor(() =>
+      expect(peek(state)).toEqual({ kind: 'attached', establishedHostGeneration: 1 })
+    );
+    expect(manager.requireAttached(project.id)).toEqual(ok(currentProvider));
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(open.mock.calls[1]?.[0]).toMatchObject({ baseRef: 'develop' });
 
     await owner.dispose();
     await scope.dispose();

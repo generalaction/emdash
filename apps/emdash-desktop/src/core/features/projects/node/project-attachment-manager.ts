@@ -485,10 +485,8 @@ export class ProjectAttachmentManagerService implements ProjectAttachmentManager
     if (entry.attempt !== attempt) return;
     entry.attempt = undefined;
     entry.project = currentProject;
-    entry.state.set({
-      kind: 'absent',
-      attemptedHostGeneration: attempt.hostGeneration,
-    });
+    // The attempt used an outdated record, so this generation stays open for the current one.
+    entry.state.set({ kind: 'absent' });
     void attempt.scope.dispose();
     if (currentProject) this.bindHost(entry, currentProject);
   }
