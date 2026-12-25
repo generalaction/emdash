@@ -96,9 +96,9 @@ describe('AgentTerminalManager.create()', () => {
     const proc = new FakeAcpTerminalProcess();
     const terminalId = await createTerminal(manager, host, 'conv-1', 'cat', proc);
 
-    proc.stdout.push(Buffer.from('\xe2\x82', 'hex'));
+    proc.stdout.push(Buffer.from('e282', 'hex'));
     proc.stderr.push(Buffer.from('e'));
-    proc.stdout.push(Buffer.from('\xac', 'hex'));
+    proc.stdout.push(Buffer.from('ac', 'hex'));
     await new Promise<void>((resolve) => setImmediate(resolve));
     proc.triggerExit({ exitCode: 0, signal: null });
     await new Promise<void>((resolve) => setImmediate(resolve));
