@@ -3,9 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import { toJS } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
-import { readImageFile } from '@core/features/files/api/browser/file-content';
+import { blobToDataUrl, readImageFile } from '@core/features/files/api/browser/file-content';
 import {
-  checkoutSelector,
   getSourceControlClient,
   gitFilePath,
 } from '@core/features/source-control/api/browser/client';
@@ -29,7 +28,7 @@ type UnavailableReason = 'too-large' | 'lfs-pointer' | 'git-error';
 
 type SideState =
   | { status: 'loading' }
-  | { status: 'ready'; dataUrl: string; mimeType: string; size: number }
+  | { status: 'ready'; dataUrl: string; size: number }
   | { status: 'missing' }
   | { status: 'unavailable'; reason: UnavailableReason }
   | { status: 'error'; message: string };
@@ -82,7 +81,7 @@ async function loadFromGit(
 ): Promise<SideState> {
   const client = await getSourceControlClient();
   const result = await client.checkout.download({
-    ...checkoutSelector(workspaceId),
+    workspaceId,
     path: gitFilePath(filePath),
     source,
   });
@@ -92,7 +91,7 @@ async function loadFromGit(
   new Uint8Array(buffer).set(bytes);
   const mimeType = result.data.meta.mimeType;
   const dataUrl = await blobToDataUrl(new Blob([buffer], { type: mimeType }));
-  return { status: 'ready', dataUrl, mimeType, size: result.data.meta.size };
+  return { status: 'ready', dataUrl, size: result.data.meta.size };
 }
 
 function loadFromRef(workspaceId: string, filePath: string, ref: GitRef): Promise<SideState> {
@@ -101,17 +100,6 @@ function loadFromRef(workspaceId: string, filePath: string, ref: GitRef): Promis
     return Promise.resolve<SideState>({ status: 'unavailable', reason: 'git-error' });
   }
   return loadFromGit(workspaceId, filePath, source);
-}
-
-function blobToDataUrl(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.addEventListener('load', () => resolve(String(reader.result)), { once: true });
-    reader.addEventListener('error', () => reject(reader.error ?? new Error('Image read failed')), {
-      once: true,
-    });
-    reader.readAsDataURL(blob);
-  });
 }
 
 async function loadFromDisk(
@@ -132,7 +120,6 @@ async function loadFromDisk(
   return {
     status: 'ready',
     dataUrl: image.dataUrl,
-    mimeType: image.mimeType ?? 'application/octet-stream',
     size: image.size ?? 0,
   };
 }

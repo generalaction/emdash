@@ -3,7 +3,7 @@ import { openRegistryFixture, type RegistryFixture } from '@tooling/utils/provid
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CommandRunner } from '@core/primitives/command-runner/api/command-runner';
 import type { GitHubUser } from '@core/primitives/github/api';
-import { GITHUB_PROVIDER_ID, connectGitHubAccount } from './github-auth-connection';
+import { connectGitHubAccount } from './github-auth-connection';
 import { GitHubCliAccountImportService } from './github-cli-account-import';
 
 function makeGitHubUser(id: number, login: string): GitHubUser {
@@ -84,15 +84,13 @@ describe('GitHubCliAccountImportService', () => {
       'github.com:42',
       'github.com:84',
     ]);
-    await expect(fixture.registry.resolveSecret(GITHUB_PROVIDER_ID, 'github.com:42')).resolves.toBe(
+    await expect(fixture.registry.resolveSecret('github', 'github.com:42')).resolves.toBe(
       JSON.stringify({ accessToken: 'gho_monalisa', apiBaseUrl: 'https://api.github.com' })
     );
-    await expect(fixture.registry.resolveSecret(GITHUB_PROVIDER_ID, 'github.com:84')).resolves.toBe(
+    await expect(fixture.registry.resolveSecret('github', 'github.com:84')).resolves.toBe(
       JSON.stringify({ accessToken: 'gho_octocat', apiBaseUrl: 'https://api.github.com' })
     );
-    await expect(fixture.registry.getDefaultAccountId(GITHUB_PROVIDER_ID)).resolves.toBe(
-      'github.com:42'
-    );
+    await expect(fixture.registry.getDefaultAccountId('github')).resolves.toBe('github.com:42');
   });
 
   it('bounds the GitHub CLI status call so startup cannot hang indefinitely', async () => {
@@ -139,10 +137,8 @@ describe('GitHubCliAccountImportService', () => {
 
     await service.importAccounts();
 
-    await expect(fixture.registry.listAccounts(GITHUB_PROVIDER_ID)).resolves.toHaveLength(2);
-    await expect(
-      fixture.registry.resolveSecret(GITHUB_PROVIDER_ID, 'github.com:168')
-    ).resolves.toBe(
+    await expect(fixture.registry.listAccounts('github')).resolves.toHaveLength(2);
+    await expect(fixture.registry.resolveSecret('github', 'github.com:168')).resolves.toBe(
       JSON.stringify({ accessToken: 'gho_existing', apiBaseUrl: 'https://api.github.com' })
     );
   });
@@ -176,7 +172,7 @@ describe('GitHubCliAccountImportService', () => {
 
     expect(unverifiedCount).toBe(1);
     expect(accounts.map((account) => account.accountId)).toEqual(['github.com:42']);
-    await expect(fixture.registry.listAccounts(GITHUB_PROVIDER_ID)).resolves.toHaveLength(1);
+    await expect(fixture.registry.listAccounts('github')).resolves.toHaveLength(1);
   });
 
   describe.each([
@@ -227,9 +223,7 @@ describe('GitHubCliAccountImportService', () => {
 
     expect(imported.map((account) => account.accountId)).toEqual(['ghe.example.com:168']);
     expect(getAuthenticatedUser).toHaveBeenCalledWith('ghes_enterprise', 'ghe.example.com');
-    await expect(
-      fixture.registry.resolveSecret(GITHUB_PROVIDER_ID, 'ghe.example.com:168')
-    ).resolves.toBe(
+    await expect(fixture.registry.resolveSecret('github', 'ghe.example.com:168')).resolves.toBe(
       JSON.stringify({
         accessToken: 'ghes_enterprise',
         apiBaseUrl: 'https://ghe.example.com/api/v3',
@@ -272,7 +266,7 @@ describe('GitHubCliAccountImportService', () => {
         avatarUrl: '',
       },
     });
-    await fixture.registry.removeAccount(GITHUB_PROVIDER_ID, account.accountId);
+    await fixture.registry.removeAccount('github', account.accountId);
     const service = makeService(
       JSON.stringify({
         hosts: {
@@ -292,7 +286,7 @@ describe('GitHubCliAccountImportService', () => {
     expect(unwrap(await service.importAccounts()).accounts).toMatchObject([
       { accountId: 'github.com:42', credentialSource: 'cli' },
     ]);
-    await expect(fixture.registry.listAccounts(GITHUB_PROVIDER_ID)).resolves.toHaveLength(1);
+    await expect(fixture.registry.listAccounts('github')).resolves.toHaveLength(1);
   });
 
   function makeFailingService(error: Error) {

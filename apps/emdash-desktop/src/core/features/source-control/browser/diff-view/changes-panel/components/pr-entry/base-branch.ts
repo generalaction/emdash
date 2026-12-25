@@ -1,38 +1,5 @@
 import type { GitBranchRef } from '@emdash/core/runtimes/git/api';
 
-export function toShortBranchName(
-  baseRef: string | undefined,
-  branches: GitBranchRef[]
-): string | undefined {
-  const trimmed = baseRef?.trim();
-  if (!trimmed) return undefined;
-
-  if (branches.some((branch) => branch.branch === trimmed)) {
-    return trimmed;
-  }
-
-  const knownRemotes = new Set(
-    branches
-      .filter(
-        (branch): branch is Extract<GitBranchRef, { type: 'remote' }> => branch.type === 'remote'
-      )
-      .map((branch) => branch.remote.name)
-      .filter(Boolean)
-  );
-
-  for (const remote of knownRemotes) {
-    const prefix = `${remote}/`;
-    if (trimmed.startsWith(prefix)) {
-      const candidate = trimmed.slice(prefix.length);
-      if (candidate && branches.some((branch) => branch.branch === candidate)) {
-        return candidate;
-      }
-    }
-  }
-
-  return trimmed;
-}
-
 export function resolveInitialBaseBranch(
   branches: GitBranchRef[],
   preferredBase: GitBranchRef | undefined,

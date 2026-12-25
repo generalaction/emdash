@@ -10,7 +10,6 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@core/features/source-control/api/browser/client', () => ({
-  checkoutSelector: (workspaceId: string) => ({ workspaceId }),
   getSourceControlClient: async () => ({ checkout: { getLog: mocks.getLog } }),
 }));
 

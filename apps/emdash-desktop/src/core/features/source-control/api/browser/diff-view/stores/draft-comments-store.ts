@@ -1,6 +1,5 @@
 import { makeAutoObservable } from 'mobx';
 import {
-  formatCommentsForAgent,
   getDraftCommentTargetKey,
   getDraftCommentTargetPath,
   type DraftCommentTarget,
@@ -47,10 +46,6 @@ export class DraftCommentsStore {
 
   get count(): number {
     return this.commentsById.size;
-  }
-
-  get formattedForAgent(): string {
-    return formatCommentsForAgent(this.comments, { includeIntro: false });
   }
 
   getCommentsForTarget(targetKey: string): DraftComment[] {
@@ -108,12 +103,6 @@ export class DraftCommentsStore {
         this.commentsById.delete(comment.id);
       }
     }
-  }
-
-  consumeAll(): string {
-    const formatted = this.formattedForAgent;
-    this.clear();
-    return formatted;
   }
 
   clear(): void {

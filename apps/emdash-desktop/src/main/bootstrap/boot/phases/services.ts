@@ -36,7 +36,6 @@ import { bindGitCredentialChannels } from '@core/features/github/node/services/g
 import { GitCredentialServer } from '@core/features/github/node/services/git-credential-server';
 import { githubIdentityClient } from '@core/features/github/node/services/github-identity-client';
 import { LegacyGitHubTokenMigrationStore } from '@core/features/github/node/services/legacy-github-token-migration-store';
-import { clearOctokitCache } from '@core/features/github/node/services/octokit-cache';
 import { createGitHubRepositoryService } from '@core/features/github/node/services/repo-service';
 import { createIntegrationCredentialReader } from '@core/features/integrations/api/node/integration-credential-reader';
 import { createProjectIntegrationAccountResolver } from '@core/features/integrations/api/node/project-integration-account-resolver';
@@ -565,7 +564,6 @@ export async function bootServices(
     prepare: (providerId) => legacyIntegrationAccounts.run(providerId),
     onAccountsChanged: onIntegrationAccountsChanged,
     onRemoved: (account) => {
-      if (account.providerId === 'github') clearOctokitCache(account.meta?.host, account.accountId);
       telemetryService.capture('integration_disconnected', { provider: account.providerId });
     },
   });

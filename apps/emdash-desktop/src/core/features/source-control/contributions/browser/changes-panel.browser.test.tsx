@@ -29,7 +29,6 @@ vi.mock('@emdash/wire/state', async (importOriginal) => ({
 }));
 vi.mock('../../api/browser/client', () => ({
   getSourceControlClient: async () => ({ checkout: { getChangedFiles } }),
-  checkoutSelector: vi.fn(),
   gitFilePath: vi.fn(),
   initializeProjectRepository: vi.fn(),
   inspectProjectPath: vi.fn(),

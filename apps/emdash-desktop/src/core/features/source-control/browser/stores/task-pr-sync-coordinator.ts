@@ -159,7 +159,6 @@ export class TaskPrSyncCoordinator {
    * cache's last-sync time.
    */
   private async reloadTask(store: TaskStore): Promise<void> {
-    if (!isRegistered(store)) return;
     const reloadGeneration = (this.reloadGenerations.get(store) ?? 0) + 1;
     this.reloadGenerations.set(store, reloadGeneration);
     const repositoryUrl = this.repository.pullRequestRepositoryUrl;

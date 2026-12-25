@@ -61,18 +61,18 @@ afterEach(() => {
 });
 
 it('shows load error when metadata failed before comments', async () => {
-  root.render(<PrChecksList pr={pr} checks={[]} details={failed} />);
+  root.render(<PrChecksList pr={pr} details={failed} />);
   await expect.poll(() => host.textContent).toContain('Unable to load comments');
   expect(host.textContent).not.toContain('No checks or comments');
 });
 
 it('keeps saying there are none when comments were read before the details failed', async () => {
-  root.render(<PrChecksList pr={pr} checks={[]} details={{ ...failed, commentsFetchedAt: 1 }} />);
+  root.render(<PrChecksList pr={pr} details={{ ...failed, commentsFetchedAt: 1 }} />);
   await expect.poll(() => host.textContent).toContain('No checks or comments');
 });
 
 it('shows loading, not an error, while the details are read again', async () => {
-  root.render(<PrChecksList pr={pr} checks={[]} details={{ ...failed, refreshing: true }} />);
+  root.render(<PrChecksList pr={pr} details={{ ...failed, refreshing: true }} />);
   await expect.poll(() => host.textContent).toContain('Loading comments');
   expect(host.textContent).not.toContain('Unable to load');
 });

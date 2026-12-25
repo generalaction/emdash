@@ -119,9 +119,7 @@ export const CreatePrModal = observer(function CreatePrModal({
   const fallbackRepository = useMemo(() => parseRepositoryRef(repositoryUrl), [repositoryUrl]);
   const targetRemotes = useMemo(
     () =>
-      fallbackRepository
-        ? getTargetRemotes(repo?.remotes ?? [], { host: fallbackRepository.host })
-        : [],
+      fallbackRepository ? getTargetRemotes(repo?.remotes ?? [], fallbackRepository.host) : [],
     [fallbackRepository, repo?.remotes]
   );
   const targetRemote = resolveCreatePrTargetRemote({

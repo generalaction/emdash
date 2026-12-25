@@ -9,14 +9,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { GitBranchPlus, RotateCw } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import { Fragment, useMemo, useState } from 'react';
+import { getProjectsWireClient } from '@core/features/projects/api/browser/client';
 import {
   asAvailableProject,
   getProjectStore,
 } from '@core/features/projects/api/browser/stores/project-selectors';
-import {
-  initializeProjectRepository,
-  inspectProjectPath,
-} from '@core/features/source-control/api/browser/client';
+import { inspectProjectPath } from '@core/features/source-control/api/browser/client';
 import { getGitRepositoryStore } from '@core/features/source-control/api/browser/stores/source-control-selectors';
 import { GitStatusSection } from '@core/features/source-control/browser/diff-view/changes-panel/git-status-section';
 import {
@@ -100,7 +98,7 @@ export const ChangesPanel = observer(function ChangesPanel() {
 
   const initializeRepositoryMutation = useMutation({
     mutationFn: async () => {
-      return initializeProjectRepository(projectId);
+      return (await getProjectsWireClient()).initializeRepository({ projectId });
     },
     onSuccess: async (result) => {
       if (!result.success) {

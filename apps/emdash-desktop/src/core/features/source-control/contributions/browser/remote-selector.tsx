@@ -2,45 +2,33 @@ import { ComboboxPopover } from '@emdash/ui/react/components';
 import type { ReactNode } from 'react';
 import type { GitRemote } from '@core/primitives/git/api';
 
-export interface RemoteSelectorSpecialOption {
-  value: string;
-  label: string;
-}
-
 export interface RemoteSelectorItem {
   value: string;
   label: string;
   url?: string;
-  special?: boolean;
 }
 
 export interface RemoteSelectorProps {
   remotes: GitRemote[];
   value: string;
   onValueChange: (value: string) => void;
-  specialOptions?: RemoteSelectorSpecialOption[];
   renderTrigger?: (selected: RemoteSelectorItem | null) => ReactNode;
   appearance?: 'control' | 'input';
   className?: string;
-  contentClassName?: string;
+
   onOpenChange?: (open: boolean) => void;
-  disabled?: boolean;
 }
 
 export function RemoteSelector({
   remotes,
   value,
   onValueChange,
-  specialOptions = [],
   renderTrigger,
   appearance = 'input',
   className,
-  contentClassName,
   onOpenChange,
-  disabled,
 }: RemoteSelectorProps) {
   const items: RemoteSelectorItem[] = [
-    ...specialOptions.map((option) => ({ ...option, special: true })),
     ...remotes.map((remote) => ({
       value: remote.name,
       label: remote.name,
@@ -71,7 +59,7 @@ export function RemoteSelector({
       triggerTitle={(selected) => selected?.url ?? selected?.label ?? value}
       renderItem={(item) => (
         <span className="flex min-w-0 flex-1 items-center gap-2 py-0.5">
-          <span className={item.special ? 'font-medium' : 'shrink-0'}>{item.label}</span>
+          <span className="shrink-0">{item.label}</span>
           {item.url ? (
             <span
               className="min-w-0 flex-1 truncate text-xs text-foreground-muted"
@@ -85,9 +73,7 @@ export function RemoteSelector({
       searchPlaceholder="Search remotes…"
       appearance={appearance}
       className={className}
-      contentClassName={contentClassName}
       contentWidth="trigger"
-      disabled={disabled}
     />
   );
 }

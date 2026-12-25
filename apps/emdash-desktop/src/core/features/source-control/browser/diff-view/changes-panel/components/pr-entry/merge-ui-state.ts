@@ -1,5 +1,5 @@
 import type { PullRequest, PullRequestCheck } from '@emdash/plugins/pull-requests/schemas';
-import { computeCheckRunsSummary } from '@core/features/github/api/browser/checks';
+import { computeCheckRunsSummary } from '@core/features/github/api/browser/checks/utils';
 
 export type MergeSeverity = 'success' | 'warning' | 'error' | 'neutral';
 export type MergeCheckState = 'pending' | 'failed' | 'passing' | 'unknown';

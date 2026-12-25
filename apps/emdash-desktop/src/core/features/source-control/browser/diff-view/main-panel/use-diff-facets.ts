@@ -12,12 +12,7 @@ import {
 } from '@core/features/editor/api/browser/open-file-store/open-file-store';
 import type { DiffSideModel } from '@core/features/editor/contributions/browser/monaco/sticky-diff-editor';
 import type { GitRef } from '@core/primitives/git/api';
-import {
-  diffFacetSpecKey,
-  diffSideSpecs,
-  specToFacet,
-  workspaceDiffFileRef,
-} from '../stores/diff-facets';
+import { diffFacetSpecKey, diffSideSpecs, workspaceDiffFileRef } from '../stores/diff-facets';
 
 export interface DiffFacetsArgs {
   workspacePath: string;
@@ -39,11 +34,8 @@ export interface DiffFacetSides {
 const EMPTY_SIDES: DiffFacetSides = { original: null, modified: null };
 
 /**
- * Holds OpenFileStore leases for both sides of one diff (spec §6, Stage 3):
- * maps the diff group to facet specs, resolves the file's identity at the
- * renderer edge, and acquires one lease per side for the component's
- * lifetime. Releasing on side identity change or unmount is safe across
- * quick flips — the store's linger keeps the content warm.
+ * Holds OpenFileStore leases for both sides of one diff:
+ * resolves the file's identity at the renderer edge and acquires one lease per side.
  *
  * Both sides key on the same path: the diff data carries a single path per
  * change (renames do not surface the old path), matching the legacy
@@ -81,8 +73,8 @@ export function useDiffFacets({
       setSides(EMPTY_SIDES);
       return;
     }
-    const originalFacet = specToFacet(specs.original);
-    const modifiedFacet = specToFacet(specs.modified);
+    const originalFacet = specs.original;
+    const modifiedFacet = specs.modified;
     const originalLease = openFileStore.acquire(fileRef, originalFacet);
     const modifiedLease = openFileStore.acquire(fileRef, modifiedFacet);
     setSides({

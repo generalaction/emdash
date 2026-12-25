@@ -1,6 +1,6 @@
 export type LineCommentLike = {
   filePath: string;
-  target?: DraftCommentTarget;
+  target: DraftCommentTarget;
   targetKey?: string;
   lineNumber: number;
   content: string;
@@ -13,7 +13,6 @@ export type DraftCommentTarget =
 
 type FormatOptions = {
   includeIntro?: boolean;
-  leadingNewline?: boolean;
 };
 
 export function getDraftCommentTargetPath(target: DraftCommentTarget): string {
@@ -66,14 +65,6 @@ ${comments
   .join('\n')}
   </target>`;
 
-const FILE_BLOCK = (filePath: string, comments: LineCommentLike[]) =>
-  `  <target kind="file" path="${escapeXmlAttribute(filePath)}">
-${comments
-  .sort((a, b) => a.lineNumber - b.lineNumber)
-  .map(COMMENT_LINE)
-  .join('\n')}
-  </target>`;
-
 const COMMENTS_WRAPPER = (
   fileBlocks: string[]
 ) => `The user has left the following comments on the code changes:
@@ -85,7 +76,7 @@ ${fileBlocks.join('\n')}
 function groupByTarget(comments: LineCommentLike[]): Map<string, LineCommentLike[]> {
   const groups = new Map<string, LineCommentLike[]>();
   for (const c of comments) {
-    const key = c.targetKey ?? (c.target ? getDraftCommentTargetKey(c.target) : c.filePath);
+    const key = c.targetKey ?? getDraftCommentTargetKey(c.target);
     const existing = groups.get(key) ?? [];
     existing.push(c);
     groups.set(key, existing);
@@ -95,21 +86,15 @@ function groupByTarget(comments: LineCommentLike[]): Map<string, LineCommentLike
 
 export function formatCommentsForAgent(
   comments: LineCommentLike[],
-  { includeIntro = false, leadingNewline = false }: FormatOptions = {}
+  { includeIntro = false }: FormatOptions = {}
 ): string {
   if (!comments.length) return '';
 
   const byTarget = groupByTarget(comments);
-  const fileBlocks = Array.from(byTarget.values()).map((targetComments) => {
-    const target = targetComments[0]?.target;
-    if (target) return TARGET_BLOCK(target, targetComments);
-    return FILE_BLOCK(targetComments[0]?.filePath ?? '', targetComments);
-  });
-  const prefix = leadingNewline ? '\n' : '';
+  const targetBlocks = Array.from(byTarget.values()).map((targetComments) =>
+    TARGET_BLOCK(targetComments[0]!.target, targetComments)
+  );
 
-  if (includeIntro) {
-    return `${prefix}${COMMENTS_WRAPPER(fileBlocks)}`;
-  }
-
-  return `${prefix}<user_comments>\n${fileBlocks.join('\n')}\n</user_comments>`;
+  if (includeIntro) return COMMENTS_WRAPPER(targetBlocks);
+  return `<user_comments>\n${targetBlocks.join('\n')}\n</user_comments>`;
 }

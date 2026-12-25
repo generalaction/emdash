@@ -6,7 +6,6 @@ import { observe, pin, remote } from '@emdash/wire/state';
 import { getProjectsWireClient } from '@core/features/projects/api/browser/client';
 import { portablePath } from '@core/primitives/desktop-runtime/api';
 import type {
-  InitializeRepositoryResult,
   InspectProjectPathParams,
   ProjectPathInspection,
 } from '@core/primitives/projects/api';
@@ -25,20 +24,6 @@ export async function inspectProjectPath(
   return (await getProjectsWireClient()).inspectProjectPath(input);
 }
 
-export async function initializeProjectRepository(
-  projectId: string
-): Promise<InitializeRepositoryResult> {
-  return (await getProjectsWireClient()).initializeRepository({ projectId });
-}
-
-export function repositorySelector(projectId: string): { projectId: string } {
-  return { projectId };
-}
-
-export function checkoutSelector(workspaceId: string): { workspaceId: string } {
-  return { workspaceId };
-}
-
 export function gitFilePath(relativePath: string): PortableRelativePath {
   return portablePath(relativePath.replaceAll('\\', '/'));
 }
@@ -51,7 +36,7 @@ export async function readCheckoutHead(workspaceId: string): Promise<CheckoutHea
     lingerMs: 0,
   });
   try {
-    const model = checkoutRemote(checkoutSelector(workspaceId));
+    const model = checkoutRemote({ workspaceId });
     pin(scope, [model.states.head]);
     return await new Promise((resolve, reject) => {
       observe(

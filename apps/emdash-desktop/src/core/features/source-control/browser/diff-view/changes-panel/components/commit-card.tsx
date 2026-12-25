@@ -55,42 +55,38 @@ export const CommitCard = observer(function CommitCard({ autoStage = false }: Co
     const result = await git.stageAllFiles();
     if (!result.success) {
       toast.error(`Failed to stage changes: ${formatErrorType(result.error)} `);
-      draft.setPhase('idle');
       return false;
     }
     return true;
   };
 
-  const doCommit = async () => {
+  const commitDraft = async (): Promise<boolean> => {
     draft.setPhase('committing');
-    if (!(await stageAllIfNeeded())) return;
+    if (!(await stageAllIfNeeded())) {
+      draft.setPhase('idle');
+      return false;
+    }
     const result = await git.commit(fullMessage);
     if (!result.success) {
       toast.error(`Failed to commit changes: ${formatErrorType(result.error)} `);
       draft.setPhase('idle');
-      return;
+      return false;
     }
     draft.clear();
     if (!autoStage) {
       changesView.setExpanded({ unstaged: true, staged: false, pullRequests: hasPRs });
     }
+    return true;
+  };
+
+  const doCommit = async () => {
+    if (!(await commitDraft())) return;
     draft.setPhase('commit-only-done');
     setTimeout(() => draft.setPhase('idle'), 3000);
   };
 
   const doCommitAndPush = async () => {
-    draft.setPhase('committing');
-    if (!(await stageAllIfNeeded())) return;
-    const commitResult = await git.commit(fullMessage);
-    if (!commitResult.success) {
-      toast.error(`Failed to commit changes: ${formatErrorType(commitResult.error)} `);
-      draft.setPhase('idle');
-      return;
-    }
-    draft.clear();
-    if (!autoStage) {
-      changesView.setExpanded({ unstaged: true, staged: false, pullRequests: hasPRs });
-    }
+    if (!(await commitDraft())) return;
     draft.setPhase('committed');
     await new Promise((r) => setTimeout(r, 1000));
     draft.setPhase('pushing');
@@ -98,7 +94,6 @@ export const CommitCard = observer(function CommitCard({ autoStage = false }: Co
     try {
       pushResult = git.isPublished ? await git.push() : await git.publishCurrentBranch();
     } catch (error) {
-      // The commit already landed, so report this as a failed push, not a failed commit.
       toast.error(`Failed to push: ${errorMessage(error)}`);
       draft.setPhase('idle');
       return;
@@ -113,18 +108,7 @@ export const CommitCard = observer(function CommitCard({ autoStage = false }: Co
   };
 
   const doCommitAndCreatePr = async () => {
-    draft.setPhase('committing');
-    if (!(await stageAllIfNeeded())) return;
-    const commitResult = await git.commit(fullMessage);
-    if (!commitResult.success) {
-      toast.error(`Failed to commit changes: ${formatErrorType(commitResult.error)} `);
-      draft.setPhase('idle');
-      return;
-    }
-    draft.clear();
-    if (!autoStage) {
-      changesView.setExpanded({ unstaged: true, staged: false, pullRequests: hasPRs });
-    }
+    if (!(await commitDraft())) return;
     draft.setPhase('opening-pr');
     await new Promise((r) => setTimeout(r, 500));
     draft.setPhase('idle');

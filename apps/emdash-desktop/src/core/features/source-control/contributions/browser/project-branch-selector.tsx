@@ -57,7 +57,7 @@ export const ProjectBranchSelector = observer(function ProjectBranchSelector({
       remoteOnly={remoteOnly}
       branchLabelRemote={branchLabelRemote}
       trigger={trigger}
-      onRefresh={() => repo?.refresh()}
+      onRefresh={() => repo?.refreshRemote()}
       refreshDisabledReason={refreshDisabledReason}
       observationKind={repo?.refsObservation.kind ?? 'unavailable'}
       isRefreshing={repo?.loading ?? false}

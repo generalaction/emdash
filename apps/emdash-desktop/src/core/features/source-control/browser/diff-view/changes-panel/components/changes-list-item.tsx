@@ -1,7 +1,7 @@
 import type { GitChange, GitChangeStatus } from '@emdash/core/runtimes/git/api';
 import { Checkbox } from '@emdash/ui/react/primitives';
 import { SquareArrowRight, SquareDot, SquareMinus, SquarePlus, SquareX } from 'lucide-react';
-import { forwardRef, useMemo, type ButtonHTMLAttributes } from 'react';
+import { forwardRef, type ButtonHTMLAttributes } from 'react';
 import { FileIcon } from '@core/features/editor/contributions/browser/file-icon';
 import { splitPath } from '@core/features/tasks/api/browser/utils';
 import { formatDiffLineCount } from '@core/primitives/formatting/browser/format-diff-line-count';
@@ -18,11 +18,8 @@ interface ChangesListItemProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 export const ChangesListItem = forwardRef<HTMLButtonElement, ChangesListItemProps>(
   ({ change, rootPath, isSelected, isActive, onToggleSelect, className, ...props }, ref) => {
-    const displayPath = useMemo(
-      () => displayPathForChange(change.path, rootPath),
-      [change.path, rootPath]
-    );
-    const { filename, directory } = useMemo(() => splitPath(displayPath), [displayPath]);
+    const displayPath = displayPathForChange(change.path, rootPath);
+    const { filename, directory } = splitPath(displayPath);
     return (
       <button
         className={cn(
@@ -82,7 +79,7 @@ export function ChangeStatusAffordance({
             isSelected && 'opacity-0'
           )}
         >
-          <GitChangeStatusIcon status={change.status} className="size-4" />
+          <GitChangeStatusIcon status={change.status} />
         </span>
         {onToggleSelect && (
           <span
@@ -123,24 +120,18 @@ function DiffLineStats({ additions, deletions }: { additions: number; deletions:
   );
 }
 
-export function GitChangeStatusIcon({
-  status,
-  className,
-}: {
-  status: GitChangeStatus;
-  className?: string;
-}) {
+export function GitChangeStatusIcon({ status }: { status: GitChangeStatus }) {
   switch (status) {
     case 'added':
-      return <SquarePlus className={cn('size-4 text-foreground-diff-added', className)} />;
+      return <SquarePlus className="size-4 text-foreground-diff-added" />;
     case 'modified':
-      return <SquareDot className={cn('size-4 text-foreground-diff-modified', className)} />;
+      return <SquareDot className="size-4 text-foreground-diff-modified" />;
     case 'deleted':
-      return <SquareMinus className={cn('size-4 text-foreground-diff-deleted', className)} />;
+      return <SquareMinus className="size-4 text-foreground-diff-deleted" />;
     case 'renamed':
-      return <SquareArrowRight className={cn('size-4 text-foreground-muted', className)} />;
+      return <SquareArrowRight className="size-4 text-foreground-muted" />;
     case 'conflicted':
-      return <SquareX className={cn('size-4 text-foreground-conflict', className)} />;
+      return <SquareX className="size-4 text-foreground-conflict" />;
     default:
       return null;
   }

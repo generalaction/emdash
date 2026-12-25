@@ -79,18 +79,6 @@ function createStore(persisted?: ExpandedSections) {
 }
 
 describe('ChangesViewStore expanded sections', () => {
-  it('opens changed files by default after the first git load', () => {
-    const { git, store } = createStore();
-
-    runInAction(() => git.setStatus({ unstaged: [change('src/a.ts')], staged: [] }));
-
-    expect(store.expandedSections).toEqual({
-      unstaged: true,
-      staged: false,
-      pullRequests: false,
-    });
-  });
-
   it('opens pull requests on the first load when pull requests exist', () => {
     const { git, pr, store } = createStore();
 

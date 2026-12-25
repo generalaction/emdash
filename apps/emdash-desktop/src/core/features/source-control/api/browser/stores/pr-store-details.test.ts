@@ -16,7 +16,6 @@ import { TaskPrAssociationStore } from './task-pr-association-store';
 const mocks = vi.hoisted(() => ({ client: vi.fn(), sourceClient: vi.fn() }));
 vi.mock('@core/features/source-control/api/browser/client', () => ({
   getSourceControlClient: mocks.sourceClient,
-  checkoutSelector: (workspaceId: string) => ({ workspaceId }),
 }));
 vi.mock('@core/services/pull-requests/api/client', () => ({
   getPullRequestsRuntimeClient: mocks.client,

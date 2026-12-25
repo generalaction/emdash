@@ -3,13 +3,13 @@ import { EmptyState } from '@emdash/ui/react/components';
 import { CheckCircle2, ExternalLink, Loader2, MinusCircle, XCircle } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import { useMemo } from 'react';
+import type { CheckRun } from '@core/features/github/api/browser/checks/types';
 import {
   computeCheckBucket,
   formatCheckDuration,
   sortCheckRunsByLatest,
-  type CheckRun,
   type CheckRunBucket,
-} from '@core/features/github/api/browser/checks';
+} from '@core/features/github/api/browser/checks/utils';
 import { openExternal } from '@core/primitives/desktop-host/browser/host-client';
 import { pullRequestErrorMessage, type PullRequestDetails } from '@core/services/pull-requests/api';
 import { CommentsList } from './comments-list';
@@ -94,13 +94,12 @@ export function ChecksList({ checks }: { checks: CheckRun[] }) {
 
 export const PrChecksList = observer(function PrChecksList({
   pr,
-  checks,
   details,
 }: {
   pr: PullRequest;
-  checks: CheckRun[];
   details: PullRequestDetails | null;
 }) {
+  const checks = pr.checks;
   const comments = details?.comments ?? EMPTY_COMMENTS;
   const isLoading = !details || (details.refreshing && details.commentsFetchedAt === null);
   // Comments are read after the details, so failing details leave comments never fetched.

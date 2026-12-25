@@ -1,4 +1,6 @@
 import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
+import { gitContract } from '@emdash/core/runtimes/git/api';
+import type { RuntimeResolveError } from '@emdash/core/services/runtime-broker/api';
 import { err, ok } from '@emdash/shared';
 import { createLiveJobReplicaCache } from '@emdash/wire/live';
 import type { LiveSource } from '@emdash/wire/rpc';
@@ -7,10 +9,6 @@ import { createTestWire } from '@emdash/wire/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { hostPathFromNative } from '@core/primitives/desktop-runtime/api';
 import { sourceControlContract } from '../api';
-import {
-  sourceControlGitRuntimeContract as gitContract,
-  type SourceControlRuntimeResolveError as RuntimeResolveError,
-} from '../api/runtime-adapter';
 import {
   createSourceControlWireController,
   decidePushRemote,
@@ -286,8 +284,7 @@ describe('createSourceControlWireController', () => {
 });
 
 describe('pinned push remote decision', () => {
-  it('decides pass/force/refuse from the stored pin and live list', () => {
-    expect(decidePushRemote(undefined, ['origin'])).toEqual({ kind: 'pass' });
+  it('decides force/refuse from the stored pin and live list', () => {
     expect(decidePushRemote('fork', ['origin', 'fork'])).toEqual({
       kind: 'force',
       remote: 'fork',

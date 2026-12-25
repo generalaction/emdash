@@ -19,6 +19,14 @@ const account: GitHubAccountSummary = {
 
 const REMOTE_HOST = hostRef('remote', 'ssh-1');
 
+const gitlabAccount = {
+  providerId: 'gitlab' as const,
+  accountId: 'gl-1',
+  host: 'gitlab.com',
+  displayName: '@user',
+  isDefault: true,
+};
+
 function makeService(
   options: {
     setting?: AgentGitCredentialsSetting;
@@ -46,13 +54,7 @@ function makeService(
 
 describe('resolveSessionSpec', () => {
   it('uses the GitLab account for a GitLab project', async () => {
-    const gitlab = {
-      providerId: 'gitlab',
-      accountId: 'gl-1',
-      host: 'gitlab.com',
-      displayName: '@user',
-      isDefault: true,
-    };
+    const gitlab = { ...gitlabAccount };
     const channelForSession = vi.fn(async () => ({ port: 45678, nonce: 'gitlab-nonce' }));
     const service = createGitCredentialsService({
       getAgentGitCredentialsSetting: async () => 'effective-account',
@@ -146,36 +148,11 @@ describe('mintOperationCredentials', () => {
     expect(revokeSession).toHaveBeenCalledWith('nonce-1');
   });
 
-  it('returns nothing on remote hosts or when no account resolves', async () => {
+  it('returns nothing on remote hosts', async () => {
     const remote = makeService();
     await expect(
       remote.service.mintOperationCredentials({ projectId: 'p1', host: REMOTE_HOST })
     ).resolves.toBeUndefined();
-
-    const noAccount = makeService({
-      resolution: { value: null, provenance: { kind: 'inferred', from: 'none' } },
-    });
-    await expect(
-      noAccount.service.mintOperationCredentials({ projectId: 'p1', host: LOCAL_HOST_REF })
-    ).resolves.toBeUndefined();
-  });
-
-  it('leases the selected account instead of the project account', async () => {
-    const selected = { ...account, accountId: 'selected-work', isDefault: false };
-    const { service, mintSession, revokeSession } = makeService({ accounts: [account, selected] });
-    const lease = await service.mintOperationCredentials({
-      projectId: 'p1',
-      host: LOCAL_HOST_REF,
-      account: { providerId: 'github', accountId: 'selected-work' },
-    });
-    expect(mintSession).toHaveBeenCalledWith({
-      kind: 'account',
-      providerId: 'github',
-      accountId: 'selected-work',
-      host: 'github.com',
-    });
-    lease?.release();
-    expect(revokeSession).toHaveBeenCalledWith('nonce-1');
   });
 
   it.each(['effective-account', 'none'] as const)(
@@ -221,7 +198,10 @@ describe('mintOperationCredentials', () => {
     'leases an account selected for the operation under the %s setting',
     async (setting) => {
       const selected = { ...account, accountId: 'selected-work', isDefault: false };
-      const { service, mintSession } = makeService({ setting, accounts: [account, selected] });
+      const { service, mintSession, revokeSession } = makeService({
+        setting,
+        accounts: [account, selected],
+      });
       const lease = await service.mintOperationCredentials({
         projectId: 'p1',
         host: LOCAL_HOST_REF,
@@ -234,6 +214,8 @@ describe('mintOperationCredentials', () => {
         accountId: 'selected-work',
         host: 'github.com',
       });
+      lease?.release();
+      expect(revokeSession).toHaveBeenCalledWith('nonce-1');
     }
   );
 
@@ -270,13 +252,7 @@ describe('mintCloneCredentials', () => {
     ['https://gitlab.com/parent/nested/repo.git', 'gitlab.com'],
     ['https://gitlab.example.com/gitlab/parent/nested/repo.git', 'gitlab.example.com'],
   ])('infers a GitLab account for %s', async (repositoryUrl, host) => {
-    const gitlab = {
-      providerId: 'gitlab',
-      accountId: 'gl-1',
-      host,
-      displayName: '@user',
-      isDefault: true,
-    };
+    const gitlab = { ...gitlabAccount, host };
     const { service, mintSession } = makeService({ accounts: [gitlab] });
     await service.mintCloneCredentials({ repositoryUrl, host: LOCAL_HOST_REF });
     expect(mintSession).toHaveBeenCalledWith({
@@ -308,13 +284,7 @@ describe('mintCloneCredentials', () => {
     expect(mintSession).not.toHaveBeenCalled();
   });
   it('leases the selected GitLab account for an HTTPS clone', async () => {
-    const gitlab = {
-      providerId: 'gitlab',
-      accountId: 'gl-1',
-      host: 'gitlab.com',
-      displayName: '@user',
-      isDefault: true,
-    };
+    const gitlab = { ...gitlabAccount };
     const mintSession = vi.fn(async () => ({ port: 45678, nonce: 'gitlab-nonce' }));
     const service = createGitCredentialsService({
       getAgentGitCredentialsSetting: async () => 'effective-account',

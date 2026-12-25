@@ -60,7 +60,6 @@ export const PullRequestEntry = observer(function PullRequestEntry({
   const [isUpdatingCheckout, setIsUpdatingCheckout] = useState(false);
   const details = prStore.details;
   const pr = details?.pr ?? cachedPr;
-  const checks = pr.checks;
   if (!diffView) return null;
   const tab = diffView.effectivePrTab;
   const noun = pr.provider === 'gitlab' ? 'merge request' : 'pull request';
@@ -186,7 +185,7 @@ export const PullRequestEntry = observer(function PullRequestEntry({
         <div className="min-h-0 flex-1 overflow-y-auto">
           {tab === 'files' && <PrFilesList pr={pr} />}
           {tab === 'commits' && <CommitRangeCommitsList range={commitRangeForPullRequest(pr)} />}
-          {tab === 'checks' && <PrChecksList pr={pr} checks={checks} details={details} />}
+          {tab === 'checks' && <PrChecksList pr={pr} details={details} />}
         </div>
       </div>
       {pr.status === 'open' && (

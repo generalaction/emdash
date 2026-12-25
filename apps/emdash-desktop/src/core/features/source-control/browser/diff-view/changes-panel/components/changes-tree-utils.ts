@@ -62,7 +62,6 @@ export function displayPathForChange(identityPath: string, rootPath?: string | n
   const normalizedPath = normalizeFileTreePath(identityPath);
   if (!rootPath) return normalizedPath;
   const normalizedRoot = normalizeFileTreePath(rootPath);
-  if (normalizedPath === normalizedRoot) return normalizedPath;
   const prefix = `${normalizedRoot}/`;
   return normalizedPath.startsWith(prefix) ? normalizedPath.slice(prefix.length) : normalizedPath;
 }

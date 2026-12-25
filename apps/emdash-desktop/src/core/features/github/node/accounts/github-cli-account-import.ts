@@ -78,7 +78,7 @@ export class GitHubCliAccountImportService {
         continue;
       }
       const token = typeof entry.token === 'string' ? entry.token.trim() : '';
-      const host = typeof entry.host === 'string' ? normalizeRepositoryHost(entry.host) : '';
+      const host: string = normalizeRepositoryHost(String(entry.host ?? ''));
       if (!token || !host) {
         unverifiedCount += 1;
         continue;

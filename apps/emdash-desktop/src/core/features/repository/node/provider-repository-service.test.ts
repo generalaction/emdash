@@ -17,21 +17,24 @@ function mockProject(remoteState: { hasRemote: boolean; selectedRemoteUrl?: stri
   );
 }
 
+const resolve = () =>
+  new ProviderRepositoryService({
+    projects: mockProjectManager,
+    loadProject,
+    router,
+  }).resolveProject('project-1');
+
 describe('ProviderRepositoryService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it('returns no_remote when the project is missing', async () => {
+  it('returns project-missing when the project is missing', async () => {
     loadProject.mockResolvedValueOnce(undefined);
 
-    await expect(
-      new ProviderRepositoryService({
-        projects: mockProjectManager,
-        loadProject,
-        router,
-      }).resolveProject('project-1')
-    ).resolves.toEqual(err({ type: 'project-missing', projectId: 'project-1' }));
+    await expect(resolve()).resolves.toEqual(
+      err({ type: 'project-missing', projectId: 'project-1' })
+    );
     expect(mockProjectManager.requireAttached).not.toHaveBeenCalled();
   });
 
@@ -43,25 +46,13 @@ describe('ProviderRepositoryService', () => {
     };
     mockProjectManager.requireAttached.mockReturnValue(err(unavailable));
 
-    await expect(
-      new ProviderRepositoryService({
-        projects: mockProjectManager,
-        loadProject,
-        router,
-      }).resolveProject('project-1')
-    ).resolves.toEqual(err(unavailable));
+    await expect(resolve()).resolves.toEqual(err(unavailable));
   });
 
   it('returns invalid_remote when the project has no selected remote URL', async () => {
     mockProject({ hasRemote: true, selectedRemoteUrl: '' });
 
-    await expect(
-      new ProviderRepositoryService({
-        projects: mockProjectManager,
-        loadProject,
-        router,
-      }).resolveProject('project-1')
-    ).resolves.toEqual(err({ type: 'invalid_remote' }));
+    await expect(resolve()).resolves.toEqual(err({ type: 'invalid_remote' }));
   });
 
   it('derives capabilities from the plugins registered for the routed integration', async () => {
@@ -79,13 +70,7 @@ describe('ProviderRepositoryService', () => {
       })
     );
 
-    await expect(
-      new ProviderRepositoryService({
-        projects: mockProjectManager,
-        loadProject,
-        router,
-      }).resolveProject('project-1')
-    ).resolves.toEqual(
+    await expect(resolve()).resolves.toEqual(
       ok({
         provider: 'github',
         host: 'ghe.example.com',
@@ -112,11 +97,7 @@ describe('ProviderRepositoryService', () => {
       })
     );
 
-    const result = await new ProviderRepositoryService({
-      projects: mockProjectManager,
-      loadProject,
-      router,
-    }).resolveProject('project-1');
+    const result = await resolve();
     expect(result).toMatchObject({
       success: true,
       data: { provider: 'gitlab', capabilities: { pullRequests: true, issues: true } },
@@ -129,13 +110,9 @@ describe('ProviderRepositoryService', () => {
       err({ type: 'no_integration_for_host', host: 'git.example.com' })
     );
 
-    await expect(
-      new ProviderRepositoryService({
-        projects: mockProjectManager,
-        loadProject,
-        router,
-      }).resolveProject('project-1')
-    ).resolves.toEqual(err({ type: 'no_integration_for_host', host: 'git.example.com' }));
+    await expect(resolve()).resolves.toEqual(
+      err({ type: 'no_integration_for_host', host: 'git.example.com' })
+    );
   });
 
   it('preserves account lookup failures from routing', async () => {
@@ -148,13 +125,7 @@ describe('ProviderRepositoryService', () => {
       })
     );
 
-    await expect(
-      new ProviderRepositoryService({
-        projects: mockProjectManager,
-        loadProject,
-        router,
-      }).resolveProject('project-1')
-    ).resolves.toEqual(
+    await expect(resolve()).resolves.toEqual(
       err({
         type: 'account_lookup_failed',
         host: 'git.example.com',

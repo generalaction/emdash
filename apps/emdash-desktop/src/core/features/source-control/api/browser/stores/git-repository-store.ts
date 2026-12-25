@@ -25,10 +25,7 @@ import type {
 } from '@core/features/projects/api/host-observation';
 import type { ProviderRepositoryResult } from '@core/features/repository/api';
 import { getRepositoryClient } from '@core/features/repository/api/client';
-import {
-  getSourceControlClient,
-  repositorySelector,
-} from '@core/features/source-control/api/browser/client';
+import { getSourceControlClient } from '@core/features/source-control/api/browser/client';
 import { Resource } from '@core/primitives/async-resource/browser/resource';
 import {
   resolveEffectiveGitSettings,
@@ -189,10 +186,6 @@ export class GitRepositoryStore {
     this.gitDefaultBranchInfo.invalidate();
   }
 
-  refresh(): void {
-    this.refreshRemote();
-  }
-
   dispose(): void {
     this.started = false;
     this.bindGeneration += 1;
@@ -236,27 +229,8 @@ export class GitRepositoryStore {
     return this.model === null && this.loadError === null;
   }
 
-  get localData() {
-    return {
-      loading: this.loading,
-      data: { localBranches: this.localBranches },
-      load: () => this.resync(),
-    };
-  }
-
-  get remoteData() {
-    return {
-      loading: this.loading,
-      data: {
-        remoteBranches: this.remoteBranches,
-        remotes: this.remotes,
-      },
-      load: () => this.resync(),
-    };
-  }
-
   get branches(): (LocalBranch | RemoteBranch)[] {
-    return this.refs?.branches ?? [];
+    return this.refsState?.branches ?? [];
   }
 
   get branchRefs(): GitBranchRef[] {
@@ -354,7 +328,7 @@ export class GitRepositoryStore {
   }
 
   get remotes(): GitRemote[] {
-    return this.remotesState?.remotes ?? [];
+    return this.remotesData?.remotes ?? [];
   }
 
   get canonicalRepositoryUrl(): string | null {
@@ -426,7 +400,7 @@ export class GitRepositoryStore {
     }
     const client = await getSourceControlClient();
     return runDesktopLiveJob(sourceControlContract.repository.fetch, client.repository.fetch, {
-      ...repositorySelector(this.projectId),
+      projectId: this.projectId,
       remote,
       credentialAccount,
       refspec: options.refspec,
@@ -438,7 +412,7 @@ export class GitRepositoryStore {
   async deletePrRef(prNumber: number) {
     const client = await getSourceControlClient();
     return client.repository.deletePrRef({
-      ...repositorySelector(this.projectId),
+      projectId: this.projectId,
       prNumber,
     });
   }
@@ -472,14 +446,6 @@ export class GitRepositoryStore {
     return this.remotes.find((remote) => remote.name === name) ?? null;
   }
 
-  private get refs(): GitRefsState | null {
-    return this.refsState;
-  }
-
-  private get remotesState(): GitRemotesState | null {
-    return this.remotesData;
-  }
-
   /** Stored explicit git choices (absence = infer) — the resolver input. */
   private get storedGitSettings(): StoredProjectGitSettings {
     return this.settingsStore.domains?.gitIdentity.stored ?? {};
@@ -490,7 +456,7 @@ export class GitRepositoryStore {
     return buildRendererRepoFacts({
       remotes: this.remotes,
       branches: this.branches,
-      remoteHeads: this.refs?.remoteHeads ?? [],
+      remoteHeads: this.refsState?.remoteHeads ?? [],
     });
   }
 
@@ -539,7 +505,7 @@ export class GitRepositoryStore {
         scope,
         lingerMs: 15_000,
       });
-      const model = gitRemote(repositorySelector(this.projectId));
+      const model = gitRemote({ projectId: this.projectId });
       pin(scope, Object.values(model.states));
       await waitForRepositoryModel(model, scope, this.clock, (refs, remotes, refsAt, remotesAt) => {
         if (superseded()) return;
@@ -574,7 +540,7 @@ async function loadDefaultBranch(projectId: string, remote: string | null) {
   if (remote === null) return { success: true as const, data: null };
   const client = await getSourceControlClient();
   const result = await client.repository.getDefaultBranch({
-    ...repositorySelector(projectId),
+    projectId,
     remote,
   });
   return result.success ? { success: true as const, data: result.data.branch } : result;

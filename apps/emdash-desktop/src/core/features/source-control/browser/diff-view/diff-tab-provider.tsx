@@ -84,7 +84,7 @@ export const diffTabProvider: TabProvider<'diff', DiffPayload, DiffTabResource, 
       if (!manager) {
         throw new Error(`Diff tab manager unavailable for workspace ${taskCtx.workspaceId}`);
       }
-      return new DiffTabResource(entry.tabId, entry.state, manager, handle);
+      return new DiffTabResource(entry.state, manager, handle);
     },
 
     dispose(_entry: TabEntry<DiffPayload>, resource: DiffTabResource): void {
@@ -95,16 +95,3 @@ export const diffTabProvider: TabProvider<'diff', DiffPayload, DiffTabResource, 
     TabBarItemDragPreview: DiffTabBarItemDragPreview,
     TabContent: DiffTabContent,
   });
-
-export function diffGroupSuffix(diffGroup: DiffPayload['diffGroup']): string {
-  switch (diffGroup) {
-    case 'disk':
-      return '(Working Tree)';
-    case 'staged':
-      return '(Index)';
-    case 'pr':
-      return '(PR)';
-    case 'git':
-      return '(Git)';
-  }
-}

@@ -1,26 +1,9 @@
 import type { GitBranchRef } from '@emdash/core/runtimes/git/api';
 import { describe, expect, it } from 'vitest';
-import { resolveInitialBaseBranch, toShortBranchName } from './base-branch';
+import { resolveInitialBaseBranch } from './base-branch';
 
 const originRemote = { name: 'origin', url: 'git@github.com:owner/repo.git' };
 const upstreamRemote = { name: 'upstream', url: 'git@github.com:upstream/repo.git' };
-
-describe('toShortBranchName', () => {
-  it('keeps exact branch names unchanged', () => {
-    const branches: GitBranchRef[] = [{ type: 'local', branch: 'feature/api-cleanup' }];
-
-    expect(toShortBranchName('feature/api-cleanup', branches)).toBe('feature/api-cleanup');
-  });
-
-  it('strips known remote prefixes from base refs', () => {
-    const branches: GitBranchRef[] = [
-      { type: 'remote', remote: originRemote, branch: 'main' },
-      { type: 'local', branch: 'main' },
-    ];
-
-    expect(toShortBranchName('origin/main', branches)).toBe('main');
-  });
-});
 
 describe('resolveInitialBaseBranch', () => {
   it('prefers the task source branch when it exists', () => {

@@ -55,7 +55,7 @@ export const DiffTabBarItem = observer(function DiffTabBarItem({
       statusSlot={
         resource.status ? (
           <span className="transition-opacity group-hover:opacity-0">
-            <GitChangeStatusIcon status={resource.status} className="size-4" />
+            <GitChangeStatusIcon status={resource.status} />
           </span>
         ) : undefined
       }

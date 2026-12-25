@@ -30,27 +30,6 @@ describe('DraftCommentsStore', () => {
     );
   });
 
-  it('consumes the current formatted comments and clears the store', () => {
-    const store = new DraftCommentsStore('task-1');
-
-    store.addComment({
-      target: diskTarget,
-      lineNumber: 12,
-      lineContent: 'const value = 1;',
-      content: 'Rename this to be clearer.',
-    });
-
-    const formatted = store.consumeAll();
-
-    expect(formatted).toContain('<user_comments>');
-    expect(formatted).toContain('src/example.ts');
-    expect(formatted).toContain('line="12"');
-    expect(formatted).toContain('Rename this to be clearer.');
-    expect(store.count).toBe(0);
-    expect(store.comments).toEqual([]);
-    expect(store.formattedForAgent).toBe('');
-  });
-
   it('deleteSent removes sent comments but keeps ones edited since', () => {
     const store = new DraftCommentsStore('task-1');
     const keptId = store.addComment({

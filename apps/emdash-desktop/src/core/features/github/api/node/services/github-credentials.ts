@@ -5,18 +5,18 @@ import {
 } from '@emdash/plugins/integrations/github';
 import { err, ok, type Result } from '@emdash/shared';
 import type { IntegrationAccountReader } from '@core/features/integrations/api/node/integration-accounts';
+import type { IntegrationCredentialError } from '@core/features/integrations/api/node/integration-credential-reader';
 import type { ProviderAccountStore } from '@core/services/provider-accounts/api/provider-account-store';
 import {
   githubApiAccountHostMismatch,
   githubApiAccountNotFound,
   githubApiTokenMissing,
-  type GitHubApiAuthError,
 } from '../../../node/services/github-api-auth-errors';
 
 export type ReadGitHubCredentials = (
   accountId: string,
   expectedHost: string
-) => Promise<Result<GitHubCredentials, GitHubApiAuthError>>;
+) => Promise<Result<GitHubCredentials, IntegrationCredentialError>>;
 
 /** Read one already-selected account; selection and defaults belong to the caller. */
 export function createGitHubCredentialReader(
