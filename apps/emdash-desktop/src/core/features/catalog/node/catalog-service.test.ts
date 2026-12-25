@@ -12,7 +12,11 @@ vi.mock('electron', () => ({
   },
 }));
 
-type FakeResponse = { status: number; body?: string };
+type FakeResponse = {
+  status: number;
+  body?: string | Buffer[];
+  headers?: Record<string, string>;
+};
 let httpRoutes: ((url: string) => FakeResponse) | null = null;
 
 vi.mock('node:https', async (importOriginal) => {
@@ -21,10 +25,14 @@ vi.mock('node:https', async (importOriginal) => {
     if (!httpRoutes) return actual.get(url, _options as never, callback as never);
     const route = httpRoutes(url);
     const req = Object.assign(new EventEmitter(), { destroy: vi.fn(), setTimeout: vi.fn() });
-    const res = Object.assign(new EventEmitter(), { statusCode: route.status, headers: {} });
+    const res = Object.assign(new EventEmitter(), {
+      statusCode: route.status,
+      headers: route.headers ?? {},
+    });
     queueMicrotask(() => {
       callback(res);
-      if (route.body !== undefined) res.emit('data', Buffer.from(route.body));
+      const chunks = typeof route.body === 'string' ? [Buffer.from(route.body)] : route.body;
+      for (const chunk of chunks ?? []) res.emit('data', chunk);
       res.emit('end');
     });
     return req;
@@ -102,6 +110,62 @@ describe('CatalogService', () => {
     expect(catalog.find((entry) => entry.key === 'playwright')).toMatchObject({
       name: 'Playwright',
       defaultConfig: { command: 'npx' },
+    });
+  });
+
+  describe('fetching a skill file', () => {
+    const skillUrl =
+      'https://raw.githubusercontent.com/openai/skills/main/skills/.curated/figma/SKILL.md';
+    const document = '---\nname: figma\ndescription: d\n---\n中文 🎨\n';
+
+    async function fetchFigma(respond: (url: string) => FakeResponse) {
+      httpRoutes = respond;
+      const { CatalogService } = await import('./catalog-service');
+      return new CatalogService().getSkillContent('figma');
+    }
+
+    it('multi-byte character split across chunks', async () => {
+      const bytes = Buffer.from(document);
+      const skill = await fetchFigma((url) => ({
+        status: url === skillUrl ? 200 : 404,
+        body: [...bytes].map((byte) => Buffer.from([byte])),
+      }));
+
+      expect(skill.skillMdContent).toBe(document);
+    });
+
+    it.each([301, 302, 303, 307, 308])('follows %i redirects', async (status) => {
+      const skill = await fetchFigma((url) =>
+        url === skillUrl
+          ? { status, headers: { location: '/moved' }, body: 'Moved' }
+          : url === 'https://raw.githubusercontent.com/moved'
+            ? { status: 200, body: document }
+            : { status: 404 }
+      );
+
+      expect(skill.skillMdContent).toBe(document);
+    });
+
+    it('stops after too many redirects', async () => {
+      const requested: string[] = [];
+      const skill = await fetchFigma((url) => {
+        requested.push(url);
+        return { status: 308, headers: { location: url } };
+      });
+
+      expect(skill.skillMdContent).toBeUndefined();
+      expect(requested).toHaveLength(5);
+    });
+
+    it('invalid Location rejects', async () => {
+      const skill = await fetchFigma(() => ({
+        status: 302,
+        headers: { location: 'http://[bad' },
+      }));
+
+      // getSkillContent reports the failed fetch as a skill without content.
+      expect(skill.id).toBe('figma');
+      expect(skill.skillMdContent).toBeUndefined();
     });
   });
 
