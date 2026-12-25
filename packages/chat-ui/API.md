@@ -366,5 +366,5 @@ Key kinds:
 
 ## Exported values
 
-- Functions: `createChatContext`, `createChatState`, `createChatView`, `buildChatTheme`, `DEFAULT_THEME`, `DEFAULT_CONFIG`, `createDefaultHighlighter`, `createTranscript`, `applyTurnEvent`, `finalizeTurn`, `createStreamSmoother`, `generateMockTranscript`, `mockMentionProvider`.
+- Functions: `createChatContext`, `createChatState`, `createChatView`, `buildChatTheme`, `DEFAULT_THEME`, `DEFAULT_CONFIG`, `createDefaultHighlighter`, `createTranscript`, `applyTurnEvent`, `finalizeTurn`, `generateMockTranscript`, `mockMentionProvider`.
 - Types: `ChatContext`, `ChatContextOptions`, `ChatState`, `ChatView`, `ChatViewOptions`, `ChatCommands`, `ScrollToItemOptions`, `ChatItem` and variants, `TranscriptApi`, `ChatTheme`, `ChatConfig`, `ChatHighlighter`, `MentionProvider`.

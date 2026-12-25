@@ -7,7 +7,12 @@
 
 import type { Meta, StoryObj } from 'storybook-solidjs-vite';
 import type { ToolNode, ToolStatus, TranscriptTurn } from '@/model';
-import { ChatHost, ScriptedChat, type ScriptStep } from '@/stories/_harness/chat-host';
+import {
+  ChatHost,
+  ChatHostExpanded,
+  ScriptedChat,
+  type ScriptStep,
+} from '@/stories/_harness/chat-host';
 import { ToolNodeStateMatrix } from '@/stories/_harness/state-matrix';
 
 const meta: Meta = {
@@ -197,15 +202,11 @@ export const CommittedCollapsed: Story = {
   ),
 };
 
-/**
- * Same hierarchy in the expanded state.
- * Seeded with the same items as CommittedCollapsed but the parent id is in the
- * initial `viewState` (collapsed = expanded due to inverted semantics).
- * Click the `refactor` header to expand.
- */
+/** Same hierarchy in the expanded state. Click the `refactor` header to collapse. */
 export const CommittedExpanded: Story = {
   render: () => (
-    <ChatHost
+    <ChatHostExpanded
+      expandId="p1"
       height={400}
       items={[turn(userMessage('u1', 'Refactor the auth module'), refactorGroup())]}
     />

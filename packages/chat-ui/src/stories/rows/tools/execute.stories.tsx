@@ -130,23 +130,6 @@ export const DoneExpandedWithDescription: Story = {
   ),
 };
 
-/** Duration omitted — e.g. when replaying from a stored transcript with no durationMs. */
-export const DoneNoDuration: Story = {
-  render: () => (
-    <ChatHost
-      items={[
-        {
-          kind: 'execute',
-          id: 'ex3',
-          command: 'ls -a',
-          status: 'done',
-        },
-      ]}
-      height={120}
-    />
-  ),
-};
-
 export const Error: Story = {
   render: () => (
     <ChatHost
@@ -231,23 +214,6 @@ export const ManyLines: Story = {
         },
       ]}
       height={500}
-    />
-  ),
-};
-
-/** Permission request beneath a running execute row. */
-export const RequestingPermission: Story = {
-  render: () => (
-    <ChatHost
-      items={[
-        {
-          kind: 'execute',
-          id: 'ex-perm',
-          command: 'pnpm run build --filter=emdash-desktop',
-          status: 'running',
-        },
-      ]}
-      height={160}
     />
   ),
 };

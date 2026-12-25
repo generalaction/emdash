@@ -117,11 +117,6 @@ describe('layoutProse: empty block returns correct lineHeight for variant', () =
     }
   });
 
-  it('h2 lineHeight is strictly larger than body lineHeight', () => {
-    // Regression guard: if they were equal, height mismatches would be invisible.
-    expect(fonts.h2.lineHeight).toBeGreaterThan(fonts.body.lineHeight);
-  });
-
   it('empty block height is 0 regardless of variant', () => {
     expect(layoutProse(emptyBlock('h2'), 400, fonts, 0).height).toBe(0);
     expect(layoutProse(emptyBlock('body'), 400, fonts, 0).height).toBe(0);

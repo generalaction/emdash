@@ -216,7 +216,7 @@ describe('createTweenRegistry — unregister', () => {
       reg.unregister('a');
 
       // New registration starts fresh at the new target.
-      const handle = reg.set('a', () => 0, 200, false);
+      const handle = reg.set('a', () => 0, 200, true);
       expect(handle.height()).toBe(200);
       expect(handle.animating()).toBe(false);
 

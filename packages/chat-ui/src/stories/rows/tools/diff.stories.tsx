@@ -204,25 +204,6 @@ export const Error: Story = {
   ),
 };
 
-/** Permission request beneath a running diff row (write operation pending approval). */
-export const RequestingPermission: Story = {
-  render: () => (
-    <ChatHost
-      items={[
-        {
-          kind: 'diff',
-          id: 'diff-perm:src/model.ts',
-          path: 'src/model.ts',
-          oldText: OLD_TS,
-          newText: NEW_TS,
-          status: 'running',
-        },
-      ]}
-      height={200}
-    />
-  ),
-};
-
 /**
  * Full generation transition: the diff starts as a header-only shimmering card
  * (Stage A), then streams its body in line-by-line (Stage B), and finally

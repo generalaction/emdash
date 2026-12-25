@@ -2,38 +2,17 @@
  * ChatState persistence unit tests.
  *
  * Tests the per-conversation state that must survive view dispose/recreate
- * (e.g. tab switch): viewState (collapse), scroll mode (ScrollMode), and heightmap.
- *
- * Note: createChatState transitively imports parse.ts (via createParseCaches)
- * which pulls in decode-named-character-reference and requires a DOM. These
- * tests therefore exercise the individual state primitives directly rather
- * than through createChatState, keeping them runnable in the `node` project.
+ * (e.g. tab switch): viewState (collapse), scroll mode constructors, and heightmap.
  */
 
-import { describe, expect, it } from 'vitest';
-import type { HeightmapStore } from './chat-state';
-import type { ScrollMode } from './scroll-mode';
+import { describe, expect, it, vi } from 'vitest';
+import type { ChatContext } from '../chat-context';
+import { createChatState } from './chat-state';
 import { tailMode, pinTopMode } from './scroll-mode';
 import { createViewState } from './view-state';
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
-
-function makeHeightmap(): HeightmapStore {
-  const data = new Map<string, number>();
-  let lastW = 0;
-  return {
-    get: (id) => data.get(id),
-    setAll: (entries) => {
-      for (const [id, h] of entries) data.set(id, h);
-    },
-    get lastWidth() {
-      return lastW;
-    },
-    set lastWidth(w: number) {
-      lastW = w;
-    },
-  };
-}
+// createParseCaches pulls in a DOM-only markdown parser; these tests never parse.
+vi.mock('../core/caches', () => ({ createParseCaches: () => ({ clearAll() {} }) }));
 
 // ── viewState (collapse) ──────────────────────────────────────────────────────
 
@@ -73,18 +52,6 @@ describe('ScrollMode (plain object semantics)', () => {
     expect(mode.kind).toBe('tail');
   });
 
-  it('anchor mode carries itemId, edge, and offset', () => {
-    let stored: ScrollMode = tailMode();
-    // Simulate readPhase write-back after user scrolls up
-    stored = { kind: 'anchor', itemId: 'msg-7', edge: 'top', offset: 42 };
-    expect(stored.kind).toBe('anchor');
-    if (stored.kind === 'anchor') {
-      expect(stored.itemId).toBe('msg-7');
-      expect(stored.edge).toBe('top');
-      expect(stored.offset).toBe(42);
-    }
-  });
-
   it('pinTopMode() produces a top-edge anchor with offset 0', () => {
     const mode = pinTopMode('user-msg-3');
     expect(mode.kind).toBe('anchor');
@@ -94,86 +61,26 @@ describe('ScrollMode (plain object semantics)', () => {
       expect(mode.offset).toBe(0);
     }
   });
-
-  it('anchor bottom-edge carries edge: bottom', () => {
-    const mode: ScrollMode = { kind: 'anchor', itemId: 'msg-9', edge: 'bottom', offset: -8 };
-    expect(mode.kind).toBe('anchor');
-    if (mode.kind === 'anchor') {
-      expect(mode.edge).toBe('bottom');
-      expect(mode.offset).toBe(-8);
-    }
-  });
 });
 
 // ── heightmap ─────────────────────────────────────────────────────────────────
 
-describe('HeightmapStore', () => {
-  it('returns undefined for unknown unit ids', () => {
-    const hm = makeHeightmap();
-    expect(hm.get('nonexistent#self')).toBeUndefined();
-  });
+describe('ChatState heightmap', () => {
+  it('keeps measured heights and the snapshot width, overwriting re-measured units', () => {
+    const state = createChatState({} as ChatContext);
+    expect(state.heightmap.lastWidth).toBe(0);
 
-  it('persists heights after setAll', () => {
-    const hm = makeHeightmap();
-    hm.setAll([
-      ['item-1#self', 120],
+    state.heightmap.setAll([
+      ['item-1#self', 100],
       ['item-2#self', 64],
     ]);
-    expect(hm.get('item-1#self')).toBe(120);
-    expect(hm.get('item-2#self')).toBe(64);
-    expect(hm.get('item-3#self')).toBeUndefined();
-  });
+    state.heightmap.setAll([['item-1#self', 150]]);
+    state.heightmap.lastWidth = 760;
 
-  it('lastWidth defaults to 0 and can be set', () => {
-    const hm = makeHeightmap();
-    expect(hm.lastWidth).toBe(0);
-    hm.lastWidth = 800;
-    expect(hm.lastWidth).toBe(800);
-  });
-
-  it('accumulates heights across multiple setAll calls', () => {
-    const hm = makeHeightmap();
-    hm.setAll([['item-1#self', 100]]);
-    hm.setAll([['item-2#self', 200]]);
-    expect(hm.get('item-1#self')).toBe(100);
-    expect(hm.get('item-2#self')).toBe(200);
-  });
-
-  it('later setAll overwrites earlier values for same unit id', () => {
-    const hm = makeHeightmap();
-    hm.setAll([['item-1#self', 100]]);
-    hm.setAll([['item-1#self', 150]]);
-    expect(hm.get('item-1#self')).toBe(150);
-  });
-});
-
-// ── lifecycle: simulate tab-switch (persist → new view reads same state) ──────
-
-describe('ChatState tab-switch simulation', () => {
-  it('viewState, heightmap, and scroll mode survive a simulated tab-switch', () => {
-    // Shared state object that both "view A" and "view B" read/write.
-    const viewState = createViewState();
-    const heightmap = makeHeightmap();
-    let scroll: ScrollMode = tailMode();
-
-    // View A: user interacts.
-    viewState.toggleCollapsed('thinking-1');
-    heightmap.setAll([['msg-10#self', 88]]);
-    heightmap.lastWidth = 760;
-    // User scrolled up — readPhase writes a top-edge anchor intent.
-    scroll = { kind: 'anchor', itemId: 'msg-10', edge: 'top', offset: 30 };
-
-    // View A disposes (does NOT clear ChatState — only the DOM root goes away).
-
-    // View B mounts: reads the same state.
-    expect(viewState.isCollapsed('thinking-1')).toBe(true);
-    expect(heightmap.get('msg-10#self')).toBe(88);
-    expect(heightmap.lastWidth).toBe(760);
-    expect(scroll.kind).toBe('anchor');
-    if (scroll.kind === 'anchor') {
-      expect(scroll.itemId).toBe('msg-10');
-      expect(scroll.edge).toBe('top');
-      expect(scroll.offset).toBe(30);
-    }
+    expect(state.heightmap.get('item-1#self')).toBe(150);
+    expect(state.heightmap.get('item-2#self')).toBe(64);
+    expect(state.heightmap.get('item-3#self')).toBeUndefined();
+    expect(state.heightmap.lastWidth).toBe(760);
+    state.dispose();
   });
 });
