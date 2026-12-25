@@ -1,10 +1,17 @@
+import {
+  normalizeRepositoryHost,
+  parseRepositoryRef,
+} from '@emdash/core/primitives/repository/api';
 import type { Result } from '@emdash/shared';
 import type { GitRepositoryStore } from '@core/features/source-control/api/browser/stores/git-repository-store';
 import {
   formatFetchErrorDetail,
   formatPushErrorDetail,
 } from '@core/features/source-control/api/git-error-messages';
-import type { ProviderAccountRef } from '@core/primitives/provider-accounts/api';
+import type {
+  ProviderAccountRef,
+  ProviderAccountSummary,
+} from '@core/primitives/provider-accounts/api';
 
 export type LinkRemoteRepository = Pick<
   GitRepositoryStore,
@@ -170,6 +177,25 @@ async function undoAddedRemote(
       `Remove it with \`git remote remove ${remoteName}\` before trying again.`,
     remoteKept: true,
   };
+}
+
+/** Accounts saved before hosts were recorded belong to the provider's public host. */
+const PUBLIC_HOST: Partial<Record<string, string>> = {
+  github: 'github.com',
+  gitlab: 'gitlab.com',
+};
+
+/** The accounts that belong to the host of a pasted remote URL; no other may act on it. */
+export function accountsForRemoteUrl(
+  accounts: readonly ProviderAccountSummary[],
+  url: string
+): ProviderAccountSummary[] {
+  const host = parseRepositoryRef(url)?.host;
+  if (!host) return [];
+  return accounts.filter((account) => {
+    const accountHost = account.host ?? PUBLIC_HOST[account.providerId];
+    return accountHost !== undefined && normalizeRepositoryHost(accountHost) === host;
+  });
 }
 
 export type ForgeRepositoryRequest = {
