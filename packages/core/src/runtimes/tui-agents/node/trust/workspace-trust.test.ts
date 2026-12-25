@@ -1,3 +1,5 @@
+import { promises as nodeFs } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createStubLogger, deferred } from '@emdash/shared/testing';
 import { describe, expect, it, vi } from 'vitest';
@@ -77,12 +79,41 @@ describe('TuiWorkspaceTrust', () => {
     await Promise.all([first, second]);
     expect(workspacePaths).toEqual(['/workspace/one', '/workspace/two']);
   });
+
+  it('follows symlinked trust configuration files', async () => {
+    const homeDir = await nodeFs.mkdtemp(path.join(os.tmpdir(), 'emdash-trust-'));
+    const outsideDir = await nodeFs.mkdtemp(path.join(os.tmpdir(), 'emdash-trust-target-'));
+    const configPath = path.join(homeDir, 'config.json');
+    const targetPath = path.join(outsideDir, 'config.json');
+    try {
+      await nodeFs.writeFile(targetPath, 'before');
+      await nodeFs.symlink(targetPath, configPath);
+      const { trust } = createTrust(
+        {
+          trustWorkspace: async (fs) => {
+            await fs.write('config.json', 'after');
+          },
+        },
+        homeDir
+      );
+
+      await trust.ensureTrusted({ providerId: 'test', workspacePath: '/workspace' });
+
+      await expect(nodeFs.readFile(targetPath, 'utf8')).resolves.toBe('after');
+      expect((await nodeFs.lstat(configPath)).isSymbolicLink()).toBe(true);
+    } finally {
+      await Promise.all([
+        nodeFs.rm(homeDir, { recursive: true, force: true }),
+        nodeFs.rm(outsideDir, { recursive: true, force: true }),
+      ]);
+    }
+  });
 });
 
-function createTrust(behavior?: ITrustBehavior) {
+function createTrust(behavior?: ITrustBehavior, homeDir = '/home/test-user') {
   const { logger, calls: logs } = createStubLogger();
   const agentHost = {
-    homeDir: '/home/test-user',
+    homeDir,
     get: vi.fn(() => ({ behavior: behavior ? { trust: behavior } : {} })),
   } as unknown as AgentPluginHost;
   return {
