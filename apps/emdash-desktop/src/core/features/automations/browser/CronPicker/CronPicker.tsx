@@ -186,7 +186,6 @@ function TimePicker({
     </div>
   );
 }
-/** Thin text label between selectors. */
 function Label({ children }: { children: React.ReactNode }) {
   return <span className="text-sm text-foreground-passive">{children}</span>;
 }
@@ -242,7 +241,6 @@ export function CronPicker({ value, onChange }: CronPickerProps) {
       <div className="flex flex-wrap items-center gap-1.5">
         <Label>Every</Label>
 
-        {/* Period selector */}
         <InlineSelect
           value={period}
           onValueChange={handlePeriodChange}
@@ -255,7 +253,6 @@ export function CronPicker({ value, onChange }: CronPickerProps) {
           ))}
         </InlineSelect>
 
-        {/* Year: month selector */}
         {showMonth && (
           <>
             <Label>in</Label>
@@ -273,7 +270,6 @@ export function CronPicker({ value, onChange }: CronPickerProps) {
           </>
         )}
 
-        {/* Month / Year: day-of-month selector */}
         {showMonthDay && (
           <>
             <Label>on the</Label>
@@ -291,7 +287,6 @@ export function CronPicker({ value, onChange }: CronPickerProps) {
           </>
         )}
 
-        {/* Week: day-of-week selector */}
         {showWeekDay && (
           <>
             <Label>on</Label>
@@ -309,7 +304,6 @@ export function CronPicker({ value, onChange }: CronPickerProps) {
           </>
         )}
 
-        {/* Day / Week / Month / Year: time picker */}
         {showTime && (
           <>
             <Label>at</Label>
@@ -317,7 +311,6 @@ export function CronPicker({ value, onChange }: CronPickerProps) {
           </>
         )}
 
-        {/* Hour: minute-of-hour input */}
         {showHourMinute && (
           <>
             <Label>at minute</Label>

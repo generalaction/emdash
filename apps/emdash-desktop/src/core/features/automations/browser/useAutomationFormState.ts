@@ -30,9 +30,6 @@ import type { BuiltinAutomationTemplate } from './automation-template';
 
 const DEFAULT_CRON = toCron(DEFAULT_CRON_STATE);
 
-/**
- * Derives the initial workspace config state for seeding the form from a stored automation.
- */
 function workspaceInitialFromConfig(
   config: StoredAutomationTaskConfig | null | undefined
 ): WorkspaceConfigInitial {

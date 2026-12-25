@@ -168,9 +168,6 @@ export function parseCron(expr: string): CronState | null {
   return null;
 }
 
-/**
- * Converts a CronState to a cron expression string.
- */
 export function toCron(state: CronState): string {
   switch (state.period) {
     case 'minute':
