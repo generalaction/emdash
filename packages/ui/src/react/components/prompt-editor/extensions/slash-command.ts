@@ -84,7 +84,7 @@ export function buildSlashCommandExtension(
             .insertContentAt(range.from, [
               {
                 type: 'slashCommand',
-                attrs: { id: item.id, name: item.name ?? item.id },
+                attrs: { id: item.id, name: item.name },
               },
               { type: 'text', text: ' ' },
             ])

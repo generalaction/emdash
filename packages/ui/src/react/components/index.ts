@@ -13,7 +13,6 @@ export type {
   ComposerQueuedPromptEdit,
   ContextUsage,
   MentionItem,
-  MentionKind,
   CommandItem,
   CommandBehavior,
   ContextMentionProvider,

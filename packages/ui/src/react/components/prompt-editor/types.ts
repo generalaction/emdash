@@ -3,12 +3,11 @@
  * Keep imports type-only so consuming these types does not load the editor bundle.
  */
 
+import type { MentionKind } from '@emdash/shared/markdown';
 import type { ReactNode } from 'react';
 import type { PromptEditorModel } from './prompt-editor-model';
 
 // ── Mention items (@ trigger) ─────────────────────────────────────────────────
-
-export type MentionKind = 'file' | 'issue' | 'symbol' | 'custom';
 
 export interface MentionItem {
   /** Stable unique identifier (e.g. a file path or issue identifier). */

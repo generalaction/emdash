@@ -38,7 +38,7 @@ const downloadingDescription = (version: string, app: string) =>
 export function UpdateCard({
   currentVersion,
   status,
-  appName = 'app',
+  appName,
   onCheckForUpdates,
   error,
 }: UpdateCardProps) {
