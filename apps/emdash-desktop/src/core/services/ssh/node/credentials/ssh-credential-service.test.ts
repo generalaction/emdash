@@ -1,8 +1,12 @@
 import { inspect } from 'node:util';
 import { REDACTED, secret, type Secret } from '@emdash/shared';
+import { log } from '@emdash/shared/logger';
 import { describe, expect, it } from 'vitest';
+import { vi } from 'vitest';
 import type { SecretStore } from '@core/primitives/secrets/api/secret-store';
 import { SshCredentialService } from './ssh-credential-service';
+
+vi.mock('@emdash/shared/logger', () => ({ log: { warn: vi.fn() } }));
 
 class InMemorySecretStore implements SecretStore {
   readonly secrets = new Map<string, Secret<string>>();
@@ -117,6 +121,26 @@ describe('SshCredentialService', () => {
 
     await expect(service.getPassword('conn-1')).resolves.toBeNull();
     await expect(service.getPassphrase('conn-1')).resolves.toBeNull();
+  });
+
+  it('reports a failed password delete while continuing with passphrase deletion', async () => {
+    const deleteSecret = vi.fn(async (key: string) => {
+      if (key.endsWith(':password')) throw new Error('keychain unavailable');
+    });
+    const service = new SshCredentialService({
+      getSecret: async () => null,
+      setSecret: async () => {},
+      deleteSecret,
+    });
+
+    const failures = await service.deleteAllCredentials('conn-1');
+
+    expect(failures).toEqual(['password']);
+    expect(deleteSecret).toHaveBeenCalledWith('ssh:conn-1:passphrase');
+    expect(log.warn).toHaveBeenCalledWith(
+      'SshCredentialService: failed to delete credential',
+      expect.objectContaining({ connectionId: 'conn-1', credential: 'password' })
+    );
   });
 
   it('never leaks plaintext when a credential-carrying object is serialized or logged', async () => {

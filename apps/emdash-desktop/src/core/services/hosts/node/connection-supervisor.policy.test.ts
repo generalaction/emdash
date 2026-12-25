@@ -272,6 +272,27 @@ describe('Host supervisor lifecycle policy', () => {
     expect(peer.opens).toBe(opens);
   });
 
+  it('clears an intent-read block after a later intent read succeeds', async () => {
+    await driver.dispose();
+    let reads = 0;
+    driver = createSupervisorDriver(peer, {
+      intent: {
+        read: async () => {
+          reads += 1;
+          if (reads === 1) throw new Error('intent unavailable');
+          return true;
+        },
+      },
+    });
+
+    await expect(driver.managed.restore()).rejects.toThrow('intent unavailable');
+    expect(driver.supervisor.state).toMatchObject({ kind: 'blocked', layer: 'ssh' });
+
+    await expect(driver.managed.restore()).resolves.toBeUndefined();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(driver.supervisor.state.kind).not.toBe('blocked');
+  });
+
   it('serializes intent writes so a delayed Connect cannot reverse Disconnect', async () => {
     await driver.dispose();
     const gate = deferred<void>();

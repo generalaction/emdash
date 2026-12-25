@@ -1,6 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { log } from '@emdash/shared/logger';
 import type { AgentEvent } from '@core/primitives/agents/api';
+import type { AppDb } from '@core/services/app-db/node/db';
 import { agentNotificationInputFromEvent, notificationMapping } from './agent-status-mapping';
+import {
+  installAgentStatusNotificationProducer,
+} from './agent-status-producer';
+
+vi.mock('@emdash/shared/logger', () => ({ log: { warn: vi.fn() } }));
 
 function event(overrides: Partial<AgentEvent> = {}): AgentEvent {
   return {
@@ -66,5 +73,35 @@ describe('agent status notification producer', () => {
     expect(
       notificationMapping(event({ payload: { notificationType: 'auth_success' } }))
     ).toBeNull();
+  });
+
+  it('catches a failing task lookup without an unhandled rejection', async () => {
+    const service = { publish: vi.fn() };
+    let onEvent!: (event: AgentEvent) => void;
+    const unsubscribe = installAgentStatusNotificationProducer(service, {
+      db: { select: () => { throw new Error('database unavailable'); } } as never as AppDb,
+      onAgentEvent: (handler) => {
+        onEvent = handler;
+        return () => {};
+      },
+      resolveProviderName: () => 'Codex',
+    });
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      onEvent(event());
+      await vi.waitFor(() =>
+        expect(log.warn).toHaveBeenCalledWith(
+          'AgentStatusNotificationProducer: failed to publish notification',
+          expect.objectContaining({ error: 'Error: database unavailable' })
+        )
+      );
+      expect(unhandled).toEqual([]);
+      expect(service.publish).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+      unsubscribe();
+    }
   });
 });
