@@ -6,6 +6,39 @@ import {
   UnquotableShellArgumentError,
 } from './command';
 
+function expandCmdPercent(text: string, variables: Record<string, string>): string {
+  const literalPercent = '\u0000';
+  text = text.replaceAll('%%cd:~,%', literalPercent);
+  let result = '';
+  for (let index = 0; index < text.length;) {
+    if (text[index] !== '%') {
+      result += text[index++];
+      continue;
+    }
+    const end = text.indexOf('%', index + 1);
+    if (end === -1) {
+      result += text[index++];
+      continue;
+    }
+    const expression = text.slice(index + 1, end);
+    const match = /^(\w+)(?::~(-?\d+),(-?\d+))?$/.exec(expression);
+    if (!match || !(match[1] in variables)) {
+      result += text.slice(index, end + 1);
+      index = end + 1;
+      continue;
+    }
+    const value = variables[match[1]];
+    if (!match[2]) result += value;
+    else {
+      const start = Number(match[2]);
+      const length = match[3] ? Number(match[3]) : undefined;
+      result += value.slice(start, length === undefined ? undefined : start + length);
+    }
+    index = end + 1;
+  }
+  return result.replaceAll(literalPercent, '%');
+}
+
 describe('quoteArg', () => {
   it('quotes POSIX shell arguments', () => {
     expect(quoteArg('', 'posix')).toBe("''");
@@ -61,11 +94,31 @@ describe('quoteArg', () => {
         ],
       })
     ).toBe(
-      '"C:\\Program Files\\provider.cmd" "a&b" "a^b" "%%cd:~,%%PATH%%cd:~,%%" "a|b" "space here" "trailing\\\\" "a\\\\""b" "embedded""quote"'
+      '"C:\\Program Files\\provider.cmd" "a&b" "a^b" "%%cd:~,%PATH%%cd:~,%" "a|b" "space here" "trailing\\\\" "a\\\\""b" "embedded""quote"'
     );
     expect(() =>
       formatWindowsBatchCommandLine({ command: 'provider.cmd', args: ['line\nbreak'] })
     ).toThrow('Windows cmd arguments cannot contain carriage returns or line feeds');
+  });
+
+  it('preserves percent arguments under cmd expansion', () => {
+    let seed = 0x3910b1;
+    const random = () => ((seed = Math.imul(1664525, seed) + 1013904223) >>> 0) / 2 ** 32;
+    const values = ['100%', '%PATH%', '%A%%B%', '%%', 'a%b%c'];
+    for (let index = 0; index < 200; index += 1) {
+      const alphabet = 'abcXYZ%';
+      let value = '';
+      for (let length = 1 + Math.floor(random() * 12), i = 0; i < length; i += 1) {
+        value += alphabet[Math.floor(random() * alphabet.length)];
+      }
+      values.push(value);
+    }
+    const variables = { A: 'alpha', B: 'beta', PATH: 'path', b: 'bee', cd: 'C:\\work' };
+    for (const value of values) {
+      const line = formatWindowsBatchCommandLine({ command: 'x', args: [value] });
+      const expanded = expandCmdPercent(line.slice(2), variables);
+      expect(expanded).toContain(value);
+    }
   });
 
   it('quotes PowerShell arguments', () => {

@@ -233,7 +233,7 @@ function quoteWindowsBatchArg(value: string, forceQuote = false): string {
       continue;
     }
     if (character === '"') result += '\\'.repeat(backslashes) + '"';
-    else if (character === '%' || character === '\r') result += '%%cd:~,%';
+    else if (character === '%') result += '%%cd:~,';
     result += character;
     backslashes = 0;
   }
