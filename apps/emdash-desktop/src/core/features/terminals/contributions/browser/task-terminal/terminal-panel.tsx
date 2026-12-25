@@ -1,6 +1,6 @@
 import type { TerminalShellId } from '@emdash/core/primitives/terminal-shell/api';
 import { EmptyState } from '@emdash/ui/react/components';
-import { Button } from '@emdash/ui/react/primitives';
+import { Button, toast } from '@emdash/ui/react/primitives';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 import { useIsActiveTask } from '@core/features/tasks/api/browser/hooks/use-is-active-task';
@@ -160,6 +160,14 @@ export const TerminalsPanel = observer(function TerminalsPanel() {
     script.stop();
   };
 
+  const handleRenameTerminal = (id: string, name: string) => {
+    void terminalMgr.renameTerminal(id, name).catch((error: unknown) => {
+      toast.error('Failed to rename terminal', {
+        description: error instanceof Error ? error.message : undefined,
+      });
+    });
+  };
+
   const handleModeChange = (nextMode: TerminalDrawerMode) => {
     setMode(nextMode);
 
@@ -245,7 +253,7 @@ export const TerminalsPanel = observer(function TerminalsPanel() {
           }}
           onAddTerminal={(shell) => void handleCreate(shell)}
           onRemoveTerminal={(id) => terminalTabView.removeTab(id)}
-          onRenameTerminal={(id, name) => void terminalMgr.renameTerminal(id, name)}
+          onRenameTerminal={handleRenameTerminal}
           onHoverTerminal={handleHoverTerminal}
         />
         <TerminalPtyContent
