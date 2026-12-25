@@ -71,10 +71,6 @@ function formatTypedAutomationError(
       return 'This automation no longer exists';
     case 'automation-conflict':
       return 'This automation changed while it was being saved. Try again.';
-    case 'workspace-not-found':
-      return 'The selected workspace no longer exists';
-    case 'workspace-not-supported':
-      return 'This workspace type cannot run an automation yet';
     case 'deployment-stale':
       return 'This automation changed on its runtime. Try saving again.';
     case 'no-project-attached':
@@ -83,6 +79,9 @@ function formatTypedAutomationError(
       return 'This automation run no longer exists';
     case 'run-not-adoptable':
       return 'The automation workspace is not ready yet';
+    // The message says which workspace problem it is, such as a repository without remotes.
+    case 'workspace-not-found':
+    case 'workspace-not-supported':
     case 'adoption-unavailable':
     case 'runtime-unavailable':
       return error.message;

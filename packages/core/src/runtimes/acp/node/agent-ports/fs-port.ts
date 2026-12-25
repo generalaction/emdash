@@ -14,7 +14,14 @@ export class FsPort {
 
   async readTextFile(params: ReadTextFileRequest): Promise<ReadTextFileResponse> {
     const content = await readTextFile(this.host.fs, params.path);
-    return { content };
+    if (params.line == null && params.limit == null) return { content };
+    const start = Math.max(0, (params.line ?? 1) - 1);
+    const lines = content.split('\n');
+    const selected =
+      params.limit == null
+        ? lines.slice(start)
+        : lines.slice(start, start + Math.max(0, params.limit));
+    return { content: selected.join('\n') };
   }
 
   async writeTextFile(params: WriteTextFileRequest): Promise<WriteTextFileResponse> {
