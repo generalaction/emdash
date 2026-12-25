@@ -269,9 +269,20 @@ function resolveWindowsSpawn(
               { command: planned.invocation.executable, args: [...planned.invocation.argv] },
               family
             )
-          : family === 'windows-cmd'
-            ? planned.invocation.rawArguments.replace(/^\/d \/s \/c /i, '')
-            : formatCommandLine({ command: planned.resolvedExecutable ?? command, args }, family)
+          : formatCommandLine(
+              { command: planned.resolvedExecutable ?? command, args },
+              family,
+              undefined,
+              family === 'windows-cmd'
+                ? {
+                    windowsCmdEscapePasses: /\.(cmd|bat)$/iu.test(
+                      planned.resolvedExecutable ?? command
+                    )
+                      ? 2
+                      : 1,
+                  }
+                : undefined
+            )
         : formatCommandLine({ command, args }, family);
     return windowsShellLineSpawn({
       commandLine: combineShellSetup(intent.shellSetup, plannedCommandLine, family),

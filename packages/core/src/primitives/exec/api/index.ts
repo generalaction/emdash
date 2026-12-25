@@ -7,6 +7,7 @@ export {
   quoteArg,
   UnquotableShellArgumentError,
   type Command,
+  type FormatCommandLineOptions,
   type ShellFamily,
 } from './command';
 export type {

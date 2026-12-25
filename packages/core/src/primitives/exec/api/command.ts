@@ -40,7 +40,17 @@ const UNPAIRED_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBF
  * also for characters beyond the Basic Multilingual Plane; callers then use
  * {@link formatPosixTrampoline}.
  */
-export function quoteArg(value: string, family: ShellFamily, shell?: string): string {
+export type FormatCommandLineOptions = {
+  /** Number of cmd.exe parses the command line will cross. */
+  windowsCmdEscapePasses?: number;
+};
+
+export function quoteArg(
+  value: string,
+  family: ShellFamily,
+  shell?: string,
+  options?: FormatCommandLineOptions
+): string {
   if (value.includes('\0') || UNPAIRED_SURROGATE.test(value)) {
     throw new UnquotableShellArgumentError(family);
   }
@@ -51,7 +61,7 @@ export function quoteArg(value: string, family: ShellFamily, shell?: string): st
     case 'csh':
       return quoteCshArg(value);
     case 'windows-cmd':
-      return quoteCmdArg(value);
+      return quoteCmdArg(value, options?.windowsCmdEscapePasses ?? 1);
     case 'powershell':
       return quotePowerShellArg(value);
   }
@@ -60,10 +70,11 @@ export function quoteArg(value: string, family: ShellFamily, shell?: string): st
 export function formatCommandLine(
   command: Pick<Command, 'command' | 'args'>,
   family: ShellFamily,
-  shell?: string
+  shell?: string,
+  options?: FormatCommandLineOptions
 ): string {
   const commandLine = [command.command, ...command.args]
-    .map((value) => quoteArg(value, family, shell))
+    .map((value) => quoteArg(value, family, shell, options))
     .join(' ');
   return family === 'powershell' ? `& ${commandLine}` : commandLine;
 }
@@ -174,13 +185,69 @@ function quoteCshArg(value: string): string {
   );
 }
 
-function quoteCmdArg(value: string): string {
-  if (value.length === 0) return '""';
-  if (!/[\s"^&|<>()%!]/.test(value)) return value;
-  return `"${value
-    .replaceAll('%', '%%')
-    .replaceAll('!', '^!')
-    .replace(/(["^&|<>()])/g, '^$1')}"`;
+/**
+ * Quotes one argv value using the Windows CommandLineToArgvW rules, then protects cmd.exe
+ * metacharacters for each parse the line will cross. Carets are kept outside quoted spans because
+ * cmd.exe treats a caret inside double quotes as literal text. Percent and exclamation marks are
+ * split out of quoted spans so expansion cannot change their value.
+ */
+function quoteCmdArg(value: string, passes: number): string {
+  if (!Number.isInteger(passes) || passes < 1) {
+    throw new RangeError('windowsCmdEscapePasses must be a positive integer');
+  }
+  if (value.includes('\r') || value.includes('\n')) {
+    throw new UnquotableShellArgumentError('windows-cmd');
+  }
+
+  let line = quoteWindowsArg(value);
+  for (let pass = 0; pass < passes; pass += 1) line = escapeCmdMetacharacters(line);
+  return line;
+}
+
+function quoteWindowsArg(value: string): string {
+  if (value.length > 0 && !/[\s"]/.test(value)) return value;
+  let line = '"';
+  let backslashes = 0;
+  for (const character of value) {
+    if (character === '\\') {
+      backslashes += 1;
+      continue;
+    }
+    if (character === '"') {
+      line += '\\'.repeat(backslashes * 2 + 1) + '"';
+    } else {
+      line += '\\'.repeat(backslashes) + character;
+    }
+    backslashes = 0;
+  }
+  return line + '\\'.repeat(backslashes * 2) + '"';
+}
+
+const CMD_METACHARACTERS = new Set(['^', '&', '|', '<', '>', '(', ')', '%', '!']);
+
+function escapeCmdMetacharacters(line: string): string {
+  let escaped = '';
+  let inQuotes = false;
+  for (const character of line) {
+    if (character === '"') {
+      inQuotes = !inQuotes;
+      escaped += character;
+      continue;
+    }
+    if (!CMD_METACHARACTERS.has(character)) {
+      escaped += character;
+      continue;
+    }
+    if (inQuotes && character !== '%' && character !== '!') {
+      // Operators and carets are literal inside a quoted cmd word.
+      escaped += character;
+      continue;
+    }
+    if (inQuotes) escaped += '"';
+    escaped += `^${character}`;
+    if (inQuotes) escaped += '"';
+  }
+  return escaped;
 }
 
 function quotePowerShellArg(value: string): string {
@@ -189,6 +256,10 @@ function quotePowerShellArg(value: string): string {
   if (value.length === 0) return "''";
   // `~` (home), `--%` (stop parsing), `@` (splat), `#` (comment) and the globs `*` and `?`
   // are special when bare.
-  if (!/[\s'`"$;&|<>(){}[\],@#~%*?\u2018-\u201b]/u.test(value)) return value;
+  if (
+    !/[\s'`"$;&|<>(){}[\],@#~%*?\u2018-\u201b]/u.test(value) &&
+    !(value.startsWith('-') && /[.:]/u.test(value))
+  )
+    return value;
   return `'${value.replace(/['\u2018-\u201b]/gu, (quote) => quote + quote)}'`;
 }
