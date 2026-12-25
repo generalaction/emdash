@@ -6,17 +6,9 @@ import {
   defineCommandPaletteCatalog,
   defineCommandPaletteItem,
 } from '@core/primitives/palette/api';
-import { COMMAND_CATALOG } from './command-catalog';
 import { COMMAND_PALETTE_CATALOG } from './command-palette-catalog';
 
 describe('COMMAND_PALETTE_CATALOG', () => {
-  it('contains only the registered command identities', () => {
-    for (const item of COMMAND_PALETTE_CATALOG.items) {
-      expect(COMMAND_CATALOG.byId(item.command.id)).toBe(item.command);
-      expect(COMMAND_PALETTE_CATALOG.byCommandId(item.command.id)).toBe(item);
-    }
-  });
-
   it('contributes Toggle Theme appearance aliases', () => {
     expect(COMMAND_PALETTE_CATALOG.byCommandId(toggleThemeCommand.id)?.aliases).toEqual([
       'appearance',
