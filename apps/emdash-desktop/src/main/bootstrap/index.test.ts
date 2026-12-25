@@ -86,6 +86,21 @@ describe('bootstrap main', () => {
     exit.mockRestore();
   });
 
+  it('clears the ready signal after a failed start before opening recovery', async () => {
+    let bootSignals: { windowPhaseReady: boolean } | undefined;
+    mocks.bootWindow.mockImplementation(async (signals: { windowPhaseReady: boolean }) => {
+      bootSignals = signals;
+      signals.windowPhaseReady = true;
+    });
+    const bootError = new Error('backend failed to start');
+    mocks.finishBoot.mockRejectedValue(bootError);
+
+    await expect(main()).rejects.toBe(bootError);
+
+    expect(bootSignals?.windowPhaseReady).toBe(false);
+    expect(mocks.mainWindow.destroy).toHaveBeenCalledOnce();
+  });
+
   it('opens crash-loop Recovery and tells it the last failure was a timeout', async () => {
     mocks.observePreviousBoot.mockReturnValue({
       booting: false,

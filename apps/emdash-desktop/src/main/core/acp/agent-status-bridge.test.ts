@@ -175,6 +175,7 @@ describe('AcpAgentStatusBridge', () => {
     runtime.host.model.states.list.set({}, { status: 'loading' });
     const fixture = createBridge(new Map([[formatHostRef(host), runtime]]));
     try {
+      mocks.loadActiveIds.mockResolvedValue(['remote']);
       const attach = fixture.bridge.attachHost(host);
       await Promise.resolve();
       await Promise.resolve();
@@ -193,6 +194,8 @@ describe('AcpAgentStatusBridge', () => {
           expect.objectContaining({ conversationId: 'remote', type: 'start' })
         )
       );
+      await vi.waitFor(() => expect(mocks.loadActiveIds).toHaveBeenCalledWith(host));
+      expect(mocks.resetToIdle).not.toHaveBeenCalledWith({ conversationId: 'remote' });
       expect(mocks.applySignal).not.toHaveBeenCalled();
     } finally {
       await fixture.dispose();
