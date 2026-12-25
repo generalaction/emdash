@@ -37,7 +37,8 @@ export function isGitHubAccountSummary(
 }
 
 export type GitHubImportCliAccountsResponse =
-  | { success: true; importedAccountIds: string[] }
+  /** `warning` says that some of the GitHub CLI accounts were not imported. */
+  | { success: true; importedAccountIds: string[]; warning?: string }
   | { success: false; error: string };
 
 export interface GitHubOwner {

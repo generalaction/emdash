@@ -1,3 +1,4 @@
+import { toast } from '@emdash/ui/react/primitives';
 import { observable, runInAction } from 'mobx';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TaskTerminalSelectionState } from '@core/features/tasks/contributions/mementos';
@@ -85,6 +86,29 @@ describe('TerminalTabViewStore', () => {
   afterEach(() => {
     terminalRegistry.release('task-1');
     registryEntries().delete('task-1');
+  });
+
+  it('failed close shows a toast', async () => {
+    const errorToast = vi.spyOn(toast, 'error').mockImplementation(() => 'toast');
+    const terminals = observable.map<string, TerminalStore>();
+    terminals.set('terminal-1', makeTerminal('terminal-1'));
+    const deleteTerminal = vi.fn(async () => {
+      throw new Error('Host unavailable');
+    });
+    const manager = Object.assign(makeManager(terminals), { deleteTerminal });
+    const view = new TerminalTabViewStore(makeHandle(), () => manager);
+    try {
+      view.removeTab('terminal-1');
+      await vi.waitFor(() =>
+        expect(errorToast).toHaveBeenCalledWith('Failed to close terminal', {
+          description: 'Host unavailable',
+        })
+      );
+      expect(deleteTerminal).toHaveBeenCalledWith('terminal-1');
+    } finally {
+      view.dispose();
+      errorToast.mockRestore();
+    }
   });
 
   it('syncs terminal ids when the terminal manager becomes available after construction', () => {

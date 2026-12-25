@@ -120,7 +120,8 @@ export const checkoutFailures = {
       message.includes("ambiguous argument 'head'") ||
       message.includes('unknown revision') ||
       message.includes('needed a single revision') ||
-      message.includes('does not have any commits yet')
+      message.includes('does not have any commits yet') ||
+      /not a valid object name head$/m.test(message)
     );
   },
 

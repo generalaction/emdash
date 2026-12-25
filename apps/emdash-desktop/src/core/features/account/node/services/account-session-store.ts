@@ -12,7 +12,9 @@ export interface AccountKVSchema extends Record<string, unknown> {
 }
 
 export type AccountProfileKeyValueStore = {
+  /** Resolves `null` when the read fails. */
   get(key: 'profile'): Promise<CachedProfile | null>;
+  getOrThrow(key: 'profile'): Promise<CachedProfile | null>;
   setOrThrow(key: 'profile', value: CachedProfile): Promise<void>;
 };
 
@@ -37,14 +39,12 @@ export class AccountSessionStore {
 
   async load(): Promise<Result<SessionSnapshot, AccountSessionPersistenceError>> {
     try {
-      const [sessionToken, profile] = await Promise.all([
-        this.credentials.get(),
-        this.accountKV.get('profile'),
-      ]);
+      const sessionToken = await this.credentials.get();
       if (!sessionToken.success) return sessionToken;
 
+      // Keep the token when the profile read fails: a later `getSession` reads the profile again.
       this.sessionToken = sessionToken.data;
-      this.cachedProfile = profile;
+      this.cachedProfile = await this.accountKV.getOrThrow('profile');
       return ok(this.snapshot());
     } catch (error) {
       return err(toSessionPersistenceError(error, 'Failed to load account session'));
@@ -53,7 +53,7 @@ export class AccountSessionStore {
 
   async getSession(): Promise<Result<SessionState, AccountSessionPersistenceError>> {
     try {
-      this.cachedProfile = await this.accountKV.get('profile');
+      this.cachedProfile = await this.accountKV.getOrThrow('profile');
       return ok(this.toSessionState());
     } catch (error) {
       return err(toSessionPersistenceError(error, 'Failed to read account session'));

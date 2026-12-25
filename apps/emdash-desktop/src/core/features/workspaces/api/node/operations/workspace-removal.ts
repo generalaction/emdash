@@ -303,11 +303,18 @@ export async function removeProjectWorkspace(
  */
 export function tombstoneWorkspaceConversationDeletions(
   db: AppDb,
-  params: { workspacePath: string | undefined; host: HostRef; createdAt: number }
+  params: {
+    workspacePath: string | undefined;
+    host: HostRef;
+    createdAt: number;
+    /** Leave the conversations of tasks that still exist. */
+    unlinkedOnly?: boolean;
+  }
 ): number {
   const conversationIds = snapshotWorkspaceConversationIds(db, {
     workspacePath: params.workspacePath,
     hostRef: formatHostRef(params.host),
+    unlinkedOnly: params.unlinkedOnly ?? false,
   });
   if (conversationIds.length === 0) return 0;
   let written = 0;
@@ -341,7 +348,11 @@ function describeDeleteVerbError(error: DeleteVerbError): string {
  */
 function snapshotWorkspaceConversationIds(
   db: AppDb,
-  params: { workspacePath: string | undefined; hostRef: SerializedHostRef }
+  params: {
+    workspacePath: string | undefined;
+    hostRef: SerializedHostRef;
+    unlinkedOnly: boolean;
+  }
 ): string[] {
   if (!params.workspacePath) return [];
   const pathKey = workspacePathIdentityKey(params.workspacePath);
@@ -351,6 +362,7 @@ function snapshotWorkspaceConversationIds(
       try {
         return (
           row.workspacePath !== null &&
+          !(params.unlinkedOnly && row.taskId !== null) &&
           workspacePathIdentityKey(row.workspacePath) === pathKey &&
           formatHostRef(hostRefFromParts(row.location, row.sshConnectionId)) === params.hostRef
         );

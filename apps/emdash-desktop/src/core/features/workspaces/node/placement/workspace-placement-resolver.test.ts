@@ -119,6 +119,27 @@ describe('WorkspacePlacementResolver', () => {
     expect(getHomeDir).toHaveBeenCalledOnce();
   });
 
+  it('machine edit re-queries home directory', async () => {
+    const host = hostRef('remote', 'ssh-1');
+    const { resolver, getHomeDir } = makeResolver({ home: '/home/old' });
+    const root = () => resolver.resolveRepositoriesRoot(host);
+    await expect(root()).resolves.toEqual(ok('/home/old/emdash/repositories'));
+
+    getHomeDir.mockResolvedValue({
+      path: hostPathFromNative('/home/new'),
+      profile: createPathProfile({ style: 'posix' }),
+    });
+    // Neither a dropped connection nor an edit of another machine changes this one's login.
+    resolver.handleHostInvalidation({ connectionId: 'ssh-1', reason: 'connection-lost' });
+    resolver.handleHostInvalidation({ connectionId: 'ssh-2', reason: 'machine-mutation' });
+    await expect(root()).resolves.toEqual(ok('/home/old/emdash/repositories'));
+    expect(getHomeDir).toHaveBeenCalledOnce();
+
+    resolver.handleHostInvalidation({ connectionId: 'ssh-1', reason: 'machine-mutation' });
+    await expect(root()).resolves.toEqual(ok('/home/new/emdash/repositories'));
+    expect(getHomeDir).toHaveBeenCalledTimes(2);
+  });
+
   it('retries a failed home request and shares successful metadata across callers', async () => {
     const host = hostRef('remote', 'ssh-1');
     const { resolver, getHomeDir } = makeResolver({ home: '/home/remote' });
