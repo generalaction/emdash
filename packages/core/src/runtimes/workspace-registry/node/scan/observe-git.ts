@@ -1,7 +1,7 @@
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { listGitWorktrees, shortBranchName, type GitWorktreeListEntry } from '#primitives/git/api';
-import type { BoundExec } from '#services/exec/api';
+import { ExecError, type BoundExec } from '#services/exec/api';
 import { isLeadingDashRef, type WorkspaceGitObservations } from '../../api/schemas';
 import type { RegistryGitContext } from '../git-context';
 
@@ -321,8 +321,8 @@ async function readTrackedDiffStats(
         timeoutMs: EXEC_TIMEOUT_MS,
         maxBuffer: STATUS_MAX_BUFFER,
       });
-    } catch {
-      return { added: 0, deleted: 0 };
+    } catch (error) {
+      return isUnbornHeadFailure(error) ? { added: 0, deleted: 0 } : null;
     }
     return null;
   }
@@ -335,6 +335,10 @@ async function readTrackedDiffStats(
     deleted += parseNumstatValue(rawDeleted);
   }
   return { added, deleted };
+}
+
+function isUnbornHeadFailure(error: unknown): boolean {
+  return error instanceof ExecError && error.exitCode === 1;
 }
 
 function parseNumstatValue(value: string | undefined): number {

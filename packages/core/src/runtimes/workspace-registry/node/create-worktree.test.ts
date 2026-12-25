@@ -43,6 +43,15 @@ function git(cwd: string, ...args: string[]): string {
   }).trim();
 }
 
+function gitConfigOrEmpty(cwd: string, ...args: string[]): string {
+  try {
+    return git(cwd, 'config', ...args);
+  } catch (error) {
+    if ((error as { status?: number }).status === 1) return '';
+    throw error;
+  }
+}
+
 async function makeRepo(root: string, name: string): Promise<string> {
   const repoPath = path.join(root, name);
   await fs.mkdir(repoPath, { recursive: true });
@@ -587,6 +596,7 @@ describe('executeCreateWorktree gitSetup', () => {
 
     expect(result).toMatchObject({ status: 'failed', stage: 'configure-branch' });
     expect(git(repoPath, 'branch', '--list', 'pr/7/locked')).toBe('');
+    expect(gitConfigOrEmpty(repoPath, '--get-regexp', '^branch\\.pr/7/locked\\.')).toBe('');
     await expect(fs.access(path.join(root, 'locked-wt'))).rejects.toThrow();
   });
 });

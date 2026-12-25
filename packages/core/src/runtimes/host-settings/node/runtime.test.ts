@@ -1,7 +1,8 @@
+import * as fs from 'node:fs/promises';
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HostSettingsRuntime } from './runtime';
 
 describe('HostSettingsRuntime', () => {
@@ -9,6 +10,7 @@ describe('HostSettingsRuntime', () => {
   let runtime: HostSettingsRuntime | undefined;
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     runtime?.dispose();
     runtime = undefined;
     if (directory) await rm(directory, { recursive: true, force: true });
@@ -34,4 +36,27 @@ describe('HostSettingsRuntime', () => {
       }
     }
   );
+
+  it('update returns the written settings while an older read is in flight', async () => {
+    directory = await mkdtemp(path.join(os.tmpdir(), 'host-settings-'));
+    const settingsPath = path.join(directory, 'settings.json');
+    await writeFile(settingsPath, '{}');
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.spyOn(fs, 'readFile').mockImplementationOnce(async () => {
+      await gate;
+      return '{}';
+    });
+    runtime = new HostSettingsRuntime({ settingsPath });
+
+    const update = runtime.update({ shellSetup: 'echo updated' });
+    release();
+
+    await expect(update).resolves.toMatchObject({
+      success: true,
+      data: { settings: { shellSetup: 'echo updated' } },
+    });
+  });
 });

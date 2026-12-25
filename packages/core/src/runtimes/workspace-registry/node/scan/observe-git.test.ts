@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ExecError } from '#services/exec/api';
 import { createRegistryGitContext } from '../git-context';
 import {
   createRemoteUrlCache,
@@ -86,6 +87,29 @@ describe('observeWorkspaceGit and the index', () => {
         ...inner,
         exec: async (args: string[], execOptions) => {
           if (args[0] === 'diff-index') throw new Error('maxBuffer exceeded');
+          return inner.exec(args, execOptions);
+        },
+      };
+    };
+
+    const observed = await observeWorkspaceGit(context, repo, undefined, {
+      untrackedCache: createUntrackedLinesCache(),
+    });
+
+    expect(observed?.diffStats).toBeNull();
+  });
+
+  it('diff-index and HEAD timeouts report stats unavailable', async () => {
+    const context = createRegistryGitContext();
+    const originalExec = context.exec;
+    context.exec = (cwd, options) => {
+      const inner = originalExec(cwd, options);
+      return {
+        ...inner,
+        exec: async (args: string[], execOptions) => {
+          if (args[0] === 'diff-index' || args[0] === 'rev-parse') {
+            throw new ExecError('git', args, null, '', 'Timed out after 30000ms');
+          }
           return inner.exec(args, execOptions);
         },
       };
