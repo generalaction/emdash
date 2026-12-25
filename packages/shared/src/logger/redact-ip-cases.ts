@@ -1,7 +1,6 @@
 /**
- * Generated address inputs for the differential redaction test: every address form in every
- * context, upper and lower case, raw and JSON-serialized once and twice. Shared with the one-off
- * check that the reference below reproduces main's redaction exactly.
+ * Generated address inputs for the IP redaction test: every address form in every
+ * context, upper and lower case, raw and JSON-serialized once and twice.
  */
 
 export const ADDRESS_FORMS: Array<[string, string]> = [

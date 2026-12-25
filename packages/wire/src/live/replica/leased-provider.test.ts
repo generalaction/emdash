@@ -8,7 +8,7 @@ import {
   liveState,
   memoryTransportPair,
   serve,
-} from '../../api';
+} from '../../rpc';
 import { client } from '../../rpc/client';
 import { createController } from '../../rpc/controller';
 import { LiveStateSource } from '../state';

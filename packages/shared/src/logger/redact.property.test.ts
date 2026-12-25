@@ -147,9 +147,9 @@ const header = fc
 
 /** A key whose value sits alone on the next, indented line (YAML dumps, wrapped output). */
 const nextLineValue = fc
-  .tuple(keyName, fc.constantFrom(':', ''), lineBreak, fc.constantFrom('  ', '\t', '    '), value)
-  .map(([key, colon, br, indent, secret]): Shape => ({
-    text: join(key, colon || ':', br, indent, secret),
+  .tuple(keyName, lineBreak, fc.constantFrom('  ', '\t', '    '), value)
+  .map(([key, br, indent, secret]): Shape => ({
+    text: join(key, ':', br, indent, secret),
     secret,
     lineValue: true,
     nextLine: true,

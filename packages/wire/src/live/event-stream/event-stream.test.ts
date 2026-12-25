@@ -1,7 +1,7 @@
 import { deferred } from '@emdash/shared/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { eventStream, resourcedStream } from '../../api';
+import { eventStream, resourcedStream } from '../../rpc';
 import { eventFromUpdate } from './client';
 import { createEventStreamHost, EventStreamSource } from './source';
 

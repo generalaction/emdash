@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { REDACTED, isSecret, reveal, secret } from './secret';
+import { REDACTED, isSecret, secret } from './secret';
 
 describe('Secret<T>', () => {
   it('expose returns the underlying value', () => {
@@ -25,10 +25,6 @@ describe('Secret<T>', () => {
     const doubled = s.map((n) => n * 2);
     expect(doubled.expose()).toBe(84);
     expect(String(doubled)).toBe(REDACTED);
-  });
-
-  it('label is accessible', () => {
-    expect(secret('x', 'my-label').label).toBe('my-label');
   });
 
   it('nodejs inspect returns redacted string (not the value)', () => {
@@ -57,16 +53,5 @@ describe('isSecret', () => {
   it('returns false for null/undefined', () => {
     expect(isSecret(null)).toBe(false);
     expect(isSecret(undefined)).toBe(false);
-  });
-});
-
-describe('reveal', () => {
-  it('unwraps a Secret', () => {
-    expect(reveal(secret('tok'))).toBe('tok');
-  });
-
-  it('passes plain values through unchanged', () => {
-    expect(reveal('plain')).toBe('plain');
-    expect(reveal(42)).toBe(42);
   });
 });

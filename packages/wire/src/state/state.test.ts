@@ -1,10 +1,10 @@
 import { createScope } from '@emdash/shared/concurrency';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { liveModel, liveState } from '../api';
 import type { LiveUpdate } from '../api/channel';
 import type { LiveModelClientHandle } from '../api/client';
 import { LiveStateSource } from '../live/state/source';
+import { liveModel, liveState } from '../rpc';
 import { flushStateTurn, observe, remote, snapshot } from './index';
 
 describe('wire state primitives', () => {

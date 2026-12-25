@@ -1,6 +1,5 @@
 import { resultSchema, type Result } from '@emdash/shared';
 import { z } from 'zod';
-import type { LiveMutationInput, Mutator } from './channel';
 import type { WireFileMeta } from './protocol';
 
 export const contractSymbol: unique symbol = Symbol('wire.contract');
@@ -111,21 +110,7 @@ export type MutationDef<
   input: InputSchema;
   data: DataSchema;
   error: ErrorSchema;
-  handler?: LiveModelMutationHandler<InputSchema, DataSchema, ErrorSchema>;
 };
-
-export type LiveModelMutationHandler<
-  InputSchema extends z.ZodTypeAny,
-  DataSchema extends z.ZodTypeAny,
-  ErrorSchema extends z.ZodTypeAny,
-> = {
-  bivarianceHack(
-    ctx: LiveModelMutationCtx<LiveModelDef>,
-    input: LiveMutationInput<z.infer<InputSchema>>
-  ):
-    | Promise<Result<z.infer<DataSchema>, z.infer<ErrorSchema>>>
-    | Result<z.infer<DataSchema>, z.infer<ErrorSchema>>;
-}['bivarianceHack'];
 
 export type LiveModelDef<
   KeySchema extends z.ZodTypeAny = z.ZodTypeAny,
@@ -170,9 +155,6 @@ export type MutationData<Def> =
 
 export type MutationError<Def> =
   Def extends MutationDef<z.ZodTypeAny, z.ZodTypeAny, infer Error> ? z.infer<Error> : never;
-
-export type LiveStateKey<Def> =
-  Def extends LiveStateDef<string, infer Key, z.ZodTypeAny> ? z.infer<Key> : never;
 
 export type LiveStateData<Def> =
   Def extends LiveStateDef<string, z.ZodTypeAny, infer Data> ? z.infer<Data> : never;
@@ -250,15 +232,6 @@ export type LiveModelMutations<Def> =
   Def extends LiveModelDef<z.ZodTypeAny, Record<string, LiveStateDef>, infer Mutations>
     ? Mutations
     : never;
-
-export interface LiveModelMutationCtx<Group extends LiveModelDef = LiveModelDef> {
-  readonly mutationId: string;
-  readonly key: LiveModelKey<Group>;
-  produce<Name extends keyof LiveModelStates<Group>>(
-    name: Name,
-    mutator: Mutator<LiveStateData<LiveModelStates<Group>[Name]>>
-  ): void;
-}
 
 export function procedure<
   InputSchema extends z.ZodTypeAny,
@@ -383,19 +356,7 @@ export function uploadFile<
   return { kind: 'uploadFile', id: '', ...def };
 }
 
-/**
- * Defines a live model contract member mutation. Handlers should be pure functions
- * of the member drafts and input. The optimistic group utility may run the same
- * handler client-side to derive previews before the server confirms them.
- */
-export function mutation<
-  InputSchema extends z.ZodTypeAny,
-  DataSchema extends z.ZodTypeAny,
-  ErrorSchema extends z.ZodTypeAny,
->(
-  def: { input: InputSchema; data: DataSchema; error: ErrorSchema },
-  handler: LiveModelMutationHandler<InputSchema, DataSchema, ErrorSchema>
-): MutationDef<InputSchema, DataSchema, ErrorSchema>;
+/** Defines a live model contract member mutation. */
 export function mutation<
   InputSchema extends z.ZodTypeAny,
   DataSchema extends z.ZodTypeAny,
@@ -404,12 +365,8 @@ export function mutation<
   input: InputSchema;
   data: DataSchema;
   error: ErrorSchema;
-}): MutationDef<InputSchema, DataSchema, ErrorSchema>;
-export function mutation(
-  def: { input: z.ZodTypeAny; data: z.ZodTypeAny; error: z.ZodTypeAny },
-  handler?: LiveModelMutationHandler<z.ZodTypeAny, z.ZodTypeAny, z.ZodTypeAny>
-): MutationDef {
-  return { kind: 'mutation', ...def, handler };
+}): MutationDef<InputSchema, DataSchema, ErrorSchema> {
+  return { kind: 'mutation', ...def };
 }
 
 export function liveState<DataSchema extends z.ZodTypeAny>(def: {
@@ -440,12 +397,7 @@ export function liveModel<
 > {
   const states: Record<string, LiveStateDef> = {};
   for (const [name, state] of Object.entries(def.states)) {
-    states[name] = {
-      ...state,
-      kind: 'liveState',
-      id: '',
-      keySchema: def.key,
-    };
+    states[name] = { ...state, keySchema: def.key };
   }
   return {
     kind: 'liveModel',
@@ -509,21 +461,12 @@ function finalizeEndpoint(path: string[], def: EndpointDef): EndpointDef {
 function finalizeLiveModelEndpoint(id: string, def: LiveModelDef): LiveModelDef {
   const states: Record<string, LiveStateDef> = {};
   for (const [stateName, state] of Object.entries(def.states)) {
-    states[stateName] = {
-      ...state,
-      id: `${id}.${stateName}`,
-      keySchema: def.keySchema,
-    };
-  }
-  const mutations: Record<string, MutationDef> = {};
-  for (const [mutationName, memberMutation] of Object.entries(def.mutations)) {
-    mutations[mutationName] = { ...memberMutation };
+    states[stateName] = { ...state, id: `${id}.${stateName}` };
   }
   return {
     ...def,
     id,
     states,
-    mutations,
   };
 }
 

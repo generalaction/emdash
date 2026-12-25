@@ -19,7 +19,7 @@ import { redactAll } from './redact';
 const group = fc.stringMatching(/^[1-9a-f][0-9a-f]{3}$/);
 
 /** `masked` is the address text as redaction writes it. */
-type Address = { text: string; groups: string[]; masked: string; embedsV4?: boolean };
+type Address = { text: string; masked: string; embedsV4?: boolean };
 
 const IP = '[REDACTED_IP]';
 
@@ -49,10 +49,8 @@ const ipv6 = fc
         : parts.join(':');
     if (tail) text = text.endsWith(':') ? `${text}${tail}` : `${text}:${tail}`;
     if (upper) text = text.toUpperCase();
-    const significant = parts.filter((g) => g !== '0');
     return {
       text,
-      groups: upper ? significant.map((g) => g.toUpperCase()) : significant,
       masked: IP,
       embedsV4: tail !== '',
     };
@@ -89,7 +87,6 @@ const ipv4 = fc
   )
   .map((octets): Address => ({
     text: octets.join('.'),
-    groups: octets.map(String).filter((octet) => octet.length > 1),
     masked: IP,
   }));
 
@@ -111,9 +108,6 @@ describe('IP address redaction', () => {
         (address, lead, tail, depth) => {
           const out = redactAll(serialize(`${lead}${address.text}${tail}`, depth));
           expect(out).toBe(serialize(`${lead}${address.masked}${tail}`, depth));
-          // Placeholders are set aside first: `[REDACTED_IP]` itself spells the group `EDAC`.
-          const kept = out.replace(/\[REDACTED(?:_[A-Z_]+)?\]/g, '\u0000');
-          for (const g of address.groups) expect(kept).not.toContain(g);
         }
       )
     );

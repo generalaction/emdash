@@ -7,7 +7,8 @@ import { defineContract, eventStream, resourcedStream } from '../api/define';
 import type { WireError } from '../api/protocol';
 import { serve } from '../api/serve';
 import { encodeTopic } from '../api/topics';
-import { memoryTransportPair, reconnectingTransport } from '../api/transports';
+import { memoryTransportPair } from '../api/transports/memory';
+import { replaceableTransport } from '../api/transports/replaceable';
 import { createEventStreamHost, EventStreamSource } from '../live/event-stream';
 import { createTestWire } from '../testing';
 import { client } from './client';
@@ -50,19 +51,22 @@ describe('eventStream API', () => {
     const controller = createController(contract, { events: host });
     const pairs: ReturnType<typeof memoryTransportPair>[] = [];
     const serverDisposers: Unsubscribe[] = [];
-    const transport = reconnectingTransport(async () => {
+    const transport = replaceableTransport();
+    const installPair = () => {
       const pair = memoryTransportPair();
       pairs.push(pair);
       serverDisposers.push(serve(pair.right, controller));
-      return pair.left;
-    });
+      transport.install(pair.left);
+    };
     const contractClient = client(contract, connect(transport));
     const gaps: string[] = [];
     const seen: Array<{ message: string }> = [];
-    const unsubscribe = await contractClient.events.subscribe(key, {
+    const subscribing = contractClient.events.subscribe(key, {
       onEvent: (event) => seen.push(event),
       onGap: () => gaps.push('gap'),
     });
+    installPair();
+    const unsubscribe = await subscribing;
 
     await waitFor(() => host.resolve(key).subscriberCount === 1);
     host.emit(key, { message: 'first' });
@@ -71,6 +75,7 @@ describe('eventStream API', () => {
 
     pairs[0]?.disconnect();
     host.emit(key, { message: 'dropped' });
+    installPair();
     await waitFor(() => pairs.length === 2);
     await waitFor(() => gaps.length === 1);
     await waitFor(() => host.resolve(key).subscriberCount === 1);

@@ -8,7 +8,8 @@ import { defineContract, liveModel, liveState, fallible, procedure } from '../ap
 import { isWireError, WireError, type WireMessage, type WireTransport } from '../api/protocol';
 import { serve } from '../api/serve';
 import { encodeTopic } from '../api/topics';
-import { memoryTransportPair, reconnectingTransport } from '../api/transports';
+import { memoryTransportPair } from '../api/transports/memory';
+import { replaceableTransport } from '../api/transports/replaceable';
 import { ReplicaState } from '../live/replica';
 import { LiveStateSource } from '../live/state/source';
 import { createTestWire } from '../testing';
@@ -432,18 +433,20 @@ describe('wire serve/connect', () => {
     });
     const pairs: ReturnType<typeof memoryTransportPair>[] = [];
     const serverDisposers: Unsubscribe[] = [];
-    const transport = reconnectingTransport(async () => {
+    const transport = replaceableTransport();
+    const installPair = () => {
       const pair = memoryTransportPair();
       pairs.push(pair);
       serverDisposers.push(serve(pair.right, controller));
-      return pair.left;
-    });
+      transport.install(pair.left);
+    };
     const contractClient = client(contract, connect(transport));
     const seen: Array<{ count: number }> = [];
     const binding = new ReplicaState(contractClient.state.state({ id: 'known' }, 'state'), {
       schema: z.object({ count: z.number() }),
       onChange: (value) => seen.push(value),
     });
+    installPair();
 
     await binding.ready;
     model.produce((draft) => {
@@ -453,6 +456,7 @@ describe('wire serve/connect', () => {
 
     pairs[0]?.disconnect();
     model.reseed({ count: 9 });
+    installPair();
 
     await waitFor(() => pairs.length === 2);
     await waitFor(() => binding.current().count === 9);

@@ -17,16 +17,11 @@ export const notesApi = defineContract({
       notes: liveState({ data: notesStateSchema }),
     },
     mutations: {
-      addNote: mutation(
-        { input: z.object({ text: z.string() }), data: noteSchema, error: z.string() },
-        (ctx, input) => {
-          const note = { id: input.text.toLowerCase(), text: input.text };
-          ctx.produce('notes', (draft) => {
-            draft.notes.push(note);
-          });
-          return ok(note);
-        }
-      ),
+      addNote: mutation({
+        input: z.object({ text: z.string() }),
+        data: noteSchema,
+        error: z.string(),
+      }),
     },
   }),
   clearNotes: procedure({
@@ -73,7 +68,7 @@ disconnects, unknown paths, and uncaught handler exceptions. See
 
 ### `mutation`
 
-`mutation({ input, data, error }, handler?)` defines a live-state mutation shape.
+`mutation({ input, data, error })` defines a live-state mutation shape.
 Mutations are members of `liveModel()` definitions. Optimistic previews should use
 shared reducer functions with the `optimistic()` bridge rather than contract-local
 client models.
@@ -173,27 +168,18 @@ const api = defineContract({
       usage: liveState({ data: usageSchema }),
     },
     mutations: {
-      setTitle: mutation(
-        { input: z.object({ title: z.string() }), data: z.void(), error: z.string() },
-        (ctx, input) => {
-          ctx.produce('state', (draft) => {
-            (draft as { title: string }).title = input.title;
-          });
-          ctx.produce('usage', (draft) => {
-            (draft as { tokens: number }).tokens += input.title.length;
-          });
-          return ok(undefined);
-        }
-      ),
+      setTitle: mutation({
+        input: z.object({ title: z.string() }),
+        data: z.void(),
+        error: z.string(),
+      }),
     },
   }),
 });
 ```
 
-Inline group mutation handlers should be pure functions of the member drafts and
-input: avoid I/O, time, randomness, and server-only state in the inline handler
-body. If a mutation is schema-only (`mutation(def)`), the server supplies the
-handler when it creates the live model host.
+A contract declares only the mutation's schemas. The server supplies the handler when
+it creates the live model host.
 
 ## Nested Composition
 

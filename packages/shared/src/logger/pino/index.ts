@@ -73,7 +73,7 @@ function wrapPino(pino: pinoLib.Logger, level: LogLevel): Logger {
       else fn.call(pino, message);
     } catch (error) {
       // A value pino cannot serialize must not make the log call throw. If the withheld line
-      // fails too, the destination itself is broken: rethrow, as main did.
+      // fails too, the destination itself is broken: rethrow.
       try {
         fn.call(pino, { redaction: FIELDS_WITHHELD }, message);
       } catch {

@@ -19,17 +19,14 @@ export {
   type LiveCursor,
   type LiveCursorEntry,
   type LiveLogSnapshotData,
-  type LiveMutationInput,
   type LiveMutationResult,
   type LiveMutationSuccess,
   type LiveSnapshot,
   type LiveSource,
   type LiveSubscribeOptions,
   type LiveUpdate,
-  type Mutator,
 } from '../api/channel';
 export {
-  type ClientOptions,
   type ContractClient,
   type EventStreamClientHandle,
   type EventStreamSubscribeOptions,
@@ -85,13 +82,10 @@ export {
   type LiveLogKey,
   type LiveModelDef,
   type LiveModelKey,
-  type LiveModelMutationCtx,
-  type LiveModelMutationHandler,
   type LiveModelMutations,
   type LiveModelStates,
   type LiveStateData,
   type LiveStateDef,
-  type LiveStateKey,
   type MutationData,
   type MutationDef,
   type MutationError,
@@ -103,7 +97,6 @@ export {
   type UploadFileResult,
 } from '../api/define';
 export {
-  type WireBatchDroppedEvent,
   type WireCallEndEvent,
   type WireCallStartEvent,
   type WireCancelEvent,
@@ -113,7 +106,6 @@ export {
   type WireResyncEvent,
   type WireResyncFailedEvent,
   type WireResyncReason,
-  type WireScopeCleanupErrorEvent,
   type WireSnapshotEvent,
   type WireTopicAttachEvent,
   type WireTopicDetachEvent,
@@ -146,12 +138,6 @@ export {
 export { memoryTransportPair, type MemoryTransportPair } from '../api/transports/memory';
 export { replaceableTransport, type ReplaceableTransport } from '../api/transports/replaceable';
 export { type PortLike } from '../api/transports/port';
-export {
-  reconnectingTransport,
-  type ReconnectFailureContext,
-  type ReconnectingTransport,
-  type ReconnectingTransportOptions,
-} from '../api/transports/reconnecting';
 export { streamTransport } from '../api/transports/stream';
 export { applyValidation, type ValidatePolicy } from '../api/validation';
 export { type LeasedLiveModelProvider } from '../live/replica/leased-provider';

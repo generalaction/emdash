@@ -105,95 +105,62 @@ trigger disconnect listeners. `close()` stops parsing and clears local listeners
 it does not close the readable or writable streams because those streams are owned
 by the caller.
 
-## Reconnecting
+## Replaceable
 
-`reconnectingTransport(connectOnce, options?)` wraps an async transport factory:
+`replaceableTransport()` keeps one stable transport identity while its owner installs and
+detaches physical channels:
 
 ```ts
-const transport = reconnectingTransport(
-  async () => {
-    const pair = await openRemoteWirePair();
-    return pair.left;
-  },
-  { backoffMs: [100, 250, 500, 1000] }
-);
+const transport = replaceableTransport();
+const stableClient = client(api, connect(transport));
 
-await transport.ready();
+transport.install(await openRemoteTransport());
 ```
 
-`connectOnce` is the readiness boundary for one physical connection. The returned
-transport remains private until the promise resolves. Applications that require a
-handshake should open the candidate, run the handshake against it, dispose the
-temporary logical `Connection`, and only then return the candidate:
+It never opens or retries a channel itself: the owner decides when and how to reconnect.
+Applications that require a handshake should open the candidate, run the handshake against it,
+dispose the temporary logical `Connection`, and only then install the candidate:
 
 ```ts
-const transport = reconnectingTransport(
-  async () => {
-    const candidate = await openRemoteTransport();
-    const handshakeConnection = connect(candidate);
-    const handshakeClient = client(api, handshakeConnection);
-    try {
-      const result = await handshakeClient.initialize({ version: PROTOCOL_VERSION });
-      if (!result.success) throw new ProtocolMismatchError(result.error);
-      return candidate;
-    } catch (error) {
-      candidate.close?.();
-      throw error;
-    } finally {
-      handshakeConnection.dispose();
-    }
-  },
-  {
-    shouldRetry: (error) => !(error instanceof ProtocolMismatchError),
-  }
-);
-
-await transport.ready();
-const stableClient = client(api, connect(transport));
+const candidate = await openRemoteTransport();
+const handshakeConnection = connect(candidate);
+try {
+  const result = await client(api, handshakeConnection).initialize({ version: PROTOCOL_VERSION });
+  if (!result.success) throw new ProtocolMismatchError(result.error);
+} catch (error) {
+  candidate.close?.();
+  throw error;
+} finally {
+  handshakeConnection.dispose();
+}
+transport.install(candidate);
 ```
 
 This ordering guarantees that held calls and live-topic reattachments cannot
 overtake an application handshake. Wire itself remains version-agnostic; the
 application owns the handshake contract and permanent-error classification.
 
-The reconnecting transport does not queue messages. `post()` while no ready
-inner transport exists throws a `WireError('DISCONNECTED')`; robustness is
-owned entirely by `connect()`, which holds calls issued while disconnected
-until the next reconnect or the call deadline. When an inner transport
-disconnects, listeners are notified, readiness resets, and reconnection starts.
+The replaceable transport does not queue messages. `post()` while no channel is
+installed throws a `WireError('DISCONNECTED')`; robustness is owned entirely by
+`connect()`, which holds calls issued while disconnected until the next reconnect
+or the call deadline.
 
-`ready()` resolves after the current `connectOnce` succeeds and its candidate is
-installed. After a disconnect, a new call to `ready()` waits for the replacement
-generation. A previously resolved readiness promise does not become pending
-again, so disconnect observers should call `ready()` after receiving the
-disconnect event.
-
-`shouldRetry(error, { attempt, isReconnect })` classifies factory or handshake
-failures. Returning `false`, or exhausting a finite `retrySchedule`, permanently
-stops that transport, rejects its current readiness promise, and fires
-`onTerminalFailure` with the terminal error. Future `post()` calls fail with the
-terminal error. By default, failures remain retryable under the configured
-schedule.
-
-`onReconnect` fires whenever an inner transport reaches readiness, including
-the first one. `Connection` listens for that signal to flush held calls and
-re-issue active `attach` requests; replicas refresh their snapshots after
-reattach. `close()` stops the retry loop, closes the current inner transport if
-present, fires `onTerminalFailure`, and clears listeners.
+`install()` retires and closes the previous channel, then fires `onReconnect`,
+including for the first channel. `Connection` listens for that signal to flush held
+calls and re-issue active `attach` requests; replicas refresh their snapshots after
+reattach. `detach()` closes the current channel and notifies disconnect listeners; the
+same happens when the channel disconnects or a post on it fails, except that an
+oversized message fails alone. `close()` detaches, fires `onTerminalFailure`, and
+clears listeners.
 
 ## Composition Notes
-
-`reconnectingTransport()` accepts `clock` and `retrySchedule` options. The legacy
-`backoffMs` array is normalized to a repeat-last retry schedule. Closing the
-transport synchronously aborts pending reconnect sleeps and disposes late
-connections.
 
 Electron window exposure returns an async cleanup function. Await it when tearing
 down a runtime host so session hubs and controllers finish disposal before the
 worker or window bridge is replaced.
 
 Transport composition is ordinary function wrapping, so order matters when
-stacking adapters around `reconnectingTransport()`. For semantic telemetry (one
+stacking adapters around `replaceableTransport()`. For semantic telemetry (one
 event per logical call, snapshot, attachment, cancellation, resync, or mutation
 dedupe), attach a `WireInstrumentation`; see
 [observability](../observability.md).

@@ -7,7 +7,7 @@ import { connect } from '../../api/connect';
 import type { Controller } from '../../api/controller';
 import { defineContract, liveJob } from '../../api/define';
 import { serve } from '../../api/serve';
-import { memoryTransportPair } from '../../api/transports';
+import { memoryTransportPair } from '../../api/transports/memory';
 import { LiveLogSource } from '../log/source';
 import { LiveStateSource } from '../state/source';
 import { ReplicaJob } from './job';

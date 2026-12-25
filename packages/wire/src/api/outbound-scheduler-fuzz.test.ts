@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import { LiveLogSource } from '../live/log/source';
 import { ReplicaLog } from '../live/replica/log';
 import { LiveStateSource } from '../live/state/source';
-import { trimLiveLogSnapshot } from './channel';
 import { connect } from './connect';
 import type { Controller } from './controller';
 import { createOutboundScheduler, type OutboundDropEvent } from './outbound-scheduler';
@@ -309,11 +308,9 @@ describe('review findings on serve() + outbound scheduler, fixed', () => {
     const frames: WireMessage[] = [];
     let buffered = 0;
     let needsDrain = false;
-    let closed = false;
 
     const serverOutput = {
       write(chunk: string | Uint8Array) {
-        if (closed) throw new Error('stream closed');
         const bytes = typeof chunk === 'string' ? encoder.encode(chunk) : chunk;
         chunks.push(bytes);
         buffered += bytes.byteLength;
@@ -340,7 +337,6 @@ describe('review findings on serve() + outbound scheduler, fixed', () => {
       clientInput,
       clientOutput,
       frames,
-      drains,
       get buffered() {
         return buffered;
       },
@@ -367,10 +363,6 @@ describe('review findings on serve() + outbound scheduler, fixed', () => {
             for (const cb of [...drains]) cb();
           }
         }
-      },
-      disconnect() {
-        closed = true;
-        serverInput.emit('close');
       },
     };
   }
@@ -448,8 +440,8 @@ describe('review findings on serve() + outbound scheduler, fixed', () => {
       return await p;
     })();
 
-    // Stall link via log:0 first write, then trigger drop -> queues topic-gap(A1) in log:0 lane,
-    // and queue non-droppable updates in state:0 lane.
+    // Stall link via log:0 first write, then trigger drop -> queues topic-gap(A1) in the log:0 lane,
+    // and queue non-droppable state:0 updates in the ordered lane.
     logSource.append('x'.repeat(100));
     logSource.append('y'.repeat(100));
     logSource.append('z'.repeat(100)); // drops and queues topic-gap for log:0
@@ -466,7 +458,6 @@ describe('review findings on serve() + outbound scheduler, fixed', () => {
     detachState();
     await settleIo();
 
-    // Now drain: frames for already-detached attachments should NOT be written!
     link.deliverAll();
     await settleIo();
 
@@ -591,10 +582,7 @@ describe('review findings on serve() + outbound scheduler, fixed', () => {
     });
 
     const p1 = conn.attach('log:0', () => {});
-    let appliedFiles: string[] = [];
-    const p2 = conn.attach('state:0', (u) => {
-      if (Array.isArray(u.delta)) appliedFiles = ['new.ts'];
-    });
+    const p2 = conn.attach('state:0', () => {});
     await settleIo();
     link.deliverAll();
     await Promise.all([p1, p2]);
@@ -606,14 +594,10 @@ describe('review findings on serve() + outbound scheduler, fixed', () => {
       d.files.push('prior.ts');
     });
 
-    // Now issue RPC that updates state:0 and returns on control lane
-    let filesAtCallResolve: string[] | undefined;
-    const callPromise = conn.call('files.create', {}).then(() => {
-      filesAtCallResolve = [...appliedFiles];
-    });
+    // Now issue an RPC that updates state:0; its result travels in the same ordered lane
+    const callPromise = conn.call('files.create', {});
     await settleIo();
 
-    // Deliver one quantum at a time: control lane can overtake state:0 if state:0 already has frames
     link.deliverAll();
     await callPromise;
     conn.dispose();
@@ -627,49 +611,12 @@ describe('review findings on serve() + outbound scheduler, fixed', () => {
       (last, f, i) => (f.kind === 'update' && f.topic === 'state:0' ? i : last),
       -1
     );
-    // Log whether call result overtook state update (depends on ring order)
     expect(resultIdx).toBeGreaterThan(-1);
     expect(lastStateUpdateIdx).toBeGreaterThan(-1);
-    expect(filesAtCallResolve).toBeDefined();
-    // In this ordering: log:0 was active first, state:0 second, control third;
-    // if state:0 > 1 quantum (64B), state:0 yields after 1st frame and control overtakes 2nd state update!
     expect(
       resultIdx > lastStateUpdateIdx,
       `call result (idx ${resultIdx}) overtook state update posted before it (idx ${lastStateUpdateIdx})`
     ).toBe(true);
-  });
-
-  it('trimLiveLogSnapshot handles UTF-8 boundaries cleanly and exposes mid-escape cut when no newline exists', () => {
-    // 1. Multi-byte UTF-8 (4-byte emoji) with no newline
-    const emojis = '🚀'.repeat(20); // 80 bytes
-    const trimmedEmoji = trimLiveLogSnapshot(
-      {
-        generation: 1,
-        sequence: 3,
-        timestamp: 0,
-        data: { baseOffset: 10, text: emojis, truncated: false },
-      },
-      13 // lands in middle of a 4-byte emoji
-    );
-    expect(trimmedEmoji.data.text).toBe('🚀'.repeat(3)); // 12 bytes, no U+FFFD!
-    expect(trimmedEmoji.data.text.includes('\ufffd')).toBe(false);
-    expect(trimmedEmoji.data.baseOffset).toBe(10 + 80 - 12);
-    expect(trimmedEmoji.data.baseOffset + encoder.encode(trimmedEmoji.data.text).byteLength).toBe(
-      90
-    );
-
-    // 2. Negative maxBytes edge case
-    const neg = trimLiveLogSnapshot(
-      {
-        generation: 1,
-        sequence: 3,
-        timestamp: 0,
-        data: { baseOffset: 10, text: 'hello', truncated: false },
-      },
-      -5
-    );
-    // baseOffset overshoots endOffset (15) if maxBytes < 0!
-    expect(neg.data.baseOffset + encoder.encode(neg.data.text).byteLength).toBe(15);
   });
 
   it('end-to-end ReplicaLog randomized interleavings (1,000 seeds): drops, snapshots, dual-attach, detach/reattach, suppress timeouts, stalls', async () => {

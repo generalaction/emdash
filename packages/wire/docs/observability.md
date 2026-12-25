@@ -2,7 +2,7 @@
 
 `@emdash/wire` exposes observability at the same boundaries that own runtime
 behavior: server calls, client calls, live topic attachment, mutation dedupe,
-live-client resyncs, transport messages, and scope cleanup.
+live-client resyncs, and transport messages.
 
 ## Ambient Logger
 
@@ -57,7 +57,6 @@ Hooks currently cover:
 - live model/log resync reasons and resync failures.
 - replica cursor-translation timeouts.
 - mutation dedupe hits.
-- scope cleanup errors.
 - transport connect/disconnect events.
 
 There are no bundled logger adapters: adapt the typed events to your logging or

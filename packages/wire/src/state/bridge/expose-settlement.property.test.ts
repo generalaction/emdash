@@ -2,7 +2,7 @@ import { ok } from '@emdash/shared';
 import fc from 'fast-check';
 import { describe, it } from 'vitest';
 import { z } from 'zod';
-import { liveModel, liveState, mutation } from '../../api';
+import { liveModel, liveState, mutation } from '../../rpc';
 import { cell, flushStateTurn, peek, revisionOf, type Revision } from '../core';
 import { settleAsync } from '../testing';
 import { expose } from './expose';

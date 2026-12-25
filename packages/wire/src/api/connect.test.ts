@@ -7,7 +7,8 @@ import { connect } from './connect';
 import { defineContract, procedure } from './define';
 import type { WireMessage, WireTransport } from './protocol';
 import { serve } from './serve';
-import { memoryTransportPair, reconnectingTransport } from './transports';
+import { memoryTransportPair } from './transports/memory';
+import { replaceableTransport } from './transports/replaceable';
 
 describe('connect', () => {
   it('disposes a logical connection without closing its transport', async () => {
@@ -38,7 +39,8 @@ describe('connect', () => {
     const pairs: ReturnType<typeof memoryTransportPair>[] = [];
     const serverDisposers: Unsubscribe[] = [];
     const callOrder: string[][] = [];
-    const transport = reconnectingTransport(async () => {
+    const transport = replaceableTransport();
+    const installCandidate = async () => {
       const pair = memoryTransportPair();
       const generationCalls: string[] = [];
       const controller = createController(contract, {
@@ -61,16 +63,16 @@ describe('connect', () => {
       } finally {
         handshakeConnection.dispose();
       }
-      return pair.left;
-    });
+      transport.install(pair.left);
+    };
     const stableClient = client(contract, connect(transport));
 
-    await transport.ready();
+    await installCandidate();
     await expect(stableClient.operation()).resolves.toBe('ready');
     expect(callOrder[0]).toEqual(['initialize:1.0.0', 'operation']);
 
     pairs[0]?.disconnect();
-    await transport.ready();
+    await installCandidate();
     await expect(stableClient.operation()).resolves.toBe('ready');
     expect(callOrder[1]).toEqual(['initialize:1.0.0', 'operation']);
 

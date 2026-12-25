@@ -62,7 +62,6 @@ describe('createScope', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]?.level).toBe('warn');
     expect(calls[0]?.message).toBe('scope cleanup failed');
-    expect(calls[0]?.message).not.toContain('wire');
   });
 
   it('routes cleanup failures to onCleanupError when provided', async () => {
@@ -128,7 +127,6 @@ describe('createScope', () => {
       await expect(run.exit).resolves.toEqual({ kind: 'failure', error: failure });
       expect(calls).toHaveLength(1);
       expect(calls[0]?.message).toBe('scope run failed');
-      expect(calls[0]?.message).not.toContain('wire');
       await scope.dispose();
     });
 
