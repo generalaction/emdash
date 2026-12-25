@@ -92,8 +92,10 @@ describe('AgentSkillsManager skill reads', () => {
           throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
         return '---\nname: Working\ndescription: okay\n---\n';
       },
+      write: async () => {},
+      delete: async () => {},
       exists: async () => false,
-    } as PluginFs;
+    };
     const deps = {
       agentHost: { fs, homeDir: '/home/test' },
       logger: noopLogger,

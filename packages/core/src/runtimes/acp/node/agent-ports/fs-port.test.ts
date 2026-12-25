@@ -11,7 +11,12 @@ describe('FsPort.readTextFile', () => {
     };
 
     await expect(
-      new FsPort({ fs }).readTextFile({ path: '/tmp/file', line: 2, limit: 2 })
+      new FsPort({ fs }).readTextFile({
+        sessionId: 'session-1',
+        path: '/tmp/file',
+        line: 2,
+        limit: 2,
+      })
     ).resolves.toEqual({ content: 'b\nc' });
   });
 });
