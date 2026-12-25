@@ -1,3 +1,4 @@
+import { Toaster } from '@emdash/ui/react/primitives';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render } from 'vitest-browser-react';
 import { page } from 'vitest/browser';
@@ -6,17 +7,12 @@ import { IntegrationAccountRows } from './IntegrationAccountsSection';
 import type { IntegrationItem } from './IntegrationsCard';
 
 const mocks = vi.hoisted(() => ({
-  toast: Object.assign(vi.fn(), { error: vi.fn() }),
   setDefault: vi.fn(),
   disconnect: vi.fn(),
   openModal: vi.fn(),
   countProjects: vi.fn(),
 }));
 
-vi.mock('@emdash/ui/react/primitives', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  useToast: () => ({ toast: mocks.toast }),
-}));
 vi.mock('@core/features/integrations/contributions/browser/integration-icon', () => ({
   IntegrationIcon: () => null,
 }));
@@ -54,35 +50,42 @@ afterEach(async () => {
   await cleanup();
 });
 
+async function renderRows() {
+  return await render(
+    <>
+      <IntegrationAccountRows integration={integration} accounts={accounts} />
+      <Toaster />
+    </>
+  );
+}
+
 describe('IntegrationAccountRows', () => {
   it('set default rejection shows an error', async () => {
     mocks.setDefault.mockRejectedValue(new Error('connection closed'));
-    await render(<IntegrationAccountRows integration={integration} accounts={accounts} />);
+    await renderRows();
 
     await page.getByLabelText('Set Home as default Linear account').last().click();
 
-    await expect
-      .poll(() => mocks.toast.error.mock.calls)
-      .toEqual([['Unable to update default account', { description: 'connection closed' }]]);
-    expect(mocks.toast).not.toHaveBeenCalled();
+    await expect.element(page.getByText('Unable to update default account')).toBeInTheDocument();
+    await expect.element(page.getByText('connection closed')).toBeInTheDocument();
+    expect(page.getByText('Default Linear account updated').query()).toBeNull();
   });
 
   it('remove rejection shows an error', async () => {
     mocks.disconnect.mockRejectedValue(new Error('connection closed'));
-    await render(<IntegrationAccountRows integration={integration} accounts={accounts} />);
+    await renderRows();
 
     await page.getByLabelText('Remove Home').last().click();
 
-    await expect
-      .poll(() => mocks.toast.error.mock.calls)
-      .toEqual([['Unable to remove account', { description: 'connection closed' }]]);
-    expect(mocks.toast).not.toHaveBeenCalled();
+    await expect.element(page.getByText('Unable to remove account')).toBeInTheDocument();
+    await expect.element(page.getByText('connection closed')).toBeInTheDocument();
+    expect(page.getByText('Linear account removed').query()).toBeNull();
   });
 
   it('notes when project usage cannot be checked', async () => {
     mocks.countProjects.mockRejectedValue(new Error('connection closed'));
     mocks.openModal.mockResolvedValue({ success: false });
-    await render(<IntegrationAccountRows integration={integration} accounts={accounts} />);
+    await renderRows();
 
     await page.getByLabelText('Remove Home').last().click();
 
@@ -94,9 +97,7 @@ describe('IntegrationAccountRows', () => {
   });
 
   it('does not nest account action buttons', async () => {
-    const { container } = await render(
-      <IntegrationAccountRows integration={integration} accounts={accounts} />
-    );
+    const { container } = await renderRows();
 
     expect(container.querySelectorAll('[aria-label="Remove Home"]')).toHaveLength(1);
     expect(container.querySelector('button button')).toBeNull();

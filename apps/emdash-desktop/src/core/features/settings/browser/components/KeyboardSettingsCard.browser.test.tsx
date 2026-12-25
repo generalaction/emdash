@@ -1,21 +1,18 @@
+import { Toaster } from '@emdash/ui/react/primitives';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render } from 'vitest-browser-react';
+import { page } from 'vitest/browser';
 import { keybindingService } from '@core/primitives/keybindings/browser';
 import { queryClient } from '@core/primitives/query/browser/query-client';
 import KeyboardSettingsCard from './KeyboardSettingsCard';
 
 const mocks = vi.hoisted(() => ({
-  toast: Object.assign(vi.fn(), { error: vi.fn() }),
   getWithMeta: vi.fn(),
   update: vi.fn(),
   resetField: vi.fn(),
 }));
 
-vi.mock('@emdash/ui/react/primitives', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  toast: mocks.toast,
-}));
 vi.mock('@core/services/settings/api/client', () => ({
   getAppSettingsClient: async () => ({
     getWithMeta: mocks.getWithMeta,
@@ -47,6 +44,7 @@ async function renderFirstRow() {
   const { container } = await render(
     <QueryClientProvider client={queryClient}>
       <KeyboardSettingsCard />
+      <Toaster />
     </QueryClientProvider>
   );
   const row = container.querySelector<HTMLElement>('[class*="group/shortcut"]')!;
@@ -71,28 +69,29 @@ async function recordShortcut({ row, recordButton }: Awaited<ReturnType<typeof r
   await expect.poll(() => mocks.update.mock.calls.length).toBe(1);
 }
 
+async function expectSaveError(confirmation: string) {
+  await expect.element(page.getByText('Unable to save shortcut')).toBeInTheDocument();
+  await expect.element(page.getByText('disk full')).toBeInTheDocument();
+  expect(page.getByText(confirmation).query()).toBeNull();
+}
+
 describe('KeyboardSettingsCard', () => {
   it('reports a failed shortcut save', async () => {
     mocks.update.mockRejectedValue(new Error('disk full'));
     await recordShortcut(await renderFirstRow());
 
-    await expect
-      .poll(() => mocks.toast.error.mock.calls)
-      .toEqual([['Unable to save shortcut', { description: 'disk full' }]]);
-    expect(mocks.toast).not.toHaveBeenCalled();
+    await expectSaveError('Shortcut updated');
   });
 
   it('confirms a shortcut only after it is saved', async () => {
     let finishSave!: () => void;
     mocks.update.mockReturnValue(new Promise<void>((resolve) => (finishSave = resolve)));
     await recordShortcut(await renderFirstRow());
-    expect(mocks.toast).not.toHaveBeenCalled();
+    expect(page.getByText('Shortcut updated').query()).toBeNull();
 
     finishSave();
 
-    await expect
-      .poll(() => mocks.toast.mock.calls.map(([title]) => title))
-      .toEqual(['Shortcut updated']);
+    await expect.element(page.getByText('Shortcut updated')).toBeInTheDocument();
   });
 
   it('reports a failed shortcut removal', async () => {
@@ -101,8 +100,7 @@ describe('KeyboardSettingsCard', () => {
 
     row.querySelector<HTMLElement>('[aria-label="Remove shortcut"]')!.click();
 
-    await expect.poll(() => mocks.toast.error.mock.calls.length).toBe(1);
-    expect(mocks.toast).not.toHaveBeenCalled();
+    await expectSaveError('Shortcut removed');
   });
 
   it('does not nest the reset and remove buttons', async () => {
@@ -121,7 +119,6 @@ describe('KeyboardSettingsCard', () => {
 
     row.querySelector<HTMLElement>('[aria-label="Reset to default"]')!.click();
 
-    await expect.poll(() => mocks.toast.error.mock.calls.length).toBe(1);
-    expect(mocks.toast).not.toHaveBeenCalled();
+    await expectSaveError('Shortcut reset');
   });
 });
