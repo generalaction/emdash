@@ -17,6 +17,7 @@ import { hostFileRefFromNativePath } from '@core/primitives/desktop-runtime/api'
 import { formatBytes } from '@core/primitives/formatting/browser/formatBytes';
 import { HEAD_REF, type GitRef } from '@core/primitives/git/api';
 import { gitRefToString } from '@core/primitives/git/api';
+import { diffSideSpecs } from '../stores/diff-facets';
 
 interface ImageDiffViewProps {
   projectId: string;
@@ -34,6 +35,9 @@ type SideState =
   | { status: 'error'; message: string };
 
 type Side = 'original' | 'modified';
+
+const LOADING: SideState = { status: 'loading' };
+const LOAD_FAILED: SideState = { status: 'error', message: 'Failed to load image' };
 
 function unavailableMessage(reason: UnavailableReason): string {
   switch (reason) {
@@ -67,7 +71,7 @@ function downloadErrorState(error: { type: string }): SideState {
     case 'resolution_failed':
       return { status: 'unavailable', reason: 'git-error' };
     default:
-      return { status: 'error', message: 'Failed to load image' };
+      return LOAD_FAILED;
   }
 }
 
@@ -134,8 +138,7 @@ async function loadFromDisk(
 }
 
 function loadOriginal(workspaceId: string, activeFile: ActiveFile): Promise<SideState> {
-  const ref: GitRef = activeFile.group === 'staged' ? HEAD_REF : activeFile.originalRef;
-  return loadFromRef(workspaceId, activeFile.path, ref);
+  return loadFromRef(workspaceId, activeFile.path, diffSideSpecs(activeFile).original.ref);
 }
 
 function loadModified(
@@ -262,12 +265,10 @@ export const ImageDiffView = observer(function ImageDiffView({
   const reactiveRevision =
     activeFile.group === 'disk' || activeFile.group === 'staged' ? git.statusRevision : 0;
 
-  const placeholder: SideState = { status: 'loading' };
-
   const originalQuery = useQuery({
     queryKey: ['image-diff', 'original', projectId, workspaceId, fileKey, reactiveRevision],
     queryFn: () => loadOriginal(workspaceId, activeFile),
-    placeholderData: placeholder,
+    placeholderData: LOADING,
     staleTime: Infinity,
   });
 
@@ -280,12 +281,12 @@ export const ImageDiffView = observer(function ImageDiffView({
         workspace.sshConnectionId,
         activeFile
       ),
-    placeholderData: placeholder,
+    placeholderData: LOADING,
     staleTime: Infinity,
   });
 
-  const original = originalQuery.data ?? placeholder;
-  const modified = modifiedQuery.data ?? placeholder;
+  const original = originalQuery.data ?? (originalQuery.isError ? LOAD_FAILED : LOADING);
+  const modified = modifiedQuery.data ?? (modifiedQuery.isError ? LOAD_FAILED : LOADING);
 
   return (
     <div className="flex h-full min-h-0 w-full">
