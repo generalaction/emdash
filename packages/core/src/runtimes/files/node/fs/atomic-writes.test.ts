@@ -1,4 +1,4 @@
-import { promises as fs } from 'node:fs';
+import { constants, promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { ok } from '@emdash/shared';
@@ -15,7 +15,13 @@ import type { IWatchService } from '#services/fs-watch/api';
 type Call = (...args: string[]) => Promise<void>;
 const disk = vi.hoisted(() => ({
   full: false,
+  // Other programs use up whatever space is freed: a file can no longer grow.
+  noGrowth: false,
+  // What happened to the content of open files, in order.
+  calls: [] as string[],
+  beforeOpen: null as ((filePath: string, flags: unknown) => Promise<void>) | null,
   beforeWrite: null as Call | null,
+  sync: null as Call | null,
   link: null as Call | null,
   rename: null as Call | null,
 }));
@@ -26,9 +32,12 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return {
     ...actual,
     open: async (...args: Parameters<typeof actual.open>) => {
+      await disk.beforeOpen?.(String(args[0]), args[1]);
       const handle = await actual.open(...args);
       const writeFile = handle.writeFile.bind(handle);
       const write = handle.write.bind(handle) as (...input: unknown[]) => Promise<unknown>;
+      const sync = handle.sync.bind(handle);
+      const truncate = handle.truncate.bind(handle);
       let failed = false;
       return Object.assign(handle, {
         writeFile: async (data: Uint8Array) => {
@@ -39,10 +48,21 @@ vi.mock('node:fs/promises', async (importOriginal) => {
         },
         // Once a write has failed, rewriting the blocks the file already has succeeds.
         write: async (data: Uint8Array, offset: number, length: number, position: number) => {
+          disk.calls.push('write');
+          if (disk.noGrowth && position + length > (await handle.stat()).size) throw noSpace();
           if (!disk.full || failed) return write(data, offset, length, position);
           failed = true;
           await write(data, offset, Math.floor(length / 2), position);
           throw noSpace();
+        },
+        sync: async () => {
+          disk.calls.push('sync');
+          await disk.sync?.();
+          await sync();
+        },
+        truncate: async (length?: number) => {
+          disk.calls.push('truncate');
+          await truncate(length);
         },
       });
     },
@@ -51,6 +71,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   };
 });
 
+const { O_RDWR, O_WRONLY } = constants;
 const OLD = 'old content that must survive\n';
 const NEW = 'new content, long enough to be cut in half by a failure\n';
 const NO_SPACE = { type: 'io', message: expect.stringMatching(/ENOSPC/u) };
@@ -67,7 +88,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  Object.assign(disk, { full: false, beforeWrite: null, link: null, rename: null });
+  Object.assign(disk, { full: false, noGrowth: false, calls: [], beforeOpen: null });
+  Object.assign(disk, { beforeWrite: null, sync: null, link: null, rename: null });
   await runtime.dispose();
   await fs.chmod(root, 0o755);
   await fs.rm(root, { recursive: true, force: true });
@@ -112,6 +134,80 @@ describe('fs.upload', () => {
     expect(await upload(NEW)).toMatchObject({ error: { type: 'already-exists' } });
     expect(await read()).toBe('theirs\n');
     expect(await entries()).toEqual(['file.txt']);
+  });
+
+  it('overwrites a file another program creates during the upload', async () => {
+    disk.link = async (from, to) => {
+      disk.link = null;
+      await fs.writeFile(to, 'theirs\n');
+      await fs.link(from, to);
+    };
+    expect(await upload(NEW, true)).toMatchObject({ success: true });
+    expect(await read()).toBe(NEW);
+    expect(await entries()).toEqual(['file.txt']);
+  });
+
+  it('refuses a directory or symbolic link another program creates during the upload', async () => {
+    disk.link = async (from, to) => {
+      await fs.mkdir(to);
+      await fs.link(from, to);
+    };
+    expect(await upload(NEW, true)).toMatchObject({ error: { type: 'is-a-directory' } });
+    expect(await entries()).toEqual(['file.txt']);
+    await fs.rmdir(file);
+
+    const target = path.join(root, 'target.txt');
+    await fs.writeFile(target, OLD);
+    if (!(await tryLink(target, file))) return;
+    await fs.rm(file);
+    disk.link = async (from, to) => {
+      await fs.symlink(target, to, 'file');
+      await fs.link(from, to);
+    };
+    expect(await upload(NEW, true)).toMatchObject({ error: { type: 'invalid-path' } });
+    expect((await fs.lstat(file)).isSymbolicLink()).toBe(true);
+    expect(await fs.readFile(target, 'utf8')).toBe(OLD);
+    expect(await entries()).toEqual(['file.txt', 'target.txt']);
+  });
+
+  it('creates the file when another program removes it just before it is overwritten', async () => {
+    await fs.writeFile(file, OLD);
+    disk.beforeOpen = async () => {
+      disk.beforeOpen = null;
+      await fs.rm(file);
+    };
+    expect(await upload(NEW, true)).toMatchObject({ success: true });
+    expect(await read()).toBe(NEW);
+    expect(await entries()).toEqual(['file.txt']);
+  });
+
+  it('gives up when the file keeps appearing and disappearing', async () => {
+    let calls = 0;
+    disk.link = async () => {
+      calls += 1;
+      throw failure('EEXIST');
+    };
+    expect(await upload(NEW, true)).toMatchObject({ error: { type: 'already-exists' } });
+    expect(calls).toBe(3);
+    expect(await entries()).toEqual([]);
+  });
+
+  it('does not write through a symbolic link that replaces the file', async () => {
+    const target = path.join(root, 'target.txt');
+    await fs.writeFile(target, OLD);
+    await fs.writeFile(file, OLD);
+    await fs.link(file, path.join(root, 'other.txt'));
+    if (!(await tryLink(target, path.join(root, 'probe'))) || process.platform === 'win32') return;
+    let opens = 0;
+    disk.beforeOpen = async () => {
+      opens += 1;
+      if (opens !== 2) return;
+      await fs.rm(file);
+      await fs.symlink(target, file);
+    };
+    expect(await upload(NEW, true)).toMatchObject({ success: false });
+    expect(opens).toBe(2);
+    expect(await fs.readFile(target, 'utf8')).toBe(OLD);
   });
 
   it('creates files where hard links are not supported', async () => {
@@ -201,16 +297,43 @@ describe('fs.writeFile and content writes', () => {
       if (calls < 3) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
       await fs.rename(from, to);
     };
-    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
-    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
-    try {
-      expect(await write(NEW)).toMatchObject({ success: true });
-    } finally {
-      Object.defineProperty(process, 'platform', platform);
-    }
+    expect(await onWindows(() => write(NEW))).toMatchObject({ success: true });
     expect(calls).toBe(3);
     expect(await read()).toBe(NEW);
     expect((await fs.stat(file)).ino).not.toBe(ino);
+    expect(await entries()).toEqual(['file.txt']);
+  });
+
+  it('keeps an edit another program makes between retries on Windows', async () => {
+    await fs.writeFile(file, OLD);
+    const etag = await currentEtag();
+    let calls = 0;
+    disk.rename = async (from, to) => {
+      calls += 1;
+      if (calls > 1) return fs.rename(from, to);
+      await fs.writeFile(file, 'their edit\n');
+      throw failure('EPERM');
+    };
+    const result = await onWindows(() => write(NEW, etag));
+    expect(result).toMatchObject({ error: { type: 'etag-mismatch' } });
+    expect(calls).toBe(1);
+    expect(await read()).toBe('their edit\n');
+    expect(await entries()).toEqual(['file.txt']);
+  });
+
+  it('retries on Windows when the file cannot be checked for edits yet', async () => {
+    await fs.writeFile(file, OLD);
+    const etag = await currentEtag();
+    let refused = 0;
+    disk.beforeOpen = async (filePath, flags) => {
+      const readOnly = typeof flags === 'number' && (flags & (O_RDWR | O_WRONLY)) === 0;
+      if (filePath !== file || !readOnly || refused === 2) return;
+      refused += 1;
+      throw failure('EBUSY');
+    };
+    expect(await onWindows(() => write(NEW, etag))).toMatchObject({ success: true });
+    expect(refused).toBe(2);
+    expect(await read()).toBe(NEW);
     expect(await entries()).toEqual(['file.txt']);
   });
 
@@ -236,6 +359,32 @@ describe('fs.writeFile and content writes', () => {
     expect(await fs.readFile(other, 'utf8')).toBe(await read());
     expect((await fs.stat(file)).nlink).toBe(2);
     expect(await entries()).toEqual(['file.txt', 'other.txt']);
+  });
+
+  it('keeps the space of a longer old content until the new content is on disk', async () => {
+    await fs.writeFile(file, OLD.repeat(9));
+    await fs.link(file, path.join(root, 'other.txt'));
+    disk.sync = async () => {
+      disk.sync = null;
+      disk.noGrowth = true;
+      expect(disk.calls).toEqual(['write', 'sync']);
+      throw failure('EIO');
+    };
+    expect(await write(NEW)).toMatchObject({ error: { type: 'io', message: 'EIO' } });
+    expect(await read()).toBe(OLD.repeat(9));
+  });
+
+  it('restores a longer old content when shortening the file fails', async () => {
+    await fs.writeFile(file, OLD.repeat(9));
+    await fs.link(file, path.join(root, 'other.txt'));
+    disk.sync = async () => {
+      if (!disk.calls.includes('truncate')) return;
+      disk.sync = null;
+      expect(disk.calls).toEqual(['write', 'sync', 'truncate', 'sync']);
+      throw failure('EIO');
+    };
+    expect(await write(NEW)).toMatchObject({ error: { type: 'io', message: 'EIO' } });
+    expect(await read()).toBe(OLD.repeat(9));
   });
 
   it.each(['done', 'failed'])(
@@ -277,6 +426,25 @@ describe.skipIf(!posixUser)('permissions', () => {
     expect(await entries()).toEqual(['file.txt']);
   });
 
+  it.each(['a rename', 'a hard link', 'a read-only directory'])(
+    'upload overwrites a write-only file (%s)',
+    async (situation) => {
+      await fs.writeFile(file, OLD.repeat(9));
+      if (situation === 'a hard link') await fs.link(file, path.join(root, 'other.txt'));
+      await fs.chmod(file, 0o200);
+      if (situation === 'a read-only directory') await fs.chmod(root, 0o555);
+      const { ino } = await fs.stat(file);
+
+      expect(await write(NEW)).toMatchObject({ error: { type: 'permission-denied' } });
+      expect(await upload(NEW, true)).toMatchObject({ success: true });
+      const after = await fs.stat(file);
+      expect(after.mode & 0o7777).toBe(0o200);
+      expect(after.ino === ino).toBe(situation !== 'a rename');
+      await fs.chmod(file, 0o600);
+      expect(await read()).toBe(NEW);
+    }
+  );
+
   it.each(['upload', 'write'] as const)(
     '%s changes a writable file in a read-only directory',
     async (method) => {
@@ -301,6 +469,26 @@ function upload(content: string, overwrite = false) {
 function write(content: string, etag?: string) {
   const precondition = etag ? ({ kind: 'etag', etag } as const) : ({ kind: 'overwrite' } as const);
   return runtime.fs.writeFile({ path: runtimeRoot(file), content, precondition });
+}
+
+async function currentEtag(): Promise<string> {
+  const result = await runtime.fs.contentEtag({ path: runtimeRoot(file) });
+  if (!result.success) throw new Error(result.error.type);
+  return result.data.etag;
+}
+
+async function onWindows<T>(run: () => Promise<T>): Promise<T> {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
+  try {
+    return await run();
+  } finally {
+    Object.defineProperty(process, 'platform', platform);
+  }
+}
+
+function failure(code: string): Error {
+  return Object.assign(new Error(code), { code });
 }
 
 /** Saves the way the editor does: through the live content model, against the ETag it shows. */

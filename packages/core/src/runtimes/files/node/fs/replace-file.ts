@@ -36,20 +36,23 @@ export async function createFileWithContent(filePath: string, bytes: Uint8Array)
  *
  * The new content is renamed into place from a temporary sibling with the same owner and mode.
  * Where that would detach a hard link or change the owner, or the directory does not allow it,
- * the file is written in place and its old content put back if that fails.
+ * the file is written in place and its old content put back if that fails. A file that can only be
+ * written, not read, has no old content to put back.
  *
- * With `ifUnchanged`, returns false without writing if the file is no longer `current`.
+ * With `ifUnchanged`, returns false without writing if the file is no longer `current`. With
+ * `noFollow`, writing in place fails if the file has become a symbolic link.
  */
 export async function replaceFileContent(
   filePath: string,
   current: Stats,
   bytes: Uint8Array,
-  options: { ifUnchanged?: boolean } = {}
+  options: { ifUnchanged?: boolean; noFollow?: boolean } = {}
 ): Promise<boolean> {
   const expected = options.ifUnchanged ? current : null;
   const outcome =
     current.nlink > 1 ? 'refused' : await replaceByRename(filePath, current, bytes, expected);
-  return outcome === 'refused' ? overwriteInPlace(filePath, bytes, expected) : outcome === 'done';
+  if (outcome !== 'refused') return outcome === 'done';
+  return overwriteInPlace(filePath, bytes, expected, options.noFollow ? constants.O_NOFOLLOW : 0);
 }
 
 async function replaceByRename(
@@ -61,10 +64,13 @@ async function replaceByRename(
   const temporaryPath = temporarySibling(filePath);
   try {
     if (!(await writeReplacement(temporaryPath, current, bytes))) return 'refused';
-    if (expected && !(await isUnchanged(filePath, expected))) return 'changed';
     try {
-      await retryWindowsTransient(() => rename(temporaryPath, filePath));
-      return 'done';
+      return await retryWindowsTransient(async () => {
+        // Before every attempt: the program holding the file may have saved an edit meanwhile.
+        if (expected && !(await isUnchanged(filePath, expected))) return 'changed';
+        await rename(temporaryPath, filePath);
+        return 'done';
+      });
     } catch (error) {
       // For example a file that is itself a mount point, or another user's in a sticky directory.
       if (REPLACE_REFUSED.has(errorCode(error))) return 'refused';
@@ -109,24 +115,41 @@ async function writeReplacement(
 async function overwriteInPlace(
   filePath: string,
   bytes: Uint8Array,
-  expected: Stats | null
+  expected: Stats | null,
+  extraFlags: number
 ): Promise<boolean> {
-  const handle = await open(filePath, constants.O_RDWR | constants.O_NONBLOCK);
+  const flags = constants.O_NONBLOCK | extraFlags;
+  let readable = true;
+  const handle = await open(filePath, constants.O_RDWR | flags).catch((error: unknown) => {
+    if (expected || !['EACCES', 'EPERM'].includes(errorCode(error))) throw error;
+    readable = false;
+    return open(filePath, constants.O_WRONLY | flags);
+  });
   try {
     if (expected && !sameVersion(await handle.stat(), expected)) return false;
-    const original = await handle.readFile();
+    const original = readable ? await handle.readFile() : null;
     try {
       await writeFromStart(handle, bytes);
       await flush(handle);
+      // Only now give up the space of a longer old content, which putting it back would need.
+      if ((await handle.stat()).size > bytes.byteLength) {
+        await handle.truncate(bytes.byteLength);
+        await flush(handle);
+      }
     } catch (error) {
-      // Not truncated yet unless the write succeeded, so the old content still has its space.
-      await writeFromStart(handle, original).catch(() => {});
+      if (original) await restore(handle, original).catch(() => {});
       throw error;
     }
     return true;
   } finally {
     await handle.close();
   }
+}
+
+async function restore(handle: FileHandle, original: Uint8Array): Promise<void> {
+  await writeFromStart(handle, original);
+  await handle.truncate(original.byteLength);
+  await flush(handle);
 }
 
 async function writeFromStart(handle: FileHandle, bytes: Uint8Array): Promise<void> {
@@ -140,7 +163,6 @@ async function writeFromStart(handle: FileHandle, bytes: Uint8Array): Promise<vo
     );
     position += bytesWritten;
   }
-  await handle.truncate(bytes.byteLength);
 }
 
 /** Creates a file that must not exist yet, and removes it again if its content can't be written. */
@@ -196,7 +218,7 @@ async function removeQuietly(filePath: string): Promise<void> {
  * On Windows, renaming or removing a file that another program briefly holds open (an editor,
  * antivirus, the indexer) fails; retry a few times over about 400 ms.
  */
-async function retryWindowsTransient(operation: () => Promise<void>): Promise<void> {
+async function retryWindowsTransient<T>(operation: () => Promise<T>): Promise<T> {
   for (let attempt = 1; ; attempt += 1) {
     try {
       return await operation();
