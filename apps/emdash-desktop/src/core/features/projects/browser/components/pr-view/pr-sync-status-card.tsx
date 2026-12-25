@@ -112,7 +112,7 @@ export const PrSyncStatusCard = observer(function PrSyncStatusCard({
       (!canCancelHistory || state?.kind === 'history') && state?.total != null && state.total > 0;
     return (
       <SyncStatusCard
-        icon={<Loader2 className="text-muted-foreground size-3.5 shrink-0 animate-spin" />}
+        icon={<Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" />}
         label={kindLabel}
         content={
           hasProgress

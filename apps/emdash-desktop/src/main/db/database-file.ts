@@ -14,6 +14,9 @@ export function copySqliteDatabase(sourcePath: string, destinationPath: string):
   try {
     source.pragma('busy_timeout = 5000');
     source.exec(`VACUUM INTO ${quoteSqliteString(destinationPath)}`);
+  } catch (error) {
+    fs.rmSync(destinationPath, { force: true });
+    throw error;
   } finally {
     source.close();
   }
@@ -38,14 +41,22 @@ export function resolveDefaultDatabasePath(userDataPath: string): string {
   fs.mkdirSync(userDataPath, { recursive: true });
 
   const currentPath = join(userDataPath, CURRENT_DB_FILENAME);
+  const temporaryPath = `${currentPath}.tmp`;
+  fs.rmSync(temporaryPath, { force: true });
   if (fs.existsSync(currentPath)) {
     return currentPath;
   }
 
   const previousPath = join(userDataPath, PREVIOUS_DB_FILENAME);
   if (fs.existsSync(previousPath)) {
-    copySqliteDatabase(previousPath, currentPath);
-    clearCopiedAppSecrets(currentPath);
+    try {
+      copySqliteDatabase(previousPath, temporaryPath);
+      clearCopiedAppSecrets(temporaryPath);
+      fs.renameSync(temporaryPath, currentPath);
+    } catch (error) {
+      fs.rmSync(temporaryPath, { force: true });
+      throw error;
+    }
   }
 
   return currentPath;

@@ -272,11 +272,12 @@ export class AutomationRunStore {
       .where(
         and(
           eq(automationRuns.automationId, automationId),
+          eq(automationRuns.status, 'skipped'),
           isNotNull(automationRuns.scheduledAt),
-          sql`json_extract(${automationRuns.payload}, '$.triggerKind') = 'cron'`,
-          sql`json_extract(${automationRuns.payload}, '$.error.code') = 'cancelled'`,
-          sql`json_extract(${automationRuns.payload}, '$.configSnapshot.schedule.expr') = ${schedule.expr}`,
-          sql`json_extract(${automationRuns.payload}, '$.configSnapshot.schedule.tz') = ${schedule.tz}`
+          sql`CASE WHEN json_valid(${automationRuns.payload}) THEN json_extract(${automationRuns.payload}, '$.triggerKind') END = 'cron'`,
+          sql`CASE WHEN json_valid(${automationRuns.payload}) THEN json_extract(${automationRuns.payload}, '$.error.code') END = 'cancelled'`,
+          sql`CASE WHEN json_valid(${automationRuns.payload}) THEN json_extract(${automationRuns.payload}, '$.configSnapshot.schedule.expr') END = ${schedule.expr}`,
+          sql`CASE WHEN json_valid(${automationRuns.payload}) THEN json_extract(${automationRuns.payload}, '$.configSnapshot.schedule.tz') END = ${schedule.tz}`
         )
       )
       .orderBy(desc(automationRuns.scheduledAt))

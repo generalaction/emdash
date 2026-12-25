@@ -1,4 +1,4 @@
-import { waitFor } from '@emdash/shared/testing';
+import { createManualClock, waitFor } from '@emdash/shared/testing';
 import { describe, expect, it, vi } from 'vitest';
 import {
   BLOB_CHUNK_SIZE,
@@ -8,7 +8,7 @@ import {
   createBlobConsumer,
   createBlobProducer,
 } from './blob-channel';
-import type { WireMessage, WireTransport } from './protocol';
+import { WireError, type WireMessage, type WireTransport } from './protocol';
 
 describe('createBlobConsumer', () => {
   it('requests initial credit and tops up after consumed chunks', async () => {
@@ -161,6 +161,36 @@ describe('createBlobProducer', () => {
     producer.grant(1);
 
     await waitFor(() => returned.mock.calls.length === 1);
+  });
+
+  it('idle producer fails the consumer', async () => {
+    const clock = createManualClock();
+    const posts: WireMessage[] = [];
+    const consumer = createBlobConsumer({ channel: 'c', post: (message) => posts.push(message) });
+    const producer = createBlobProducer({
+      channel: 'c',
+      source: sourceChunks(1),
+      post: (message) => {
+        posts.push(message);
+        if (message.kind === 'blob-error') {
+          consumer.fail(new WireError(message.error.code, message.error.message));
+        }
+      },
+      clock,
+    });
+    const pending = consumer.bytes();
+
+    await clock.advanceBy(30_000);
+    await expect(pending).rejects.toMatchObject({ code: 'TIMEOUT' });
+    expect(
+      posts.some(
+        (message) =>
+          message.kind === 'blob-error' &&
+          message.channel === 'c' &&
+          message.error.code === 'TIMEOUT'
+      )
+    ).toBe(true);
+    producer.close();
   });
 });
 

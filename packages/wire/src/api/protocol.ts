@@ -42,7 +42,7 @@ export type WireAttachMessage = {
 export type WireDetachMessage = {
   kind: 'detach';
   topic: string;
-  /** Old clients omit this and retain topic-only detach semantics. */
+  /** Clients may omit this for compatibility; servers only detach a matching stamped attachment. */
   attachId?: string;
 };
 

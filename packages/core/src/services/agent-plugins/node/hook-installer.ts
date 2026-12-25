@@ -107,10 +107,14 @@ export class AgentHookInstaller {
         providerId: params.providerId,
         roots,
         isInstalled: async () =>
-          everyAsync(roots, (root) => behavior.getHooksInstalled(createLocalPluginFs(root))),
+          everyAsync(roots, (root) =>
+            behavior.getHooksInstalled(
+              createLocalPluginFs(root, { followLinks: descriptor.scope === 'global' })
+            )
+          ),
         install: async () => {
           for (const root of roots) {
-            const fs = createLocalPluginFs(root);
+            const fs = createLocalPluginFs(root, { followLinks: descriptor.scope === 'global' });
             if (!(await behavior.getHooksInstalled(fs))) {
               await behavior.writeHooks(fs, []);
             }
@@ -128,7 +132,7 @@ export class AgentHookInstaller {
       if (!root) return null;
       const scope: PluginScope =
         descriptor.scope === 'global' ? { kind: 'global' } : { kind: 'workspace', path: root };
-      const fs = createLocalPluginFs(root);
+      const fs = createLocalPluginFs(root, { followLinks: descriptor.scope === 'global' });
       return {
         providerId: params.providerId,
         roots: [root],

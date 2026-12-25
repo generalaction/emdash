@@ -666,22 +666,6 @@ describe('topic attachment compatibility', () => {
     }
   });
 
-  it('accepts an unstamped detach from an old client', async () => {
-    const h = harness();
-    try {
-      const detach = await h.connection.attach(topic, () => {});
-      const attachId = attachIdAt(h, 0);
-      detach();
-      expect(h.pair.clientToServer.sent).toContainEqual({ kind: 'detach', topic, attachId });
-
-      await h.connection.attach(topic, () => {});
-      h.pair.client.post({ kind: 'detach', topic });
-      expect(h.subscriptions[1].active).toBe(false);
-    } finally {
-      h.close();
-    }
-  });
-
   it('does not share a live topic between two connections on one transport', async () => {
     const h = harness();
     const second = connect(h.pair.client, { callTimeoutMs: 0 });
