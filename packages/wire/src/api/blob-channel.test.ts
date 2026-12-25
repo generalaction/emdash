@@ -166,19 +166,18 @@ describe('createBlobProducer', () => {
   it('idle producer fails the consumer', async () => {
     const clock = createManualClock();
     const posts: WireMessage[] = [];
-    let consumer: ReturnType<typeof createBlobConsumer> | undefined;
+    const consumer = createBlobConsumer({ channel: 'c', post: (message) => posts.push(message) });
     const producer = createBlobProducer({
       channel: 'c',
       source: sourceChunks(1),
       post: (message) => {
         posts.push(message);
         if (message.kind === 'blob-error') {
-          consumer?.fail(new WireError(message.error.code, message.error.message));
+          consumer.fail(new WireError(message.error.code, message.error.message));
         }
       },
       clock,
     });
-    consumer = createBlobConsumer({ channel: 'c', post: (message) => posts.push(message) });
     const pending = consumer.bytes();
 
     await clock.advanceBy(30_000);

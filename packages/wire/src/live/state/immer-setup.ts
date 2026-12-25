@@ -14,10 +14,6 @@ const produceWithPatches: typeof import('immer').produceWithPatches =
 
 export { applyPatches, produce, produceWithPatches, type Patch };
 
-// Structural declaration keeps this browser-reachable file free of node
-// ambient types; the typeof guard already handles environments without it.
-declare const process: { env: Record<string, string | undefined> } | undefined;
-
 function createConfiguredImmer(): Immer {
   // Immer registers its RFC-6902 patch plugin at module scope. Run that
   // registration while constructing the instance whose methods we export.
