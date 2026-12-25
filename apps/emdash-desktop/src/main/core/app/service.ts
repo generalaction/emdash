@@ -767,7 +767,7 @@ export const WINDOWS_CALL_PATIENCE_MS = 250;
 /** How long a drive or share that did not answer is skipped. */
 export const WINDOWS_DEAD_ENTRY_MS = 60_000;
 /** File system calls the lookup may have running and waited for. */
-export const WINDOWS_LOOKUP_CALLS = 2;
+const WINDOWS_LOOKUP_CALLS = 2;
 /** Stuck calls up to which a call on a drive or share other than the system drive starts. */
 export const WINDOWS_STUCK_CALLS = 2;
 /** Stuck plus running calls, app-wide; one file system worker stays free for the app. */

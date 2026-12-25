@@ -66,8 +66,10 @@ describe('TuiAgentStatusBridge', () => {
     expect(mocks.resetToIdle).not.toHaveBeenCalledWith({ conversationId: 'stale-local' });
 
     fixture.bridge.detachHost(remote);
+    // Detaching ends the subscription asynchronously; an update set in the same turn still applies.
+    await drain();
     remoteRuntime.agentStates.model.states.list.set({ remote: state('remote', 'completed') });
-    await Promise.resolve();
+    await drain();
     expect(mocks.applySignal).not.toHaveBeenCalled();
     await fixture.dispose();
   });
@@ -108,6 +110,13 @@ describe('TuiAgentStatusBridge', () => {
     await fixture.dispose();
   });
 });
+
+/** Lets every delivery that is already on its way arrive. */
+async function drain(): Promise<void> {
+  for (let turn = 0; turn < 20; turn++) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+}
 
 function createBridge(runtimes: Map<string, ReturnType<typeof createRuntime>>) {
   let workerStateListener: ((state: WireWorkerState) => void) | undefined;
