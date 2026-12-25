@@ -1,14 +1,7 @@
 import type { SerializedError } from '@emdash/shared';
 import { z } from 'zod';
-import type { Patch } from '../state/immer-setup';
 
-export type { Patch };
-
-export const liveLogDeltaSchema = z.object({
-  chunk: z.string(),
-});
-
-export type LiveLogDelta = z.infer<typeof liveLogDeltaSchema>;
+export type LiveLogDelta = { chunk: string };
 
 export const eventStreamDeltaSchema = z.object({
   event: z.unknown(),

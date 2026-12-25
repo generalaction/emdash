@@ -6,11 +6,10 @@ import type { LiveUpdate } from '../../api/channel';
 import type { LiveClientHandle, LiveModelClientHandle } from '../../api/client';
 import { defineContract, liveModel, liveState, mutation } from '../../api/define';
 import { expose } from '../../state/bridge/expose';
-import { cell, snapshot } from '../../state/core';
+import { cell } from '../../state/core';
 import { createTestWire } from '../../testing';
 import { LiveStateSource } from '../state/source';
 import type { ReplicaInstance } from './instance';
-import type { LiveModelProvider } from './provider';
 import { createLiveModelReplicaCache } from './replica';
 
 const keySchema = z.object({ id: z.string() });
@@ -77,35 +76,6 @@ describe('createLiveModelReplicaCache', () => {
     expect(replica.peek(key)).toBe(instance);
 
     await lease.release();
-    await replica.dispose();
-  });
-
-  it('serves cached replica state and re-anchors mutation cursors', async () => {
-    const key = { id: 'demo' };
-    const { state, provider } = counterSource({ count: 0 });
-    const upstream = createTestWire(api, { counter: provider }).client;
-    const replica = createLiveModelReplicaCache(api.counter, upstream.counter, { lingerMs: 100 });
-    // Replica caches are not controller impls; serving one downstream takes an
-    // explicit LiveModelProvider adapter.
-    const replicaProvider: LiveModelProvider<typeof api.counter> = {
-      kind: 'liveModelProvider',
-      contract: replica.contract,
-      resolveState: (key, name) => replica.resolveState(key, name),
-      runMutation: (name, envelope) => replica.runMutation(name, envelope),
-    };
-    const downstream = createTestWire(api, { counter: replicaProvider }).client;
-    const downstreamReplica = createLiveModelReplicaCache(api.counter, downstream.counter);
-    const downstreamLease = downstreamReplica.acquire(key);
-    const counter = await downstreamLease.ready();
-
-    const invocation = await counter.mutations.bump({});
-    await invocation.settled;
-
-    expect(counter.states.state.current()).toEqual({ count: 1 });
-    expect(snapshot(state).value).toEqual({ count: 1 });
-
-    await downstreamLease.release();
-    await downstreamReplica.dispose();
     await replica.dispose();
   });
 

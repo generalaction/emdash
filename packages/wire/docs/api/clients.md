@@ -117,12 +117,10 @@ const controller = createController(workspaceApi, {
   // Forwarded subtree.
   git: upstream.git,
 
-  // Cached group; see Replicas.
-  conversation: createLiveModelReplicaCache(
-    workspaceApi.conversation,
-    upstream.conversation,
-    { lingerMs: 10 * 60_000 }
-  ),
+  // Cached job state; see Replicas.
+  build: createLiveJobReplicaCache(workspaceApi.build, upstream.build, {
+    lingerMs: 10 * 60_000,
+  }),
 });
 ```
 

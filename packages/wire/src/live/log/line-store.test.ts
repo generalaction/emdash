@@ -41,7 +41,6 @@ describe('createLineLogStore append/line structure', () => {
     scheduler.runAll();
 
     expect(store.lines()).toEqual(['line one', 'line two', '']);
-    expect(store.text()).toBe('line one\nline two\n');
   });
 
   it('hard-wraps lines longer than the max line length', () => {
@@ -118,13 +117,5 @@ describe('createLineLogStore flush coalescing', () => {
 
     scheduler.runAll();
     expect(store.lines()).toEqual(['fresh', 'state']);
-  });
-});
-
-describe('createLineLogStore text compatibility', () => {
-  it('text() flushes pending appends and joins lines', () => {
-    const { store } = makeStore();
-    store.append('one\ntwo');
-    expect(store.text()).toBe('one\ntwo');
   });
 });

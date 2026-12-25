@@ -101,7 +101,6 @@ function passthrough(connection: Connection, topic: string): LiveSource {
 
 type Viewer = {
   kind: Kind;
-  topic: string;
   /** Every update that reached this viewer's handle, in arrival order. */
   received: LiveUpdate[];
   replica: ReplicaState<StateValue> | ReplicaLog;
@@ -182,7 +181,6 @@ async function runSeed(seed: number): Promise<string[]> {
     const topic = topics[kind];
     const viewer: Viewer = {
       kind,
-      topic,
       received: [],
       replica: undefined as never,
       resyncs: 0,

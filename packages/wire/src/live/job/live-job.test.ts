@@ -305,29 +305,4 @@ describe('LiveJobSource and LiveJobClient', () => {
       { kind: 'evicted', jobId },
     ]);
   });
-
-  it('exposes cursor and wait helpers on the client', async () => {
-    let ctx: LiveJobContext<Progress> | undefined;
-    const finish = deferred<Result>();
-    const server = new LiveJobSource<Input, Progress, Result, ErrorState>(
-      async (_input, jobCtx) => {
-        ctx = jobCtx;
-        return finish.promise.then((result) => ok(result));
-      },
-      { toError }
-    );
-    const { jobId } = server.start({ name: 'client' });
-    const { client } = await attach(server, jobId);
-
-    expect(client.cursor).toBeDefined();
-    await vi.waitFor(() => expect(ctx).toBeDefined());
-    const progressReady = client.waitForProgressCount(1);
-    ctx?.progress({ step: 1 });
-    await progressReady;
-
-    const terminalReady = client.waitForTerminal();
-    finish.resolve({ ok: true });
-    await terminalReady;
-    await expect(client.result).resolves.toEqual({ ok: true });
-  });
 });

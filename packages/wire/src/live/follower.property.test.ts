@@ -50,7 +50,6 @@ import { LiveLogSource } from './log';
  */
 
 type Request = {
-  owner: boolean;
   resolve: (snapshot: LiveSnapshot<LiveLogSnapshotData>) => void;
   reject: (error: unknown) => void;
 };
@@ -72,7 +71,6 @@ class World {
   readonly refreshes: Array<{ settled: boolean; failed: boolean }> = [];
   shown = '';
   seeded = false;
-  ownerFailed = false;
   /** Refetches the follower may make: one per loss, failure, reseed or refresh (two for a late
    * reattach notice, which may trail a gap the next update already revealed). */
   allowance = 0;
@@ -101,7 +99,7 @@ class World {
     this.client = new LiveFollower<LiveLogSnapshotData>(
       () => {
         this.followerRequests += 1;
-        return this.request(false);
+        return this.request();
       },
       {
         seed: (snapshot) => {
@@ -127,14 +125,14 @@ class World {
         },
       }
     );
-    this.request(true).then(
+    this.request().then(
       (snapshot) => this.client.seed(snapshot),
       () => this.client.seedFailed()
     );
   }
 
-  request(owner: boolean): Promise<LiveSnapshot<LiveLogSnapshotData>> {
-    return new Promise((resolve, reject) => this.requests.push({ owner, resolve, reject }));
+  request(): Promise<LiveSnapshot<LiveLogSnapshotData>> {
+    return new Promise((resolve, reject) => this.requests.push({ resolve, reject }));
   }
 
   append(): void {
@@ -279,7 +277,6 @@ const commands = [
       (world) => {
         world.allowance += 1;
         const request = world.requests.shift()!;
-        if (request.owner) world.ownerFailed = true;
         world.channel.push({ kind: 'failure', request });
       }
     )

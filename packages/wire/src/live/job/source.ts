@@ -127,10 +127,6 @@ export class LiveJobSource<I, P, R, E> {
     return this.snapshot(jobId)?.data;
   }
 
-  private liveJob(jobId: string): LiveStateSource<LiveJobState<P, R, E>> | undefined {
-    return this.runs.get(jobId)?.model;
-  }
-
   dispose(): Promise<void> {
     if (this.disposePromise) return this.disposePromise;
     this.disposePromise = this.scope.dispose(new Error('LiveJobSource disposed'));

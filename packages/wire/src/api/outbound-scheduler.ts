@@ -112,7 +112,6 @@ type Lane = {
   key: string;
   frames: QueuedFrame[];
   head: number;
-  bytes: number;
   updateBytes: number;
   updateFrames: number;
   deficit: number;
@@ -161,7 +160,6 @@ export function createOutboundScheduler(
         key,
         frames: [],
         head: 0,
-        bytes: 0,
         updateBytes: 0,
         updateFrames: 0,
         deficit: 0,
@@ -195,7 +193,6 @@ export function createOutboundScheduler(
 
   function enqueue(lane: Lane, bytes: Uint8Array, kind: FrameKind, now: number): void {
     lane.frames.push({ bytes, kind, queuedAt: now });
-    lane.bytes += bytes.byteLength;
     queuedFrames += 1;
     queuedBytes += bytes.byteLength;
     if (kind === 'update') {
@@ -241,7 +238,6 @@ export function createOutboundScheduler(
     }
     lane.frames = kept;
     lane.head = 0;
-    lane.bytes -= removedBytes;
     lane.updateBytes -= bytes;
     lane.updateFrames -= frames;
     queuedFrames -= removedFrames;
@@ -313,7 +309,6 @@ export function createOutboundScheduler(
           lane.deficit -= frame.bytes.byteLength;
           lane.frames[lane.head] = SENT;
           lane.head += 1;
-          lane.bytes -= frame.bytes.byteLength;
           queuedFrames -= 1;
           queuedBytes -= frame.bytes.byteLength;
           if (frame.kind === 'update') {

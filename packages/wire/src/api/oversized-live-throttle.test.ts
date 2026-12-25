@@ -2,7 +2,6 @@ import type { Clock } from '@emdash/shared/scheduling';
 import { createManualClock } from '@emdash/shared/testing';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { LiveJobClient } from '../live/job/client';
 import { ReplicaJob } from '../live/replica/job';
 import { ReplicaState } from '../live/replica/state';
 import { LiveStateSource } from '../live/state/source';
@@ -15,7 +14,7 @@ import type { LiveSource, LiveSubscribeOptions } from './channel';
 import type { Controller } from './controller';
 import { defineContract, liveModel, liveState } from './define';
 import { handleFor, link, liveController, MiB, settle } from './oversized-test-link';
-import { WireError } from './protocol';
+import type { WireError } from './protocol';
 
 const OVER = '"'.repeat(9 * MiB); // an 18 MiB frame once escaped
 
@@ -551,39 +550,4 @@ describe('subscribers of a value that becomes too large', () => {
       await t.close();
     }
   );
-});
-
-describe('a job whose state cannot be transferred', () => {
-  function jobClient() {
-    const clock = createManualClock();
-    const job = new LiveJobClient<unknown, unknown, unknown>(z.any(), {
-      refetchSnapshot: () => new Promise(() => {}),
-      onResyncFailed: () => ({ kind: 'give-up' }),
-      clock,
-    });
-    job.seed({
-      generation: 1,
-      sequence: 0,
-      timestamp: 0,
-      data: { status: 'running', startedAt: 1, progress: [], progressCount: 0 },
-    });
-    void job.result.catch(() => undefined);
-    return { job, clock };
-  }
-
-  it('fails waiters for its terminal state or progress with the same error, not a timeout', async () => {
-    const { job, clock } = jobClient();
-    const terminal = job.waitForTerminal(60_000).catch((error: Error) => error);
-    const progress = job.waitForProgressCount(5, 60_000).catch((error: Error) => error);
-    const failure = new WireError('TOO_LARGE', "Wire live value 'job:1' is too large to send");
-    job.fail(failure);
-    await clock.advanceBy(1);
-    expect(await terminal).toBe(failure);
-    expect(await progress).toBe(failure);
-    // Waiting after the failure fails the same way, at once.
-    await expect(job.waitForTerminal(60_000)).rejects.toBe(failure);
-    await expect(job.waitForProgressCount(5, 60_000)).rejects.toBe(failure);
-    await expect(job.result).rejects.toBe(failure);
-    job.dispose();
-  });
 });

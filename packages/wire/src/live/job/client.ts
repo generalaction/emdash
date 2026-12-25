@@ -1,8 +1,8 @@
 import { createEmitter, type SerializedError, type Unsubscribe } from '@emdash/shared';
 import type { Logger } from '@emdash/shared/logger';
-import { systemClock, type Clock } from '@emdash/shared/scheduling';
+import type { Clock } from '@emdash/shared/scheduling';
 import type { z } from 'zod';
-import type { LiveCursor, LiveSnapshot, LiveUpdate } from '../../api/channel';
+import type { LiveSnapshot, LiveUpdate } from '../../api/channel';
 import type { WireInstrumentation } from '../../api/instrumentation';
 import type { LiveResyncFailurePolicy } from '../follower';
 import type { LiveJobState } from '../protocol';
@@ -42,14 +42,10 @@ export class LiveJobClient<P, R, E> {
 
   private readonly progressEmitter = createEmitter<P>();
   private readonly model: LiveStateClient<LiveJobState<P, R, E>>;
-  private readonly waiterRejecters = new Set<(error: Error) => void>();
   private lastProgressCount = 0;
   private hasSeeded = false;
   private settled = false;
-  /** Set by `fail()`: the job's state cannot be transferred, so nothing will settle it. */
-  private failure: Error | undefined;
   private disposed = false;
-  private readonly clock: Clock;
   private resolveResult!: (result: R) => void;
   private rejectResult!: (err: unknown) => void;
 
@@ -57,7 +53,6 @@ export class LiveJobClient<P, R, E> {
     stateSchema: z.ZodType<LiveJobState<P, R, E>>,
     private readonly deps: LiveJobClientDeps<P, R, E>
   ) {
-    this.clock = deps.clock ?? systemClock;
     this.result = new Promise<R>((resolve, reject) => {
       this.resolveResult = resolve;
       this.rejectResult = reject;
@@ -77,14 +72,6 @@ export class LiveJobClient<P, R, E> {
     );
   }
 
-  isReady(): boolean {
-    return this.model.isReady();
-  }
-
-  get cursor(): LiveCursor | undefined {
-    return this.model.cursor;
-  }
-
   getState(): LiveJobState<P, R, E> | undefined {
     return this.model.getSnapshot();
   }
@@ -95,11 +82,6 @@ export class LiveJobClient<P, R, E> {
 
   applyUpdate(update: LiveUpdate): void {
     this.model.applyUpdate(update);
-  }
-
-  /** Resolves only once the follower is fresh; see `LiveFollower.refresh`. */
-  refresh(): Promise<void> {
-    return this.model.refresh();
   }
 
   /** The owner's first snapshot failed; see `LiveFollower.seedFailed`. */
@@ -114,10 +96,7 @@ export class LiveJobClient<P, R, E> {
   fail(error: Error): void {
     if (this.settled) return;
     this.settled = true;
-    this.failure = error;
     this.rejectResult(error);
-    // Waiters for a state change: none will come.
-    for (const reject of [...this.waiterRejecters]) reject(error);
   }
 
   /** Triggers a resync without exposing a promise; failures follow the policy. */
@@ -129,77 +108,16 @@ export class LiveJobClient<P, R, E> {
     return this.progressEmitter.subscribe(cb);
   }
 
-  waitForTerminal(timeoutMs = 15_000): Promise<void> {
-    if (this.disposed) return Promise.reject(this.disposedError());
-    if (this.failure) return Promise.reject(this.failure);
-    if (this.settled) return Promise.resolve();
-    return this.waitForState(
-      (state) => state.status !== 'running',
-      timeoutMs,
-      'Timed out waiting for live job to finish'
-    );
-  }
-
-  waitForProgressCount(count: number, timeoutMs = 15_000): Promise<void> {
-    if (this.disposed) return Promise.reject(this.disposedError());
-    if (this.failure) return Promise.reject(this.failure);
-    if (this.progressCountSatisfies(count)) return Promise.resolve();
-    return this.waitForState(
-      () => this.progressCountSatisfies(count),
-      timeoutMs,
-      `Timed out waiting for live job progress count ${count}`
-    );
-  }
-
-  /** Rejects all pending waiters with a disposed error and stops resyncing. */
+  /** Stops resyncing and drops the progress listeners. */
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    for (const reject of [...this.waiterRejecters]) reject(this.disposedError());
-    this.waiterRejecters.clear();
     this.progressEmitter.clear();
-    this.stateEmitter.clear();
     this.model.dispose();
-  }
-
-  private waitForState(
-    satisfied: (state: LiveJobState<P, R, E>) => boolean,
-    timeoutMs: number,
-    timeoutMessage: string
-  ): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const timer =
-        timeoutMs > 0
-          ? this.clock.schedule(
-              timeoutMs,
-              () => {
-                cleanup();
-                reject(new Error(timeoutMessage));
-              },
-              { unref: true }
-            )
-          : undefined;
-      const unsubscribe = this.onStateChange((state) => {
-        if (!satisfied(state)) return;
-        cleanup();
-        resolve();
-      });
-      const rejecter = (error: Error): void => {
-        cleanup();
-        reject(error);
-      };
-      this.waiterRejecters.add(rejecter);
-      const cleanup = (): void => {
-        timer?.dispose();
-        unsubscribe();
-        this.waiterRejecters.delete(rejecter);
-      };
-    });
   }
 
   private handleState(state: LiveJobState<P, R, E>, meta: LiveChangeMeta): void {
     this.deps.onState?.(state);
-    this.stateEmitter.emit(state);
 
     if (state.status === 'running') {
       this.emitNewProgress(state, meta);
@@ -248,20 +166,5 @@ export class LiveJobClient<P, R, E> {
     } else if (state.status === 'cancelled') {
       this.rejectResult(new LiveJobCancelledError());
     }
-  }
-
-  private readonly stateEmitter = createEmitter<LiveJobState<P, R, E>>();
-
-  private onStateChange(cb: (state: LiveJobState<P, R, E>) => void): Unsubscribe {
-    return this.stateEmitter.subscribe(cb);
-  }
-
-  private progressCountSatisfies(count: number): boolean {
-    const state = this.getState();
-    return state?.status === 'running' && state.progressCount >= count;
-  }
-
-  private disposedError(): Error {
-    return new Error('LiveJobClient disposed');
   }
 }
