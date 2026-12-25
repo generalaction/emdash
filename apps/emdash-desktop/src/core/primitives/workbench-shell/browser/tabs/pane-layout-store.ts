@@ -58,6 +58,13 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
   private readonly _onActiveTabChange: ((tabId: string | undefined) => void) | undefined;
   private readonly _onPaneDestroyed: ((paneId: string) => void) | undefined;
   private readonly _activeTabDisposer: () => void;
+  private _hydrating = false;
+  private _hydrationPromise: Promise<boolean> | null = null;
+  private readonly _pendingOpens: Array<{
+    kind: string;
+    args: Record<string, unknown>;
+    config?: TabOpenOptions;
+  }> = [];
 
   constructor(
     registry: R,
@@ -284,6 +291,10 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
   /** Untyped overload used internally (handles, fallback from unknown registries). */
   open(kind: string, args: Record<string, unknown>, config?: TabOpenOptions): void;
   open(kind: string, args: Record<string, unknown>, config?: TabOpenOptions): void {
+    if (this._hydrating) {
+      this._pendingOpens.push({ kind, args, config });
+      return;
+    }
     const previewFlag = !!config?.preview;
     const overrideStateFlag = !!config?.overrideState;
     const resolvedTarget: OpenTarget = config?.target ?? 'active';
@@ -363,9 +374,7 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
   }
 
   restoreSnapshot(snapshot: TabGroupsSnapshot): void {
-    for (let i = 1; i < this.groups.length; i++) {
-      this.groups[i].pane.dispose();
-    }
+    for (const group of this.groups) group.pane.dispose();
     this.groups.splice(0, this.groups.length);
 
     for (const g of snapshot.groups) {
@@ -386,15 +395,30 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
    * ordering a store guarantee: a hydrate() racing a slow memento hydration
    * waits for the stored value instead of silently skipping the restore.
    */
+  prepareHydration(): void {
+    this._hydrating = true;
+  }
+
   async hydrate(): Promise<boolean> {
-    const memento = this._snapshotMemento;
-    if (!memento) return false;
-    await memento.ready;
-    if (!memento.hasStoredValue) return false;
-    const snapshot = memento.read();
-    if (snapshot.groups.length === 0) return false;
-    this.restoreSnapshot(snapshot);
-    return true;
+    if (this._hydrationPromise) return this._hydrationPromise;
+    this.prepareHydration();
+    this._hydrationPromise = (async () => {
+      try {
+        const memento = this._snapshotMemento;
+        if (!memento) return false;
+        await memento.ready;
+        if (!memento.hasStoredValue) return false;
+        const snapshot = memento.read();
+        if (snapshot.groups.length === 0) return false;
+        this.restoreSnapshot(snapshot);
+        return true;
+      } finally {
+        this._hydrating = false;
+        const pending = this._pendingOpens.splice(0);
+        for (const request of pending) this.open(request.kind, request.args, request.config);
+      }
+    })();
+    return this._hydrationPromise;
   }
 
   /** Starts persisting snapshot changes. Call after hydrate() so the baseline
@@ -473,8 +497,8 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
     return new PaneStore<R>(this._registry, this._ctx, {
       layoutOpener: (kind, args, config) => this.open(kind, args, config),
       paneForTab: (id) => this.groups.find((group) => group.pane.entries.has(id))?.pane,
-      paneForSingleMount: (kind, key) =>
-        this.groups.find((group) => group.pane.findSingleMountEntry(kind, key))?.pane,
+      isSingleMountOpen: (kind, key) =>
+        this.groups.some((group) => !!group.pane.findSingleMountEntry(kind, key)),
       isViewActive: () => this._isViewActiveBox.get(),
     });
   }

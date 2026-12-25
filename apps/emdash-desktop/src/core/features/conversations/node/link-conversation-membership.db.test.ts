@@ -452,7 +452,7 @@ describe('device-local task membership over Wire', () => {
         await deletion;
         expect(createConversationRegistry(fixture.db).getLive('chat')).toBeUndefined();
         pane.reopenClosedTab();
-        expect(pane.activeEntry?.kind).toBe('acp-chat');
+        expect(pane.activeEntry).toBeUndefined();
         await vi.waitFor(() => expect(pane.tabOrder).toEqual([]));
       } else {
         await expect(deletion).rejects.toThrow();

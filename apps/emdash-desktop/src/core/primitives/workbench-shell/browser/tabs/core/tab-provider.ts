@@ -67,14 +67,7 @@ export interface TabHandle {
    * Pass { force: true } to skip the veto (programmatic/auto-close).
    * Returns a promise that resolves to true if the tab was actually closed.
    */
-  close(opts?: { force?: boolean }): Promise<boolean>;
-  /**
-   * Replace this tab's serializable state after its resource changed what it shows, so that
-   * dedup, list selection and restore follow. When a single-mount kind already has another tab
-   * open for the new state's resourceKey, this tab closes and, if it was active, that one
-   * becomes active in its pane.
-   */
-  updateState(state: unknown): void;
+  close(opts?: { force?: boolean; recordHistory?: boolean }): Promise<boolean>;
   /**
    * Open a tab in the view that owns this handle.
    * `kind` selects the provider; `args` are the domain open-args (the "searchParams");

@@ -109,6 +109,17 @@ describe('confirmOpenExternalLink', () => {
     });
   });
 
+  it('opens mailto links directly instead of dropping them', async () => {
+    mocks.openExternal.mockResolvedValue(undefined);
+
+    confirmOpenExternalLink('mailto:team@example.com?subject=Hello');
+
+    await vi.waitFor(() => {
+      expect(mocks.openExternal).toHaveBeenCalledWith('mailto:team@example.com?subject=Hello');
+    });
+    expect(mocks.openModal).not.toHaveBeenCalled();
+  });
+
   it('opens the link in the active Emdash task after that choice completes', async () => {
     const taskView = {
       paneLayout: { open: vi.fn() },

@@ -61,7 +61,7 @@ class TerminalTabResource implements TerminalTabResourceView {
       }),
       ({ isLoaded, hasTerminal }) => {
         if (isLoaded && !hasTerminal) {
-          setTimeout(() => void this.handle.close({ force: true }), 0);
+          setTimeout(() => void this.handle.close({ force: true, recordHistory: false }), 0);
         }
       },
       { fireImmediately: true }
@@ -199,7 +199,7 @@ export const terminalTabProvider: TabProvider<
     const taskCtx = ctx as TaskTabContext;
     const terminalManager = terminalRegistry.get(taskCtx.taskId);
     if (!terminalManager) {
-      setTimeout(() => void handle.close({ force: true }), 0);
+      setTimeout(() => void handle.close({ force: true, recordHistory: false }), 0);
       return new MissingTerminalTabResource(entry.state.terminalId);
     }
     return new TerminalTabResource(entry.state.terminalId, terminalManager, handle);

@@ -312,7 +312,7 @@ function looksLikeNavigableHost(input: string): boolean {
   const hostLike = input.split(/[/?#]/, 1)[0].toLowerCase();
   if (hostLike.length === 0 || /\s/.test(hostLike)) return false;
   if (hostLike.startsWith('[') && hostLike.includes(']')) return true;
-  return hostLike.includes('.');
+  return hostLike.includes('.') || /^[a-z\d-]+:\d+$/i.test(hostLike);
 }
 
 function withDefaultScheme(input: string): string {
@@ -331,6 +331,7 @@ function explicitSchemePrefix(input: string): string | null {
   const prefix = input.slice(0, colonIndex);
   if (!/^[a-zA-Z][a-zA-Z\d+.-]*$/.test(prefix)) return null;
   if (prefix.includes('.')) return null;
+  if (/^\d+(?:[/?#]|$)/.test(input.slice(colonIndex + 1))) return null;
   return prefix;
 }
 

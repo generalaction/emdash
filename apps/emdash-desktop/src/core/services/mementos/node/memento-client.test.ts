@@ -465,6 +465,33 @@ describe('MementoClient', () => {
     expect(second.flush).toHaveBeenCalledOnce();
   });
 
+  it('resets after a failed write and saves a later value during dispose', async () => {
+    const setup = await createSetup(cleanups);
+    const space = setup.client.subject(taskSubject({ taskId: 'task-1' }));
+    const handle = space.handle(drawerMemento);
+    await handle.ready;
+    const originalUpsert = setup.persistence.upsert.bind(setup.persistence);
+    let failNext = true;
+    vi.spyOn(setup.persistence, 'upsert').mockImplementation((...args) => {
+      if (failNext) {
+        failNext = false;
+        throw new Error('disk full');
+      }
+      return originalUpsert(...args);
+    });
+
+    handle.update({ version: '2', open: true, height: 10 });
+    await expect(handle.flush()).rejects.toThrow('disk full');
+    await handle.reset();
+    expect(handle.value).toEqual(drawerMemento.default);
+
+    handle.update({ version: '2', open: true, height: 20 });
+    await handle.dispose();
+    expect(setup.persistence.snapshot()[0]?.data).toBe(
+      JSON.stringify({ version: '2', open: true, height: 20 })
+    );
+  });
+
   it('sanitizes only after dependencies load and does not persist repairs', async () => {
     const setup = await createSetup(cleanups);
     const space = setup.client.subject(taskSubject({ taskId: 'task-1' }));

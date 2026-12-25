@@ -22,6 +22,12 @@ export function useOpenExternalLink(): OpenExternalLink | undefined {
   return useContext(OpenExternalLinkContext);
 }
 
+export function openInPageFragment(href: string): boolean {
+  if (!href.startsWith('#') || typeof window === 'undefined') return false;
+  window.location.hash = href;
+  return true;
+}
+
 /**
  * Builds an `onOpenLink` handler for the @emdash/ui Markdown component: tries
  * the optional custom handler first (e.g. workspace-relative links), then
@@ -34,6 +40,7 @@ export function useMarkdownLinkOpener(
   return useCallback(
     (href: string) => {
       if (custom?.(href)) return true;
+      if (openInPageFragment(href)) return true;
       if (/^https?:\/\//i.test(href)) {
         openExternalLink?.(href);
         return true;

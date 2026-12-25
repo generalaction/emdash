@@ -25,6 +25,13 @@ describe('parseEnvAssignmentPaste', () => {
     expect(parseEnvAssignmentPaste('not an env file')).toEqual([]);
     expect(parseEnvAssignmentPaste('FOO=bar\nnot an env file')).toEqual([]);
   });
+
+  it('strips comments from empty and apostrophe-containing values', () => {
+    expect(parseEnvAssignmentPaste('EMPTY= # comment\nNAME=don\'t # comment')).toEqual([
+      { key: 'EMPTY', value: '' },
+      { key: 'NAME', value: "don't" },
+    ]);
+  });
 });
 
 describe('replaceEnvEntryWithPaste', () => {

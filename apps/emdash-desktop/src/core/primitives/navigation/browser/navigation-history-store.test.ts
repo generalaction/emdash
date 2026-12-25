@@ -149,6 +149,22 @@ describe('NavigationHistoryStore', () => {
     expect(history.current?.ref.viewId).toBe('settings');
   });
 
+  it('keeps the current page when pruning an earlier duplicate sequence', () => {
+    const history = new NavigationHistoryStore();
+    const firstA = entry(homeViewDef(), undefined, 'A');
+    const x = entry(projectViewDef({ projectId: 'x' }), undefined, 'X');
+    const secondA = entry(homeViewDef(), undefined, 'A');
+    const b = entry(settingsViewDef(), undefined, 'B');
+    const c = entry(taskViewDef({ projectId: 'project-1', taskId: 'c' }), undefined, 'C');
+    for (const item of [firstA, x, secondA, b, c]) history.record(item);
+    history.back(() => true);
+
+    history.prune((item) => item.key === 'X');
+
+    expect(history.current).toBe(b);
+    expect(history.entries).toEqual([secondA, b, c]);
+  });
+
   it('finds the nearest matching entry before the cursor', () => {
     const history = new NavigationHistoryStore();
     const home = entry(homeViewDef());
