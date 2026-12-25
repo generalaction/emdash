@@ -199,28 +199,6 @@ export const HtmlContentRenderer = observer(function HtmlContentRenderer({
   );
 });
 
-/**
- * Parses the raw HTML, replaces supported relative resources (CSS link,
- * script src, img src, and source src) with data: URLs of content fetched from the
- * workspace, and appends a script that intercepts in-page anchor clicks via
- * postMessage. Resources referenced multiple times (e.g. the same image used
- * in several places) are fetched only once per call.
- */
-export async function processHtmlForPreview(
-  rawHtml: string,
-  containingFilePath: string,
-  workspacePath: string,
-  sshConnectionId: string | undefined
-): Promise<string> {
-  const { html } = await buildHtmlPreview(
-    rawHtml,
-    containingFilePath,
-    workspacePath,
-    sshConnectionId
-  );
-  return html;
-}
-
 type ResolvedTextOutcome =
   | { kind: 'loaded'; dataUrl: string; hasUnsupportedModuleFeatures: boolean }
   | { kind: 'too-large'; totalSize: number }
@@ -253,7 +231,14 @@ type TextResourceRef = {
   cacheKey: string;
 };
 
-async function buildHtmlPreview(
+/**
+ * Parses the raw HTML, replaces supported relative resources (CSS link,
+ * script src, img src, and source src) with data: URLs of content fetched from the
+ * workspace, and appends a script that intercepts in-page anchor clicks via
+ * postMessage. Resources referenced multiple times (e.g. the same image used
+ * in several places) are fetched only once per call.
+ */
+export async function buildHtmlPreview(
   rawHtml: string,
   containingFilePath: string,
   workspacePath: string,
@@ -395,6 +380,8 @@ async function buildHtmlPreview(
     if (!outcome || outcome.kind === 'unavailable') continue;
     if (outcome.kind === 'loaded') {
       ref.el.setAttribute(ref.attrName, outcome.dataUrl);
+      // The hash covers the file as served; the preview may change the bytes (inlined image URLs,
+      // re-encoded text).
       ref.el.removeAttribute('integrity');
       if (isModuleScript(ref.el) && outcome.hasUnsupportedModuleFeatures) {
         warnUnsupportedModule = true;

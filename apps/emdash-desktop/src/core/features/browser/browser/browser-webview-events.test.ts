@@ -59,6 +59,15 @@ function asWebview(fake: FakeBrowserWebview): BrowserWebviewElement {
   return fake as unknown as BrowserWebviewElement;
 }
 
+function createSession() {
+  return browserSessionStore.createSession({
+    browserId: 'browser-1',
+    projectId: 'project-1',
+    workspaceId: 'workspace-1',
+    taskId: 'task-1',
+  });
+}
+
 describe('bindBrowserWebviewEvents', () => {
   const disposers: (() => void)[] = [];
 
@@ -84,12 +93,7 @@ describe('bindBrowserWebviewEvents', () => {
   });
 
   it('updates browser session state from webview events', () => {
-    const session = browserSessionStore.createSession({
-      browserId: 'browser-1',
-      projectId: 'project-1',
-      workspaceId: 'workspace-1',
-      taskId: 'task-1',
-    });
+    const session = createSession();
     const webview = new FakeBrowserWebview();
     webview.url = 'https://example.com/';
     webview.titleText = 'Example';
@@ -174,12 +178,7 @@ describe('bindBrowserWebviewEvents', () => {
   it.each([false, true])(
     'only treats main-frame failures as page errors (isMainFrame: %s)',
     (isMainFrame) => {
-      const session = browserSessionStore.createSession({
-        browserId: 'browser-1',
-        projectId: 'project-1',
-        workspaceId: 'workspace-1',
-        taskId: 'task-1',
-      });
+      const session = createSession();
       const webview = new FakeBrowserWebview();
       webview.url = 'http://localhost:3000/';
       webview.titleText = 'Healthy parent';
@@ -226,12 +225,7 @@ describe('bindBrowserWebviewEvents', () => {
   );
 
   it.each([false, true])('ignores cancelled loads (isMainFrame: %s)', (isMainFrame) => {
-    const session = browserSessionStore.createSession({
-      browserId: 'browser-1',
-      projectId: 'project-1',
-      workspaceId: 'workspace-1',
-      taskId: 'task-1',
-    });
+    const session = createSession();
     const webview = new FakeBrowserWebview();
     bindTrackedWebviewEvents(session.browserId, asWebview(webview));
     webview.emit('did-start-loading');
@@ -249,12 +243,7 @@ describe('bindBrowserWebviewEvents', () => {
   });
 
   it('reapplies the session zoom after navigation commits', () => {
-    const session = browserSessionStore.createSession({
-      browserId: 'browser-1',
-      projectId: 'project-1',
-      workspaceId: 'workspace-1',
-      taskId: 'task-1',
-    });
+    const session = createSession();
     browserSessionStore.updateSession(session.browserId, { zoomFactor: 1.5 });
     const webview = new FakeBrowserWebview();
 
@@ -267,12 +256,7 @@ describe('bindBrowserWebviewEvents', () => {
   });
 
   it('removes listeners and pending history updates when disposed', async () => {
-    const session = browserSessionStore.createSession({
-      browserId: 'browser-1',
-      projectId: 'project-1',
-      workspaceId: 'workspace-1',
-      taskId: 'task-1',
-    });
+    const session = createSession();
     const webview = new FakeBrowserWebview();
     const dispose = bindTrackedWebviewEvents(session.browserId, asWebview(webview));
     webview.emit('dom-ready');
@@ -294,12 +278,7 @@ describe('bindBrowserWebviewEvents', () => {
   });
 
   it('does not read webview state before dom-ready', () => {
-    const session = browserSessionStore.createSession({
-      browserId: 'browser-1',
-      projectId: 'project-1',
-      workspaceId: 'workspace-1',
-      taskId: 'task-1',
-    });
+    const session = createSession();
     const webview = new FakeBrowserWebview();
     webview.getURL = () => {
       throw new Error('not ready');
@@ -316,12 +295,7 @@ describe('bindBrowserWebviewEvents', () => {
   });
 
   it('ignores Electron internal security warnings', () => {
-    const session = browserSessionStore.createSession({
-      browserId: 'browser-1',
-      projectId: 'project-1',
-      workspaceId: 'workspace-1',
-      taskId: 'task-1',
-    });
+    const session = createSession();
     const webview = new FakeBrowserWebview();
 
     bindTrackedWebviewEvents(session.browserId, asWebview(webview));
@@ -336,12 +310,7 @@ describe('bindBrowserWebviewEvents', () => {
   });
 
   it('refreshes history state after navigation commits', async () => {
-    const session = browserSessionStore.createSession({
-      browserId: 'browser-1',
-      projectId: 'project-1',
-      workspaceId: 'workspace-1',
-      taskId: 'task-1',
-    });
+    const session = createSession();
     const webview = new FakeBrowserWebview();
     webview.url = 'https://example.com/';
 
@@ -361,12 +330,7 @@ describe('bindBrowserWebviewEvents', () => {
   });
 
   it('refreshes history state when Electron updates navigation entries after load events', async () => {
-    const session = browserSessionStore.createSession({
-      browserId: 'browser-1',
-      projectId: 'project-1',
-      workspaceId: 'workspace-1',
-      taskId: 'task-1',
-    });
+    const session = createSession();
     const webview = new FakeBrowserWebview();
     webview.url = 'https://example.com/';
 

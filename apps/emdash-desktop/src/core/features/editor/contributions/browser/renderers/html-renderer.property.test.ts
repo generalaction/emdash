@@ -13,9 +13,9 @@ import { decodeResourceUri, formatAbsolute } from '@emdash/core/primitives/path/
 import fc from 'fast-check';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  buildHtmlPreview,
   MAX_HTML_PREVIEW_RESOURCE_BYTES,
   MAX_HTML_PREVIEW_TOTAL_BYTES,
-  processHtmlForPreview,
 } from './html-renderer';
 
 type WorkspaceFile = { content: string; totalSize: number } | null;
@@ -132,7 +132,7 @@ async function preview(files: readonly WorkspaceFile[], refs: readonly Ref[]) {
   workspace.files.clear();
   for (const ref of refs) workspace.files.set(`/ws/${fileName(ref)}`, files[ref.file] ?? null);
   const input = `<html><head>${refs.map(refHtml).join('')}</head><body></body></html>`;
-  const html = await processHtmlForPreview(input, '/ws/index.html', '/ws', undefined);
+  const { html } = await buildHtmlPreview(input, '/ws/index.html', '/ws', undefined);
   return {
     before: new DOMParser().parseFromString(input, 'text/html'),
     after: new DOMParser().parseFromString(html, 'text/html'),
@@ -170,7 +170,7 @@ function attributesOf(el: Element, without: readonly string[] = []): Array<[stri
  * preview reads them, and checks each element's fate against the one derived from its file and
  * the budget: unreadable -> left alone; over the per-resource limit -> removed; would cross the
  * total budget -> removed, and every later resource removed too; otherwise loaded. Every
- * reference to one resource shares its fate. Returns the loaded bytes.
+ * reference to one resource shares its fate.
  */
 function expectFates(files: readonly WorkspaceFile[], refs: readonly Ref[], after: Document) {
   const fates = new Map<string, Outcome['kind']>();
@@ -204,10 +204,9 @@ function expectFates(files: readonly WorkspaceFile[], refs: readonly Ref[], afte
     expect(actual, label).toBe(expected);
     if (actual === 'loaded') accepted += file?.totalSize ?? 0;
   }
-  return accepted;
 }
 
-describe('processHtmlForPreview properties', () => {
+describe('buildHtmlPreview properties', () => {
   it(
     'for every page of scripts and stylesheets, each resource gets the fate its file and the budget give it, a rewritten element is a data URL without integrity that runs exactly the file it names, and an element left alone keeps every attribute',
     async () => {
@@ -230,21 +229,6 @@ describe('processHtmlForPreview properties', () => {
               expect(attributesOf(outcome.el)).toEqual(attributesOf(original));
             }
           }
-        }),
-        interrupt
-      );
-    },
-    timeout
-  );
-
-  it(
-    'for every sequence of resource reads, the resources that load are exactly those that fit, in order, until one would cross the total budget, after which none loads, and loaded bytes never exceed the budget',
-    async () => {
-      await fc.assert(
-        fc.asyncProperty(pageArb, async ({ files, refs }) => {
-          const { after } = await preview(files, refs);
-          const accepted = expectFates(files, refs, after);
-          expect(accepted).toBeLessThanOrEqual(MAX_HTML_PREVIEW_TOTAL_BYTES);
         }),
         interrupt
       );

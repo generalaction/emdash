@@ -1,9 +1,9 @@
-import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
-import { encodeResourceUri, hostFileRef, parseAbsolute } from '@emdash/core/primitives/path/api';
+import { encodeResourceUri } from '@emdash/core/primitives/path/api';
 import { describe, expect, it, vi } from 'vitest';
+import { hostFileRefFromNativePath } from '@core/primitives/desktop-runtime/api';
 import { createEditorWireController } from './wire-controller';
 
-const uri = resourceUri('/repo/worktree/src/index.ts');
+const uri = encodeResourceUri(hostFileRefFromNativePath('/repo/worktree/src/index.ts'));
 
 describe('createEditorWireController', () => {
   it('forwards buffer procedures to the crash-recovery store', async () => {
@@ -29,9 +29,3 @@ describe('createEditorWireController', () => {
     expect(editorBuffer.clearBuffer).toHaveBeenCalledWith(uri);
   });
 });
-
-function resourceUri(path: string) {
-  const parsed = parseAbsolute(path, { profile: { style: 'posix' } });
-  if (!parsed.success) throw new Error(parsed.error.message);
-  return encodeResourceUri(hostFileRef(LOCAL_HOST_REF, parsed.data));
-}
