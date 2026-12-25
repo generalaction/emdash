@@ -42,7 +42,6 @@ describe('session cleanup runtime routing', () => {
       getAcpRuntimeClient,
       getTuiAgentsRuntimeClient,
       getTerminalsRuntimeClient,
-      getProjectTerminals: () => undefined,
     } as unknown as SessionCleanupDependencies;
 
     await killLifecycleAcpSessions(dependencies, {} as never, operation, targets);
