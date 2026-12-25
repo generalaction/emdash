@@ -58,7 +58,6 @@ const ADAPTERS: Array<{ id: string; adapter: Adapter; format: 'json' | 'toml' }>
   },
   { id: 'grok', adapter: adapters.grokMcpAdapter(CONFIG_PATH), format: 'toml' },
   { id: 'qwen', adapter: adapters.qwenMcpAdapter(CONFIG_PATH), format: 'json' },
-  { id: 'qwen', adapter: adapters.qwenMcpAdapter(CONFIG_PATH), format: 'json' },
   {
     id: 'opencode',
     adapter: adapters.opencodeMcpAdapter(CONFIG_PATH, []),
