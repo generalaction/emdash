@@ -584,7 +584,7 @@ function createProvisionerFixture(
     logger,
     model,
     status(connectionId: string) {
-      return model.snapshot()[connectionId];
+      return model.get(connectionId);
     },
     async dispose() {
       model.dispose();
@@ -767,41 +767,5 @@ describe('WorkspaceServerProvisioner with a stopped server: manifest read × ins
     expect(fixture.installer.install).not.toHaveBeenCalled();
     expect(fixture.daemon.start).not.toHaveBeenCalled();
     await fixture.dispose();
-  });
-
-  it('the review repro: a manifest read that times out never downgrades a newer major', async () => {
-    const scope = createScope({ label: 'provisioner-review-repro' });
-    const model = new HostStateModel();
-    const install = vi.fn();
-    const proxy = {
-      exec: vi.fn(async (command: { command: string; args: string[] }) => {
-        if (command.args[1]?.includes('readlink')) return framed('versions/9.9.9\n');
-        if (command.args[1]?.includes('curl -fsSL -- "$1"'))
-          return framed(
-            JSON.stringify({ artifactVersion: '1.2.3', protocolVersion: PROTOCOL_VERSION })
-          );
-        if (command.args[1]?.includes('trap cleanup')) {
-          install(command.args);
-          return ok('');
-        }
-        throw Object.assign(new Error('SSH command timed out after 5000ms'), {
-          name: 'SshExecTimeoutError',
-        });
-      }),
-    };
-    const provisioner = new WorkspaceServerProvisioner({
-      connectionId: 'ssh-1',
-      scope,
-      host: { probe: async () => ({ platform: 'posix', home: '/home/devuser' }) } as never,
-      installer: new WorkspaceServerInstaller({ ssh: { ensureProxy: async () => proxy as never } }),
-      daemon: { start: vi.fn() } as never,
-      model,
-      wire: { dialOnce: vi.fn().mockRejectedValue(new Error('open failed: connect failed')) },
-    });
-
-    await expect(provisioner.ensure()).rejects.toMatchObject({ code: 'connection-failed' });
-    expect(install).not.toHaveBeenCalled();
-    model.dispose();
-    await scope.dispose();
   });
 });

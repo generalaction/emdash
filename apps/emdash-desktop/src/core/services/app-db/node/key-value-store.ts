@@ -38,15 +38,6 @@ export class AppDbKeyValueStore<TSchema extends Record<string, unknown>> {
     return JSON.parse(row.value) as TSchema[K];
   }
 
-  async set<K extends keyof TSchema & string>(key: K, value: TSchema[K]): Promise<void> {
-    try {
-      await this.write(key, value);
-    } catch (error) {
-      // Not the value: it can be user content, such as the prompt library.
-      this.logger?.error('Failed to set KV', { key, error });
-    }
-  }
-
   async setOrThrow<K extends keyof TSchema & string>(key: K, value: TSchema[K]): Promise<void> {
     await this.write(key, value);
   }
@@ -56,14 +47,6 @@ export class AppDbKeyValueStore<TSchema extends Record<string, unknown>> {
       await this.db.delete(kv).where(eq(kv.key, this.prefixed(key)));
     } catch (error) {
       this.logger?.error('Failed to delete KV', { key, error });
-    }
-  }
-
-  async clear(): Promise<void> {
-    try {
-      await this.db.delete(kv).where(like(kv.key, `${this.namespace}:%`));
-    } catch (error) {
-      this.logger?.error('Failed to clear KV', { namespace: this.namespace, error });
     }
   }
 

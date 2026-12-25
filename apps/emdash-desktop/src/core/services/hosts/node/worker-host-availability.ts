@@ -106,7 +106,7 @@ export class WorkerHostAvailability implements HostAvailability {
     const demand = this.demands.get(key);
     if (!demand || demand.owners.size === 0) return;
     const state = this.stateFor(host);
-    if (!allowsRecoveryForCause(state, cause)) return;
+    if (!allowsAutomaticHostRecovery(state)) return;
     if (cause === 'focus') {
       const lastWakeAt = this.lastFocusWakeAt.get(key);
       if (lastWakeAt !== undefined && this.clock.now() - lastWakeAt < 30_000) return;
@@ -146,7 +146,7 @@ export class WorkerHostAvailability implements HostAvailability {
     }
     if (!isExplicit(cause)) {
       const state = this.stateFor(host);
-      if (!allowsRecoveryForCause(state, cause)) {
+      if (!allowsAutomaticHostRecovery(state)) {
         return Promise.resolve(ready);
       }
     }
@@ -370,11 +370,6 @@ export function createWorkerHostAvailability(
 
 function isExplicit(cause: RecoveryCause): boolean {
   return cause === 'connect' || cause === 'retry';
-}
-
-function allowsRecoveryForCause(state: HostAvailabilityState, cause: RecoveryCause): boolean {
-  if (state.kind === 'suspended') return false;
-  return cause === 'ssh-edge' || allowsAutomaticHostRecovery(state);
 }
 
 function unexpectedPreparationFailure(host: HostRef): RuntimeResolveError {

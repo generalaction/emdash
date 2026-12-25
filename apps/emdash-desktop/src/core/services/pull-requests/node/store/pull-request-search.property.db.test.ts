@@ -72,7 +72,7 @@ function fixture(
     labels: [],
     assignees: [],
     checks: [],
-  } as unknown as PullRequest;
+  } satisfies PullRequest;
 }
 
 // One database for the file; each run gets its own repository so runs never see each other.

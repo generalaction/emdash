@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
+import * as sshConfig from '../config/resolve-ssh-config';
 import {
   buildProxyJumpArgs,
   childToDuplex,
@@ -125,6 +126,27 @@ describe('spawnProxyJump', () => {
     ]);
     transport.cleanup();
     expect(child.killSignals).toContain('SIGTERM');
+  });
+
+  it('uses the resolved Windows ssh executable for ProxyJump', () => {
+    const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    const executable = vi
+      .spyOn(sshConfig, 'resolveWindowsSshExecutable')
+      .mockReturnValue('C:\\Windows\\System32\\OpenSSH\\ssh.exe');
+    const calls: string[] = [];
+    const child = fakeChild();
+
+    try {
+      spawnProxyJump('bastion', 'dest.internal', 22, (command) => {
+        calls.push(command);
+        return child;
+      });
+    } finally {
+      executable.mockRestore();
+      platform.mockRestore();
+    }
+
+    expect(calls).toEqual(['C:\\Windows\\System32\\OpenSSH\\ssh.exe']);
   });
 });
 

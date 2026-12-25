@@ -470,7 +470,6 @@ describe('workspace-server installer command', () => {
           home,
           before,
           after,
-          pointerVersion: '1.2.3',
           protocolVersion: PROTOCOL_VERSION,
         });
         const installer = new WorkspaceServerInstaller({

@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { hostPathFromNative, nativePathFromHost } from '@core/primitives/desktop-runtime/api';
-import {
-  fileKey,
-  fileRelativePath,
-  filesClientScope,
-  nativeFilePath,
-  parentFilePaths,
-} from './files';
+import { fileKey, fileRelativePath, filesClientScope, parentFilePaths } from './files';
 
 describe('Files runtime client paths', () => {
   it('preserves a POSIX target root independently of the desktop path dialect', () => {
@@ -22,7 +16,6 @@ describe('Files runtime client paths', () => {
     expect(nativePathFromHost(fileKey(files, '/home/user/repo/src\\file.ts').path)).toBe(
       '/home/user/repo/src\\file.ts'
     );
-    expect(nativeFilePath(files, 'src/file.ts' as never)).toBe('/home/user/repo/src/file.ts');
   });
 
   it('preserves Windows drive paths on a host-independent test process', () => {

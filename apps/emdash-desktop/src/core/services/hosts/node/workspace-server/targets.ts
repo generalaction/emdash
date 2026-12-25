@@ -1,4 +1,4 @@
-import type { SshWorkspaceServerTarget, WorkspaceServerTarget } from '../../api/targets';
+import type { SshWorkspaceServerTarget } from '../../api/targets';
 import type { WorkspaceServerLayout } from './layout';
 
 export function sshWorkspaceServerTarget(
@@ -10,13 +10,4 @@ export function sshWorkspaceServerTarget(
     sshConnectionId,
     socketPath: layout.socketPath,
   };
-}
-
-export function workspaceServerTargetKey(target: WorkspaceServerTarget): string {
-  switch (target.kind) {
-    case 'local-socket':
-      return `${target.kind}\0${target.socketPath}`;
-    case 'ssh':
-      return `${target.kind}\0${target.sshConnectionId}\0${target.socketPath}`;
-  }
 }

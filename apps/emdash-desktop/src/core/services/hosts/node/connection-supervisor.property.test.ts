@@ -87,8 +87,6 @@ async function teardown(
   await disposing;
 }
 
-const quietLogger = () => ({ warn: () => {}, info: () => {}, debug: () => {} });
-
 describe('Host connection supervisor properties', () => {
   it(
     'caps early retries at 10 s and keeps capped retries jittered below the cap',
@@ -107,7 +105,6 @@ describe('Host connection supervisor properties', () => {
               let sshDown = false;
               let next = 0;
               const driver = createSupervisorDriver(peer, {
-                logger: quietLogger(),
                 random: () => draws[next++ % draws.length]!,
                 ssh: {
                   connected: () => sshConnected,
@@ -178,7 +175,6 @@ describe('Host connection supervisor properties', () => {
               const budget = seconds * 1_000 + fraction;
               const peer = createFaultPeer();
               const driver = createSupervisorDriver(peer, {
-                logger: quietLogger(),
                 unansweredBudgetMs: budget,
                 // Only the unanswered budget is under test; silence never runs out here.
                 silenceBudgetMs: 10_000_000,
@@ -219,7 +215,6 @@ describe('Host connection supervisor properties', () => {
             let probeGate: Promise<void> | undefined;
             const reset = vi.fn();
             const driver = createSupervisorDriver(peer, {
-              logger: quietLogger(),
               ssh: {
                 connected: () => true,
                 establish: async () => {},
@@ -289,7 +284,6 @@ describe('Host connection supervisor properties', () => {
               };
               const prepared = deferred<typeof target>();
               const driver = createSupervisorDriver(peer, {
-                logger: quietLogger(),
                 ssh: {
                   connected: () => phase !== 'ssh',
                   establish: () => (phase === 'ssh' ? ssh.promise : Promise.resolve()),

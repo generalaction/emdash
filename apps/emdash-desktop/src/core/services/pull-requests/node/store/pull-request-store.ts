@@ -85,15 +85,9 @@ export type PullRequestCommentState = {
 export class PullRequestStore {
   constructor(private readonly handle: StoreHandle<SqliteConnection>) {}
 
-  registerRepository(repositoryUrl: string): RegisteredRepository {
+  registerRepository(repositoryUrl: string): void {
     const now = Date.now();
-    const existing = this.handle.connection.get<{ id: string }>(
-      `SELECT id
-      FROM registered_repositories
-      WHERE repository_url = ?`,
-      [repositoryUrl]
-    );
-    const id = existing?.id ?? randomUUID();
+    const id = randomUUID();
     this.handle.connection.run(
       `INSERT INTO registered_repositories (
         id, repository_url, created_at, updated_at
@@ -102,7 +96,6 @@ export class PullRequestStore {
         updated_at = excluded.updated_at`,
       [id, repositoryUrl, now, now]
     );
-    return { id, repositoryUrl };
   }
 
   unregisterRepository(repositoryUrl: string): void {
@@ -129,16 +122,6 @@ export class PullRequestStore {
         WHERE repository_url = ?`,
         [repositoryUrl]
       ) ?? null
-    );
-  }
-
-  listRegisteredRepositories(): RegisteredRepository[] {
-    return this.handle.connection.all<RegisteredRepository>(
-      `SELECT
-        id,
-        repository_url AS repositoryUrl
-      FROM registered_repositories
-      ORDER BY repository_url`
     );
   }
 
@@ -462,27 +445,6 @@ export class PullRequestStore {
     return row ? this.assembleRows([row])[0] : null;
   }
 
-  getPullRequestIdentity(url: string): { repositoryUrl: string; identifier: string | null } | null {
-    return (
-      this.handle.connection.get<{ repositoryUrl: string; identifier: string | null }>(
-        `SELECT repository_url AS repositoryUrl, identifier
-        FROM pull_requests WHERE url = ?`,
-        [url]
-      ) ?? null
-    );
-  }
-
-  getNewestPullRequestUpdatedAt(repositoryUrl: string): string | null {
-    return (
-      this.handle.connection.get<{ updatedAt: string | null }>(
-        `SELECT MAX(pull_request_updated_at) AS updatedAt
-        FROM pull_requests
-        WHERE repository_url = ?`,
-        [repositoryUrl]
-      )?.updatedAt ?? null
-    );
-  }
-
   getOpenPullRequestNumbers(repositoryUrl: string): number[] {
     return this.handle.connection
       .all<{ identifier: string }>(
@@ -491,18 +453,6 @@ export class PullRequestStore {
       )
       .map(({ identifier }) => Number(identifier?.replace(/^[#!]/, '')))
       .filter((number) => Number.isInteger(number) && number > 0);
-  }
-
-  getChecksCommitSha(pullRequestUrl: string): string | null {
-    return (
-      this.handle.connection.get<{ commitSha: string }>(
-        `SELECT commit_sha AS commitSha
-        FROM pull_request_checks
-        WHERE pull_request_url = ?
-        LIMIT 1`,
-        [pullRequestUrl]
-      )?.commitSha ?? null
-    );
   }
 
   replaceChecksForHead(
@@ -522,10 +472,6 @@ export class PullRequestStore {
       this.writeChecks(pullRequestUrl, checks, fetchedAt);
       return true;
     });
-  }
-
-  replaceChecks(pullRequestUrl: string, checks: PullRequestCheck[], fetchedAt = Date.now()): void {
-    this.handle.transaction(() => this.writeChecks(pullRequestUrl, checks, fetchedAt));
   }
 
   private writeChecks(pullRequestUrl: string, checks: PullRequestCheck[], fetchedAt: number): void {
@@ -560,15 +506,6 @@ export class PullRequestStore {
     }
   }
 
-  clearChecks(pullRequestUrl: string): void {
-    this.handle.connection.run('UPDATE pull_requests SET checks_fetched_at = NULL WHERE url = ?', [
-      pullRequestUrl,
-    ]);
-    this.handle.connection.run('DELETE FROM pull_request_checks WHERE pull_request_url = ?', [
-      pullRequestUrl,
-    ]);
-  }
-
   saveCommentObservation(
     pullRequestUrl: string,
     comments: PullRequestComment[],
@@ -579,10 +516,6 @@ export class PullRequestStore {
       this.writeComments(pullRequestUrl, comments);
       this.setCommentState(pullRequestUrl, null, fetchedAt);
     });
-  }
-
-  replaceComments(pullRequestUrl: string, comments: PullRequestComment[]): void {
-    this.handle.transaction(() => this.writeComments(pullRequestUrl, comments));
   }
 
   private writeComments(pullRequestUrl: string, comments: PullRequestComment[]): void {

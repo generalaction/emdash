@@ -1,7 +1,8 @@
+import { deferred } from '@emdash/shared/testing';
 import { LiveJobFailedError } from '@emdash/wire/live';
 import type { JobInput, LiveJobClientHandle, LiveJobEndpointDef } from '@emdash/wire/rpc';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { runDesktopLiveJob } from './run-live-job';
+import { runLiveJob } from './run-live-job';
 
 const mocks = vi.hoisted(() => ({
   createLiveJobReplicaCache: vi.fn(),
@@ -15,20 +16,6 @@ vi.mock('@emdash/wire/live', async (importOriginal) => ({
 const definition = {} as unknown as LiveJobEndpointDef;
 const handle = {} as unknown as LiveJobClientHandle<LiveJobEndpointDef>;
 const input = {} as JobInput<LiveJobEndpointDef>;
-
-function deferred<T>(): {
-  promise: Promise<T>;
-  resolve: (value: T) => void;
-  reject: (reason?: unknown) => void;
-} {
-  let resolve: (value: T) => void = () => {};
-  let reject: (reason?: unknown) => void = () => {};
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
 
 function makeHarness(result: Promise<unknown>) {
   const job = {
@@ -52,14 +39,14 @@ beforeEach(() => {
   mocks.createLiveJobReplicaCache.mockReset();
 });
 
-describe('runDesktopLiveJob abort plumbing', () => {
+describe('runLiveJob abort plumbing', () => {
   it('returns the job result without cancelling when the signal never aborts', async () => {
     const { job } = makeHarness(Promise.resolve('done'));
     const controller = new AbortController();
     const addSpy = vi.spyOn(controller.signal, 'addEventListener');
     const removeSpy = vi.spyOn(controller.signal, 'removeEventListener');
 
-    const outcome = await runDesktopLiveJob(definition, handle, input, undefined, {
+    const outcome = await runLiveJob(definition, handle, input, undefined, {
       signal: controller.signal,
     });
 
@@ -77,7 +64,7 @@ describe('runDesktopLiveJob abort plumbing', () => {
     controller.abort();
 
     const onProgress = vi.fn();
-    const runPromise = runDesktopLiveJob(definition, handle, input, onProgress, {
+    const runPromise = runLiveJob(definition, handle, input, onProgress, {
       signal: controller.signal,
     });
     await vi.waitFor(() => expect(job.onProgress).toHaveBeenCalled());
@@ -97,7 +84,7 @@ describe('runDesktopLiveJob abort plumbing', () => {
     const controller = new AbortController();
 
     const onProgress = vi.fn();
-    const runPromise = runDesktopLiveJob(definition, handle, input, onProgress, {
+    const runPromise = runLiveJob(definition, handle, input, onProgress, {
       signal: controller.signal,
     });
     await vi.waitFor(() => expect(job.onProgress).toHaveBeenCalled());
@@ -117,7 +104,7 @@ describe('runDesktopLiveJob abort plumbing', () => {
     const failure = { code: 'boom' };
     makeHarness(Promise.reject(new LiveJobFailedError(failure)));
 
-    const outcome = await runDesktopLiveJob(definition, handle, input);
+    const outcome = await runLiveJob(definition, handle, input);
 
     expect(outcome.success).toBe(false);
     if (!outcome.success) expect(outcome.error).toBe(failure);

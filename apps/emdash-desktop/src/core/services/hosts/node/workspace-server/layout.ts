@@ -3,14 +3,9 @@ import path from 'node:path';
 export type WorkspaceServerLayout = {
   home: string;
   root: string;
-  versionsDirectory: string;
   currentLink: string;
-  stagingDirectory: string;
-  installLock: string;
-  runDirectory: string;
   socketPath: string;
   versionDirectory(version: string): string;
-  versionLauncher(version: string): string;
   currentLauncher: string;
 };
 
@@ -23,21 +18,10 @@ export function workspaceServerLayout(home: string): WorkspaceServerLayout {
   return {
     home,
     root,
-    versionsDirectory,
     currentLink,
-    stagingDirectory: path.posix.join(root, 'staging'),
-    installLock: path.posix.join(root, 'install.lock'),
-    runDirectory: path.posix.join(root, 'run'),
     socketPath: path.posix.join(root, 'run/workspace.sock'),
     versionDirectory(version) {
       return path.posix.join(versionsDirectory, validateWorkspaceServerVersion(version));
-    },
-    versionLauncher(version) {
-      return path.posix.join(
-        versionsDirectory,
-        validateWorkspaceServerVersion(version),
-        'bin/emdash-workspace-server'
-      );
     },
     currentLauncher: path.posix.join(currentLink, 'bin/emdash-workspace-server'),
   };

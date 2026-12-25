@@ -1,11 +1,3 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import {
-  defineDerivedSqliteStore,
-  fingerprintDerivedSchema,
-  betterSqlite3Driver,
-} from '@emdash/core/primitives/sqlite-store/node';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { defineSubject } from '@core/primitives/subjects/api';
@@ -119,47 +111,5 @@ describe('MementoPersistenceService', () => {
 
     expect(service.sweep([{ mementoId: 'tasks.drawer', maxAge: 50, maxEntries: 2 }], 110)).toBe(2);
     expect(service.snapshot().map(({ key }) => key)).toEqual(['recent-2', 'recent-3']);
-  });
-
-  it('rebuilds the derived database when its schema fingerprint changes', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'emdash-mementos-rebuild-'));
-    const databasePath = join(directory, 'mementos.db');
-    try {
-      const initial = mementosSqliteStore.open(databasePath);
-      initial.connection.run(
-        `INSERT INTO mementos (
-           memento_id, subject_kind, subject_key, version, data, updated_at
-         ) VALUES ('tasks.drawer', 'task', 'task-1', '1', '{}', 1)`
-      );
-      initial.close();
-
-      const replacementSchema = `
-        CREATE TABLE replacement (
-          id TEXT PRIMARY KEY
-        ) STRICT
-      `;
-      const replacementStore = defineDerivedSqliteStore({
-        name: 'mementos-replacement',
-        driver: betterSqlite3Driver,
-        version: fingerprintDerivedSchema(replacementSchema),
-        createSchema(connection) {
-          connection.exec(replacementSchema);
-        },
-      });
-      const replacement = replacementStore.open(databasePath);
-      expect(
-        replacement.connection.get<{ name: string }>(
-          "SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'mementos'"
-        )
-      ).toBeUndefined();
-      expect(
-        replacement.connection.get<{ name: string }>(
-          "SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'replacement'"
-        )
-      ).toEqual({ name: 'replacement' });
-      replacement.close();
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
   });
 });

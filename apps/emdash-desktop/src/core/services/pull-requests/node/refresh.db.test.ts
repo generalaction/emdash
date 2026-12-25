@@ -14,7 +14,7 @@ import {
   type GitPlatformAuthContract,
   type PullRequestDetails,
 } from '../api';
-import { PullRequestEngine } from './engine';
+import { PullRequestEngine } from './engine/pull-request-engine';
 import { PullRequestService } from './pull-request-service';
 import { PullRequestStore, pullRequestSqliteStore } from './store';
 import { createPullRequestsWireController } from './wire-controller';

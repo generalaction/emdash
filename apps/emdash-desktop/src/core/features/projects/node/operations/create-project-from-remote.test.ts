@@ -7,7 +7,7 @@ import { createProjectFromRemote } from './create-project-from-remote';
 
 const mocks = vi.hoisted(() => ({
   createProject: vi.fn(),
-  runRuntimeLiveJob: vi.fn(),
+  runLiveJob: vi.fn(),
   getProjectByPath: vi.fn(),
 }));
 
@@ -17,8 +17,8 @@ vi.mock('./create-project', () => ({
 
 vi.mock('./getProjects', () => ({ getProjectByPath: mocks.getProjectByPath }));
 
-vi.mock('@core/services/runtime-clients/node/live-job', () => ({
-  runRuntimeLiveJob: mocks.runRuntimeLiveJob,
+vi.mock('@core/primitives/wire/api/run-live-job', () => ({
+  runLiveJob: mocks.runLiveJob,
 }));
 
 describe('createProjectFromRemote', () => {
@@ -50,7 +50,7 @@ describe('createProjectFromRemote', () => {
         git: { cloneRepository },
       })
     );
-    mocks.runRuntimeLiveJob.mockResolvedValue(ok({ path: hostPathFromNative('/remote/repo') }));
+    mocks.runLiveJob.mockResolvedValue(ok({ path: hostPathFromNative('/remote/repo') }));
     mocks.createProject.mockResolvedValue(
       ok({
         type: 'ssh',
@@ -85,7 +85,7 @@ describe('createProjectFromRemote', () => {
     expect(exists).toHaveBeenCalledWith({
       path: hostPathFromNative('/remote/repo'),
     });
-    expect(mocks.runRuntimeLiveJob).toHaveBeenCalledWith(
+    expect(mocks.runLiveJob).toHaveBeenCalledWith(
       expect.anything(),
       cloneRepository,
       {
@@ -124,7 +124,7 @@ describe('createProjectFromRemote', () => {
         message: 'permission-denied: /remote/repo',
       },
     });
-    expect(mocks.runRuntimeLiveJob).not.toHaveBeenCalled();
+    expect(mocks.runLiveJob).not.toHaveBeenCalled();
   });
 
   it('passes the selected account to clone credentials and its preferences to registration', async () => {
@@ -159,9 +159,7 @@ describe('createProjectFromRemote', () => {
   it('explains disabled credential prompts as missing Git authentication', async () => {
     const rawMessage =
       "fatal: could not read Username for 'https://github.com': terminal prompts disabled";
-    mocks.runRuntimeLiveJob.mockResolvedValueOnce(
-      err({ type: 'auth_required', message: rawMessage })
-    );
+    mocks.runLiveJob.mockResolvedValueOnce(err({ type: 'auth_required', message: rawMessage }));
 
     const result = await createProjectFromRemote(dependencies, sshCloneInput, {
       signal: new AbortController().signal,
@@ -201,7 +199,7 @@ describe('createProjectFromRemote', () => {
   ])(
     'provides a friendly message for $failure.type clone failures',
     async ({ failure, expected }) => {
-      mocks.runRuntimeLiveJob.mockResolvedValueOnce(err(failure));
+      mocks.runLiveJob.mockResolvedValueOnce(err(failure));
 
       const result = await createProjectFromRemote(dependencies, sshCloneInput, {
         signal: new AbortController().signal,
@@ -217,7 +215,7 @@ describe('createProjectFromRemote', () => {
 
   it('preserves unclassified Git clone errors for diagnosis', async () => {
     const message = 'fatal: unable to write file: No space left on device';
-    mocks.runRuntimeLiveJob.mockResolvedValueOnce(err({ type: 'git_error', message }));
+    mocks.runLiveJob.mockResolvedValueOnce(err({ type: 'git_error', message }));
 
     const result = await createProjectFromRemote(
       dependencies,
@@ -249,7 +247,7 @@ describe('createProjectFromRemote', () => {
       );
       if (scenario === 'preexisting') {
         exists.mockResolvedValueOnce(ok({ exists: true }));
-        mocks.runRuntimeLiveJob.mockResolvedValueOnce(ok({ paths: [] }));
+        mocks.runLiveJob.mockResolvedValueOnce(ok({ paths: [] }));
       }
       if (scenario === 'registered')
         mocks.getProjectByPath.mockResolvedValueOnce({ id: 'other-project' });

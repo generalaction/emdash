@@ -15,10 +15,8 @@ import {
 import { err, ok, type Result } from '@emdash/shared';
 import type { Hosts } from '@core/services/hosts/node/hosts';
 import { translateHostPreparationError } from '@core/services/hosts/node/runtime-resolution';
-import {
-  WorkspaceServerProtocolError,
-  WorkspaceServerProvisionError,
-} from '@core/services/hosts/node/workspace-server';
+import { WorkspaceServerProtocolError } from '@core/services/hosts/node/workspace-server/connect/protocol';
+import { WorkspaceServerProvisionError } from '@core/services/hosts/node/workspace-server/provision/provisioner';
 import type { DesktopRuntimeClients } from './desktop-workers';
 
 export function createDesktopRuntimeBroker(

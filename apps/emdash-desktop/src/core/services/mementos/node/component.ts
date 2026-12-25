@@ -22,8 +22,6 @@ export const mementosComponentConfigSchema = z.object({
   sweepPolicies: z.array(sweepPolicySchema).default([]),
 });
 
-export type MementosComponentConfig = z.infer<typeof mementosComponentConfigSchema>;
-
 export const mementosComponent = defineWireComponent({
   id: 'mementos',
   contract: mementosWireContract,

@@ -40,8 +40,7 @@ export async function publishAgentNotification(
   return service.publish(agentNotificationInputFromEvent(event, providerName, taskName, mapping));
 }
 
-async function getTaskName(db: AppDb, taskId: string | undefined): Promise<string | null> {
-  if (!taskId) return null;
+async function getTaskName(db: AppDb, taskId: string): Promise<string | null> {
   const [row] = await db
     .select({ name: tasks.name })
     .from(tasks)

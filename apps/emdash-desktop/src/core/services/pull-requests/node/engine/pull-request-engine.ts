@@ -13,7 +13,7 @@ import { err, ok, type Result } from '@emdash/shared';
 import type { Scope } from '@emdash/shared/concurrency';
 import type { Logger } from '@emdash/shared/logger';
 import type { ContractClient } from '@emdash/wire/rpc';
-import type { GitPlatformAuthContract } from '../../api';
+import type { CreatePullRequestInput, GitPlatformAuthContract } from '../../api';
 import type { PullRequestError } from '../../api/errors';
 
 export type PullRequestEngineOptions = {
@@ -48,15 +48,7 @@ export class PullRequestEngine {
   }
 
   async createPullRequest(
-    input: {
-      repositoryUrl: string;
-      headRepositoryUrl?: string;
-      head: string;
-      base: string;
-      title: string;
-      body?: string;
-      draft: boolean;
-    },
+    input: CreatePullRequestInput,
     signal: AbortSignal
   ): Promise<Result<{ url: string; number: number }, PullRequestError>> {
     const client = await this.clientFor(input.repositoryUrl, signal);

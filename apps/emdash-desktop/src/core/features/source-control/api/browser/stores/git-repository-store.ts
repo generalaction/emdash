@@ -35,7 +35,7 @@ import {
 } from '@core/primitives/project-settings/api';
 import type { ProviderAccountRef } from '@core/primitives/provider-accounts/api';
 import type { ProviderRepository } from '@core/primitives/repository/api';
-import { runDesktopLiveJob } from '@core/primitives/wire/browser/run-live-job';
+import { runLiveJob } from '@core/primitives/wire/api/run-live-job';
 import {
   getPullRequestsRuntimeClient,
   type PullRequestError,
@@ -399,7 +399,7 @@ export class GitRepositoryStore {
       return err({ type: 'no_remote' as const, message: 'This repository has no git remotes.' });
     }
     const client = await getSourceControlClient();
-    return runDesktopLiveJob(sourceControlContract.repository.fetch, client.repository.fetch, {
+    return runLiveJob(sourceControlContract.repository.fetch, client.repository.fetch, {
       projectId: this.projectId,
       remote,
       credentialAccount,

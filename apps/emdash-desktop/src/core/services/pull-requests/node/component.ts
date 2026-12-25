@@ -18,8 +18,6 @@ export const pullRequestsComponentConfigSchema = z.object({
   archiveAgeMonths: z.number().int().positive().optional(),
 });
 
-export type PullRequestsComponentConfig = z.infer<typeof pullRequestsComponentConfigSchema>;
-
 export const pullRequestsComponent = defineWireComponent({
   id: 'pull-requests',
   contract: pullRequestsContract,

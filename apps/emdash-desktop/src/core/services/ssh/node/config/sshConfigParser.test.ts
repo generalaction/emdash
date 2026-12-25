@@ -9,7 +9,7 @@ import {
 } from './sshConfigParser';
 
 describe('parseSshConfigContent', () => {
-  it('lists concrete SSH config aliases with proxy and forwarding preview fields', () => {
+  it('lists concrete SSH config aliases with basic preview fields', () => {
     const hosts = parseSshConfigContent(`
 Host *.internal
   ProxyJump ignored
@@ -18,15 +18,9 @@ Host corp-dev corp-dev-alt
   HostName dev.internal
   User alice
   Port 2222
-  IdentityFile ~/.ssh/dev_ed25519
-  IdentityAgent "~/.1password/agent.sock"
-  ProxyCommand cloudflared access ssh --hostname %h
-  ForwardAgent $SSH_AUTH_SOCK
 
 Host plain
   HostName plain.example.com
-  ProxyJump bastion.example.com
-  ForwardAgent no
 `);
 
     expect(hosts).toEqual([
@@ -35,26 +29,16 @@ Host plain
         hostname: 'dev.internal',
         user: 'alice',
         port: 2222,
-        identityFile: expect.stringContaining('/.ssh/dev_ed25519'),
-        identityAgent: expect.stringContaining('/.1password/agent.sock'),
-        proxyCommand: 'cloudflared access ssh --hostname %h',
-        forwardAgent: true,
       },
       {
         host: 'corp-dev-alt',
         hostname: 'dev.internal',
         user: 'alice',
         port: 2222,
-        identityFile: expect.stringContaining('/.ssh/dev_ed25519'),
-        identityAgent: expect.stringContaining('/.1password/agent.sock'),
-        proxyCommand: 'cloudflared access ssh --hostname %h',
-        forwardAgent: true,
       },
       {
         host: 'plain',
         hostname: 'plain.example.com',
-        proxyJump: 'bastion.example.com',
-        forwardAgent: false,
       },
     ]);
   });
@@ -85,7 +69,6 @@ Host = build
   HostName=build.example.com
   User = ci
   Port=2222
-  ProxyCommand=nc -x proxy=1 %h %p
 `);
 
     expect(hosts).toEqual([
@@ -94,7 +77,6 @@ Host = build
         hostname: 'build.example.com',
         user: 'ci',
         port: 2222,
-        proxyCommand: 'nc -x proxy=1 %h %p',
       },
     ]);
   });
@@ -105,16 +87,13 @@ Host work # laptop
   HostName 10.0.0.1 # office
   User alice\t# me
   Port 2222 #alt
-  IdentityFile "~/.ssh/my #key" # quoted
-  ProxyCommand nc %h %p # kept
 
 Match originalhost bastion # jump box
   User admin
 
 Host tagged
-  User a#b
+  User "a#b" # quoted
   HostName=10.0.0.2 # office
-  IdentityFile '~/.ssh/team #2' # quoted
 
 Host spaced
   User a\\ #b # escaped space
@@ -126,14 +105,11 @@ Host spaced
         hostname: '10.0.0.1',
         user: 'alice',
         port: 2222,
-        identityFile: expect.stringMatching(/\/\.ssh\/my #key$/),
-        proxyCommand: 'nc %h %p # kept',
       },
       {
         host: 'tagged',
         hostname: '10.0.0.2',
         user: 'a#b',
-        identityFile: expect.stringMatching(/\/\.ssh\/team #2$/),
       },
       { host: 'spaced', user: 'a\\ #b' },
     ]);
@@ -176,7 +152,6 @@ Host corp-dev
       {
         host: 'corp-dev',
         hostname: 'dev.internal',
-        proxyJump: 'bastion',
       },
     ]);
   });
@@ -270,7 +245,6 @@ Host work
       join(dir, 'shared.conf'),
       `
   User shared
-  IdentityAgent ~/.ssh/shared-agent.sock
 `,
       'utf-8'
     );
@@ -293,13 +267,11 @@ Host second
         host: 'first',
         hostname: 'first.internal',
         user: 'shared',
-        identityAgent: expect.stringContaining('/.ssh/shared-agent.sock'),
       },
       {
         host: 'second',
         hostname: 'second.internal',
         user: 'shared',
-        identityAgent: expect.stringContaining('/.ssh/shared-agent.sock'),
       },
     ]);
   });

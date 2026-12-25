@@ -18,10 +18,10 @@ import { machinesContract, type InstallMachineSystemDependenciesInput } from '..
 import type { MachinesService } from '../api/node/machines-service';
 import { createMachinesWireController } from './wire-controller';
 
-const runRuntimeLiveJob = vi.hoisted(() => vi.fn());
+const runLiveJob = vi.hoisted(() => vi.fn());
 
-vi.mock('@core/services/runtime-clients/node/live-job', () => ({
-  runRuntimeLiveJob,
+vi.mock('@core/primitives/wire/api/run-live-job', () => ({
+  runLiveJob,
 }));
 
 const remoteHost = hostRef('remote', 'ssh-1');
@@ -115,7 +115,7 @@ describe('createMachinesWireController system dependencies', () => {
 
   it('installs a classified system dependency through the machine runtime batch job', async () => {
     const view = hostDependencyView(GIT_DEPENDENCY_DESCRIPTOR, { resolvedPath: '/usr/bin/git' });
-    runRuntimeLiveJob.mockResolvedValueOnce(ok({ git: ok(view) }));
+    runLiveJob.mockResolvedValueOnce(ok({ git: ok(view) }));
     const runInstallBatch = {};
     const client = vi.fn(async () => ok({ hostDependencies: { runInstallBatch } }));
     const controller = createMachinesWireController(createService(), { client } as never);
@@ -136,7 +136,7 @@ describe('createMachinesWireController system dependencies', () => {
         installOptions: GIT_DEPENDENCY_DESCRIPTOR.installCommands?.macos ?? [],
       }),
     });
-    expect(runRuntimeLiveJob).toHaveBeenCalledWith(
+    expect(runLiveJob).toHaveBeenCalledWith(
       expect.anything(),
       runInstallBatch,
       { requests: [{ id: 'git', method: 'homebrew' }] },
@@ -164,7 +164,7 @@ describe('createMachinesWireController system dependencies', () => {
     const gitView = hostDependencyView(GIT_DEPENDENCY_DESCRIPTOR, {
       resolvedPath: '/usr/bin/git',
     });
-    runRuntimeLiveJob.mockResolvedValueOnce(
+    runLiveJob.mockResolvedValueOnce(
       ok({
         git: ok(gitView),
         node: err({
@@ -201,7 +201,7 @@ describe('createMachinesWireController system dependencies', () => {
         exitCode: 100,
       }),
     });
-    expect(runRuntimeLiveJob).toHaveBeenCalledWith(
+    expect(runLiveJob).toHaveBeenCalledWith(
       expect.anything(),
       runInstallBatch,
       { requests: [{ id: 'git' }, { id: 'node', method: 'apt' }] },
@@ -212,7 +212,7 @@ describe('createMachinesWireController system dependencies', () => {
 
   it('forwards live job cancellation to the runtime batch job', async () => {
     const receivedSignal = deferred<AbortSignal>();
-    runRuntimeLiveJob.mockImplementationOnce(
+    runLiveJob.mockImplementationOnce(
       async (_definition, _handle, _input, _progress, options: { signal: AbortSignal }) => {
         receivedSignal.resolve(options.signal);
         await new Promise<void>((resolve) =>

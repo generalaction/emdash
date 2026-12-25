@@ -93,10 +93,6 @@ export class ManagedHostConnection implements HostConnection {
     this.supervisor.restoreIntent();
   }
 
-  dispose(): Promise<void> {
-    return this.scope.dispose();
-  }
-
   private async requestPin(runtime: boolean): Promise<void> {
     this.assertActive();
     this.supervisor.assertCanConnect(runtime);

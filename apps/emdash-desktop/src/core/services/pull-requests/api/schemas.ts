@@ -53,10 +53,6 @@ export const repositoryListInputSchema = z.object({
   repositoryUrls: z.array(z.string()).min(1),
 });
 
-export const branchPullRequestsInputSchema = repositoryInputSchema.extend({
-  branch: z.string(),
-});
-
 export const headPullRequestsInputSchema = repositoryInputSchema.extend({
   headRepositoryUrl: z.string(),
   headRefName: z.string(),
@@ -134,6 +130,5 @@ export type PullRequestFilterOptions = z.infer<typeof pullRequestFilterOptionsSc
 export type CreatePullRequestInput = z.infer<typeof createPullRequestInputSchema>;
 export type SyncState = z.infer<typeof syncStateSchema>;
 export type PullRequestDetails = z.infer<typeof pullRequestDetailsSchema>;
-export type RefreshPolicy = z.infer<typeof refreshPolicySchema>;
 export type RefreshRepositoryInput = z.infer<typeof refreshRepositoryInputSchema>;
 export type RefreshPullRequestInput = z.input<typeof refreshPullRequestInputSchema>;

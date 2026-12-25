@@ -3,10 +3,7 @@ import type { RuntimeBroker } from '@emdash/core/services/runtime-broker/api';
 import { err, ok } from '@emdash/shared';
 import type { Scope } from '@emdash/shared/concurrency';
 import { waitWithSignal } from '@emdash/shared/scheduling';
-import {
-  createHostAvailability,
-  type HostAvailabilityService,
-} from '@core/services/hosts/node/availability';
+import { HostAvailabilityService } from '@core/services/hosts/node/availability';
 import type { Hosts } from '@core/services/hosts/node/hosts';
 import { translateHostPreparationError } from '@core/services/hosts/node/runtime-resolution';
 import { createWorkerHostAvailability } from '@core/services/hosts/node/worker-host-availability';
@@ -25,7 +22,7 @@ export type CreateDesktopHostAvailabilityOptions = {
 export function createDesktopHostAvailability(
   options: CreateDesktopHostAvailabilityOptions
 ): HostAvailabilityService {
-  const availability = createHostAvailability({
+  const availability = new HostAvailabilityService({
     scope: options.scope,
     remote: (id) => {
       const current = options.hosts.get(hostRef('remote', id));

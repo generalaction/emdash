@@ -28,14 +28,6 @@ async function reconcileSettingsRuntimeState(
   }
 }
 
-async function updateSetting<K extends AppSettingsKey>(
-  service: AppSettingsService,
-  key: K,
-  value: AppSettings[K]
-): Promise<void> {
-  await service.update(key, value);
-}
-
 async function resetSettingField<K extends AppSettingsKey>(
   service: AppSettingsService,
   key: K,
@@ -50,10 +42,9 @@ export function createAppSettingsWireController(
 ): Controller {
   return createController(appSettingsContract, {
     get: ({ key }) => service.get(key),
-    getAll: () => service.getAll(),
     getWithMeta: ({ key }) => service.getWithMeta(key),
     update: async ({ key, value }) => {
-      await updateSetting(service, key, value);
+      await service.update(key, value);
       await reconcileSettingsRuntimeState(service, runtime, key);
     },
     reset: async ({ key }) => {
