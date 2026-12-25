@@ -137,7 +137,6 @@
         timeoutNoteEl.hidden = !next.timedOut;
         versionEl.textContent = 'Version ' + next.version;
 
-        // Auto-expand error details whenever an error message is present.
         if (next.errorMessage) {
           errorDetails.open = true;
         }

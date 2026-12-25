@@ -36,10 +36,8 @@ import { importAtomically } from './sqlite-utils';
 import { createLegacyPortStateStore } from './state-store';
 import { ensureImportedTaskWorkspaces } from './task-workspace-backfill';
 
-type LegacyPortDb = AppDb;
-
 type AppTarget = {
-  db: LegacyPortDb;
+  db: AppDb;
   sqlite: Database.Database;
 };
 

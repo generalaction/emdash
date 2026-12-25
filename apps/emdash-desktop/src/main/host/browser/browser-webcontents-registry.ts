@@ -175,10 +175,10 @@ export class BrowserWebContentsRegistry {
         await partitionSession.clearCache();
         break;
       case 'cookies':
-        await partitionSession.clearStorageData({ storages: ['cookies'] });
+        await clearPartitionBrowsingData(registered.partition, 'cookies');
         break;
       case 'cache':
-        await partitionSession.clearCache();
+        await clearPartitionBrowsingData(registered.partition, 'cache');
         break;
     }
     return true;
