@@ -14,7 +14,7 @@ import {
 } from '../api';
 import { reduceDismiss, reduceMarkAllRead, reduceMarkRead } from '../api/optimistic';
 import type { NotificationSink, NotificationStore } from '../api/ports';
-import type { RoutingContext, RoutingPolicy } from '../api/routing';
+import type { RoutingContext } from '../api/routing';
 import { defaultRoutingPolicy } from '../api/routing';
 
 const DEFAULT_BATCH_WINDOW_MS = 2_000;
@@ -24,11 +24,8 @@ const DEFAULT_MAX_ROWS = 500;
 export type NotificationServiceDeps = {
   store: NotificationStore;
   routingContext: () => Promise<RoutingContext> | RoutingContext;
-  routingPolicy?: RoutingPolicy;
   clock?: Clock;
   logger?: Pick<Logger, 'warn'>;
-  batchWindowMs?: number;
-  retentionMs?: number;
   maxRows?: number;
 };
 
@@ -39,7 +36,6 @@ type PendingBatch = {
 
 export class NotificationService {
   private readonly clock: Clock;
-  private readonly routingPolicy: RoutingPolicy;
   private readonly feed: LeasedLiveModelProvider<typeof notificationsContract.feed>;
   private readonly delivery: EventStreamHost<typeof notificationsContract.delivery>;
   private readonly list: Cell<NotificationList>;
@@ -51,7 +47,6 @@ export class NotificationService {
 
   constructor(private readonly deps: NotificationServiceDeps) {
     this.clock = deps.clock ?? systemClock;
-    this.routingPolicy = deps.routingPolicy ?? defaultRoutingPolicy;
     this.list = cell<NotificationList>({});
     this.feed = expose(
       notificationsContract.feed,
@@ -103,7 +98,7 @@ export class NotificationService {
 
   private async initializeOnce(): Promise<void> {
     const now = this.clock.now();
-    const retentionMs = this.deps.retentionMs ?? DEFAULT_RETENTION_MS;
+    const retentionMs = DEFAULT_RETENTION_MS;
     const maxRows = this.deps.maxRows ?? DEFAULT_MAX_ROWS;
 
     await this.prune({ olderThan: now - retentionMs, maxRows });
@@ -200,7 +195,7 @@ export class NotificationService {
     }
 
     const timer = this.clock.schedule(
-      this.deps.batchWindowMs ?? DEFAULT_BATCH_WINDOW_MS,
+      DEFAULT_BATCH_WINDOW_MS,
       () => void this.flush(notification.groupKey)
     );
     this.pendingBatches.set(notification.groupKey, { items: [notification], timer });
@@ -215,7 +210,7 @@ export class NotificationService {
     if (!notification) return;
 
     const context = await this.deps.routingContext();
-    const decision = this.routingPolicy(notification, context);
+    const decision = defaultRoutingPolicy(notification, context);
     const summary = summarize(notification, batch.items);
     const deliveryBatch = { notification, items: batch.items, summary };
 

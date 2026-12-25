@@ -124,7 +124,7 @@ An SSH-only connection does not imply that the Host runtime is ready.
 
 The supervisor interface separates operations with different semantics:
 
-- `attachment`: obtain stable logical identity without asserting usability.
+- `getAttachment`: obtain stable logical identity without asserting usability.
 - `awaitUsable`: await the current initialized, validated attachment with caller cancellation;
   return its generation. This is evidence, not a guarantee that the next request succeeds.
 - `revalidate`: validate the current attachment even when it was previously ready.

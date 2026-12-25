@@ -145,6 +145,7 @@ describe('PullRequestsStore', () => {
                 labels: [],
                 assignees: [],
               }),
+            getPullRequestsForBranch: () => ok({ prs: [] }),
             getPullRequestsForHead: () => ok({ prs: [] }),
             registerRepository: () => ok(),
             unregisterRepository: () => ok(),
@@ -154,6 +155,7 @@ describe('PullRequestsStore', () => {
             createPullRequest: () => ok({ url: `${repositoryUrl}/pull/1`, number: 1 }),
             mergePullRequest: () => ok({ sha: null, merged: true }),
             markReadyForReview: () => ok(),
+            getPullRequestFiles: () => ok({ files: [] }),
             syncState,
             details,
           }),
@@ -196,7 +198,7 @@ describe('PullRequestsStore', () => {
     >;
     const pending: Array<() => void> = [];
     const getFilterOptions = vi.fn(
-      ({ repositoryUrls }: { repositoryUrls: string[] }) =>
+      () =>
         new Promise<FilterOptionsResult>((resolve) => {
           const call = pending.length;
           pending.push(() =>
@@ -239,6 +241,7 @@ describe('PullRequestsStore', () => {
           controller: createController(pullRequestsContract, {
             listPullRequests: () => ok({ prs: [], nextCursor: null }),
             getFilterOptions,
+            getPullRequestsForBranch: () => ok({ prs: [] }),
             getPullRequestsForHead: () => ok({ prs: [] }),
             registerRepository: () => ok(),
             unregisterRepository: () => ok(),
@@ -248,6 +251,7 @@ describe('PullRequestsStore', () => {
             createPullRequest: () => ok({ url: `${repositoryUrl}/pull/1`, number: 1 }),
             mergePullRequest: () => ok({ sha: null, merged: true }),
             markReadyForReview: () => ok(),
+            getPullRequestFiles: () => ok({ files: [] }),
             syncState,
             details,
           }),

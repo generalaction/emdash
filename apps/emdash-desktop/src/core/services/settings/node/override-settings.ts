@@ -105,8 +105,4 @@ export class OverrideSettings<TConfig extends object> {
     await this.storeOverrides(storedOverrides);
   }
 
-  async resetAll(): Promise<void> {
-    await this.db.delete(appSettings).where(eq(appSettings.key, this.storageKey)).execute();
-    this.cache = null;
-  }
 }

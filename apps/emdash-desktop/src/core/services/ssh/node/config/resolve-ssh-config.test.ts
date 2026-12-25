@@ -9,6 +9,7 @@ import { PassThrough } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import {
   createExecFileSshConfigRunner,
+  expandAgentSocketValue,
   parseSshGOutput,
   splitKnownHostsFileList,
   resolveAgentSocketFromResolved,
@@ -21,6 +22,18 @@ vi.mock('node:child_process', async (original) => {
 });
 
 const hasSsh = spawnSync('ssh', ['-V'], { stdio: 'ignore' }).error === undefined;
+
+describe('expandAgentSocketValue', () => {
+  it.each([
+    ['SSH_AUTH_SOCK', { SSH_AUTH_SOCK: '/tmp/default.sock' }, '/tmp/default.sock'],
+    ['$WORK_AGENT', { WORK_AGENT: '/tmp/work.sock' }, '/tmp/work.sock'],
+    ['${WORK_AGENT}', { WORK_AGENT: '/tmp/work.sock' }, '/tmp/work.sock'],
+    ['${MISSING_AGENT}', {}, undefined],
+    ['/tmp/literal.sock', {}, '/tmp/literal.sock'],
+  ])('expands %s', (value, env, expected) => {
+    expect(expandAgentSocketValue(value, env)).toBe(expected);
+  });
+});
 describe('parseSshGOutput', () => {
   it('parses effective OpenSSH config output including repeated and none values', () => {
     const config = parseSshGOutput(`
@@ -297,9 +310,9 @@ Host corp-dev
       proxyJump: 'bastion',
       forwardAgent: true,
     });
-    await expect(
+    expect(
       resolveAgentSocketFromResolved(await resolveSshConfig('corp-dev', { runner }), process.env)
-    ).resolves.toEqual({
+    ).toEqual({
       kind: 'disabled',
     });
   });
@@ -323,9 +336,9 @@ Host corp-dev
         stdout: `hostname dev.internal\nuser alice\nport 22\n${setting}\n`,
         stderr: '',
       });
-      await expect(
-        resolveAgentSocketFromResolved(await resolveSshConfig('corp-dev', { runner }), env)
-      ).resolves.toEqual(expected);
+      expect(resolveAgentSocketFromResolved(await resolveSshConfig('corp-dev', { runner }), env)).toEqual(
+        expected
+      );
     }
   });
 });

@@ -51,7 +51,7 @@ type HostWorkspaceServerDeps = {
   host: Pick<RemoteHostProbe, 'probe'>;
   installer: Pick<WorkspaceServerInstaller, 'availableVersion' | 'installedVersion' | 'install'>;
   daemon: Pick<RemoteWorkspaceServerDaemon, 'start' | 'stop'>;
-  wire: Pick<WorkspaceServerDialer, 'dialOnce' | 'invalidateConnection'>;
+  wire: Pick<WorkspaceServerDialer, 'dialOnce'>;
   /** Cached provisioned targets; dropped whenever an operation changes daemon state. */
   provision: { drop(): void; resetAutomaticStarts(): void };
 };
@@ -75,13 +75,15 @@ const latestVersionCacheTtlMs = 5 * 60_000;
 
 export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
   readonly state: Readable<HostServerState | undefined>;
+  private readonly connectionId: string;
   private operation: PendingOperation | undefined;
   private latestVersion: LatestVersionCacheEntry | undefined;
 
   constructor(private readonly deps: HostWorkspaceServerDeps) {
+    this.connectionId = deps.connectionId;
     const active = cell(!deps.scope.disposed);
     this.state = derived(() =>
-      snapshot(active).value ? snapshot(deps.state.runtime).value[deps.connectionId] : undefined
+      snapshot(active).value ? snapshot(deps.state.runtime).value[this.connectionId] : undefined
     ) as Readable<HostServerState | undefined>;
     deps.scope.add(() => {
       active.set(false);
@@ -89,7 +91,7 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
   }
 
   refresh(options: RefreshOptions = {}): Promise<void> {
-    const connectionId = this.deps.connectionId;
+    const connectionId = this.connectionId;
     const action = options.force ? 'refresh:force' : 'refresh';
     return this.serialized(connectionId, action, (signal) =>
       this.refreshUnserialized(connectionId, signal, options)
@@ -97,7 +99,7 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
   }
 
   install(): Promise<void> {
-    const connectionId = this.deps.connectionId;
+    const connectionId = this.connectionId;
     return this.serialized(connectionId, 'install', async (signal, noteFailure) => {
       this.deps.provision.drop();
       this.deps.provision.resetAutomaticStarts();
@@ -119,7 +121,7 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
   }
 
   start(): Promise<void> {
-    const connectionId = this.deps.connectionId;
+    const connectionId = this.connectionId;
     return this.serialized(connectionId, 'start', async (signal, noteFailure) => {
       this.deps.provision.drop();
       this.deps.provision.resetAutomaticStarts();
@@ -135,7 +137,7 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
   }
 
   stop(): Promise<void> {
-    const connectionId = this.deps.connectionId;
+    const connectionId = this.connectionId;
     return this.serialized(connectionId, 'stop', async (signal) => {
       this.deps.provision.drop();
       const { layout, version } = await this.resolveInstalled(connectionId, signal);
@@ -145,8 +147,6 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
         version,
         detail: 'Shutting down workspace server',
       });
-      await this.deps.wire.invalidateConnection(connectionId);
-      throwIfAborted(signal);
       await this.deps.daemon.stop(connectionId, layout, signal);
       throwIfAborted(signal);
       this.deps.state.set(connectionId, {
@@ -158,7 +158,7 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
   }
 
   restart(): Promise<void> {
-    const connectionId = this.deps.connectionId;
+    const connectionId = this.connectionId;
     return this.serialized(connectionId, 'restart', async (signal, noteFailure) => {
       this.deps.provision.drop();
       this.deps.provision.resetAutomaticStarts();
@@ -169,8 +169,6 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
         version,
         detail: 'Restarting workspace server',
       });
-      await this.deps.wire.invalidateConnection(connectionId);
-      throwIfAborted(signal);
       await this.deps.daemon.stop(connectionId, layout, signal).catch(rethrowSshFailure);
       throwIfAborted(signal);
       this.deps.state.set(connectionId, {
@@ -183,7 +181,7 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
   }
 
   update(): Promise<void> {
-    const connectionId = this.deps.connectionId;
+    const connectionId = this.connectionId;
     return this.serialized(connectionId, 'update', async (signal, noteFailure) => {
       this.deps.provision.drop();
       this.deps.provision.resetAutomaticStarts();
@@ -200,8 +198,6 @@ export class RemoteHostWorkspaceServer implements HostWorkspaceServer {
         version,
         detail: 'Restarting workspace server',
       });
-      await this.deps.wire.invalidateConnection(connectionId);
-      throwIfAborted(signal);
       await this.deps.daemon.stop(connectionId, layout, signal).catch(rethrowSshFailure);
       throwIfAborted(signal);
       this.deps.state.set(connectionId, {

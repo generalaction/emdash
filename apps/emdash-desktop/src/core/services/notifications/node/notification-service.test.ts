@@ -2,7 +2,7 @@ import { ok } from '@emdash/shared';
 import { ManualClock } from '@emdash/shared/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppNotification, PublishNotification } from '../api';
-import type { NotificationSink, NotificationStore } from '../api/ports';
+import type { NotificationStore } from '../api/ports';
 import { NotificationService } from './notification-service';
 
 class MemoryNotificationStore implements NotificationStore {
@@ -104,7 +104,7 @@ describe('NotificationService', () => {
       createdAt: clock.now(),
       readAt: null,
     };
-    const sink: NotificationSink = { id: 'system', deliver: vi.fn() };
+    const sink = { id: 'system' as const, deliver: vi.fn() };
     service = new NotificationService({
       store: new MemoryNotificationStore([existing]),
       clock,
@@ -119,8 +119,8 @@ describe('NotificationService', () => {
 
   it('routes flushed batches to registered sinks', async () => {
     const clock = new ManualClock();
-    const systemSink: NotificationSink = { id: 'system', deliver: vi.fn() };
-    const soundSink: NotificationSink = { id: 'sound', deliver: vi.fn() };
+    const systemSink = { id: 'system' as const, deliver: vi.fn() };
+    const soundSink = { id: 'sound' as const, deliver: vi.fn() };
     service = new NotificationService({
       store: new MemoryNotificationStore(),
       clock,
@@ -149,7 +149,7 @@ describe('NotificationService', () => {
     'summarizes a batch of %i grouped events with the unread group count',
     async (events) => {
       const clock = new ManualClock();
-      const systemSink: NotificationSink = { id: 'system', deliver: vi.fn() };
+      const systemSink = { id: 'system' as const, deliver: vi.fn() };
       service = new NotificationService({
         store: new MemoryNotificationStore(),
         clock,
@@ -178,7 +178,7 @@ describe('NotificationService', () => {
 
   it('does not count an earlier delivery batch in a later turn', async () => {
     const clock = new ManualClock();
-    const systemSink: NotificationSink = { id: 'system', deliver: vi.fn() };
+    const systemSink = { id: 'system' as const, deliver: vi.fn() };
     service = new NotificationService({
       store: new MemoryNotificationStore(),
       clock,

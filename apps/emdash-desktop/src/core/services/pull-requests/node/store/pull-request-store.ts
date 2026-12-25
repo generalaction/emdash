@@ -426,6 +426,35 @@ export class PullRequestStore {
     return row ? this.assembleRows([row])[0] : null;
   }
 
+  /** The repository's PR with that provider page. The page can name the repository differently. */
+  getPullRequestByWebUrl(repositoryUrl: string, webUrl: string): PullRequest | null {
+    const row = this.handle.connection.get<PullRequestDbRow>(
+      `${pullRequestSelectSql}
+      WHERE repository_url = ? AND lower(web_url) = lower(rtrim(?, '/'))
+      LIMIT 1`,
+      [repositoryUrl, webUrl]
+    );
+    return row ? this.assembleRows([row])[0] : null;
+  }
+
+  getPullRequestByNumber(repositoryUrl: string, number: number): PullRequest | null {
+    const row = this.handle.connection.get<PullRequestDbRow>(
+      `${pullRequestSelectSql} WHERE repository_url = ? AND identifier IN (?, ?) LIMIT 1`,
+      [repositoryUrl, `#${number}`, `!${number}`]
+    );
+    return row ? this.assembleRows([row])[0] : null;
+  }
+
+  getOpenPullRequestNumbers(repositoryUrl: string): number[] {
+    return this.handle.connection
+      .all<{ identifier: string }>(
+        "SELECT identifier FROM pull_requests WHERE repository_url = ? AND status = 'open'",
+        [repositoryUrl]
+      )
+      .map(({ identifier }) => Number(identifier?.replace(/^[#!]/, '')))
+      .filter((number) => Number.isInteger(number) && number > 0);
+  }
+
   getChecksCommitSha(pullRequestUrl: string): string | null {
     return (
       this.handle.connection.get<{ commitSha: string }>(

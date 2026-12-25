@@ -50,14 +50,6 @@ export class AppDbKeyValueStore<TSchema extends Record<string, unknown>> {
     }
   }
 
-  async clear(): Promise<void> {
-    try {
-      await this.db.delete(kv).where(like(kv.key, `${this.namespace}:%`));
-    } catch (error) {
-      this.logger?.error('Failed to clear KV', { namespace: this.namespace, error });
-    }
-  }
-
   async getAll(): Promise<Partial<TSchema>> {
     const rows = await this.db
       .select()

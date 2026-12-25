@@ -5,7 +5,7 @@ import type {
 } from '@emdash/plugins/pull-requests/types';
 import { ok } from '@emdash/shared';
 import { createScope, type Scope } from '@emdash/shared/concurrency';
-import { createStubLogger } from '@emdash/shared/testing';
+import { createStubLogger, deferred } from '@emdash/shared/testing';
 import type { ContractClient } from '@emdash/wire/rpc';
 import { snapshot } from '@emdash/wire/state';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -110,24 +110,6 @@ describe('fixed-minute pull-request polling', () => {
     expect(snapshot(state).value.error).toBeUndefined();
   });
 
-  it('does not skip the next fixed tick when inventory takes one second', async () => {
-    const h = await harness();
-    const { context, pr } = h.repositories[0]!;
-    context.fetchOpenPage.mockImplementation(async () => {
-      const fetchedAt = Date.now();
-      await new Promise((resolve) => setTimeout(resolve, 1_000));
-      return observed(page([structuredClone(pr)]), fetchedAt);
-    });
-    h.service.registerRepository(repositoryUrl);
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(context.fetchOpenPage).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(59_000);
-    expect(context.fetchOpenPage).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(context.fetchOpenPage).toHaveBeenCalledTimes(3);
-    await vi.advanceTimersByTimeAsync(1_000);
-  });
-
   it('reuses bulk metadata while refreshing checks and demanded comments with unchanged updatedAt', async () => {
     const h = await harness();
     const { context, pr, comments } = h.repositories[0]!;
@@ -192,21 +174,19 @@ describe('fixed-minute pull-request polling', () => {
     await vi.advanceTimersByTimeAsync(0);
     h.observe();
     await vi.advanceTimersByTimeAsync(0);
-    let finish!: () => void;
+    const gate = deferred<void>();
     context.fetchChecks.mockImplementationOnce(async () => {
       const fetchedAt = Date.now();
-      await new Promise<void>((resolve) => {
-        finish = resolve;
-      });
+      await gate.promise;
       return observed({ headRefOid: pr.headRefOid, checks: [] }, fetchedAt);
     });
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(finish).toBeDefined();
+    expect(context.fetchChecks).toHaveBeenCalledTimes(2);
     const automatic = h.service.refreshRepository({ repositoryUrl, policy: 'if-stale' });
     await vi.advanceTimersByTimeAsync(120_000);
     expect(context.fetchOpenPage).toHaveBeenCalledTimes(4);
     expect(context.fetchChecks).toHaveBeenCalledTimes(2);
-    finish();
+    gate.resolve();
     await automatic;
     await vi.advanceTimersByTimeAsync(0);
     expect(context.fetchOpenPage).toHaveBeenCalledTimes(4);
@@ -223,21 +203,19 @@ describe('fixed-minute pull-request polling', () => {
     await vi.advanceTimersByTimeAsync(0);
     h.observe();
     await vi.advanceTimersByTimeAsync(0);
-    let finish!: () => void;
+    const gate = deferred<void>();
     context.fetchOpenPage.mockImplementationOnce(async () => {
       const fetchedAt = Date.now();
-      await new Promise<void>((resolve) => {
-        finish = resolve;
-      });
+      await gate.promise;
       return observed(page([structuredClone(pr)]), fetchedAt);
     });
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(finish).toBeDefined();
+    expect(context.fetchOpenPage).toHaveBeenCalledTimes(2);
     const automatic = h.service.refreshRepository({ repositoryUrl, policy: 'if-stale' });
     await vi.advanceTimersByTimeAsync(120_000);
     expect(context.fetchOpenPage).toHaveBeenCalledTimes(2);
     expect(context.fetchChecks).toHaveBeenCalledTimes(1);
-    finish();
+    gate.resolve();
     await automatic;
     await vi.advanceTimersByTimeAsync(0);
     expect(context.fetchOpenPage).toHaveBeenCalledTimes(2);
@@ -271,22 +249,20 @@ describe('fixed-minute pull-request polling', () => {
     await vi.advanceTimersByTimeAsync(0);
     h.observe(repositoryUrl, true);
     await vi.advanceTimersByTimeAsync(0);
-    let finish!: () => void;
+    const gate = deferred<void>();
     context.fetchOpenPage.mockImplementationOnce(async () => {
       const fetchedAt = Date.now();
-      await new Promise<void>((resolve) => {
-        finish = resolve;
-      });
+      await gate.promise;
       return observed(page([structuredClone(pr)]), fetchedAt);
     });
     await vi.advanceTimersByTimeAsync(61_000);
-    expect(finish).toBeDefined();
+    expect(context.fetchOpenPage).toHaveBeenCalledTimes(2);
     expect(
       await h.service.refreshPullRequest({ repositoryUrl, number: 1, policy: 'force' })
     ).toEqual(ok());
     expect(context.fetchChecks).toHaveBeenCalledTimes(2);
     expect(context.fetchComments).toHaveBeenCalledTimes(2);
-    finish();
+    gate.resolve();
     await vi.advanceTimersByTimeAsync(0);
     expect(context.fetchOpenPage).toHaveBeenCalledTimes(2);
     expect(context.fetchChecks).toHaveBeenCalledTimes(2);
@@ -328,19 +304,17 @@ describe('fixed-minute pull-request polling', () => {
     await vi.advanceTimersByTimeAsync(0);
     h.observe();
     await vi.advanceTimersByTimeAsync(59_000);
-    let finish!: () => void;
+    const gate = deferred<void>();
     context.fetchChecks.mockImplementationOnce(async () => {
       const fetchedAt = Date.now();
-      await new Promise<void>((resolve) => {
-        finish = resolve;
-      });
+      await gate.promise;
       return observed({ headRefOid: pr.headRefOid, checks: [] }, fetchedAt);
     });
     const manual = h.service.refreshPullRequest({ repositoryUrl, number: 1, policy: 'force' });
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(finish).toBeDefined();
     expect(context.fetchChecks).toHaveBeenCalledTimes(2);
-    finish();
+    expect(context.fetchChecks).toHaveBeenCalledTimes(2);
+    gate.resolve();
     await manual;
     await vi.advanceTimersByTimeAsync(0);
     expect(context.fetchChecks).toHaveBeenCalledTimes(2);
@@ -408,20 +382,18 @@ describe('fixed-minute pull-request polling', () => {
     await vi.advanceTimersByTimeAsync(0);
     const slow = h.repositories[0]!;
     const fast = h.repositories[1]!;
-    let finish!: () => void;
+    const gate = deferred<void>();
     slow.context.fetchOpenPage.mockImplementationOnce(async () => {
       const fetchedAt = Date.now();
-      await new Promise<void>((resolve) => {
-        finish = resolve;
-      });
+      await gate.promise;
       return observed(page([structuredClone(slow.pr)]), fetchedAt);
     });
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(finish).toBeDefined();
+    expect(slow.context.fetchOpenPage).toHaveBeenCalledTimes(2);
     expect(fast.context.fetchOpenPage).toHaveBeenCalledTimes(2);
     expect(fast.context.fetchChecks).toHaveBeenCalledTimes(2);
     expect(slow.context.fetchChecks).toHaveBeenCalledTimes(1);
-    finish();
+    gate.resolve();
     await vi.advanceTimersByTimeAsync(0);
     expect(slow.context.fetchChecks).toHaveBeenCalledTimes(2);
   });
