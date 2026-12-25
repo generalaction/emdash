@@ -423,6 +423,7 @@ describe('PaneLayoutStore: onActiveTabChange callback', () => {
 
     layout.dispose();
     // Open on the already-disposed pane shouldn't trigger (reactions are stopped).
+    layout.open('browser', {});
     expect(onChange).not.toHaveBeenCalled();
   });
 });
