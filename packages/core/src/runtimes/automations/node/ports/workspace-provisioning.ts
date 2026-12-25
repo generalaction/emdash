@@ -9,7 +9,6 @@ import {
   hostFileRef,
   nativePathIdentityKey,
   parseNativeAbsolute,
-  parseAbsolute,
   POSIX_PATH_PROFILE,
   WIN32_PATH_PROFILE,
   type HostAbsolutePath,
@@ -518,13 +517,8 @@ function parentPath(path: HostAbsolutePath): HostAbsolutePath {
   return { ...path, segments: path.segments.slice(0, -1) };
 }
 
-function parseNativePath(native: string): HostAbsolutePath {
-  const parsed = parseAbsolute(native, {
-    profile: {
-      style: /^[A-Za-z]:[\\/]/u.test(native) ? 'win32' : 'posix',
-      unicodeNormalization: 'preserve',
-    },
-  });
+export function parseNativePath(native: string): HostAbsolutePath {
+  const parsed = parseNativeAbsolute(native);
   if (!parsed.success) throw new Error(parsed.error.message);
   return parsed.data;
 }

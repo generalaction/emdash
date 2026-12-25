@@ -80,7 +80,7 @@ export async function queryMondayBoards(
   queryParams: ItemsQuery
 ): Promise<MondayBoard[]> {
   const query = `query ($limit: Int!, $queryParams: ItemsQuery) {
-    boards(limit: 20) { id name url items_page(limit: $limit, query_params: $queryParams) { items { ${ITEMS_FIELDS} } } }
+    boards(limit: 20, order_by: used_at) { id name url items_page(limit: $limit, query_params: $queryParams) { items { ${ITEMS_FIELDS} } } }
   }`;
 
   const data = await client.request<MondayBoardsQuery>(query, { limit, queryParams });

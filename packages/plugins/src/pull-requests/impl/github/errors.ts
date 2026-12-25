@@ -1,3 +1,4 @@
+import { isGitHubRateLimited } from '../../../integrations/impl/github/error';
 import { isAbortError, isNetworkError } from '../../helpers/errors';
 import type { PullRequestAuthError, PullRequestError } from '../../schemas';
 import type { PullRequestOperationErrorType } from '../../types';
@@ -79,12 +80,17 @@ export function mapApiError(
     };
   }
   // GraphQL reports an exhausted rate limit as HTTP 200 with a typed error.
-  if (status === 429 || readGraphQlErrors(error).some((item) => item.type === 'RATE_LIMITED')) {
+  const graphQlRateLimited = readGraphQlErrors(error).some((item) => item.type === 'RATE_LIMITED');
+  if (status === 429 || (status !== 403 && graphQlRateLimited)) {
     return { type: 'rate_limited', host, message };
   }
   if (status === 403) {
-    const resetAt = readHeader(error, 'x-ratelimit-reset');
-    if (resetAt) {
+    const headers = readHeaders(error);
+    const ssoHeader = readHeader(headers, 'x-github-sso');
+    const ssoUrl = ssoHeader?.match(/url=([^;,\s]+)/)?.[1];
+    if (ssoUrl) return { type: 'sso_required', integrationId, host, message, ssoUrl };
+    if (isGitHubRateLimited(status, headers, message) || graphQlRateLimited) {
+      const resetAt = readHeader(headers, 'x-ratelimit-reset');
       const resetTimestamp = Number(resetAt);
       return {
         type: 'rate_limited',
@@ -95,8 +101,6 @@ export function mapApiError(
           : undefined,
       };
     }
-    const ssoUrl = readHeader(error, 'x-github-sso')?.match(/url=([^;,\s]+)/)?.[1];
-    if (ssoUrl) return { type: 'sso_required', integrationId, host, message, ssoUrl };
     return { type: 'forbidden', host, message };
   }
   if (isNetworkError(error)) return { type: 'host_unreachable', host, reason: message };
@@ -135,8 +139,12 @@ function readStatus(error: unknown): number | undefined {
     : undefined;
 }
 
-function readHeader(error: unknown, key: string): string | undefined {
-  if (typeof error !== 'object' || error === null || !('response' in error)) return undefined;
-  const headers = (error as { response?: { headers?: Record<string, string> } }).response?.headers;
-  return headers?.[key];
+function readHeaders(error: unknown): Record<string, string> {
+  if (typeof error !== 'object' || error === null || !('response' in error)) return {};
+  const headers = (error as { response?: { headers?: unknown } }).response?.headers;
+  return headers && typeof headers === 'object' ? (headers as Record<string, string>) : {};
+}
+
+function readHeader(headers: Record<string, string>, key: string): string | undefined {
+  return headers[key];
 }
