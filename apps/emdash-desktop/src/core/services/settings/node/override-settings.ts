@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm';
 import type { ZodType } from 'zod';
 import type { AppDb } from '@core/services/app-db/node/db';
 import { appSettings } from '@core/services/app-db/node/schema';
-import { computeTrueOverrides, mergeDeep } from './utils';
+import { computeDelta, mergeDeep } from './utils';
 
 export class OverrideSettings<TConfig extends object> {
   private cache: Record<string, TConfig> | null = null;
@@ -75,7 +75,7 @@ export class OverrideSettings<TConfig extends object> {
 
     const storedOverrides = await this.readRawOverrides();
     const itemOverrides = (storedOverrides[id] ?? {}) as Record<string, unknown>;
-    const trueOverrides = computeTrueOverrides(
+    const trueOverrides = computeDelta(
       itemOverrides,
       defaults as Record<string, unknown>
     ) as Partial<TConfig>;
@@ -88,7 +88,7 @@ export class OverrideSettings<TConfig extends object> {
     const externalDefaults = this.getExternalDefaults();
     const defaults = (externalDefaults[id] ?? {}) as Record<string, unknown>;
     const validated = this.itemSchema.parse(config) as Record<string, unknown>;
-    const delta = computeTrueOverrides(validated, defaults) as Partial<TConfig>;
+    const delta = computeDelta(validated, defaults) as Partial<TConfig>;
 
     const storedOverrides = await this.readRawOverrides();
     if (Object.keys(delta).length === 0) {

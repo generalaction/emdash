@@ -27,10 +27,9 @@ function normalizeSeparator(line: string): string {
 /**
  * Drops a trailing comment the way ssh does: a `#` that starts a word
  * outside quotes ends the line, and a backslash keeps the next character in the
- * word. ProxyCommand keeps the rest of its line.
+ * word.
  */
 function stripTrailingComment(line: string): string {
-  if (/^ProxyCommand\s/i.test(line)) return line;
   let quote = '';
   let inWord = false;
   for (let i = 0; i < line.length; i++) {
@@ -81,8 +80,7 @@ export async function parseSshConfigFileAt(configPath: string): Promise<SshConfi
 
 async function readSshConfigWithIncludes(
   configPath: string,
-  includeStack: Set<string>,
-  rootConfigDir?: string
+  includeStack: Set<string>
 ): Promise<string> {
   const absoluteConfigPath = resolve(configPath);
   if (includeStack.has(absoluteConfigPath)) return '';
@@ -90,7 +88,7 @@ async function readSshConfigWithIncludes(
   const nextIncludeStack = new Set(includeStack);
   nextIncludeStack.add(absoluteConfigPath);
 
-  const configDir = rootConfigDir ?? dirname(absoluteConfigPath);
+  const configDir = dirname(absoluteConfigPath);
   const content = await readFile(configPath, 'utf-8').catch(() => '');
   const expandedLines: string[] = [];
 
@@ -105,7 +103,7 @@ async function readSshConfigWithIncludes(
 
     const includeFiles = await resolveIncludePaths(includeMatch[1], configDir);
     for (const includeFile of includeFiles) {
-      expandedLines.push(await readSshConfigWithIncludes(includeFile, nextIncludeStack, configDir));
+      expandedLines.push(await readSshConfigWithIncludes(includeFile, nextIncludeStack));
     }
   }
 
@@ -182,68 +180,18 @@ export function parseSshConfigContent(content: string): SshConfigHost[] {
 
     // Match HostName
     const hostnameMatch = trimmed.match(/^HostName\s+(.+)$/i);
-    if (hostnameMatch && currentConfig && currentConfig.hostname === undefined) {
+    if (hostnameMatch && currentConfig) {
       currentConfig.hostname = stripQuotes(hostnameMatch[1].trim());
       continue;
     }
 
     // Match User
     const userMatch = trimmed.match(/^User\s+(.+)$/i);
-    if (userMatch && currentConfig && currentConfig.user === undefined) {
+    if (userMatch && currentConfig) {
       currentConfig.user = stripQuotes(userMatch[1].trim());
       continue;
     }
 
-    // Match Port
-    const portMatch = trimmed.match(/^Port\s+(\d+)$/i);
-    if (portMatch && currentConfig && currentConfig.port === undefined) {
-      currentConfig.port = parseInt(portMatch[1], 10);
-      continue;
-    }
-
-    // Match IdentityFile
-    const identityMatch = trimmed.match(/^IdentityFile\s+(.+)$/i);
-    if (identityMatch && currentConfig) {
-      const identityFile = expandTilde(stripQuotes(identityMatch[1].trim()));
-      currentConfig.identityFile = identityFile;
-      continue;
-    }
-
-    // Match IdentityAgent
-    const identityAgentMatch = trimmed.match(/^IdentityAgent\s+(.+)$/i);
-    if (identityAgentMatch && currentConfig) {
-      const identityAgent = expandTilde(stripQuotes(identityAgentMatch[1].trim()));
-      currentConfig.identityAgent = identityAgent;
-      continue;
-    }
-
-    // Match ProxyJump
-    const proxyJumpMatch = trimmed.match(/^ProxyJump\s+(.+)$/i);
-    if (proxyJumpMatch && currentConfig) {
-      const proxyJump = stripQuotes(proxyJumpMatch[1].trim());
-      currentConfig.proxyJump = proxyJump.toLowerCase() === 'none' ? undefined : proxyJump;
-      continue;
-    }
-
-    // Match ProxyCommand
-    const proxyCommandMatch = trimmed.match(/^ProxyCommand\s+(.+)$/i);
-    if (proxyCommandMatch && currentConfig) {
-      const proxyCommand = proxyCommandMatch[1].trim();
-      currentConfig.proxyCommand = proxyCommand.toLowerCase() === 'none' ? undefined : proxyCommand;
-      continue;
-    }
-
-    // Match ForwardAgent
-    const forwardAgentMatch = trimmed.match(/^ForwardAgent\s+(.+)$/i);
-    if (forwardAgentMatch && currentConfig) {
-      const value = stripQuotes(forwardAgentMatch[1].trim());
-      const normalizedValue = value.toLowerCase();
-      currentConfig.forwardAgent = normalizedValue !== 'no';
-      if (currentConfig.forwardAgent) {
-        currentConfig.forwardAgentValue = normalizedValue === 'yes' ? undefined : value;
-      }
-      continue;
-    }
   }
 
   // Don't forget the last host
@@ -259,11 +207,3 @@ export function findSshConfigHostByHostName(
   const normalizedHostname = hostname.toLowerCase();
   return hosts.find((host) => host.hostname?.toLowerCase() === normalizedHostname);
 }
-
-/**
- * Resolves the IdentityAgent socket path for a given hostname.
- *
- * Parses ~/.ssh/config and finds a matching host entry by checking
- * both the Host alias and the HostName value. Returns the expanded
- * IdentityAgent path if found, or undefined.
- */

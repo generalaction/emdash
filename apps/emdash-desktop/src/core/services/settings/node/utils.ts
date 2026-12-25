@@ -33,16 +33,3 @@ export function computeDelta(
   }
   return delta;
 }
-
-export function computeTrueOverrides(
-  stored: Record<string, unknown>,
-  defaults: Record<string, unknown>
-): Record<string, unknown> {
-  const overrides: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(stored)) {
-    if (!isDeepEqual(v, defaults[k])) {
-      overrides[k] = v;
-    }
-  }
-  return overrides;
-}

@@ -116,7 +116,7 @@ export class ReconcileSweepService {
     this.clock = options.clock ?? systemClock;
     startPeriodicSweep({
       scope: options.scope,
-      intervalMs: options.backstopIntervalMs ?? BACKSTOP_INTERVAL_MS,
+      intervalMs: BACKSTOP_INTERVAL_MS,
       run: () => this.sweepAll(),
       onError: (error) => options.onError?.('reconcile sweep backstop', error),
     });

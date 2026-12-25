@@ -7,7 +7,6 @@ import {
 import type { FsError } from '@emdash/core/runtimes/files/api';
 import {
   hostPathFromNative,
-  nativePathFromHost,
   portablePath,
   relativePathWithin,
   resolveRelativePath,
@@ -20,21 +19,17 @@ export type FilesClientScope = {
   profile: PathProfile;
 };
 
-export type FileExclusionPredicate = (absolutePath: string) => boolean;
-
 type HostAbsolutePathInput = string | HostAbsolutePath;
 
 export function filesClientScope(
   client: FilesRuntimeClient,
-  rootPath: HostAbsolutePathInput,
-  profile?: PathProfile
+  rootPath: HostAbsolutePathInput
 ): FilesClientScope {
   const root = asHostAbsolutePath(rootPath);
   return {
     client,
     root,
-    profile:
-      profile ?? createPathProfile({ style: root.root.kind === 'posix' ? 'posix' : 'win32' }),
+    profile: createPathProfile({ style: root.root.kind === 'posix' ? 'posix' : 'win32' }),
   };
 }
 
@@ -55,10 +50,6 @@ export function fileKey(
   targetPath: HostAbsolutePathInput
 ): { path: HostAbsolutePath } {
   return { path: resolveRelativePath(scope.root, fileRelativePath(scope, targetPath)) };
-}
-
-export function nativeFilePath(scope: FilesClientScope, relative: PortableRelativePath): string {
-  return nativePathFromHost(resolveRelativePath(scope.root, relative));
 }
 
 export function parentFilePaths(relative: PortableRelativePath): PortableRelativePath[] {

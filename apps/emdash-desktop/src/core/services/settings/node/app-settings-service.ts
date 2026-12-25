@@ -13,10 +13,6 @@ export class AppSettingsService {
     return this.store.get(key);
   }
 
-  getAll(): Promise<AppSettings> {
-    return this.store.getAll();
-  }
-
   getWithMeta<K extends AppSettingsKey>(key: K) {
     return this.store.getWithMeta(key);
   }

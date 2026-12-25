@@ -11,8 +11,7 @@ import {
   createExecFileSshConfigRunner,
   parseSshGOutput,
   splitKnownHostsFileList,
-  resolveAgentSocketFromSshConfig,
-  resolveIdentityAgentFromSshConfig,
+  resolveAgentSocketFromResolved,
   resolveSshConfig,
 } from './resolve-ssh-config';
 
@@ -298,60 +297,23 @@ Host corp-dev
       proxyJump: 'bastion',
       forwardAgent: true,
     });
-    await expect(
-      resolveIdentityAgentFromSshConfig('corp-dev', { runner })
-    ).resolves.toBeUndefined();
-    await expect(resolveAgentSocketFromSshConfig('corp-dev', { runner })).resolves.toEqual({
+    await expect(resolveAgentSocketFromResolved(await resolveSshConfig('corp-dev', { runner }), process.env)).resolves.toEqual({
       kind: 'disabled',
     });
   });
 
   it('expands IdentityAgent environment variable values when resolving agent sockets', async () => {
-    await expect(
-      resolveAgentSocketFromSshConfig('corp-dev', {
-        env: { WORK_AGENT: '/tmp/work-agent.sock' },
-        runner: async () => ({
-          stdout: `
-hostname dev.internal
-user alice
-port 22
-identityagent $WORK_AGENT
-`,
-          stderr: '',
-        }),
-      })
-    ).resolves.toEqual({ kind: 'socket', path: '/tmp/work-agent.sock' });
-
-    await expect(
-      resolveAgentSocketFromSshConfig('corp-dev', {
-        env: { SSH_AUTH_SOCK: '/tmp/default-agent.sock' },
-        runner: async () => ({
-          stdout: `
-hostname dev.internal
-user alice
-port 22
-identityagent SSH_AUTH_SOCK
-`,
-          stderr: '',
-        }),
-      })
-    ).resolves.toEqual({ kind: 'socket', path: '/tmp/default-agent.sock' });
-
-    await expect(
-      resolveAgentSocketFromSshConfig('corp-dev', {
-        env: {},
-        runner: async () => ({
-          stdout: `
-hostname dev.internal
-user alice
-port 22
-identityagent \${MISSING_AGENT}
-`,
-          stderr: '',
-        }),
-      })
-    ).resolves.toEqual({ kind: 'unset' });
+    const cases = [
+      { env: { WORK_AGENT: '/tmp/work-agent.sock' }, setting: 'identityagent $WORK_AGENT', expected: { kind: 'socket', path: '/tmp/work-agent.sock' } },
+      { env: { SSH_AUTH_SOCK: '/tmp/default-agent.sock' }, setting: 'identityagent SSH_AUTH_SOCK', expected: { kind: 'socket', path: '/tmp/default-agent.sock' } },
+      { env: {}, setting: 'identityagent ${MISSING_AGENT}', expected: { kind: 'unset' } },
+    ] as const;
+    for (const { env, setting, expected } of cases) {
+      const runner = async () => ({ stdout: `hostname dev.internal\nuser alice\nport 22\n${setting}\n`, stderr: '' });
+      await expect(resolveAgentSocketFromResolved(await resolveSshConfig('corp-dev', { runner }), env)).resolves.toEqual(expected);
+    }
   });
+
 });
 
 describe('createExecFileSshConfigRunner', () => {

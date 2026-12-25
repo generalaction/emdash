@@ -1,6 +1,7 @@
 // ForwardAgent socket resolution and compatibility checks.
 import type { ConnectConfig } from 'ssh2';
 import {
+  expandAgentSocketValue,
   resolveAgentSocketFromResolved,
   type ResolvedAgentSocket,
   type ResolvedSshConfig,
@@ -8,21 +9,9 @@ import {
 import type { SshConnectDeps } from './resolve-ssh-connect-config';
 import type { AuthResult } from './ssh-connect-auth';
 
-function expandForwardAgentValue(
-  value: string,
-  env: Record<string, string | undefined>
-): string | undefined {
-  if (value === 'SSH_AUTH_SOCK') return env.SSH_AUTH_SOCK;
-  const variableOnly = value.match(/^\$([A-Za-z_][A-Za-z0-9_]*)$/);
-  if (variableOnly) return env[variableOnly[1]];
-  const bracedVariableOnly = value.match(/^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/);
-  if (bracedVariableOnly) return env[bracedVariableOnly[1]];
-  return value;
-}
-
 function agentForForwarding(resolved: ResolvedSshConfig | undefined, deps: SshConnectDeps): string {
   if (resolved?.forwardAgentValue) {
-    const agent = expandForwardAgentValue(resolved.forwardAgentValue, deps.env);
+    const agent = expandAgentSocketValue(resolved.forwardAgentValue, deps.env);
     if (!agent) {
       throw new Error('Agent forwarding was requested, but the ForwardAgent socket is unavailable');
     }

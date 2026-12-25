@@ -4,7 +4,6 @@ import {
   fileKey,
   fileRelativePath,
   filesClientScope,
-  nativeFilePath,
   parentFilePaths,
 } from './files';
 
@@ -22,7 +21,6 @@ describe('Files runtime client paths', () => {
     expect(nativePathFromHost(fileKey(files, '/home/user/repo/src\\file.ts').path)).toBe(
       '/home/user/repo/src\\file.ts'
     );
-    expect(nativeFilePath(files, 'src/file.ts' as never)).toBe('/home/user/repo/src/file.ts');
   });
 
   it('preserves Windows drive paths on a host-independent test process', () => {

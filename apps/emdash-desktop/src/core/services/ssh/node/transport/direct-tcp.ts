@@ -22,11 +22,9 @@ export interface DirectTcpOptions {
   family?: DirectTcpFamily;
   localAddress?: string;
   localPort?: number;
-  attemptDelayMs?: number;
   debug?: (message: string) => void;
   lookup?: LookupAll;
   createConnection?: (options: net.TcpNetConnectOpts) => net.Socket;
-  now?: () => number;
 }
 
 export interface DirectTcpConnection {
@@ -49,11 +47,7 @@ type Attempt = {
 
 export class DirectTcpConnectError extends Error {
   readonly name = 'DirectTcpConnectError';
-  constructor(
-    message: string,
-    readonly code?: string,
-    options?: ErrorOptions
-  ) {
+  constructor(message: string, options?: ErrorOptions) {
     super(message, options);
   }
 }
@@ -86,13 +80,11 @@ export function connectDirectTcp(options: DirectTcpOptions): DirectTcpConnection
     family = 0,
     localAddress,
     localPort,
-    attemptDelayMs = CONNECTION_ATTEMPT_DELAY_MS,
     debug,
     lookup = dns.lookup as unknown as LookupAll,
     createConnection = net.createConnection,
-    now = Date.now,
   } = options;
-  const startedAt = now();
+  const startedAt = Date.now();
   const attempts: Attempt[] = [];
   let addresses: Array<{ address: string; family: 4 | 6 }> | undefined;
   let next = 0;
@@ -136,7 +128,7 @@ export function connectDirectTcp(options: DirectTcpOptions): DirectTcpConnection
     }
     const target = addresses[next++]!;
     debug?.(`Client: Trying ${target.address} on port ${port} ...`);
-    const attempt: Attempt = { ...target, startedAt: now() };
+    const attempt: Attempt = { ...target, startedAt: Date.now() };
     attempts.push(attempt);
     let attemptSocket: net.Socket;
     try {
@@ -155,7 +147,7 @@ export function connectDirectTcp(options: DirectTcpOptions): DirectTcpConnection
     }
     attempt.socket = attemptSocket;
     attemptSocket.once('connect', () => {
-      debug?.(`Client: Connected to ${target.address} after ${now() - attempt.startedAt} ms`);
+      debug?.(`Client: Connected to ${target.address} after ${Date.now() - attempt.startedAt} ms`);
       finish(attemptSocket);
     });
     attemptSocket.once('error', (error: NodeJS.ErrnoException) => {
@@ -168,14 +160,14 @@ export function connectDirectTcp(options: DirectTcpOptions): DirectTcpConnection
     });
     // Concurrent sockets cannot share a fixed local port (EADDRINUSE), so with one the attempts
     // run one after another: the next starts only when the current one fails.
-    if (next < addresses.length && !localPort) timer = setTimeout(startNext, attemptDelayMs);
+    if (next < addresses.length && !localPort) timer = setTimeout(startNext, CONNECTION_ATTEMPT_DELAY_MS);
   };
 
   const failureMessage = (): string => `connect to ${host} port ${port} failed: ${describe()}`;
 
   function describe(): string {
-    if (!addresses) return `still resolving ${host} after ${formatSeconds(now() - startedAt)}`;
-    const at = now();
+    if (!addresses) return `still resolving ${host} after ${formatSeconds(Date.now() - startedAt)}`;
+    const at = Date.now();
     const parts = attempts.map((attempt) => {
       const label = `IPv${attempt.family} ${attempt.address}`;
       return attempt.failure
@@ -201,7 +193,7 @@ export function connectDirectTcp(options: DirectTcpOptions): DirectTcpConnection
         const code = error.code ?? 'lookup failed';
         finish(
           undefined,
-          new DirectTcpConnectError(`Could not resolve ${host} (${code})`, error.code, {
+          new DirectTcpConnectError(`Could not resolve ${host} (${code})`, {
             cause: error,
           })
         );

@@ -361,19 +361,17 @@ describe('ReconcileSweepService', () => {
     expect(fake.executeRemoval).toHaveBeenCalledTimes(2);
   });
 
-  it('drop forgets the in-memory state for an untracked-anyway item', async () => {
+  it('drop clears backoff for an item that remains present', async () => {
     const fake = createFakeKind({ outcome: failure('transient') });
     fake.seed('a');
     const service = createService();
     service.registerKind(fake.kind);
     await service.sweepHost(LOCAL_HOST_REF);
 
-    // Untrack-anyway purges the row client-side; the store stops serving it.
-    fake.markGone('a');
     service.drop('widgets', 'a');
     await service.sweepHost(LOCAL_HOST_REF);
 
-    expect(fake.executeRemoval).toHaveBeenCalledTimes(1);
+    expect(fake.executeRemoval).toHaveBeenCalledTimes(2);
   });
 
   it('forget-host mid-sweep is benign: rows vanish under an in-flight removal', async () => {

@@ -8,7 +8,7 @@ import type { SshCredentialService } from '../credentials/ssh-credential-service
 import { spawnProxyCommand, spawnProxyJump } from '../transport/transports';
 import { fileKnownHostsStore } from './known-hosts';
 import {
-  createSshConnectConfigResolver,
+  resolveSshConnectConfig,
   type SshConnectInput,
   type SshConnectResult,
 } from './resolve-ssh-connect-config';
@@ -28,7 +28,7 @@ export function createProductionSshConnectConfigResolver(
   credentials: ConnectCredentials,
   options: ProductionConnectOptions = {}
 ) {
-  return createSshConnectConfigResolver({
+  return (input: SshConnectInput) => resolveSshConnectConfig(input, {
     readFile,
     getPassword: (connectionId, identity) => credentials.getPassword(connectionId, identity),
     getPassphrase: (connectionId, identity) => credentials.getPassphrase(connectionId, identity),
