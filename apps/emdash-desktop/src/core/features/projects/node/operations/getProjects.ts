@@ -1,11 +1,11 @@
 import type { HostRef } from '@emdash/core/primitives/host/api';
+import { nativePathIdentityKey } from '@emdash/core/primitives/path/api';
 import { log } from '@emdash/shared/logger';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import {
   liveWorkspaces,
   workspaceRegistryTable as workspaces,
 } from '@core/features/workspaces/api/node/registry';
-import { workspacePathIdentityKey } from '@core/features/workspaces/api/workspace-path-identity';
 import type { Project } from '@core/primitives/projects/api';
 import type { AppDb } from '@core/services/app-db/node/db';
 import { projects, type ProjectRow } from '@core/services/app-db/node/schema';
@@ -109,7 +109,7 @@ export async function getProjectByPath(
   host: HostRef,
   path: string
 ): Promise<Project | undefined> {
-  const pathKey = workspacePathIdentityKey(path);
+  const pathKey = nativePathIdentityKey(path);
   const rows = await db
     .select(repositorySelection)
     .from(projects)
@@ -127,7 +127,7 @@ export async function getProjectByPath(
     .filter(
       (candidate) =>
         candidate.repositoryPath !== null &&
-        workspacePathIdentityKey(candidate.repositoryPath) === pathKey
+        nativePathIdentityKey(candidate.repositoryPath) === pathKey
     )
     .sort((left, right) => left.project.id.localeCompare(right.project.id))[0];
   if (!row) return undefined;

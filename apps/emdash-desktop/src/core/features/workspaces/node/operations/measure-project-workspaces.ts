@@ -1,9 +1,9 @@
+import { nativePathIdentityKey } from '@emdash/core/primitives/path/api';
 import type { MeasureUsageError } from '@emdash/core/runtimes/workspace-registry/api';
 import {
   runtimeResolveErrorAsError,
   type RuntimeBroker,
 } from '@emdash/core/services/runtime-broker/api';
-import { workspacePathIdentityKey } from '@core/features/workspaces/api/workspace-path-identity';
 import type {
   MeasureProjectWorkspacesInput,
   MeasureProjectWorkspacesResult,
@@ -38,15 +38,15 @@ export async function measureProjectWorkspaces(
   const listed = await listProjectWorkspaces(dependencies, input.projectId);
   signal?.throwIfAborted();
   const rowsByPath = new Map(
-    listed.rows.map((row) => [workspacePathIdentityKey(row.path), row] as const)
+    listed.rows.map((row) => [nativePathIdentityKey(row.path), row] as const)
   );
   const measuredRows = input.paths.flatMap((targetPath) => {
-    const row = rowsByPath.get(workspacePathIdentityKey(targetPath));
+    const row = rowsByPath.get(nativePathIdentityKey(targetPath));
     return row?.pathState === 'measured' && row.workspaceId ? [row] : [];
   });
   const results = await mapWithConcurrency(input.paths, MEASURE_CONCURRENCY, async (targetPath) => {
     signal?.throwIfAborted();
-    const row = rowsByPath.get(workspacePathIdentityKey(targetPath));
+    const row = rowsByPath.get(nativePathIdentityKey(targetPath));
     if (!row) {
       return {
         path: targetPath,
@@ -129,10 +129,10 @@ async function measureRow(
  * re-checks containment against its own records.
  */
 function nestedWorkspaceIds(row: ProjectWorkspaceRow, measuredRows: ProjectWorkspaceRow[]) {
-  const parentKey = workspacePathIdentityKey(row.path);
+  const parentKey = nativePathIdentityKey(row.path);
   const prefix = parentKey.endsWith('/') ? parentKey : `${parentKey}/`;
   return measuredRows.flatMap((other) =>
-    other !== row && other.workspaceId && workspacePathIdentityKey(other.path).startsWith(prefix)
+    other !== row && other.workspaceId && nativePathIdentityKey(other.path).startsWith(prefix)
       ? [other.workspaceId]
       : []
   );

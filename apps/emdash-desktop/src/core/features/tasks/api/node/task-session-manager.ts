@@ -1,5 +1,5 @@
 import { hostRefKey, type SerializedHostRef } from '@emdash/core/primitives/host/api';
-import type { HostFileRef } from '@emdash/core/primitives/path/api';
+import { nativePathIdentityKey, type HostFileRef } from '@emdash/core/primitives/path/api';
 import {
   runtimeResolveErrorAsError,
   type RuntimeBroker,
@@ -25,7 +25,6 @@ import type {
 } from '@core/features/projects/api/node/project-provider';
 import { getTaskSessionLeafIds } from '@core/features/tasks/node/session-targets';
 import type { WorkspaceIdentity } from '@core/features/workspaces/api/node/workspace-identity-service';
-import { workspacePathIdentityKey } from '@core/features/workspaces/api/workspace-path-identity';
 import { HookCore, type Hookable } from '@core/primitives/hooks/api/hookable';
 import { makePtySessionId } from '@core/primitives/pty/api';
 import type { WorkspaceType as SharedWorkspaceType } from '@core/primitives/workspaces/api';
@@ -263,7 +262,7 @@ export class TaskSessionManager {
 
   async destroySessionsAt(hostRef: SerializedHostRef, workspacePath: string): Promise<void> {
     const taskIds = [...this._tasksByProject.values()].flatMap((ids) => [...ids]);
-    const targetPathKey = workspacePathIdentityKey(workspacePath);
+    const targetPathKey = nativePathIdentityKey(workspacePath);
     let matchedIdentity: WorkspaceIdentity | undefined;
     for (const taskId of taskIds) {
       const stored = this._lifecycle.get(taskId);
@@ -273,7 +272,7 @@ export class TaskSessionManager {
       );
       if (
         !identity ||
-        workspacePathIdentityKey(identity.path) !== targetPathKey ||
+        nativePathIdentityKey(identity.path) !== targetPathKey ||
         hostRefKey(identity.host) !== hostRef
       )
         continue;

@@ -1,3 +1,4 @@
+import { nativePathIdentityKey } from '@emdash/core/primitives/path/api';
 import { and, eq, isNotNull, isNull, type SQL } from 'drizzle-orm';
 import {
   liveWorkspaces,
@@ -10,7 +11,6 @@ import {
 } from '@core/features/workspaces/api/node/workspace-identity-service';
 import type { AppDb } from '@core/services/app-db/node/db';
 import { projects, tasks } from '@core/services/app-db/node/schema';
-import { workspacePathIdentityKey } from '../api/workspace-path-identity';
 
 export function createWorkspaceIdentityService(options: { db: AppDb }): WorkspaceIdentityService {
   const source: WorkspaceIdentitySource = {
@@ -19,11 +19,7 @@ export function createWorkspaceIdentityService(options: { db: AppDb }): Workspac
       return rows[0] ?? null;
     },
     async findByPath(path) {
-      return loadWorkspaceRows(
-        options.db,
-        isNotNull(workspaces.path),
-        workspacePathIdentityKey(path)
-      );
+      return loadWorkspaceRows(options.db, isNotNull(workspaces.path), nativePathIdentityKey(path));
     },
   };
   return new WorkspaceIdentityService(source);
@@ -49,7 +45,7 @@ async function loadWorkspaceRows(
     pathIdentityKey === undefined
       ? rows
       : rows.filter(
-          (row) => row.path !== null && workspacePathIdentityKey(row.path) === pathIdentityKey
+          (row) => row.path !== null && nativePathIdentityKey(row.path) === pathIdentityKey
         );
   const resolved = await Promise.all(
     matchingRows.map(async (row): Promise<WorkspaceIdentityRow | null> => {

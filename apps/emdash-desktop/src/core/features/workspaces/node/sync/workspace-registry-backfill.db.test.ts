@@ -1,4 +1,5 @@
 import { hostRef, LOCAL_HOST_REF, type HostRef } from '@emdash/core/primitives/host/api';
+import { nativePathIdentityKey } from '@emdash/core/primitives/path/api';
 import type { WorkspaceRecord } from '@emdash/core/runtimes/workspace-registry/api';
 import type { RuntimeBroker } from '@emdash/core/services/runtime-broker/api';
 import { err, ok } from '@emdash/shared';
@@ -10,7 +11,6 @@ import {
   createConversationRegistry,
 } from '@core/features/conversations/api/node/registry';
 import { createWorkspaceRegistry } from '@core/features/workspaces/api/node/registry';
-import { workspacePathIdentityKey } from '@core/features/workspaces/api/workspace-path-identity';
 import {
   automations,
   kv,
@@ -92,10 +92,7 @@ describe('WorkspaceRegistryBackfillService', () => {
         });
       }
       const existing = [...hostByPath.values()].find((record) => record.id === input.workspaceId);
-      if (
-        existing &&
-        workspacePathIdentityKey(existing.path) !== workspacePathIdentityKey(input.path)
-      ) {
+      if (existing && nativePathIdentityKey(existing.path) !== nativePathIdentityKey(input.path)) {
         return err({
           type: 'immutable-field-mismatch' as const,
           workspaceId: input.workspaceId,
@@ -103,7 +100,7 @@ describe('WorkspaceRegistryBackfillService', () => {
         });
       }
       const canonical = [...hostByPath.values()].find(
-        (record) => workspacePathIdentityKey(record.path) === workspacePathIdentityKey(input.path)
+        (record) => nativePathIdentityKey(record.path) === nativePathIdentityKey(input.path)
       );
       if (canonical) return ok(canonical);
       if (missingPaths.has(input.path)) {

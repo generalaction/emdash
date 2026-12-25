@@ -1,9 +1,9 @@
+import { nativePathIdentityKey } from '@emdash/core/primitives/path/api';
 import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import { getProvisionedWorkspaceBranch } from '@core/features/workspaces/api/node/workspace-branch';
 import type { WorkspaceDeletionTombstone } from '@core/primitives/workspaces/api';
 import type { AppDb } from '@core/services/app-db/node/db';
 import type { WorkspaceRow } from '@core/services/app-db/node/schema';
-import { workspacePathIdentityKey } from '../../workspace-path-identity';
 import {
   createWorkspaceRegistry,
   liveWorkspaces,
@@ -96,13 +96,12 @@ export function findWorkspaceTombstoneConflict(
     .from(workspaces)
     .where(and(eq(workspaces.location, target.location), hostIdentity, pendingTombstones()))
     .all();
-  const targetPathKey =
-    target.path === undefined ? undefined : workspacePathIdentityKey(target.path);
+  const targetPathKey = target.path === undefined ? undefined : nativePathIdentityKey(target.path);
   for (const row of rows) {
     if (
       targetPathKey !== undefined &&
       row.path !== null &&
-      workspacePathIdentityKey(row.path) === targetPathKey
+      nativePathIdentityKey(row.path) === targetPathKey
     ) {
       return conflict(row.id, `A deletion is still pending at ${target.path}.`);
     }

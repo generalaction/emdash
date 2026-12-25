@@ -1,3 +1,4 @@
+import { nativePathIdentityKey, stableNativePathDisplay } from '@emdash/core/primitives/path/api';
 import type { WorkspaceRecord } from '@emdash/core/runtimes/workspace-registry/api';
 import { err, ok, type Result } from '@emdash/shared';
 import { and, eq, inArray, isNull, type SQL } from 'drizzle-orm';
@@ -11,11 +12,7 @@ import {
   type WorkspaceInsert,
   type WorkspaceRow,
 } from '@core/services/app-db/node/schema';
-import {
-  stableWorkspacePathDisplay,
-  storedWorkspacePathIdentityKey,
-  workspacePathIdentityKey,
-} from '../../workspace-path-identity';
+import { storedWorkspacePathIdentityKey } from '../../workspace-path-identity';
 
 export type WorkspaceHostIdentity = Readonly<{
   location: 'local' | 'remote';
@@ -137,7 +134,7 @@ export class WorkspaceRegistry {
       sshConnectionId === null
         ? isNull(workspaces.sshConnectionId)
         : eq(workspaces.sshConnectionId, sshConnectionId);
-    const key = workspacePathIdentityKey(path);
+    const key = nativePathIdentityKey(path);
     return this.source(tx)
       .select()
       .from(workspaces)
@@ -145,7 +142,7 @@ export class WorkspaceRegistry {
       .all()
       .filter(
         (row) =>
-          row.id !== excludingId && row.path !== null && workspacePathIdentityKey(row.path) === key
+          row.id !== excludingId && row.path !== null && nativePathIdentityKey(row.path) === key
       )
       .sort(compareWorkspaceRows)[0];
   }
@@ -197,7 +194,7 @@ export class WorkspaceRegistry {
       .set({
         ...observation,
         ...(existing.path !== null && observation.path !== null && observation.path !== undefined
-          ? { path: stableWorkspacePathDisplay(existing.path, observation.path) }
+          ? { path: stableNativePathDisplay(existing.path, observation.path) }
           : {}),
         ...(input.config !== undefined ? { config: input.config } : {}),
         untrackedAt: null,
@@ -244,7 +241,7 @@ export class WorkspaceRegistry {
       .set({
         ...workspaceObservationFromRecord(input.record, input.host, Date.now()),
         ...(existing.path !== null
-          ? { path: stableWorkspacePathDisplay(existing.path, input.record.path) }
+          ? { path: stableNativePathDisplay(existing.path, input.record.path) }
           : {}),
         ...(input.config !== undefined ? { config: input.config } : {}),
         untrackedAt: null,
@@ -280,7 +277,7 @@ export class WorkspaceRegistry {
         const nextPath =
           path !== undefined
             ? path !== null && current.path !== null
-              ? stableWorkspacePathDisplay(current.path, path)
+              ? stableNativePathDisplay(current.path, path)
               : path
             : current.path;
         if (path !== undefined) persistedPath = nextPath;
