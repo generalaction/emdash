@@ -160,6 +160,7 @@ function setup() {
   const beforeWrite = vi.fn(async () => {});
   const readAfterWrite = vi.fn((written: FileContentModel) => written);
   const beforeClear = vi.fn(async () => {});
+  const beforeSaveBuffer = vi.fn(async () => {});
 
   const cellFor = (key: FilesContentKey): Cell<FileContentModel | undefined> => {
     const id = stableStringify(key);
@@ -237,6 +238,7 @@ function setup() {
   editorClient.current = {
     saveBuffer: async (input: { uri: string; content: string; baseEtag?: string }) => {
       saveBufferCalls.push(input);
+      await beforeSaveBuffer();
       backups.set(input.uri, { content: input.content, baseEtag: input.baseEtag });
     },
     clearBuffer: async (input: { uri: string }) => {
@@ -283,6 +285,7 @@ function setup() {
     beforeWrite,
     readAfterWrite,
     beforeClear,
+    beforeSaveBuffer,
     clock,
     resolves,
     leases,
@@ -911,6 +914,107 @@ describe('OpenFileStore', () => {
       expect(disk?.kind === 'text' && disk.content).toBe('mine');
     });
 
+    it('a second save during an in-flight save does not conflict', async () => {
+      const h = start();
+      const path = '/repo/src/index.ts';
+      const { entry } = await openReady(h, path, 'one');
+      bufferHandle(entry).setText('two');
+      const pending = deferred<void>();
+      h.beforeWrite.mockImplementationOnce(() => pending.promise);
+
+      const first = h.store.save(entry);
+      await waitFor(() => h.beforeWrite.mock.calls.length === 1);
+      const second = h.store.save(entry);
+      pending.resolve();
+
+      expect(await first).toEqual(ok(undefined));
+      expect(await second).toEqual(ok(undefined));
+      expect(entry.conflicted).toBe(false);
+      // The first write covered everything, so nothing was left for the second to write.
+      expect(h.beforeWrite).toHaveBeenCalledTimes(1);
+
+      bufferHandle(entry).setText('three');
+      expect(await h.store.save(entry)).toEqual(ok(undefined));
+    });
+
+    it('a save waiting for another writes the edits made meanwhile, once', async () => {
+      const h = start();
+      const path = '/repo/src/index.ts';
+      const { entry } = await openReady(h, path, 'one');
+      bufferHandle(entry).setText('two');
+      const pending = deferred<void>();
+      h.beforeWrite.mockImplementationOnce(() => pending.promise);
+
+      const first = h.store.save(entry);
+      await waitFor(() => h.beforeWrite.mock.calls.length === 1);
+      bufferHandle(entry).setText('three');
+      const waiting = [h.store.save(entry), h.store.save(entry)];
+      pending.resolve();
+
+      expect(await Promise.all([first, ...waiting])).toEqual([
+        ok(undefined),
+        ok(undefined),
+        ok(undefined),
+      ]);
+      expect(h.beforeWrite).toHaveBeenCalledTimes(2);
+      expect(entry.dirty).toBe(false);
+      expect(entry.conflicted).toBe(false);
+      const disk = h.diskContent(h.diskKey(path));
+      expect(disk?.kind === 'text' && disk.content).toBe('three');
+    });
+
+    it('a save waiting for one that fails still writes', async () => {
+      const h = start();
+      const { entry } = await openReady(h, '/repo/src/index.ts', 'one');
+      bufferHandle(entry).setText('two');
+      const pending = deferred<void>();
+      h.beforeWrite.mockImplementationOnce(async () => {
+        await pending.promise;
+        throw new Error('connection lost');
+      });
+
+      const first = h.store.save(entry);
+      await waitFor(() => h.beforeWrite.mock.calls.length === 1);
+      const second = h.store.save(entry);
+      pending.resolve();
+
+      await expect(first).rejects.toThrow();
+      expect(await second).toEqual(ok(undefined));
+      expect(entry.dirty).toBe(false);
+    });
+
+    it('clears conflict when an unreadable file returns unchanged', async () => {
+      const h = start();
+      const path = '/repo/src/index.ts';
+      const { entry } = await openReady(h, path, 'one');
+      bufferHandle(entry).setText('mine');
+
+      h.publish(h.diskKey(path), unavailableContent('unavailable'));
+      await waitFor(() => entry.status.kind === 'error');
+      expect(entry.conflicted).toBe(true);
+
+      h.publish(h.diskKey(path), textContent('one', 'e1'));
+      await waitFor(() => entry.status.kind === 'ready');
+      expect(entry.conflicted).toBe(false);
+      expect(entry.dirty).toBe(true);
+      expect(await h.store.save(entry)).toEqual(ok(undefined));
+    });
+
+    it('keeps the conflict when an unreadable file returns changed', async () => {
+      const h = start();
+      const path = '/repo/src/index.ts';
+      const { entry } = await openReady(h, path, 'one');
+      bufferHandle(entry).setText('mine');
+
+      h.publish(h.diskKey(path), unavailableContent('unavailable'));
+      await waitFor(() => entry.status.kind === 'error');
+      h.publish(h.diskKey(path), textContent('theirs', 'e2'));
+      await waitFor(() => entry.status.kind === 'ready');
+
+      expect(entry.conflicted).toBe(true);
+      expect(await h.store.save(entry)).toEqual(err({ type: 'conflict' }));
+    });
+
     it('resolves a conflict by reloading from disk and discarding the buffer', async () => {
       const h = start();
       const path = '/repo/src/index.ts';
@@ -1151,6 +1255,62 @@ describe('OpenFileStore', () => {
     });
   });
 
+  describe('typing while a rename is in progress', () => {
+    const from = hostFileRefFromNativePath('/repo/a.ts');
+    const to = hostFileRefFromNativePath('/repo/b.ts');
+
+    /** Renames a.ts and changes its buffer to `text` while the backup write is pending. */
+    async function renameWhileTyping(h: Harness, entry: OpenFileEntry, text: string) {
+      const pending = deferred<void>();
+      h.beforeSaveBuffer.mockImplementationOnce(() => pending.promise);
+      const renaming = h.store.rekey(from, to);
+      await waitFor(() => h.saveBufferCalls.length === 1);
+      bufferHandle(entry).setText(text);
+      pending.resolve();
+      await renaming;
+    }
+
+    it('rekey keeps text typed while the backup write is pending', async () => {
+      const h = start();
+      const { entry } = await openReady(h, '/repo/a.ts', 'one');
+      bufferHandle(entry).setText('one t');
+
+      await renameWhileTyping(h, entry, 'one typed');
+      h.publish(h.diskKey('/repo/b.ts'), textContent('one', 'e1'));
+      await waitFor(() => entry.handleFor(BUFFER) !== undefined);
+
+      expect(bufferHandle(entry).getText()).toBe('one typed');
+      expect(entry.dirty).toBe(true);
+      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await waitFor(() => h.backups.get(entry.uri)?.content === 'one typed');
+    });
+
+    it('leaves no backup when the edit was undone meanwhile', async () => {
+      const h = start();
+      const { entry } = await openReady(h, '/repo/a.ts', 'one');
+      bufferHandle(entry).setText('one t');
+
+      await renameWhileTyping(h, entry, 'one');
+      h.publish(h.diskKey('/repo/b.ts'), textContent('one', 'e1'));
+      await waitFor(() => entry.handleFor(BUFFER) !== undefined);
+
+      expect(bufferHandle(entry).getText()).toBe('one');
+      expect(entry.dirty).toBe(false);
+      await waitFor(() => !h.backups.has(entry.uri));
+    });
+
+    it('backs up the newest text when the new path is already open', async () => {
+      const h = start();
+      const { entry } = await openReady(h, '/repo/a.ts', 'one');
+      await openReady(h, '/repo/b.ts', 'other', 'b1');
+      bufferHandle(entry).setText('one t');
+
+      await renameWhileTyping(h, entry, 'one typed');
+
+      await waitFor(() => h.backups.get(encodeResourceUri(to))?.content === 'one typed');
+    });
+  });
+
   describe('rename keeps the disk version an edit started from', () => {
     it('keeps unsaved edits through a second rename before the first one reloaded', async () => {
       const h = start();
@@ -1316,6 +1476,115 @@ describe('OpenFileStore', () => {
 
       expect(bufferHandle(target.entry).getText()).toBe('bbb mine');
       expect(h.backups.get(target.entry.uri)?.content).toBe('bbb mine');
+    });
+
+    it('keeps the unsaved text of both files when both have some', async () => {
+      const h = start();
+      const moved = await openReady(h, '/repo/a.ts', 'aaa', 'a1');
+      const target = await openReady(h, '/repo/b.ts', 'bbb', 'b1');
+      bufferHandle(target.entry).setText('bbb mine');
+      bufferHandle(moved.entry).setText('aaa edited');
+      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await waitFor(() => h.backups.size === 2);
+
+      await h.store.rekey(from, to);
+      h.publish(h.diskKey('/repo/a.ts'), unavailableContent('not-found'));
+      h.publish(h.diskKey('/repo/b.ts'), textContent('aaa', 'a1'));
+      await waitFor(() => target.entry.conflicted);
+
+      expect(bufferHandle(target.entry).getText()).toBe('bbb mine');
+      expect(h.backups.get(encodeResourceUri(to))?.content).toBe('bbb mine');
+      expect(h.backups.get(encodeResourceUri(from))).toEqual({
+        content: 'aaa edited',
+        baseEtag: 'a1',
+      });
+      expect(h.store.peek(from)).toBe(moved.entry);
+      await waitFor(() => moved.entry.status.kind === 'orphaned');
+      expect(moved.entry.dirty).toBe(true);
+      expect(bufferHandle(moved.entry).getText()).toBe('aaa edited');
+
+      // Creating the file again makes the text usable, and saving it asks first.
+      h.publish(h.diskKey('/repo/a.ts'), textContent('', 'new'));
+      await waitFor(() => moved.entry.status.kind === 'ready');
+      expect(await h.store.save(moved.entry)).toEqual(err({ type: 'conflict' }));
+      expect(await h.store.save(moved.entry, { overwrite: true })).toEqual(ok(undefined));
+      const disk = h.diskContent(h.diskKey('/repo/a.ts'));
+      expect(disk?.kind === 'text' && disk.content).toBe('aaa edited');
+    });
+
+    it('keeps both texts when the open file is first edited during the rename', async () => {
+      const h = start();
+      const moved = await openReady(h, '/repo/a.ts', 'aaa', 'a1');
+      const target = await openReady(h, '/repo/b.ts', 'bbb', 'b1');
+      bufferHandle(moved.entry).setText('aaa edited');
+      const pending = deferred<void>();
+      h.beforeSaveBuffer.mockImplementationOnce(() => pending.promise);
+
+      const renaming = h.store.rekey(from, to);
+      await waitFor(() => h.saveBufferCalls.length === 1);
+      bufferHandle(target.entry).setText('bbb mine');
+      pending.resolve();
+      await renaming;
+
+      expect(h.store.peek(from)).toBe(moved.entry);
+      expect(bufferHandle(moved.entry).getText()).toBe('aaa edited');
+      expect(bufferHandle(target.entry).getText()).toBe('bbb mine');
+      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await waitFor(() => h.backups.get(encodeResourceUri(from))?.content === 'aaa edited');
+      await waitFor(() => h.backups.get(encodeResourceUri(to))?.content === 'bbb mine');
+    });
+
+    describe('backs up the text that stays at the old path before the rename resolves', () => {
+      const kept = { content: 'aaa edited', baseEtag: 'a1' };
+
+      /** Both files open, with the renamed one edited and the backup delay not yet passed. */
+      async function editedAndOpen(h: Harness) {
+        const moved = await openReady(h, '/repo/a.ts', 'aaa', 'a1');
+        const target = await openReady(h, '/repo/b.ts', 'bbb', 'b1');
+        bufferHandle(moved.entry).setText('aaa edited');
+        return { moved, target };
+      }
+
+      it('when both files were edited just before it', async () => {
+        const h = start();
+        const { target } = await editedAndOpen(h);
+        bufferHandle(target.entry).setText('bbb mine');
+        expect(h.backups.size).toBe(0);
+
+        expect(await h.store.rekey(from, to)).toBe('kept-old-path');
+
+        expect(h.backups.get(encodeResourceUri(from))).toEqual(kept);
+      });
+
+      it('when the open file is first edited during it', async () => {
+        const h = start();
+        const { target } = await editedAndOpen(h);
+        const pending = deferred<void>();
+        h.beforeSaveBuffer.mockImplementationOnce(() => pending.promise);
+
+        const renaming = h.store.rekey(from, to);
+        await waitFor(() => h.saveBufferCalls.length === 1);
+        bufferHandle(target.entry).setText('bbb mine');
+        pending.resolve();
+        expect(await renaming).toBe('kept-old-path');
+
+        expect(h.backups.get(encodeResourceUri(from))).toEqual(kept);
+      });
+
+      it('and keeps a refused backup pending', async () => {
+        const h = start();
+        const { target } = await editedAndOpen(h);
+        bufferHandle(target.entry).setText('bbb mine');
+        h.beforeSaveBuffer.mockRejectedValueOnce(new Error('database is locked'));
+
+        expect(await h.store.rekey(from, to)).toBe('kept-old-path');
+        expect(h.saveBufferCalls.map((call) => call.uri)).toEqual([encodeResourceUri(from)]);
+        expect(h.backups.size).toBe(0);
+
+        h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+        await waitFor(() => h.backups.has(encodeResourceUri(from)));
+        expect(h.backups.get(encodeResourceUri(from))).toEqual(kept);
+      });
     });
   });
 

@@ -13,7 +13,8 @@ const DEFAULT_OUTPUT_BYTE_LIMIT = 4 * 1024 * 1024;
  * UTF-8 sequences are never split across chunk boundaries.
  */
 export class ManagedAgentTerminal {
-  private readonly decoder = new StringDecoder('utf8');
+  private readonly stdoutDecoder = new StringDecoder('utf8');
+  private readonly stderrDecoder = new StringDecoder('utf8');
   private readonly chunks: string[] = [];
   private bytes = 0;
   private _truncated = false;
@@ -48,13 +49,12 @@ export class ManagedAgentTerminal {
   /** Subscribe only after the manager has registered and published this terminal. */
   observe(): void {
     const proc = this.proc;
-    const handleData = (d: Buffer) => this.append(d);
-    proc.stdout.on('data', handleData);
-    proc.stderr?.on('data', handleData);
+    proc.stdout.on('data', (d: Buffer) => this.append(this.stdoutDecoder.write(d)));
+    proc.stderr?.on('data', (d: Buffer) => this.append(this.stderrDecoder.write(d)));
 
     proc.onError((error) => {
       if (this._exitStatus) return;
-      this.append(Buffer.from(`Terminal process failed: ${error.message}\n`));
+      this.append(`Terminal process failed: ${error.message}\n`);
       this.finish({ exitCode: 1, signal: null });
     });
     proc.onExit((status) => this.finish(status));
@@ -62,28 +62,43 @@ export class ManagedAgentTerminal {
 
   private finish(status: AcpTerminalExit): void {
     if (this._exitStatus) return;
+    this.append(this.stdoutDecoder.end());
+    this.append(this.stderrDecoder.end());
     this._exitStatus = status;
+    if (this.fallbackTimer) {
+      clearTimeout(this.fallbackTimer);
+      this.fallbackTimer = undefined;
+    }
     this.waiters.splice(0).forEach((w) => w(status));
     this.onExitCb(status);
   }
 
-  private append(d: Buffer): void {
-    const text = this.decoder.write(d);
+  private append(text: string): void {
     if (!text) return;
 
     const incoming = Buffer.byteLength(text, 'utf8');
-    this.bytes += incoming;
-
-    if (this.bytes > this.byteLimit) {
-      // Discard oldest chunks until we're under the limit.
+    let retained = text;
+    if (incoming > this.byteLimit) {
       this._truncated = true;
-      while (this.chunks.length > 0 && this.bytes > this.byteLimit) {
-        const oldest = this.chunks.shift()!;
-        this.bytes -= Buffer.byteLength(oldest, 'utf8');
+      this.chunks.length = 0;
+      this.bytes = 0;
+      retained = truncateUtf8(text, this.byteLimit);
+    } else {
+      this.bytes += incoming;
+      if (this.bytes > this.byteLimit) {
+        // Discard oldest chunks until we're under the limit.
+        this._truncated = true;
+        while (this.chunks.length > 0 && this.bytes > this.byteLimit) {
+          const oldest = this.chunks.shift()!;
+          this.bytes -= Buffer.byteLength(oldest, 'utf8');
+        }
       }
     }
 
-    this.chunks.push(text);
+    if (retained) {
+      this.chunks.push(retained);
+      if (incoming > this.byteLimit) this.bytes = Buffer.byteLength(retained, 'utf8');
+    }
     this.onOutput(text, this._truncated);
   }
 
@@ -124,11 +139,27 @@ export class ManagedAgentTerminal {
     }
   }
 
+  private fallbackTimer: ReturnType<typeof setTimeout> | undefined;
+
   dispose(): Promise<void> {
     const termination = this.kill();
     this.chunks.length = 0;
     this.bytes = 0;
-    this.waiters.splice(0);
+    if (!this._exitStatus && !this.fallbackTimer) {
+      this.fallbackTimer = setTimeout(() => {
+        this.fallbackTimer = undefined;
+        this.finish({ exitCode: null, signal: 'SIGTERM' });
+      }, 100);
+    }
     return termination;
   }
+}
+
+function truncateUtf8(text: string, byteLimit: number): string {
+  if (byteLimit <= 0) return '';
+  const bytes = Buffer.from(text, 'utf8');
+  if (bytes.length <= byteLimit) return text;
+  let start = bytes.length - byteLimit;
+  while (start < bytes.length && (bytes[start]! & 0xc0) === 0x80) start += 1;
+  return bytes.subarray(start).toString('utf8');
 }

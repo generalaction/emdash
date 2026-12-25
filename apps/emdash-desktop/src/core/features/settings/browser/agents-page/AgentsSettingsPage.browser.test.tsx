@@ -85,7 +85,6 @@ function agent(id: string, name: string): AgentPayload {
     capabilities: {
       acp: { kind: 'none' },
       auth: { kind: 'none' },
-      hostDependency: { updates: { kind: 'none' } },
       models: { kind: 'none' },
       effort: { kind: 'none' },
       prompt: { kind: 'none' },
@@ -99,8 +98,6 @@ function agent(id: string, name: string): AgentPayload {
     installDocs: null,
     status: 'missing',
     version: null,
-    latestVersion: null,
-    updateAvailable: false,
     command: null,
     installations: [],
     used: { kind: 'auto' },

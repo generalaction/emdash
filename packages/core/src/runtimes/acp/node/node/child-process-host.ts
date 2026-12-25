@@ -167,9 +167,12 @@ export class ChildAcpProcessHost implements AcpRuntimeProcessHost {
       windowsHide: true,
       windowsVerbatimArguments: launch.windowsVerbatimArguments,
     });
+    const spawnError = captureSpawnError(child);
     if (!child.stdin || !child.stdout) {
-      throw new Error('ChildAcpProcessHost: failed to spawn process - no stdio streams');
+      const error = await spawnError.orNextTick();
+      throw spawnFailure('ChildAcpProcessHost: failed to spawn process', error);
     }
+    spawnError.dispose();
     return new ChildProcessHandle(child, platform);
   }
 
@@ -201,11 +204,46 @@ export class ChildAcpProcessHost implements AcpRuntimeProcessHost {
       windowsHide: true,
       windowsVerbatimArguments: launch.windowsVerbatimArguments,
     });
+    const spawnError = captureSpawnError(child);
     if (!child.stdout) {
-      throw new Error('ChildAcpProcessHost: failed to spawn terminal - no stdout stream');
+      const error = await spawnError.orNextTick();
+      throw spawnFailure('ChildAcpProcessHost: failed to spawn terminal', error);
     }
+    spawnError.dispose();
     const terminal = new ChildTerminalProcess(child, platform);
     await terminal.ready;
     return terminal;
   }
+}
+
+function captureSpawnError(child: ReturnType<typeof spawn>): {
+  orNextTick: () => Promise<Error | undefined>;
+  dispose: () => void;
+} {
+  let settled = false;
+  let resolveError: (error: Error) => void = () => {};
+  const error = new Promise<Error>((resolve) => {
+    resolveError = resolve;
+  });
+  const listener = (value: Error) => {
+    settled = true;
+    resolveError(value);
+  };
+  child.once('error', listener);
+  return {
+    orNextTick: async () => {
+      if (settled) return error;
+      return Promise.race([
+        error,
+        new Promise<undefined>((resolve) => setImmediate(() => resolve(undefined))),
+      ]);
+    },
+    dispose: () => child.removeListener('error', listener),
+  };
+}
+
+function spawnFailure(prefix: string, error: Error | undefined): Error {
+  if (!error) return new Error(`${prefix} - no stdio streams`);
+  const code = (error as Error & { code?: unknown }).code;
+  return new Error(`${prefix} - ${error.message}${typeof code === 'string' ? ` (${code})` : ''}`);
 }

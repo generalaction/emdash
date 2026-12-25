@@ -4,16 +4,19 @@ import { observable, runInAction } from 'mobx';
 import { describe, expect, it, vi } from 'vitest';
 import type { TreeMutationError } from '@core/features/editor/browser/task-editor/stores/files-store';
 import type { TaskEditorTreeState } from '@core/features/tasks/contributions/mementos';
+import { hostFileRefFromNativePath } from '@core/primitives/desktop-runtime/api';
 import type { MementoHandle } from '@core/primitives/mementos/browser';
 import type { PaneLayoutStore } from '@core/primitives/workbench-shell/browser/tabs/pane-layout-store';
 import { dismissWhenFileCloses, EditorViewStore } from './editor-view-store';
 
 const toastError = vi.hoisted(() => vi.fn());
-vi.mock('@emdash/ui/react/primitives', () => ({ toast: { error: toastError } }));
+const toastInfo = vi.hoisted(() => vi.fn());
+vi.mock('@emdash/ui/react/primitives', () => ({ toast: { error: toastError, info: toastInfo } }));
 const save = vi.hoisted(() => vi.fn());
 const reloadFromDisk = vi.hoisted(() => vi.fn());
+const rekey = vi.hoisted(() => vi.fn());
 vi.mock('@core/features/editor/api/browser/open-file-store/open-file-store', () => ({
-  openFileStore: { save, reloadFromDisk },
+  openFileStore: { save, reloadFromDisk, rekey },
 }));
 
 const isTreeExcluded = (path: string) => path.split('/').includes('dist');
@@ -199,6 +202,39 @@ describe('EditorViewStore save failures', () => {
   });
 });
 
+describe('EditorViewStore renames', () => {
+  it('leaves the tabs of a file whose unsaved text could not move, and says so', async () => {
+    const tab = (tabId: string, path: string) => ({
+      kind: 'file',
+      tabId,
+      resource: { path, ref: hostFileRefFromNativePath(path) },
+    });
+    const panes = [
+      { resolvedTabs: [tab('kept', '/repo/old/a.ts'), tab('moved', '/repo/old/c.ts')] },
+      { resolvedTabs: [tab('kept-too', '/repo/old/a.ts')] },
+    ].map((pane) => ({ ...pane, retargetEntry: vi.fn() }));
+    const store = new EditorViewStore(
+      { groups: panes.map((pane) => ({ pane })) } as unknown as PaneLayoutStore,
+      'project-1',
+      'workspace-1',
+      mementoHandle({ version: '1', expandedPaths: [] })
+    );
+    rekey.mockResolvedValueOnce('kept-old-path').mockResolvedValueOnce(undefined);
+
+    await store.retargetOpenFiles('/repo/old', '/repo/new');
+
+    expect(rekey).toHaveBeenCalledTimes(2);
+    expect(panes[0].retargetEntry.mock.calls).toEqual([
+      ['moved', { state: { path: '/repo/new/c.ts' } }],
+    ]);
+    expect(panes[1].retargetEntry).not.toHaveBeenCalled();
+    expect(toastInfo).toHaveBeenCalledExactlyOnceWith(
+      'Unsaved changes to a.ts are still in its old tab',
+      expect.anything()
+    );
+  });
+});
+
 describe('save-conflict prompts', () => {
   type Answer = ReturnType<typeof deferred<Result<boolean, unknown>>>;
 
@@ -232,7 +268,7 @@ describe('save-conflict prompts', () => {
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
   it('asks about each file in turn and applies each answer to its own file', async () => {
-    save.mockClear();
+    save.mockReset().mockResolvedValue(ok(undefined));
     reloadFromDisk.mockClear();
     const { store, entries, answers, prompt } = setup();
     const detach = store.attachConflictPrompt(prompt);
@@ -248,6 +284,38 @@ describe('save-conflict prompts', () => {
     await settle();
     expect(save).toHaveBeenCalledExactlyOnceWith(entries['/repo/b.ts'], { overwrite: true });
     expect(reloadFromDisk).not.toHaveBeenCalled();
+    detach();
+  });
+
+  const unsaved = 'Your changes to this file are still unsaved.';
+  it.each([
+    [
+      'write',
+      () => save.mockResolvedValueOnce(err({ type: 'write-failed', message: '{}' })),
+      unsaved,
+    ],
+    [
+      'size check',
+      () => save.mockResolvedValueOnce(err({ type: 'too-large', message: 'Too large.' })),
+      'Too large.',
+    ],
+    ['call', () => save.mockRejectedValueOnce(new Error('connection lost')), unsaved],
+  ])('Keep Mine reports a failed overwrite and asks again: failed %s', async (_, fail, reason) => {
+    save.mockReset();
+    toastError.mockClear();
+    const { store, answers, prompt } = setup();
+    const detach = store.attachConflictPrompt(prompt);
+    await store.saveFile('/repo/a.ts');
+
+    fail();
+    answers[0].answer.resolve(ok(false));
+    await settle();
+
+    expect(toastError).toHaveBeenCalledExactlyOnceWith('Save failed', {
+      description: reason,
+    });
+    expect(store.isSaving).toBe(false);
+    expect(answers.map((a) => a.path)).toEqual(['/repo/a.ts', '/repo/a.ts']);
     detach();
   });
 

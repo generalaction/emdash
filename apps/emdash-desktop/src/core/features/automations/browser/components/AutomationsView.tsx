@@ -62,7 +62,11 @@ export function AutomationsView() {
   }
 
   function handleToggleEnabled(automation: Automation, enabled: boolean) {
-    void update.mutateAsync({ id: automation.id, patch: { enabled } });
+    void update.mutateAsync({ id: automation.id, patch: { enabled } }).catch((error) => {
+      toast.error(enabled ? 'Could not enable automation' : 'Could not pause automation', {
+        description: formatAutomationError(error),
+      });
+    });
   }
 
   function handleDelete(automation: Automation) {

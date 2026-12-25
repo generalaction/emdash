@@ -137,7 +137,9 @@ you select an OrcaRouter model from the OpenCode model picker.
   commands first run with user privileges and may be explicitly retried with passwordless sudo
   after a permission-classified failure. Homebrew and user-local installers must remain
   `never`-elevated.
-- A provider self-update command runs directly as argv against the selected PATH binary. There is no
+- A provider self-update command runs directly as argv against the selected PATH binary. The backend
+  supports it (`agents.update`), but nothing looks up newer versions, so there is currently no UI
+  for it: settings neither checks for nor offers agent updates. There is no
   interpolated shell command and no uninstall/install lifecycle in provider metadata. Future managed
   sources such as Nix should add new source and selection variants without changing runtime spawn
   injection.
