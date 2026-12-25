@@ -9,7 +9,7 @@ import { automationsStore } from './persistence/store';
 import type { AutomationSessionPort } from './ports/session-start';
 import type { AutomationWorkspacePort } from './ports/workspace-provisioning';
 import { AutomationsRuntime } from './runtime';
-import { configSnapshot, deployment } from './testing/deployment';
+import { deployment } from './testing/deployment';
 const MINUTE = 60000;
 const START = Date.UTC(2026, 6, 16, 8, 59);
 const worktree = {
