@@ -21,11 +21,6 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3
 const CONVERSATION_ID_TIMESTAMP_PATTERN = /-(\d{10,})$/;
 const MAX_OPTIMISTIC_MAIN_TIMESTAMP_DRIFT_MS = 5_000;
 
-type LegacyPtySessionMapEntry = {
-  uuid?: unknown;
-  resumeTarget?: unknown;
-};
-
 type LegacyPtySessionTargets = {
   chatConversationIdToUuid: Map<string, string>;
   mainTaskIdToUuid: Map<string, string>;
@@ -108,11 +103,10 @@ function readLegacyPtySessionTargets(userDataPath?: string): LegacyPtySessionTar
 
     if (!isPlainRecord(rawEntry)) continue;
 
-    const entry = rawEntry as LegacyPtySessionMapEntry;
     const target =
-      toTrimmedString(entry.uuid) ??
-      toTrimmedString(entry.resumeTarget) ??
-      toTrimmedString((rawEntry as Record<string, unknown>).target);
+      toTrimmedString(rawEntry.uuid) ??
+      toTrimmedString(rawEntry.resumeTarget) ??
+      toTrimmedString(rawEntry.target);
 
     if (!target || !isValidResumeUuid(target)) continue;
 

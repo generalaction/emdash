@@ -2,11 +2,9 @@ import { existsSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { PREVIOUS_DB_FILENAME } from '@main/db/default-path';
 
-type Platform = NodeJS.Platform;
-
 export function resolveLegacyUserDataPathCandidates(
   userDataPath: string,
-  platform: Platform = process.platform
+  platform: NodeJS.Platform = process.platform
 ): string[] {
   const candidates = [userDataPath];
 

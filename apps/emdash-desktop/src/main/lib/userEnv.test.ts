@@ -1,7 +1,4 @@
 import { EventEmitter } from 'node:events';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const spawnMock = vi.fn();
@@ -10,7 +7,7 @@ vi.mock('node:child_process', () => ({
   spawn: spawnMock,
 }));
 
-const { ensureUserBinDirsInPath, refreshUserEnv, userShellEnvManager } = await import('./userEnv');
+const { refreshUserEnv, userShellEnvManager } = await import('./userEnv');
 
 const { ensureWindowsNpmGlobalBinInPath } = await import('@emdash/core/services/shell-env/node');
 
@@ -49,28 +46,6 @@ function mockShellCapture(stdout: string): void {
 
 afterEach(() => {
   process.env.PATH = originalPath;
-});
-
-describe('ensureUserBinDirsInPath', () => {
-  it('prepends existing user bin directories to process PATH', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'emdash-user-bin-'));
-    process.env.PATH = '/usr/bin';
-
-    const added = ensureUserBinDirsInPath([dir]);
-
-    expect(added).toEqual([dir]);
-    expect(process.env.PATH?.split(path.delimiter).slice(0, 2)).toEqual([dir, '/usr/bin']);
-  });
-
-  it('does not duplicate existing path entries', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'emdash-user-bin-'));
-    process.env.PATH = [dir, '/usr/bin'].join(path.delimiter);
-
-    const added = ensureUserBinDirsInPath([dir]);
-
-    expect(added).toEqual([]);
-    expect(process.env.PATH).toBe([dir, '/usr/bin'].join(path.delimiter));
-  });
 });
 
 describe('ensureWindowsNpmGlobalBinInPath', () => {

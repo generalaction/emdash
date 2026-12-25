@@ -268,7 +268,6 @@ export function createMainWindow(): BrowserWindow {
     });
   });
 
-  // Cleanup reference on close
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
