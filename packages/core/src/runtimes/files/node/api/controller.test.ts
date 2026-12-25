@@ -195,6 +195,39 @@ describe('createFilesController', () => {
     }
   });
 
+  it('keeps the byte order mark of a file across content writes', async () => {
+    const root = await makeRoot();
+    const markedPath = path.join(root, 'marked.ps1');
+    const plainPath = path.join(root, 'plain.ps1');
+    await writeFile(markedPath, '\uFEFFWrite-Host "Zürich"\r\n');
+    await writeFile(plainPath, 'Write-Host "Zürich"\r\n');
+    const runtime = new FilesRuntime({ watcher: new ManualWatcher(), idleTtlMs: 10_000 });
+    const connection = makeClient(runtime);
+    const save = async (filePath: string, content: string, overwrite = false) => {
+      const key = { path: runtimeRoot(filePath) };
+      const { data } = await connection.api.content.state(key, 'content').snapshot();
+      if (data.kind !== 'text') throw new Error('Expected text content');
+      const precondition = overwrite
+        ? ({ kind: 'overwrite' } as const)
+        : ({ kind: 'etag', etag: data.etag } as const);
+      await expect(
+        connection.api.content.mutate('write', { key, input: { content, precondition } })
+      ).resolves.toMatchObject({ success: true });
+      return readFile(filePath, 'utf8');
+    };
+
+    try {
+      await expect(save(markedPath, 'first\r\n')).resolves.toBe('\uFEFFfirst\r\n');
+      await expect(save(markedPath, 'second\r\n')).resolves.toBe('\uFEFFsecond\r\n');
+      await expect(save(markedPath, 'third\r\n', true)).resolves.toBe('\uFEFFthird\r\n');
+      await expect(save(markedPath, '\uFEFFfourth\r\n')).resolves.toBe('\uFEFFfourth\r\n');
+      await expect(save(plainPath, 'first\r\n')).resolves.toBe('first\r\n');
+    } finally {
+      connection.dispose();
+      await runtime.dispose();
+    }
+  });
+
   it('reads an outside-parent symlink and deletes only the link itself', async () => {
     const root = await makeRoot();
     const outside = await makeRoot();
