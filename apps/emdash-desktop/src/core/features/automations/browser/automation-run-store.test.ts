@@ -231,7 +231,7 @@ describe('AutomationRunStore re-acquired while connecting', () => {
     await vi.waitFor(() => expect(mocks.subscribe).toHaveBeenCalledTimes(2));
     expect(mocks.unsubscribe).toHaveBeenCalledOnce();
     mocks.onEvent?.({ run: runFixture({ seq: 2, status: 'failed' }) });
-    expect(store.run('run-1')?.status).toBe('failed');
+    expect(store.latestRun).toMatchObject({ id: 'run-1', status: 'failed' });
     releaseAgain();
     expect(mocks.unsubscribe).toHaveBeenCalledTimes(2);
   });

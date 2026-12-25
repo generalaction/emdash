@@ -18,7 +18,7 @@ export function createCatalogWireController(): { impl: CatalogWireImpl; dispose(
       searchSkillSh: ({ query }) => wrap(() => catalogService.searchSkillSh(query)),
       resolveSkillInstall: ({ skillId }) => wrap(() => catalogService.resolveSkillInstall(skillId)),
       getSkillContent: ({ skillId }) => wrap(() => catalogService.getSkillContent(skillId)),
-      getMcpCatalog: (input) => wrap(() => catalogService.getMcpCatalog(input ?? undefined)),
+      getMcpCatalog: () => wrap(() => catalogService.getMcpCatalog()),
     },
     async dispose() {},
   };

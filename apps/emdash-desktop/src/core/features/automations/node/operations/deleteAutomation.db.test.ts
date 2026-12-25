@@ -238,7 +238,7 @@ describe('deleteAutomation', () => {
 
     expect(result).toEqual({
       success: false,
-      error: { type: 'automation-not-found', message: 'Automation missing was not found' },
+      error: { type: 'automation-not-found', message: 'This automation no longer exists.' },
     });
   });
 

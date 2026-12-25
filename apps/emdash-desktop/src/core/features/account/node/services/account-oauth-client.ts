@@ -11,18 +11,13 @@ export class AccountOAuthClient {
 
   async signIn(provider: string): Promise<Result<Record<string, unknown>, AccountOAuthError>> {
     const { baseUrl } = ACCOUNT_CONFIG.authServer;
-    const extraParams: Record<string, string> = {};
-
-    if (provider) {
-      extraParams.provider_id = provider;
-    }
 
     return this.execute({
       authorizeUrl: `${baseUrl}/sign-in`,
       exchangeUrl: `${baseUrl}/api/v1/auth/electron/exchange`,
       successRedirectUrl: `${baseUrl}/auth/success`,
       errorRedirectUrl: `${baseUrl}/auth/error`,
-      extraParams,
+      extraParams: { provider_id: provider },
       timeoutMs: ACCOUNT_CONFIG.authServer.authTimeoutMs,
     });
   }

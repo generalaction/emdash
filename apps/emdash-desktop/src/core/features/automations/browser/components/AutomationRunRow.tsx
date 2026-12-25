@@ -13,49 +13,44 @@ import { taskViewDef } from '@core/features/tasks/contributions/views';
 import { useNavigate } from '@core/primitives/navigation/browser/navigation-hooks';
 import { cn } from '@core/primitives/styling/browser/cn';
 import { formatAutomationError } from '../automation-run-format';
-import { useAutomationRun } from '../use-automations';
 import { RunMetaLine } from './RunMetaLine';
 import { TaskDataLine } from './TaskDataLine';
 import { TaskPlaceholder } from './TaskPlaceholder';
 
 interface AutomationRunRowProps {
-  runId: string;
   automationId: string;
   projectId: string | null;
-  run?: AutomationRun;
+  run: AutomationRun;
 }
 
 export const AutomationRunRow = observer(function AutomationRunRow({
-  runId,
   automationId,
   projectId,
-  run: runProp,
+  run,
 }: AutomationRunRowProps) {
   const { navigate } = useNavigate();
-  const fetchedRun = useAutomationRun(projectId!, automationId, runId);
-  const run = runProp ?? fetchedRun;
   const { adoptRun, isAdopting, runtimeAvailable } = useAutomationRunActions(
     automationId,
     projectId
   );
 
-  const taskId = run && projectId ? getTaskIdForAutomationRun(projectId, run.id) : null;
+  const taskId = projectId ? getTaskIdForAutomationRun(projectId, run.id) : null;
   const taskStore = taskId && projectId ? getTaskStore(projectId, taskId) : undefined;
   const task = taskId && projectId ? getRegisteredTaskData(projectId, taskId) : undefined;
   const interactive = Boolean(
     projectId &&
     ((taskId && !task?.archivedAt) ||
-      (!taskId && runtimeAvailable && run && isAutomationRunAdoptable(run) && !isAdopting))
+      (!taskId && runtimeAvailable && isAutomationRunAdoptable(run) && !isAdopting))
   );
   const agentStatus = taskStore ? taskAgentStatus(taskStore) : null;
-  const displayTime = run ? (run.startedAt ?? run.finishedAt) : null;
-  const missedDeadline = run?.error?.code === 'deadline_exceeded';
-  const displayName = run?.generatedName ?? null;
+  const displayTime = run.startedAt ?? run.finishedAt;
+  const missedDeadline = run.error?.code === 'deadline_exceeded';
+  const displayName = run.generatedName;
 
   async function handleOpenTask() {
     if (!projectId || !interactive) return;
     try {
-      const adopted = taskId ? { taskId, projectId } : await adoptRun(runId);
+      const adopted = taskId ? { taskId, projectId } : await adoptRun(run.id);
       navigate(taskViewDef(adopted));
     } catch (error) {
       toast.error('Could not open automation run', {
@@ -63,8 +58,6 @@ export const AutomationRunRow = observer(function AutomationRunRow({
       });
     }
   }
-
-  if (!run) return null;
 
   return (
     <div

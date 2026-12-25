@@ -1299,7 +1299,7 @@ describe('automation auto-save with the real branch name hook', () => {
         document.body.append(container);
         const newRoot = createRoot(container);
         await act(async () => newRoot.render(React.createElement(NewAutomationProbe)));
-        const config = created!.buildTaskConfig()!.workspaceConfig;
+        const config = created!.buildTaskConfig().workspaceConfig;
         act(() => newRoot.unmount());
         mocks.firstAvailableProjectId = 'project-1';
         return withoutBranchName(config);
@@ -1436,7 +1436,7 @@ describe('automation auto-save with the real branch name hook', () => {
 
       expect(savedWorkspaces()).toEqual([{ kind: 'repository-instance', workspaceId: 'ws-2' }]);
       // A new automation is created from the same config.
-      expect(form().buildTaskConfig()?.workspaceConfig.workspace).toEqual({
+      expect(form().buildTaskConfig().workspaceConfig.workspace).toEqual({
         kind: 'repository-instance',
         workspaceId: 'ws-2',
       });

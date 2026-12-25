@@ -1,7 +1,7 @@
-import { err, ok, toSerializedError, type Result } from '@emdash/shared';
+import { err, ok, type Result } from '@emdash/shared';
 import type { Logger } from '@emdash/shared/logger';
 import type { PlaintextSecretStore } from '@core/primitives/secrets/api/secret-store';
-import { type AccountSessionPersistenceError, unknownErrorMessage } from '../account-errors';
+import { type AccountSessionPersistenceError, toSessionPersistenceError } from '../account-errors';
 
 const ACCOUNT_SESSION_SECRET_KEY = 'emdash-account-token';
 
@@ -16,11 +16,7 @@ export class AccountCredentialStore {
       return ok(await this.secrets.getSecret(ACCOUNT_SESSION_SECRET_KEY));
     } catch (error) {
       this.logger.error('Failed to retrieve session token', { error });
-      return err({
-        type: 'session_persistence_failed',
-        message: unknownErrorMessage(error, 'Failed to retrieve session token'),
-        cause: toSerializedError(error),
-      });
+      return err(toSessionPersistenceError(error, 'Failed to retrieve session token'));
     }
   }
 
@@ -30,11 +26,7 @@ export class AccountCredentialStore {
       return ok();
     } catch (error) {
       this.logger.error('Failed to store session token', { error });
-      return err({
-        type: 'session_persistence_failed',
-        message: unknownErrorMessage(error, 'Failed to store session token'),
-        cause: toSerializedError(error),
-      });
+      return err(toSessionPersistenceError(error, 'Failed to store session token'));
     }
   }
 
@@ -44,11 +36,7 @@ export class AccountCredentialStore {
       return ok();
     } catch (error) {
       this.logger.error('Failed to clear session token', { error });
-      return err({
-        type: 'session_persistence_failed',
-        message: unknownErrorMessage(error, 'Failed to clear session token'),
-        cause: toSerializedError(error),
-      });
+      return err(toSessionPersistenceError(error, 'Failed to clear session token'));
     }
   }
 }

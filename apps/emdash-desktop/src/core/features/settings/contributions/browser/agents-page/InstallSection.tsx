@@ -208,8 +208,6 @@ const LocalInstallSection = observer(function LocalInstallSection({
         <InstallDependencyCard
           vm={vm}
           installOptions={effectiveInstallOptions}
-          isInstalling={vm.isInstalling}
-          installingMethod={vm.installingMethod}
           dependencyName={agentPayload?.name ?? agentId}
           compact={compact}
         />

@@ -89,12 +89,9 @@ export function createAgentOperations(dependencies: {
             { signal: context.signal }
           );
       if (result.success) {
-        return {
-          success: true as const,
-          data: toAgentInstallationStatus(id, connectionId, result.data),
-        };
+        return ok(toAgentInstallationStatus(id, connectionId, result.data));
       }
-      return { success: false as const, error: toAgentUpdateError(result.error, id) };
+      return err(toAgentUpdateError(result.error, id));
     },
 
     install: async (
@@ -114,12 +111,9 @@ export function createAgentOperations(dependencies: {
         { signal: context.signal }
       );
       if (result.success) {
-        return {
-          success: true as const,
-          data: toAgentInstallationStatus(id, connectionId, result.data),
-        };
+        return ok(toAgentInstallationStatus(id, connectionId, result.data));
       }
-      return { success: false as const, error: result.error };
+      return err(result.error);
     },
 
     getSettings: async (id: string) => {

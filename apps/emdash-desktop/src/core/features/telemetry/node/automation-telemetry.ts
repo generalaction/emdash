@@ -1,9 +1,6 @@
+import type { AutomationRun, AutomationRunStatus } from '@emdash/core/runtimes/automations/api';
 import type { AgentProviderId } from '@emdash/plugins/agents/types';
 import { isValidProviderId } from '@core/features/agents/api/node/plugin-registry';
-import type {
-  AutomationRun,
-  AutomationRunStatus,
-} from '@core/features/automations/api/automation-run';
 import type { AutomationsService } from '@core/features/automations/api/node/automations-service';
 import type { Automation } from '@core/primitives/automations/api';
 import type { TelemetryService } from '@core/primitives/telemetry/api/telemetry';

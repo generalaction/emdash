@@ -1,22 +1,16 @@
 import type { ComboboxRootChangeEventDetails } from '@base-ui/react/combobox';
 import type { AgentProviderId } from '@emdash/plugins/agents/types';
-import { Combobox } from '@emdash/ui/react/primitives';
+import { Combobox, isEventInsideInteractiveLayer, useHoverCard } from '@emdash/ui/react/primitives';
 import { ChevronDown } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import React, { useMemo, useState } from 'react';
 import {
-  canInstallAgentOption,
-  isComboboxOptionDisabled,
   type AgentDisableReason,
   type AgentGroup,
   type AgentOption,
 } from '@core/features/agents/api/browser/components/agent-selector/agent-selector-options';
 import { useAgentAvailability } from '@core/features/agents/api/browser/components/agent-selector/use-agent-availability';
-import {
-  AgentHoverCard,
-  isEventInsideAgentHoverCard,
-  useAgentHoverCard,
-} from '@core/features/agents/browser/components/agent-selector/agent-hover-card';
+import { AgentHoverCard } from '@core/features/agents/browser/components/agent-selector/agent-hover-card';
 import { AgentCapabilityIcons } from '@core/features/agents/contributions/browser/agent-capability-icons';
 import { AgentIcon } from '@core/features/agents/contributions/browser/agent-icon';
 import { cn } from '@core/primitives/styling/browser/cn';
@@ -29,7 +23,6 @@ interface AgentSelectorProps {
   contentClassName?: string;
   connectionId?: string;
   getDisabledReason?: AgentDisableReason;
-  installable?: boolean;
   autoFocus?: boolean;
   placeholder?: string;
   trailingControl?: React.ReactNode;
@@ -44,14 +37,13 @@ export const AgentSelector: React.FC<AgentSelectorProps> = observer(
     contentClassName,
     connectionId,
     getDisabledReason,
-    installable = true,
     autoFocus = false,
     placeholder = 'No agent installed',
     trailingControl,
   }) => {
     const [open, setOpen] = useState(false);
     const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
-    const hoverCard = useAgentHoverCard();
+    const hoverCard = useHoverCard();
     const { groups } = useAgentAvailability({
       connectionId,
       getDisabledReason,
@@ -62,10 +54,9 @@ export const AgentSelector: React.FC<AgentSelectorProps> = observer(
     const selectedOption = value ? allOptions.find((o) => o.value === value) : null;
 
     function handleOpenChange(next: boolean, eventDetails: ComboboxRootChangeEventDetails) {
-      if (disabled) return;
       // Clicks/focus inside the hover card register as outside presses on the combobox;
       // they must not dismiss the agent list (which would unmount the card too).
-      if (!next && hoverCard.open && isEventInsideAgentHoverCard(eventDetails.event, anchorEl)) {
+      if (!next && hoverCard.open && isEventInsideInteractiveLayer(eventDetails.event, anchorEl)) {
         eventDetails.cancel();
         return;
       }
@@ -134,12 +125,12 @@ export const AgentSelector: React.FC<AgentSelectorProps> = observer(
                 <Combobox.Label>{group.label}</Combobox.Label>
                 <Combobox.Collection>
                   {(item: AgentOption) => {
-                    const showInstall = canInstallAgentOption(item, installable);
+                    const showInstall = item.canInstall;
                     return (
                       <Combobox.Item
                         key={item.value}
                         value={item}
-                        disabled={isComboboxOptionDisabled(item)}
+                        disabled={item.disabled}
                         hoverableWhenDisabled={item.disabled}
                         className={cn(
                           'group/agent-row',

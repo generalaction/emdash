@@ -7,10 +7,11 @@ import { storedGitSettingsFromRow } from '@core/features/projects/api/node/setti
 import type { Automation, AutomationDefinitionError } from '@core/primitives/automations/api';
 import { getLocalTimeZone } from '@core/primitives/automations/api';
 import { hostPathFromNative } from '@core/primitives/desktop-runtime/api';
-import { resolveEffectiveSettings, type RepoFacts } from '@core/primitives/project-settings/api';
+import { resolveEffectiveGitSettings, type RepoFacts } from '@core/primitives/project-settings/api';
 import { projectHostRef, type Project } from '@core/primitives/projects/api';
 import type { AppDb } from '@core/services/app-db/node/db';
 import { projectSettings } from '@core/services/app-db/node/schema';
+import { runtimeUnavailable } from './runtime-unavailable';
 
 type DeploymentProjectSettings = {
   baseRemote: string | null;
@@ -199,16 +200,6 @@ async function buildAutomationDeploymentOnce(
   });
 }
 
-function runtimeUnavailable(error: unknown): AutomationDefinitionError {
-  return {
-    type: 'runtime-unavailable',
-    message:
-      typeof error === 'object' && error !== null && 'message' in error
-        ? String(error.message)
-        : String(error),
-  };
-}
-
 /**
  * Effective base/push remote for a deployment through the blessed resolver
  * (spec: github-git-settings §2) over the stored row (migrated in memory,
@@ -236,10 +227,8 @@ async function loadDeploymentProjectSettings(
     }
   }
 
-  const effective = resolveEffectiveSettings(
-    // The worktree pool comes from resolveWorktreePool, so the resolver's
-    // worktreeRoot output is unused here.
-    { project: stored, builtInWorktreeRoot: '' },
+  const effective = resolveEffectiveGitSettings(
+    stored,
     facts ?? { remotes: [], localBranches: [] }
   );
   return {

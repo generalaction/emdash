@@ -24,9 +24,9 @@ export function useAgentAvailability({
 
   const dependencyData = useMemo(() => {
     if (!statuses) return null;
-    const result: Record<string, { status: string; category: string }> = {};
+    const result: Record<string, { status: string }> = {};
     for (const s of statuses) {
-      result[s.id] = { status: s.status, category: 'agent' };
+      result[s.id] = { status: s.status };
     }
     return result;
   }, [statuses]);
@@ -35,7 +35,7 @@ export function useAgentAvailability({
     () =>
       dependencyData
         ? Object.entries(dependencyData)
-            .filter(([, state]) => state.category === 'agent' && state.status === 'available')
+            .filter(([, state]) => state.status === 'available')
             .map(([id]) => id)
         : [],
     [dependencyData]
@@ -46,13 +46,10 @@ export function useAgentAvailability({
     [value, dependencyData]
   );
 
-  const installingAgents = new Set<AgentProviderId>();
-
   const groups = buildAgentGroups(
     agents ?? [],
     installedAgents,
     assumedInstalledAgents,
-    installingAgents,
     getDisabledReason
   );
 

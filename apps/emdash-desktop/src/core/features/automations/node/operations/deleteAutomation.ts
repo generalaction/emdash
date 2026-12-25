@@ -52,7 +52,7 @@ export async function deleteAutomation(
   if (!automation) {
     return err({
       type: 'automation-not-found',
-      message: `Automation ${automationId} was not found`,
+      message: 'This automation no longer exists.',
     });
   }
   if (automation.projectId && projectIsBeingDeleted(db, automation.projectId)) {

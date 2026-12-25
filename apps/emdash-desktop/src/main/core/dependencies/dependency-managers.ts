@@ -17,10 +17,7 @@ export function createDependencyManagerResolver(localDependencyManager: HostDepe
 
 const pendingRefreshes = new WeakMap<HostDependenciesClient, Promise<void>>();
 
-export function ensureAgentDependenciesProbed(
-  manager: HostDependenciesClient,
-  _options: { refreshShellEnv?: boolean } = { refreshShellEnv: true }
-): Promise<void> {
+export function ensureAgentDependenciesProbed(manager: HostDependenciesClient): Promise<void> {
   const pending = pendingRefreshes.get(manager);
   if (pending) return pending;
   const refresh = manager.snapshot

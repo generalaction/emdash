@@ -39,7 +39,7 @@ export const devPerfContract = defineContract({
   }),
   /** Capture a contentTracing trace and return the file it was written to. */
   captureTrace: procedure({
-    input: z.object({ durationMs: z.number().optional() }),
+    input: z.void(),
     output: resultSchema(z.object({ path: z.string() }), devPerfTraceErrorSchema),
   }),
   /** Toggle verbose per-spawn logging (main process + all workers). */

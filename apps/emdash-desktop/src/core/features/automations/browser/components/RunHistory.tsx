@@ -82,7 +82,6 @@ export function RunHistory({ automation }: RunHistoryProps) {
             {runs.data.map((run) => (
               <AutomationRunRow
                 key={run.id}
-                runId={run.id}
                 automationId={automation.id}
                 projectId={automation.projectId ?? null}
                 run={run}

@@ -30,9 +30,7 @@ export interface AutomationDetailViewProps {
   automation: Automation;
   onClose: () => void;
   onDelete?: (automation: Automation) => void;
-  onRunNow?: (automation: Automation) => void;
   onToggleEnabled?: (automation: Automation, enabled: boolean) => void;
-  runNowPending?: boolean;
 }
 
 export const AutomationDetailView = observer(function AutomationDetailView({
@@ -40,7 +38,6 @@ export const AutomationDetailView = observer(function AutomationDetailView({
   onClose,
   onDelete,
   onToggleEnabled,
-  runNowPending: _runNowPending,
 }: AutomationDetailViewProps) {
   const [activeTab, setActiveTab] = useState<AutomationTab>('runs');
   const [cronError, setCronError] = useState<string | null>(null);

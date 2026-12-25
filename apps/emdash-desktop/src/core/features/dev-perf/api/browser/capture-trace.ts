@@ -1,9 +1,6 @@
 import type { DevPerfTraceError } from '../contract';
 import { getDevPerfClient } from './client';
 
-/** One knob for every trace-capture entry point (process panel button, palette command). */
-export const TRACE_CAPTURE_DURATION_MS = 10_000;
-
 export type TraceCaptureOutcome =
   | { readonly ok: true; readonly path: string }
   | { readonly ok: false; readonly message: string };
@@ -23,7 +20,7 @@ function traceErrorMessage(error: DevPerfTraceError): string {
 export async function captureDevPerfTrace(): Promise<TraceCaptureOutcome> {
   try {
     const client = await getDevPerfClient();
-    const result = await client.captureTrace({ durationMs: TRACE_CAPTURE_DURATION_MS });
+    const result = await client.captureTrace();
     if (!result.success) return { ok: false, message: traceErrorMessage(result.error) };
     return { ok: true, path: result.data.path };
   } catch (error) {

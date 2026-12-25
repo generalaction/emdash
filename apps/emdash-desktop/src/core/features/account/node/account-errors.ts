@@ -1,4 +1,4 @@
-import type { SerializedError } from '@emdash/shared';
+import { toSerializedError, type SerializedError } from '@emdash/shared';
 
 export type AccountSignInError =
   | AccountInvalidAuthResponseError
@@ -90,4 +90,15 @@ export const SESSION_EXPIRED_MESSAGE = 'Your Emdash session expired. Sign in aga
 
 export function unknownErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
+}
+
+export function toSessionPersistenceError(
+  error: unknown,
+  fallback: string
+): AccountSessionPersistenceError {
+  return {
+    type: 'session_persistence_failed',
+    message: unknownErrorMessage(error, fallback),
+    cause: toSerializedError(error),
+  };
 }

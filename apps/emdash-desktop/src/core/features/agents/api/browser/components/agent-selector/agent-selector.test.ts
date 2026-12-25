@@ -2,12 +2,7 @@ import { asAgentProviderId } from '@emdash/plugins/agents/types';
 import { describe, expect, it } from 'vitest';
 import type { AgentCapabilities } from '@core/primitives/agents/api';
 import { getHostDependencyErrorMessage } from '@core/primitives/host-dependencies/browser/error-message';
-import {
-  buildAgentGroups,
-  canInstallAgentOption,
-  getAssumedInstalledAgents,
-  isComboboxOptionDisabled,
-} from './agent-selector-options';
+import { buildAgentGroups, getAssumedInstalledAgents } from './agent-selector-options';
 
 const capabilities = (acpKind: string = 'none'): AgentCapabilities => ({
   acp: { kind: acpKind },
@@ -54,20 +49,6 @@ describe('buildAgentGroups', () => {
     );
   });
 
-  it('keeps installing agents in the not-installed group until install resolves', () => {
-    const groups = buildAgentGroups(agents, ['codex', 'claude'], [], new Set([agent('claude')]));
-
-    expect(groups.find((group) => group.value === 'installed')?.items).toEqual(
-      expect.arrayContaining([expect.objectContaining({ agentId: 'codex', disabled: false })])
-    );
-    expect(groups.find((group) => group.value === 'installed')?.items).not.toEqual(
-      expect.arrayContaining([expect.objectContaining({ agentId: 'claude' })])
-    );
-    expect(groups.find((group) => group.value === 'not-installed')?.items).toEqual(
-      expect.arrayContaining([expect.objectContaining({ agentId: 'claude', disabled: true })])
-    );
-  });
-
   it('marks ACP-capable agent options', () => {
     const groups = buildAgentGroups(agents, ['codex']);
 
@@ -80,15 +61,6 @@ describe('buildAgentGroups', () => {
 
     expect(codex).toEqual(expect.objectContaining({ supportsAcp: true }));
     expect(qwen).toEqual(expect.objectContaining({ supportsAcp: false }));
-  });
-
-  it('does not assume an installing selected agent is installed', () => {
-    const groups = buildAgentGroups(agents, [], ['claude'], new Set([agent('claude')]));
-
-    expect(groups.find((group) => group.value === 'installed')?.items).toBeUndefined();
-    expect(groups.find((group) => group.value === 'not-installed')?.items).toEqual(
-      expect.arrayContaining([expect.objectContaining({ agentId: 'claude', disabled: true })])
-    );
   });
 
   it('keeps the selected agent installed when dependency data is partial', () => {
@@ -121,12 +93,12 @@ describe('buildAgentGroups', () => {
       ?.items.find((option) => option.agentId === 'claude');
 
     expect(item).toBeDefined();
-    expect(canInstallAgentOption(item!, true)).toBe(true);
-    expect(isComboboxOptionDisabled(item!)).toBe(true);
+    expect(item?.canInstall).toBe(true);
+    expect(item?.disabled).toBe(true);
   });
 
   it('disables installed agents with custom reasons without showing install actions', () => {
-    const item = buildAgentGroups(agents, ['codex'], [], new Set(), (agent) =>
+    const item = buildAgentGroups(agents, ['codex'], [], (agent) =>
       agent.id === 'codex' ? 'Not available here' : null
     )
       .find((group) => group.value === 'installed')
@@ -139,8 +111,8 @@ describe('buildAgentGroups', () => {
         disabledReason: 'Not available here',
       })
     );
-    expect(canInstallAgentOption(item!, true)).toBe(false);
-    expect(isComboboxOptionDisabled(item!)).toBe(true);
+    expect(item?.canInstall).toBe(false);
+    expect(item?.disabled).toBe(true);
   });
 
   it('maps permission install errors to friendly copy', () => {
