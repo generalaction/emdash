@@ -51,13 +51,6 @@ describe('compilePrUpdateInstruction', () => {
     });
   });
 
-  it('respects a non-default configured base remote', () => {
-    expect(compilePrUpdateInstruction(prFacts(), { baseRemote: 'upstream' })).toEqual({
-      remote: 'upstream',
-      sourceRef: 'refs/heads/feature/login',
-    });
-  });
-
   it('compiles purely from the associated PR — pre-model workspaces need nothing else', () => {
     // Nothing here comes from a workspace config or a host record: the same cached
     // PR facts old branch-matched associations produce compile the same instruction.

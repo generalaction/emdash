@@ -4,8 +4,6 @@ import { defineCommand } from '@core/primitives/commands/api';
 import {
   defineViewScope,
   disabled,
-  enabled,
-  hidden,
   viewScopeDefFor,
   type ViewScopeImpl,
   type ViewScopeParams,
@@ -112,8 +110,6 @@ describe('defineViewScope', () => {
   });
 
   it('provides frozen availability values', () => {
-    expect(enabled).toEqual({ kind: 'enabled' });
-    expect(hidden).toEqual({ kind: 'hidden' });
     expect(disabled('Unavailable')).toEqual({ kind: 'disabled', reason: 'Unavailable' });
     expect(Object.isFrozen(disabled('Unavailable'))).toBe(true);
   });

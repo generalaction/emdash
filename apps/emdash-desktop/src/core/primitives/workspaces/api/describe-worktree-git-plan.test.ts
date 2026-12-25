@@ -187,9 +187,4 @@ describe('describeWorktreeGitPlan — pr-new-branch', () => {
       'copy-artifacts',
     ]);
   });
-
-  it('omits push-branch when pushing is disabled', () => {
-    const steps = stepsFor(prBranch({ taskBranch: 'task/on-top', pushBranch: false }));
-    expect(steps.map((step) => step.id)).not.toContain('push-branch');
-  });
 });

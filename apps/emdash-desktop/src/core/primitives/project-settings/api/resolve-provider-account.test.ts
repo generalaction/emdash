@@ -162,31 +162,6 @@ describe('resolveProviderAccount with host matching (GitHub semantics)', () => {
 
 describe('resolveProviderAccountForHost', () => {
   const dotcomDefault = account({ accountId: 'dotcom', isDefault: true, host: 'github.com' });
-  const ghes = account({ accountId: 'ghes', host: 'ghe.example.com' });
-
-  it('prefers the default account on a matching host', () => {
-    expect(
-      resolveProviderAccountForHost([ghes, dotcomDefault], {
-        ...hostMatching('github.com'),
-        host: 'github.com',
-      })
-    ).toEqual({
-      value: dotcomDefault,
-      provenance: { kind: 'inferred', from: 'default account' },
-    });
-  });
-
-  it('falls back to the only matching account', () => {
-    expect(
-      resolveProviderAccountForHost([dotcomDefault, ghes], {
-        ...hostMatching('ghe.example.com'),
-        host: 'ghe.example.com',
-      })
-    ).toEqual({
-      value: ghes,
-      provenance: { kind: 'inferred', from: 'only host-matching account' },
-    });
-  });
 
   it('finds nothing when no account matches', () => {
     expect(

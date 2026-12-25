@@ -41,10 +41,9 @@ describe('hasConfiguredShareableProjectSettings', () => {
     ).toBe(true);
   });
 
-  it('treats scripts and shell setup as configured settings', () => {
+  it('treats scripts as configured settings', () => {
     const settings: ShareableProjectSettings = {
       preservePatterns: [...LEGACY_SEEDED_PRESERVE_PATTERNS],
-      shellSetup: 'nvm use',
       scripts: {
         setup: 'npm install',
       },

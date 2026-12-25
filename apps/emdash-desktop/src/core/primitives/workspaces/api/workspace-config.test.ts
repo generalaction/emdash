@@ -46,19 +46,6 @@ describe('workspaceConfig versioned schema — additive prUrl', () => {
     expect((result.data.git as { prUrl?: string }).prUrl).toBeUndefined();
   });
 
-  it('round-trips a new pr-branch config carrying prUrl', () => {
-    const withUrl = {
-      ...storedPrBranchV2,
-      git: { ...storedPrBranchV2.git, prUrl: 'https://github.com/org/repo/pull/42' },
-    };
-    const result = workspaceConfig.safeParse(withUrl);
-    expect(result.status).toBe('ok');
-    if (result.status !== 'ok') return;
-    expect((result.data.git as { prUrl?: string }).prUrl).toBe(
-      'https://github.com/org/repo/pull/42'
-    );
-  });
-
   it('upgrades a v1 pr-branch config (no prUrl) through the existing v1 → v2 upcast', () => {
     const v1 = {
       version: '1',

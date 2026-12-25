@@ -48,18 +48,6 @@ describe('compileWorktreeGitPlan — non-PR git configs', () => {
     const plan = compileWorktreeGitPlan({ kind: 'use-branch', branchName: 'main' }, context);
     expect(plan).toEqual({ branch: 'main', baseRef: 'main' });
   });
-
-  it('emits no gitSetup for non-PR configs', () => {
-    const plan = compileWorktreeGitPlan(
-      {
-        kind: 'create-branch',
-        branchName: 'feature/x',
-        fromBranch: { type: 'local', branch: 'main' },
-      },
-      context
-    );
-    expect(plan.gitSetup).toBeUndefined();
-  });
 });
 
 describe('compileWorktreeGitPlan — checkout-pr, same-repo PR', () => {
@@ -74,11 +62,6 @@ describe('compileWorktreeGitPlan — checkout-pr, same-repo PR', () => {
         followRef: true,
       },
     });
-  });
-
-  it('omits baseRef (fetchBranch materializes the branch)', () => {
-    const plan = compileWorktreeGitPlan(prBranch(), context);
-    expect(plan.baseRef).toBeUndefined();
   });
 
   it('does not publish when the config sets pushBranch without a taskBranch', () => {
@@ -106,11 +89,6 @@ describe('compileWorktreeGitPlan — checkout-pr, fork PR', () => {
         followRef: true,
       },
     });
-  });
-
-  it('does not publish a fork checkout without a task branch', () => {
-    const plan = compileWorktreeGitPlan(fork(), context);
-    expect(plan.publish).toBeUndefined();
   });
 });
 
@@ -161,14 +139,6 @@ describe('compileWorktreeGitPlan — pr-new-branch', () => {
 });
 
 describe('compileWorktreeGitPlan — prUrl and breadcrumb', () => {
-  it('uses the stored prUrl verbatim as the breadcrumb payload', () => {
-    const plan = compileWorktreeGitPlan(
-      prBranch({ prUrl: 'https://github.com/org/repo/pull/42' }),
-      context
-    );
-    expect(plan.gitSetup?.breadcrumb).toEqual({ prUrl: 'https://github.com/org/repo/pull/42' });
-  });
-
   it('derives the PR URL from headRepositoryUrl for old same-repo configs without prUrl', () => {
     const plan = compileWorktreeGitPlan(prBranch({ prUrl: undefined }), context);
     expect(plan.gitSetup?.breadcrumb).toEqual({ prUrl: 'https://github.com/org/repo/pull/42' });

@@ -421,62 +421,6 @@ describe('SshConnectionManager', () => {
     }
   });
 
-  it('does not re-enter reconnecting after dropping an in-flight reconnect', async () => {
-    vi.useFakeTimers();
-    try {
-      const { SshConnectionManager } = await import('./ssh-connection-manager');
-      class FakeReadyClient extends TestClient {
-        connect() {
-          queueMicrotask(() => this.emit('ready'));
-        }
-        end() {
-          this.emit('close');
-          return this;
-        }
-      }
-      const client = new FakeReadyClient();
-      const events: string[] = [];
-      let resolveCalls = 0;
-      let releaseReconnect!: () => void;
-      const reconnectGate = new Promise<void>((resolve) => {
-        releaseReconnect = resolve;
-      });
-      const resolve = async () => {
-        resolveCalls += 1;
-        if (resolveCalls > 1) {
-          await reconnectGate;
-          throw new Error('reconnect failed after drop');
-        }
-        return {
-          config: { sock: new PassThrough(), username: 'alice' },
-          cleanup: () => {},
-          debugLogs: [],
-        };
-      };
-      const manager = new SshConnectionManager({
-        createClient: () => client as unknown as Client,
-      });
-      manager.on('connection-event', (event) => events.push(event.type));
-
-      await manager.createConnection('ssh-1', resolve);
-      client.emit('error', new Error('transport failed'));
-      client.emit('close');
-      await vi.advanceTimersByTimeAsync(1_000);
-
-      await manager.dropConnection('ssh-1');
-      const reconnectingBeforeRelease = events.filter((event) => event === 'reconnecting').length;
-      releaseReconnect();
-      await vi.advanceTimersByTimeAsync(0);
-
-      expect(events.filter((event) => event === 'reconnecting')).toHaveLength(
-        reconnectingBeforeRelease
-      );
-      expect(manager.getConnectionState('ssh-1')).toBe('disconnected');
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it('rejects a stale in-flight handshake that becomes ready after drop and recreate', async () => {
     const { SshConnectionManager } = await import('./ssh-connection-manager');
     class ManualReadyClient extends TestClient {

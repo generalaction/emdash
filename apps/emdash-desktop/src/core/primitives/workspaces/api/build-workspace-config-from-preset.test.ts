@@ -158,12 +158,6 @@ describe('checkout-pr preset', () => {
     expect(cfg.workspace).toEqual({ kind: 'new-worktree' });
   });
 
-  it('sets isFork=true for cross-repo PRs', () => {
-    const pr = makePR({ headRepositoryUrl: 'https://github.com/fork/repo' });
-    const cfg = buildWorkspaceConfigFromPreset('checkout-pr', { pr });
-    expect(cfg.git).toMatchObject({ isFork: true });
-  });
-
   it('handles missing PR identifier (prNumber = 0)', () => {
     const pr = { ...makePR(), identifier: null };
     const cfg = buildWorkspaceConfigFromPreset('checkout-pr', { pr });

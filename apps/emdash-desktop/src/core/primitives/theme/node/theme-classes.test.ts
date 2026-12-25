@@ -3,12 +3,7 @@ import { THEME_MANIFEST } from '@emdash/theme/manifest';
 import { describe, expect, it } from 'vitest';
 // This convergence test reads generated files from disk, so it lives in the
 // node surface even though the constants under test are browser code.
-import {
-  THEME_CLASS_DARK,
-  THEME_CLASS_LIGHT,
-  THEME_CLASSES,
-  THEME_STORAGE_KEY,
-} from '../browser/theme-classes';
+import { THEME_CLASS_DARK, THEME_CLASS_LIGHT, THEME_STORAGE_KEY } from '../browser/theme-classes';
 
 function manifestClass(id: string): string {
   const entry = THEME_MANIFEST.find((e) => e.id === id);
@@ -24,7 +19,6 @@ describe('theme class-name convergence with @emdash/theme', () => {
   it('app light/dark classes equal the THEME_MANIFEST selectors', () => {
     expect(THEME_CLASS_LIGHT).toBe(manifestClass('light'));
     expect(THEME_CLASS_DARK).toBe(manifestClass('dark'));
-    expect(THEME_CLASSES).toEqual([THEME_CLASS_LIGHT, THEME_CLASS_DARK]);
   });
 
   it('index.html pre-paint script uses the same class names and storage key', () => {
