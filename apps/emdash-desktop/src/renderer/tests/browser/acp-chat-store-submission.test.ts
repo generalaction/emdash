@@ -437,6 +437,38 @@ describe('AcpChatStore prompt submission', () => {
     }
   });
 
+  it.each(['failure result', 'rejection'] as const)(
+    'failed permission answer shows an error (%s)',
+    async (kind) => {
+      const errorToast = vi.spyOn(toast, 'error').mockImplementation(() => 'error');
+      const resolvePermission = vi.fn(async () => {
+        if (kind === 'rejection') throw new Error('Connection lost');
+        return { success: false as const, error: { message: 'Connection lost' } };
+      });
+      const state = idleState();
+      state.pendingPermissions = [
+        {
+          requestId: 'request-1',
+          toolCall: { title: 'Run tests' },
+          options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }],
+        },
+      ] as never;
+      const store = createStore(state, vi.fn(), { resolvePermission });
+      try {
+        store.resolvePermission('allow');
+        await vi.waitFor(() =>
+          expect(errorToast).toHaveBeenCalledWith('Failed to answer the permission request', {
+            description: 'Connection lost',
+          })
+        );
+        expect(resolvePermission).toHaveBeenCalledWith('request-1', 'allow');
+      } finally {
+        store.dispose();
+        errorToast.mockRestore();
+      }
+    }
+  );
+
   it('routes retry to host recovery while access is disabled', () => {
     const recover = vi.fn(async () => ({ success: true }));
     const store = new AcpChatStore('conversation-1', 'project-1', 'task-1', {

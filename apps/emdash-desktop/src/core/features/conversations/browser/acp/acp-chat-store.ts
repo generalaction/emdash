@@ -600,7 +600,13 @@ export class AcpChatStore {
     if (!this.liveActionsEnabled) return;
     const request = this.permissionQueue[0];
     if (!request) return;
-    void this.session?.resolvePermission(request.requestId, optionId);
+    const title = 'Failed to answer the permission request';
+    void this.session
+      ?.resolvePermission(request.requestId, optionId)
+      .then((result) => {
+        if (!result.success) this._toastError(title, result.error);
+      })
+      .catch((error: unknown) => this._toastError(title, error));
   }
 
   setQueuedPromptEdit(edit: ComposerQueuedPromptEdit | null): void {
