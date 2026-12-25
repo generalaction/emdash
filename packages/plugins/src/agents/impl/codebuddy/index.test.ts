@@ -36,18 +36,14 @@ function createMemoryFs(files = new Map<string, string>()): PluginFs {
 }
 
 describe('codebuddy provider', () => {
-  it('registers the documented npm package and binary aliases', () => {
+  it('declares CodeBuddy hook events', () => {
     expect(provider.capabilities.hostDependency.binaryNames).toEqual(['codebuddy', 'cbc']);
     expect(provider.capabilities.hostDependency.installDocs).toBe(
       'https://www.codebuddy.ai/docs/cli/quickstart'
     );
-    expect(provider.capabilities.hooks?.supportedEvents).toEqual([
-      'notification',
-      'stop',
-      'session',
-      'start',
-      'tool-use-failure',
-    ]);
+    expect(provider.capabilities.hooks).toMatchObject({
+      supportedEvents: ['notification', 'stop', 'session', 'start', 'tool-use-failure'],
+    });
   });
 
   it('starts the documented stdio ACP transport', () => {

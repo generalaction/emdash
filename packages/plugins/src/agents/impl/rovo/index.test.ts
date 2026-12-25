@@ -1,4 +1,5 @@
 import { mcpServerToRegistration, registrationToMcpServer } from '@emdash/core/primitives/mcp/api';
+import type { CommandContext } from '@emdash/core/services/agent-plugins/api/plugins';
 import { describe, expect, it } from 'vitest';
 import { createMemoryFs } from '../../testing/memory-fs';
 import { provider } from './index';

@@ -16,5 +16,3 @@ export type ForgejoCredentials = z.infer<typeof forgejoCredentialsSchema>;
 export type ForgejoClient = Client;
 
 export type ForgejoIssue = Issue;
-
-export type ForgejoUser = User;

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { integrationPluginRegistry } from '../integrations';
 import { issuesPluginRegistry } from './registry';
 
 describe('issue plugin registry', () => {

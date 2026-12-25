@@ -22,7 +22,7 @@ if (!issues) {
 }
 
 function makeHost(): ConnectedIntegrationHostContext {
-  return { log, credentials: { apiKey: 'lin_api_test' } };
+  return { log: noopLogger, credentials: { apiKey: 'lin_api_test' } };
 }
 
 function linearIssueNode(overrides: Record<string, unknown> = {}) {
