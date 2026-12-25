@@ -404,6 +404,7 @@ export class TerminalsRuntime {
     });
 
     const tmuxBacked = Boolean(tmux) && process.platform !== 'win32';
+    if (this.scope.disposed) throw new Error('Terminal runtime is closed');
     return await this.registry.create(
       sessionKey,
       {

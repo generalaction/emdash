@@ -73,6 +73,32 @@ class FakeShellResolver implements TerminalShellResolver {
 }
 
 describe('TerminalsRuntime', () => {
+  it('does not create a shell after the runtime scope closes during startup', async () => {
+    const spawner = new FakePtySpawner();
+    const scope = createScope({ label: 'test-terminals-start-after-dispose' });
+    const entered = deferred<void>();
+    const release = deferred<void>();
+    const runtime = new TerminalsRuntime({
+      spawner,
+      scope,
+      userEnv: async () => {
+        entered.resolve();
+        await release.promise;
+        return testUserEnv();
+      },
+    });
+    const key = { workspace: testWorkspace(), id: 'terminal-1' };
+
+    const starting = runtime.start({ key, spec: { cwd: '/repo', env: {} } });
+    await entered.promise;
+    const disposing = scope.dispose();
+    release.resolve();
+    await disposing;
+
+    await expect(starting).resolves.toMatchObject({ success: false });
+    expect(spawner.processes).toHaveLength(0);
+  });
+
   it('builds PTY env from the injected user env, not the worker process env', async () => {
     const previousElectronRunAsNode = process.env.ELECTRON_RUN_AS_NODE;
     const previousNodeEnv = process.env.NODE_ENV;

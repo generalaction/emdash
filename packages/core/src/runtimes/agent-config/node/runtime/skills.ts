@@ -99,6 +99,7 @@ export class AgentSkillsManager {
             catalogSkillId: payload.catalogSkillId!,
             skillShPath: payload.skillShPath!,
           };
+          return true;
         });
       }
       return ok(await this.refresh());
@@ -120,7 +121,9 @@ export class AgentSkillsManager {
         ? await removeOrphanLinks(this.deps.agentHost.fs, realRoot, [name])
         : [];
       await this.updateSkillShInstalls((installs) => {
+        if (!(name in installs)) return false;
         delete installs[name];
+        return true;
       });
       const notice = unlinkFailed.length
         ? `Could not remove its link in ${unlinkFailed.join(' and ')}.`
@@ -160,12 +163,12 @@ export class AgentSkillsManager {
   }
 
   private updateSkillShInstalls(
-    update: (installs: Record<string, SkillShInstallRecord>) => void
+    update: (installs: Record<string, SkillShInstallRecord>) => boolean
   ): Promise<void> {
     const run = this.skillShInstallsQueue.then(async () => {
       const installs = await readSkillShInstalls(this.deps.agentHost.fs);
-      update(installs);
-      await writeSkillShInstalls(this.deps.agentHost.fs, installs);
+      if (!installs) return;
+      if (update(installs)) await writeSkillShInstalls(this.deps.agentHost.fs, installs);
     });
     this.skillShInstallsQueue = run.then(
       () => undefined,
@@ -396,7 +399,7 @@ async function getInstalledSkills(
   logger?: Logger
 ): Promise<CatalogSkill[]> {
   const entries = await fs.list(SKILLS_ROOT);
-  const provenance = await readSkillShInstalls(fs);
+  const provenance = (await readSkillShInstalls(fs)) ?? {};
   // Listing also adds missing agent links, so skills installed earlier reach the agents too.
   const realRoot = await linkRoot(fs);
   const hasClaude = realRoot !== null && (await fs.exists('.claude').catch(() => false));
@@ -444,16 +447,18 @@ async function getInstalledSkills(
   return skills;
 }
 
-async function readSkillShInstalls(fs: PluginFs): Promise<Record<string, SkillShInstallRecord>> {
+async function readSkillShInstalls(
+  fs: PluginFs
+): Promise<Record<string, SkillShInstallRecord> | null> {
   const raw = await fs.read(SKILLSH_INSTALLS_PATH);
   if (!raw) return {};
   try {
     const parsed: unknown = JSON.parse(raw);
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
       ? (parsed as Record<string, SkillShInstallRecord>)
-      : {};
+      : null;
   } catch {
-    return {};
+    return null;
   }
 }
 

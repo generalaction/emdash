@@ -831,11 +831,14 @@ export class SessionManager {
   }
 
   async reconcile(): Promise<void> {
+    const run = this.reconcileNow();
     if (!this.initialReconcilePromise) {
-      this.initialReconcilePromise = this.reconcileNow();
-      return this.initialReconcilePromise;
+      this.initialReconcilePromise = run;
+      void run.catch(() => {
+        if (this.initialReconcilePromise === run) this.initialReconcilePromise = null;
+      });
     }
-    return this.reconcileNow();
+    return run;
   }
 
   private async reconcileNow(): Promise<void> {

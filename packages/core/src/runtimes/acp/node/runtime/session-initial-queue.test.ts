@@ -14,6 +14,40 @@ const input = makeStartInput({
 });
 
 describe('ACP initial queue persistence', () => {
+  it('applies an option changed during the initial queue commit before the first prompt', async () => {
+    const intents = createMemorySessionIntentStore();
+    const h = makeAcpHarness({ intents });
+    const runtime = new AcpRuntime(h.deps);
+    const entered = deferred<void>();
+    const release = deferred<void>();
+    const originalSave = intents.saveActive.bind(intents);
+    const save = vi.spyOn(intents, 'saveActive').mockImplementation(async (intent) => {
+      if ((intent.payload as { initialQueueConsumed?: boolean }).initialQueueConsumed) {
+        entered.resolve();
+        await release.promise;
+      }
+      return originalSave(intent);
+    });
+    try {
+      const starting = runtime.startSession(input, 'resume');
+      await entered.promise;
+      expect((await runtime.setOption(input.conversationId, 'model', 'updated')).success).toBe(true);
+      release.resolve();
+      expect((await starting).success).toBe(true);
+      await vi.waitFor(() => expect(h.agent.prompt).toHaveBeenCalled());
+      expect(h.agent.setSessionConfigOption).toHaveBeenCalledWith(
+        expect.objectContaining({ configId: 'model', value: 'updated' })
+      );
+      expect(h.agent.setSessionConfigOption.mock.invocationCallOrder[0]).toBeLessThan(
+        h.agent.prompt.mock.invocationCallOrder[0]!
+      );
+    } finally {
+      release.resolve();
+      save.mockRestore();
+      await runtime.dispose();
+    }
+  });
+
   for (const operation of ['stop', 'terminate'] as const) {
     it.each([false, true])(
       `never dispatches from a stopped preparation (${operation}, commit=%s)`,

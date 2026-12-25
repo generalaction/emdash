@@ -15,6 +15,68 @@ const missing = (sessionId: string) =>
   Object.assign(new Error('Resource not found'), { code: -32002, data: { uri: sessionId } });
 
 describe('ACP persistence boundaries', () => {
+  it('retries a start after the first reconcile rejects', async () => {
+    const intents = createMemorySessionIntentStore();
+    const h = makeAcpHarness({ intents });
+    const runtime = new AcpRuntime(h.deps);
+    const list = vi.spyOn(intents, 'list');
+    list.mockRejectedValueOnce(new Error('temporary storage failure'));
+    const input = makeStartInput({ conversationId: 'reconcile-retry' });
+    try {
+      await expect(runtime.reconcile()).rejects.toThrow('temporary storage failure');
+      list.mockRestore();
+      expect((await runtime.startSession(input, 'fresh')).success).toBe(true);
+      expect(h.agent.newSession).toHaveBeenCalledOnce();
+    } finally {
+      list.mockRestore();
+      await runtime.dispose();
+    }
+  });
+
+  it('keeps held prompts when attach waits for boot reconcile', async () => {
+    const intents = createMemorySessionIntentStore();
+    const input = makeStartInput({ conversationId: 'attach-before-reconcile', sessionId: 'saved' });
+    const held = { id: 'held-1', text: 'held prompt' };
+    await intents.saveActive({
+      conversationId: input.conversationId,
+      sessionId: 'saved',
+      payload: {
+        ...input,
+        version: '1',
+        configured: { options: {} },
+        presentation: emptyRetainedPresentation({ options: {} }),
+        heldPrompts: [held],
+      } as unknown as Serializable,
+    });
+    const h = makeAcpHarness({ intents });
+    const runtime = new AcpRuntime(h.deps);
+    const listed = deferred<void>();
+    const release = deferred<void>();
+    const originalList = intents.list.bind(intents);
+    vi.spyOn(intents, 'list').mockImplementation(async () => {
+      listed.resolve();
+      await release.promise;
+      return originalList();
+    });
+    try {
+      const reconciling = runtime.reconcile();
+      await listed.promise;
+      const attaching = runtime.attachSession(input);
+      release.resolve();
+      await reconciling;
+      await expect(attaching).resolves.toMatchObject({
+        success: true,
+        data: { sessionId: 'saved' },
+      });
+      expect(peek(runtime.sessionLiveModels(input.conversationId)!.states.state)).toMatchObject({
+        returnedPrompts: [expect.objectContaining({ id: 'held-1', text: 'held prompt' })],
+      });
+    } finally {
+      release.resolve();
+      await runtime.dispose();
+    }
+  });
+
   it('preserves replay evidence across restart even if storage fails after history arrives', async () => {
     const intents = createMemorySessionIntentStore();
     const saveActive = intents.saveActive.bind(intents);

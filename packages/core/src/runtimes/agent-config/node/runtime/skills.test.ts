@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { noopLogger } from '@emdash/shared/logger';
@@ -104,5 +104,81 @@ describe('AgentSkillsManager skill reads', () => {
     const skills = await new AgentSkillsManager(deps, createAgentConfigSkillsModel()).refresh();
 
     expect(skills.map((skill) => skill.installId)).toEqual(['working']);
+  });
+
+  it('keeps both skills.sh provenance records for concurrent installs', async () => {
+    home = await mkdtemp(path.join(tmpdir(), 'skills-provenance-'));
+    await mkdir(path.join(home, '.agentskills', '.emdash'), { recursive: true });
+    const localFs = createLocalPluginFs(home);
+    const fs: PluginFs = {
+      ...localFs,
+      write: async (filePath, content) => {
+        if (filePath.endsWith('skillssh-installs.json')) await new Promise((resolve) => setTimeout(resolve, 5));
+        await localFs.write(filePath, content);
+      },
+    };
+    const deps = {
+      agentHost: { fs, homeDir: home },
+      logger: noopLogger,
+    } as unknown as AgentConfigRuntimeDeps;
+    const manager = new AgentSkillsManager(deps, createAgentConfigSkillsModel());
+
+    await Promise.all(
+      ['alpha', 'beta'].map((id) =>
+        manager.installSkill({
+          id,
+          skillMdContent: `---\nname: ${id}\n---\n`,
+          source: 'skillssh',
+          sourceRef: `ref-${id}`,
+          catalogSkillId: `catalog-${id}`,
+          skillShPath: `skills/${id}`,
+        })
+      )
+    );
+
+    const records = JSON.parse(
+      await readFile(path.join(home, '.agentskills/.emdash/skillssh-installs.json'), 'utf8')
+    ) as Record<string, unknown>;
+    expect(Object.keys(records).sort()).toEqual(['alpha', 'beta']);
+  });
+
+  it('does not rewrite a damaged skills.sh provenance file while removing a local skill', async () => {
+    home = await mkdtemp(path.join(tmpdir(), 'skills-provenance-damaged-'));
+    await mkdir(path.join(home, '.agentskills/.emdash'), { recursive: true });
+    await mkdir(path.join(home, '.agentskills/local'));
+    await writeFile(path.join(home, '.agentskills/local/SKILL.md'), '---\nname: local\n---\n');
+    const damaged = '{not-json';
+    await writeFile(path.join(home, '.agentskills/.emdash/skillssh-installs.json'), damaged);
+    const fs = createLocalPluginFs(home);
+    const deps = {
+      agentHost: { fs, homeDir: home },
+      logger: noopLogger,
+    } as unknown as AgentConfigRuntimeDeps;
+    const manager = new AgentSkillsManager(deps, createAgentConfigSkillsModel());
+
+    await expect(manager.removeSkill('local')).resolves.toMatchObject({ success: true });
+    await expect(
+      readFile(path.join(home, '.agentskills/.emdash/skillssh-installs.json'), 'utf8')
+    ).resolves.toBe(damaged);
+  });
+
+  it('does not rewrite skills.sh provenance when removing an unlinked skill', async () => {
+    home = await mkdtemp(path.join(tmpdir(), 'skills-provenance-missing-'));
+    await mkdir(path.join(home, '.agentskills/.emdash'), { recursive: true });
+    await mkdir(path.join(home, '.agentskills/local'));
+    await writeFile(path.join(home, '.agentskills/local/SKILL.md'), '---\nname: local\n---\n');
+    const records = JSON.stringify({ other: { sourceRef: 'ref', catalogSkillId: 'id', skillShPath: 'path' } });
+    await writeFile(path.join(home, '.agentskills/.emdash/skillssh-installs.json'), records);
+    const fs = createLocalPluginFs(home);
+    const deps = {
+      agentHost: { fs, homeDir: home },
+      logger: noopLogger,
+    } as unknown as AgentConfigRuntimeDeps;
+    const manager = new AgentSkillsManager(deps, createAgentConfigSkillsModel());
+
+    await expect(manager.removeSkill('local')).resolves.toMatchObject({ success: true });
+    await expect(
+      readFile(path.join(home, '.agentskills/.emdash/skillssh-installs.json'), 'utf8')
+    ).resolves.toBe(records);
   });
 });

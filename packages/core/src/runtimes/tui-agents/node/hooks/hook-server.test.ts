@@ -23,16 +23,14 @@ describe('TuiHookServer', () => {
     }
   });
 
-  it('keeps handling errors emitted after the server is listening', async () => {
+  it('keeps the listening server after a post-listen error', async () => {
     const server = new TuiHookServer(async () => {}, noopLogger);
-    await server.ensureStarted();
+    const handle = await server.ensureStarted();
     // Reach the private http.Server to simulate repeated accept failures (e.g. EMFILE).
     const httpServer = (server as unknown as { server: http.Server }).server;
     try {
-      expect(() => {
-        httpServer.emit('error', new Error('accept EMFILE'));
-        httpServer.emit('error', new Error('accept EMFILE'));
-      }).not.toThrow();
+      httpServer.emit('error', new Error('accept EMFILE'));
+      expect(await server.ensureStarted()).toEqual(handle);
     } finally {
       server.stop();
       httpServer.close();
@@ -63,8 +61,9 @@ describe('TuiHookServer', () => {
           response.on('end', resolve);
         });
         const body = Buffer.from(JSON.stringify({ text: '😀' }));
-        request.write(body.subarray(0, body.length - 2));
-        request.write(body.subarray(body.length - 2));
+        const emojiOffset = body.indexOf(Buffer.from('😀'));
+        request.write(body.subarray(0, emojiOffset + 1));
+        request.write(body.subarray(emojiOffset + 1));
         request.end();
       });
       expect(received).toBe(JSON.stringify({ text: '😀' }));
