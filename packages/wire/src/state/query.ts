@@ -159,6 +159,7 @@ class QueryNode<T> extends StateNode<T | undefined> implements Query<T> {
     // Every pending id was requested before this fetch starts, so the fetched
     // value reflects those mutations and may acknowledge them.
     const captured = [...this.pendingAckIds];
+    let finishedSynchronously = false;
     const run = (async () => {
       this.dirty = false;
       const controller = new AbortController();
@@ -190,13 +191,14 @@ class QueryNode<T> extends StateNode<T | undefined> implements Query<T> {
         this.queryOptions.onError?.(error);
         throw error;
       } finally {
+        finishedSynchronously = true;
         if (this.controller === controller) this.controller = undefined;
         this.inFlight = undefined;
         this.armRevalidation();
         if (this.dirty && this.observed && !this.queued) this.scheduleDebounced();
       }
     })();
-    this.inFlight = run;
+    if (!finishedSynchronously) this.inFlight = run;
     return run;
   }
 

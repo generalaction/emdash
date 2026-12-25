@@ -67,7 +67,7 @@ export interface TabHandle {
    * Pass { force: true } to skip the veto (programmatic/auto-close).
    * Returns a promise that resolves to true if the tab was actually closed.
    */
-  close(opts?: { force?: boolean }): Promise<boolean>;
+  close(opts?: { force?: boolean; recordHistory?: boolean }): Promise<boolean>;
   /**
    * Replace this tab's serializable state after its resource changed what it shows, so that
    * dedup, list selection and restore follow. When a single-mount kind already has another tab

@@ -11,10 +11,33 @@ function createHarness(options: {
   conversations: [string, Conversation][];
   tabOrder?: string[];
   spaceReady?: Promise<void>;
+  load?: Promise<void>;
 }) {
-  const open = vi.fn();
-  const hydrate = vi.fn(async () => {});
-  const load = vi.fn(async () => {});
+  let hydrating = false;
+  let disposed = false;
+  const queued: Array<{ kind: string; args: Record<string, unknown> }> = [];
+  const tabOrder = [...(options.tabOrder ?? [])];
+  let activeTab: string | undefined = tabOrder.at(-1);
+  const openedTabIds: string[] = [];
+  const open = vi.fn((kind: string, args: Record<string, unknown>) => {
+    if (disposed) return;
+    if (hydrating) {
+      queued.push({ kind, args });
+      return;
+    }
+    const tabId = String(args.conversationId ?? kind);
+    tabOrder.push(tabId);
+    activeTab = tabId;
+    openedTabIds.push(tabId);
+  });
+  const prepareHydration = vi.fn(() => {
+    hydrating = true;
+  });
+  const hydrate = vi.fn(async () => {
+    hydrating = false;
+    for (const request of queued.splice(0)) open(request.kind, request.args);
+  });
+  const load = vi.fn(async () => await options.load);
   const taskView = Object.create(TaskComposition.prototype) as TaskComposition;
   Object.defineProperties(taskView, {
     _paneHydrated: { value: false, writable: true },
@@ -23,14 +46,45 @@ function createHarness(options: {
     },
     space: { value: { ready: options.spaceReady ?? Promise.resolve() } },
     paneLayout: {
-      value: { hydrate, open, focusedPane: { tabOrder: options.tabOrder ?? [] } },
+      value: {
+        prepareHydration,
+        releasePendingOpens: vi.fn(() => {
+          hydrating = false;
+          for (const request of queued.splice(0)) open(request.kind, request.args);
+        }),
+        hydrate,
+        open,
+        focusedPane: {
+          get tabOrder() {
+            return tabOrder;
+          },
+          get resolvedActiveTabId() {
+            return activeTab;
+          },
+        },
+      },
     },
   });
   const seed = () =>
     (
       taskView as unknown as { hydrateAndSeedPaneLayout(): Promise<void> }
     ).hydrateAndSeedPaneLayout();
-  return { open, hydrate, seed };
+  return {
+    open,
+    hydrate,
+    load,
+    prepareHydration,
+    openedTabIds,
+    tabOrder,
+    get activeTab() {
+      return activeTab;
+    },
+    seed,
+    dispose() {
+      disposed = true;
+      queued.splice(0);
+    },
+  };
 }
 
 // 378302cbb8, renderer half: opening a freshly created task showed no tab — the
@@ -53,6 +107,7 @@ describe('TaskComposition initial conversation tab', () => {
 
       await harness.seed();
 
+      expect(harness.prepareHydration).toHaveBeenCalledOnce();
       expect(harness.hydrate).toHaveBeenCalledOnce();
       expect(harness.open).toHaveBeenCalledExactlyOnceWith(
         tab,
@@ -70,6 +125,7 @@ describe('TaskComposition initial conversation tab', () => {
 
     await harness.seed();
 
+    expect(harness.prepareHydration).toHaveBeenCalledOnce();
     expect(harness.open).not.toHaveBeenCalled();
   });
 
@@ -82,11 +138,33 @@ describe('TaskComposition initial conversation tab', () => {
 
     const seeded = harness.seed();
     await drainMicrotasks();
+    expect(harness.prepareHydration).toHaveBeenCalledOnce();
     expect(harness.hydrate).not.toHaveBeenCalled();
     expect(harness.open).not.toHaveBeenCalled();
 
     ready();
     await seeded;
     expect(harness.hydrate).toHaveBeenCalledOnce();
+  });
+
+  it('queues a tab opened while conversations load and restores it exactly once', async () => {
+    let resolveLoad!: () => void;
+    const harness = createHarness({
+      conversations: [['initial', { isInitialConversation: true, data: { type: 'acp' } }]],
+      tabOrder: ['restored'],
+      load: new Promise<void>((resolve) => (resolveLoad = resolve)),
+    });
+
+    const seeded = harness.seed();
+    await drainMicrotasks();
+    harness.open('browser', { conversationId: 'opened-during-load' });
+    expect(harness.openedTabIds).toEqual([]);
+
+    resolveLoad();
+    await seeded;
+
+    expect(harness.openedTabIds).toEqual(['opened-during-load']);
+    expect(harness.tabOrder).toEqual(['restored', 'opened-during-load']);
+    expect(harness.activeTab).toBe('opened-during-load');
   });
 });

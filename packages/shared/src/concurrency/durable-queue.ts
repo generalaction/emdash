@@ -22,11 +22,16 @@ export function createDurableQueue<Row>(options: DurableQueueOptions<Row>): Dura
   const maxConcurrentLanes = options.maxConcurrentLanes ?? 4;
   const limiter = createConcurrencyLimiter(maxConcurrentLanes);
   const activeLanes = new Map<string, Promise<void>>();
+  const rerunLanes = new Set<string>();
   let drainRequested = false;
   let schedulerPromise: Promise<void> | undefined;
 
   const startLane = (laneKey: string) => {
-    if (activeLanes.has(laneKey) || options.scope.disposed) return;
+    if (options.scope.disposed) return;
+    if (activeLanes.has(laneKey)) {
+      rerunLanes.add(laneKey);
+      return;
+    }
     const run = options.scope.run(`durable-queue:${laneKey}`, async (signal) => {
       await limiter.run(signal, () => runLane(laneKey, signal));
     });
@@ -35,7 +40,7 @@ export function createDurableQueue<Row>(options: DurableQueueOptions<Row>): Dura
       .catch(options.onError)
       .finally(() => {
         activeLanes.delete(laneKey);
-        if (drainRequested) queue.poke();
+        if (rerunLanes.delete(laneKey) || drainRequested) queue.poke();
       });
     activeLanes.set(laneKey, promise);
   };

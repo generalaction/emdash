@@ -40,6 +40,9 @@ const mocks = vi.hoisted(() => ({
   })),
   eventEmit: vi.fn(),
   clipboardWriteText: vi.fn(),
+  appDb: {
+    select: vi.fn(),
+  },
 }));
 
 vi.mock('node:child_process', () => ({
@@ -85,6 +88,9 @@ vi.mock('electron', () => ({
     buildFromTemplate: mocks.menuBuildFromTemplate,
   },
 }));
+
+vi.mock('drizzle-orm', () => ({ eq: vi.fn() }));
+vi.mock('@main/db/instance', () => ({ getAppDb: () => mocks.appDb }));
 
 vi.mock('@main/host/window', () => ({
   getMainWindow: vi.fn(),
@@ -349,6 +355,75 @@ describe('AppService.openIn', () => {
     expect(mocks.exec).not.toHaveBeenCalled();
   });
 
+  it.each(['kitty', 'alacritty'] as const)(
+    'launches the remote %s terminal with a detached process',
+    async (app) => {
+      setPlatform('linux');
+      mocks.appDb.select.mockReturnValue({
+        from: () => ({
+          where: () => ({
+            limit: async () => [{ host: 'example.test', username: 'dev', port: 22 }],
+          }),
+        }),
+      });
+
+      await appService.openIn({
+        app,
+        path: '/workspace/task',
+        isRemote: true,
+        sshConnectionId: 'ssh-1',
+      });
+
+      expect(mocks.spawn).toHaveBeenCalledWith(
+        app,
+        [
+          ...(app === 'alacritty' ? ['-e'] : []),
+          'ssh',
+          'dev@example.test',
+          '-o',
+          'ControlMaster=no',
+          '-o',
+          'ControlPath=none',
+          '-p',
+          '22',
+          '-t',
+          expect.stringContaining('cd /workspace/task'),
+        ],
+        expect.objectContaining({ detached: true, stdio: 'ignore' })
+      );
+      expect(mocks.execFile).not.toHaveBeenCalled();
+    }
+  );
+
+  it('has a remote launch branch for every app advertised for SSH projects', async () => {
+    const remoteApps = Object.values(OPEN_IN_APPS).filter((app) => app.supportsRemote);
+    const platformFor = (app: (typeof remoteApps)[number]): NodeJS.Platform => {
+      if (app.id === 'terminal' || app.id === 'iterm2' || app.id === 'warp') return 'darwin';
+      if (app.platforms.linux) return 'linux';
+      return 'darwin';
+    };
+
+    mocks.appDb.select.mockReturnValue({
+      from: () => ({
+        where: () => ({
+          limit: async () => [{ host: 'example.test', username: 'dev', port: 22 }],
+        }),
+      }),
+    });
+
+    for (const app of remoteApps) {
+      setPlatform(platformFor(app));
+      await expect(
+        appService.openIn({
+          app: app.id,
+          path: '/workspace/task',
+          isRemote: true,
+          sshConnectionId: 'ssh-1',
+        })
+      ).resolves.toBeUndefined();
+    }
+  });
+
   it('throws when Electron shell.openPath returns an error message', async () => {
     const target = 'C:/Users/Qwenzy/Desktop/missing';
     mocks.openPath.mockResolvedValueOnce('Path does not exist');
@@ -489,19 +564,49 @@ describe('AppService.openIn', () => {
     setPlatform(row.platform);
     const target = `/projects/${row.name}`;
     await appService.openIn({ app: row.app, path: target });
-    expect(mocks.exec).toHaveBeenCalledExactlyOnceWith(
-      row.command,
-      expect.objectContaining({ cwd: target }),
-      expect.any(Function)
+    if (row.platform === 'linux') {
+      expect(mocks.spawn).toHaveBeenCalledExactlyOnceWith(
+        row.command,
+        expect.objectContaining({ cwd: target, detached: true, shell: true, stdio: 'ignore' })
+      );
+    } else {
+      expect(mocks.exec).toHaveBeenCalledExactlyOnceWith(
+        row.command,
+        expect.objectContaining({ cwd: target }),
+        expect.any(Function)
+      );
+    }
+  });
+
+  it('resolves a Linux open-in after the launcher stays running', async () => {
+    vi.useFakeTimers();
+    setPlatform('linux');
+    const child = Object.assign(new EventEmitter(), { unref: vi.fn() });
+    mocks.spawn.mockReturnValue(child);
+
+    const launch = appService.openIn({ app: 'zed', path: '/workspace/project' });
+    await vi.advanceTimersByTimeAsync(WINDOWS_EARLY_EXIT_MS);
+    await launch;
+
+    expect(mocks.spawn).toHaveBeenCalledWith(
+      "zed '/workspace/project' || xdg-open '/workspace/project'",
+      expect.objectContaining({
+        cwd: '/workspace/project',
+        detached: true,
+        shell: true,
+        stdio: 'ignore',
+      })
     );
+    expect(child.unref).toHaveBeenCalledOnce();
   });
 
   it.skipIf(process.platform === 'win32')(
     'opens the default Linux terminal through the shell fallback chain',
     async () => {
       setPlatform('linux');
-      const { exec } = await vi.importActual<typeof ChildProcess>('node:child_process');
-      mocks.exec.mockImplementation(exec);
+      const { spawn } = await vi.importActual<typeof ChildProcess>('node:child_process');
+      mocks.spawn.mockImplementation(((...args: Parameters<typeof spawn>) =>
+        spawn(...args)) as never);
       const bin = await realpath(await mkdtemp(path.join(os.tmpdir(), 'emdash-open-in-terminal-')));
       const launched = path.join(bin, 'launched.log');
       for (const name of ['xdg-terminal-exec', 'user-terminal']) {
@@ -588,10 +693,9 @@ describe('AppService.openIn', () => {
     // Single-quoted for sh; a quote inside the name is written as '\''.
     const quoted = name.includes("'") ? `'/tmp/projects/x$'\\'''` : `'${target}'`;
     await appService.openIn({ app: 'zed', path: target });
-    expect(mocks.exec).toHaveBeenCalledWith(
+    expect(mocks.spawn).toHaveBeenCalledWith(
       `zed ${quoted} || xdg-open ${quoted}`,
-      expect.objectContaining({ cwd: target }),
-      expect.any(Function)
+      expect.objectContaining({ cwd: target, detached: true, shell: true, stdio: 'ignore' })
     );
   });
 

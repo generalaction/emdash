@@ -117,9 +117,18 @@ export function createBlobProducer(options: {
   const idleTimer: TimerHandle | undefined =
     options.idleTimeoutMs === 0
       ? undefined
-      : clock.schedule(options.idleTimeoutMs ?? BLOB_IDLE_TIMEOUT_MS, () => close(), {
-          unref: true,
-        });
+      : clock.schedule(
+          options.idleTimeoutMs ?? BLOB_IDLE_TIMEOUT_MS,
+          () => {
+            safePost({
+              kind: 'blob-error',
+              channel: options.channel,
+              error: { code: 'TIMEOUT', message: 'Blob channel idle timeout' },
+            });
+            close();
+          },
+          { unref: true }
+        );
 
   function safePost(message: Parameters<WireTransport['post']>[0]): void {
     try {
