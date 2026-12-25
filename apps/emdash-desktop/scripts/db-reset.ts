@@ -109,6 +109,7 @@ function productionProfileDirs(options: DbResetOptions): string[] {
 export function isProductionUserDataDir(options: DbResetOptions, dir: string): boolean {
   if (hasProductionDirectoryName(dir, options.platform)) return true;
   const target = inspectPath(dir, options.platform, 'directory');
+  if (hasProductionDirectoryName(target.canonical, options.platform)) return true;
   const production = productionProfileDirs(options).map((candidate) =>
     inspectPath(candidate, options.platform, 'directory', true)
   );
@@ -213,6 +214,7 @@ function isProductionTarget(
 ): boolean {
   if (hasProductionDirectoryName(dir, options.platform)) return true;
   const directory = inspectPath(dir, options.platform, 'directory');
+  if (hasProductionDirectoryName(directory.canonical, options.platform)) return true;
   const candidates = productionProfileDirs(options);
   for (const candidate of candidates) {
     const production = inspectPath(candidate, options.platform, 'directory', true);

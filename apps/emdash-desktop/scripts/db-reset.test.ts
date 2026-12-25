@@ -163,7 +163,10 @@ describe('resolveDbResetTargets', () => {
     const userInfoHome = mkdtempSync(path.join(os.tmpdir(), 'emdash-db-reset-real-home-'));
     const overriddenHome = mkdtempSync(path.join(os.tmpdir(), 'emdash-db-reset-env-home-'));
     const production = path.join(userInfoHome, '.config', 'Emdash');
+    const alias = path.join(overriddenHome, '.config', 'emdash-dev');
     mkdirSync(production, { recursive: true });
+    mkdirSync(path.dirname(alias), { recursive: true });
+    symlinkSync(production, alias, 'dir');
     try {
       expect(() =>
         runDbReset({
@@ -171,7 +174,7 @@ describe('resolveDbResetTargets', () => {
           platform: 'linux',
           home: overriddenHome,
           userInfoHome,
-          userDataDir: path.join(overriddenHome, '.config', 'emdash-dev'),
+          userDataDir: alias,
         })
       ).toThrow('production profile');
     } finally {
@@ -221,10 +224,17 @@ describe('resolveDbResetTargets', () => {
     const production = path.join(home, '.config', 'emdash');
     const custom = path.join(home, 'custom', 'emdash-dev');
     mkdirSync(production, { recursive: true });
-    mkdirSync(custom, { recursive: true });
+    mkdirSync(path.dirname(custom), { recursive: true });
+    symlinkSync(production, custom, 'dir');
     try {
       expect(() =>
-        runDbReset({ dbFile: undefined, platform: 'linux', home, userDataDir: custom })
+        runDbReset({
+          dbFile: undefined,
+          platform: 'linux',
+          home,
+          userInfoHome: home,
+          userDataDir: custom,
+        })
       ).toThrow('production profile');
     } finally {
       rmSync(home, { recursive: true, force: true });
