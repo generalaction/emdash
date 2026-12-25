@@ -659,6 +659,8 @@ describe('ProjectAttachmentManager', () => {
     });
     let project = sshProject();
     const provider = projectProvider();
+    const disposal = deferred();
+    vi.mocked(provider.dispose).mockReturnValue(disposal.promise);
     const currentProvider = projectProvider();
     const opened = deferred<ReturnType<typeof ok<ProjectProvider>>>();
     const open = vi
@@ -686,6 +688,10 @@ describe('ProjectAttachmentManager', () => {
     opened.resolve(ok(provider));
 
     await vi.waitFor(() => expect(provider.dispose).toHaveBeenCalledOnce());
+    // Its disposal stops the project's tasks, so nothing may attach before it has finished.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(open).toHaveBeenCalledOnce();
+    disposal.resolve();
     await vi.waitFor(() =>
       expect(peek(state)).toEqual({ kind: 'attached', establishedHostGeneration: 1 })
     );
