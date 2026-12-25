@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { promises as fs } from 'node:fs';
+import { chmod } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -35,6 +36,26 @@ async function makeRepo(root: string, name: string): Promise<string> {
   git(repoPath, 'add', '.');
   git(repoPath, 'commit', '-m', 'initial');
   return repoPath;
+}
+
+function contextWithGitHook(
+  repositoryPath: string,
+  hook: (args: string[]) => Promise<void> | void
+): RegistryGitContext {
+  const context = createRegistryGitContext();
+  return {
+    ...context,
+    exec: (cwd, options) => {
+      const inner = context.exec(cwd, options);
+      return {
+        ...inner,
+        exec: async (args, execOptions) => {
+          if (cwd === repositoryPath) await hook(args);
+          return inner.exec(args, execOptions);
+        },
+      };
+    },
+  };
 }
 
 /**
@@ -161,6 +182,55 @@ describe('executeCreateWorktree resolve-base', () => {
     });
 
     expect(result).toMatchObject({ status: 'failed', stage: 'resolve-base' });
+  });
+
+  it('leaves a failed hook worktree and files intact', async () => {
+    const repoPath = await makeRepo(root, 'hook-repo');
+    const hook = path.join(repoPath, '.git', 'hooks', 'post-checkout');
+    await fs.writeFile(hook, '#!/bin/sh\nprintf "keep me\\n" > hook-created.txt\nexit 1\n');
+    await chmod(hook, 0o755);
+    const worktreePath = path.join(root, 'hook-wt');
+
+    const result = await executeCreateWorktree({
+      git: gitContext,
+      repositoryPath: repoPath,
+      worktreePath,
+      branch: 'feature/hook-failure',
+      baseRef: 'main',
+      onStage: () => undefined,
+    });
+
+    expect(result).toMatchObject({ status: 'failed', stage: 'add-worktree' });
+    expect(git(repoPath, 'branch', '--list', 'feature/hook-failure')).toContain(
+      'feature/hook-failure'
+    );
+    expect(await fs.readFile(path.join(worktreePath, 'hook-created.txt'), 'utf8')).toBe(
+      'keep me\n'
+    );
+  });
+
+  it('does not remove a second creator when our add fails', async () => {
+    const repoPath = await makeRepo(root, 'add-race-repo');
+    const worktreePath = path.join(root, 'add-race-wt');
+    const context = contextWithGitHook(repoPath, async (args) => {
+      if (args[0] !== 'worktree' || args[1] !== 'add') return;
+      git(repoPath, 'worktree', 'add', '-b', 'feature/add-race', worktreePath, 'main');
+      await fs.writeFile(path.join(worktreePath, 'uncommitted.txt'), 'keep me\n');
+      throw new Error('injected add failure');
+    });
+
+    const result = await executeCreateWorktree({
+      git: context,
+      repositoryPath: repoPath,
+      worktreePath,
+      branch: 'feature/add-race',
+      baseRef: 'main',
+      onStage: () => undefined,
+    });
+
+    expect(result).toMatchObject({ status: 'failed', stage: 'add-worktree' });
+    expect(await fs.readFile(path.join(worktreePath, 'uncommitted.txt'), 'utf8')).toBe('keep me\n');
+    expect(git(repoPath, 'branch', '--list', 'feature/add-race')).toContain('feature/add-race');
   });
 });
 

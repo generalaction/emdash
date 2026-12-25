@@ -69,16 +69,43 @@ describe('ConfigModel', () => {
     const model = new ConfigModel<{ n: number }>({
       read: async () => {
         reads += 1;
+        const value = reads;
         await gate;
-        return { n: reads };
+        return { n: value };
       },
     });
     const first = model.refresh('a', 'a');
     const second = model.refresh('a', 'a');
     release();
     expect(await first).toEqual({ n: 1 });
-    expect(await second).toEqual({ n: 1 });
-    expect(reads).toBe(1);
+    expect(await second).toEqual({ n: 2 });
+    expect(reads).toBe(2);
+  });
+
+  it('refresh after a change does not join an older read', async () => {
+    let content = 1;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reads = 0;
+    const model = new ConfigModel<{ n: number }>({
+      read: async () => {
+        reads += 1;
+        const value = content;
+        if (reads === 1) await gate;
+        return { n: value };
+      },
+    });
+
+    const first = model.refresh('a', 'a');
+    content = 2;
+    const second = model.refresh('a', 'a');
+    release();
+
+    await expect(first).resolves.toEqual({ n: 1 });
+    await expect(second).resolves.toEqual({ n: 2 });
+    expect(model.get('a')).toEqual({ n: 2 });
   });
 
   it('fires onChanged only when the entry actually changed', async () => {

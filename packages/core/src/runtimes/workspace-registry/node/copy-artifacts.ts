@@ -1,5 +1,4 @@
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { constants } from 'node:fs';
 import {
   cp,
@@ -95,7 +94,9 @@ export async function executeCopyArtifacts(
 
   let accepted: string[];
   try {
-    accepted = topLevelEntries(await filterIgnored(input.git, input.repositoryPath, candidates));
+    const filtered = await filterIgnored(input.git, input.repositoryPath, candidates);
+    warnings.push(...filtered.warnings);
+    accepted = topLevelEntries(filtered.entries);
   } catch (error) {
     return { status: 'failed', message: `Could not filter preserved matches: ${message(error)}` };
   }
@@ -168,25 +169,108 @@ async function filterIgnored(
   git: RegistryGitContext,
   repositoryPath: string,
   candidates: string[]
-): Promise<string[]> {
-  if (candidates.length === 0) return [];
+): Promise<{ entries: string[]; warnings: string[] }> {
+  if (candidates.length === 0) return { entries: [], warnings: [] };
+  const eligible = await filterUnsafeCandidates(repositoryPath, candidates);
+  if (eligible.entries.length === 0) return eligible;
   // spawn bypasses the exec-level budget wrapping; take the slot around it here.
   const ignored = await git.schedule.run(
     { tier: 'background', repository: repositoryPath },
     async () => {
       const child = await git.exec(repositoryPath).spawn(['check-ignore', '--stdin', '-z']);
       const stdoutChunks: Buffer[] = [];
+      const stderrChunks: Buffer[] = [];
       child.stdout.on('data', (chunk: Buffer) => stdoutChunks.push(chunk));
-      child.stderr.resume();
-      child.stdin.end(candidates.join('\0') + '\0');
-      const [exitCode] = (await once(child, 'close')) as [number | null];
+      child.stderr.on('data', (chunk: Buffer) => stderrChunks.push(chunk));
+      // Git may exit while the candidate list is still being written. EPIPE is
+      // represented by the process exit status below, rather than becoming an
+      // uncaught error on the registry worker.
+      child.stdin.on('error', () => undefined);
+      child.stdin.end(eligible.entries.join('\0') + '\0');
+      const exitCode = await new Promise<number>((resolve, reject) => {
+        child.once('error', reject);
+        child.once('close', (code: number | null) => resolve(code ?? -1));
+      });
       if (exitCode !== 0 && exitCode !== 1) {
-        throw new Error(`git check-ignore exited with ${exitCode}`);
+        const stderr = Buffer.concat(stderrChunks).toString('utf8').trim();
+        throw new Error(
+          `git check-ignore exited with ${exitCode}${stderr.length > 0 ? `: ${stderr}` : ''}`
+        );
       }
       return new Set(Buffer.concat(stdoutChunks).toString('utf8').split('\0').filter(Boolean));
     }
   );
-  return candidates.filter((candidate) => ignored.has(candidate));
+  return {
+    entries: eligible.entries.filter((candidate) => ignored.has(candidate)),
+    warnings: eligible.warnings,
+  };
+}
+
+async function filterUnsafeCandidates(
+  repositoryPath: string,
+  candidates: string[]
+): Promise<{ entries: string[]; warnings: string[] }> {
+  const entries: string[] = [];
+  const warnings: string[] = [];
+  const pathInfo = new Map<string, Awaited<ReturnType<typeof lstat>> | null>();
+  const gitEntries = new Map<string, boolean | null>();
+  for (const candidate of candidates) {
+    const parts = candidate.split('/').filter(Boolean);
+    let current = repositoryPath;
+    let reason: string | undefined;
+    for (let index = 0; index < parts.length; index += 1) {
+      current = path.join(current, parts[index]!);
+      const isFinal = index === parts.length - 1;
+      let info: Awaited<ReturnType<typeof lstat>> | null;
+      if (pathInfo.has(current)) {
+        info = pathInfo.get(current)!;
+      } else {
+        try {
+          info = await lstat(current);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') info = null;
+          else {
+            // Keep the candidate so its copy reports the unreadable path while other
+            // preserve matches continue through the per-entry failure handling.
+            info = null;
+          }
+        }
+        pathInfo.set(current, info);
+      }
+      if (info === null) break;
+      if (!isFinal && info.isSymbolicLink()) {
+        reason = `behind symlinked directory "${current}"`;
+        break;
+      }
+      let gitEntry = gitEntries.get(current);
+      if (gitEntry === undefined && !gitEntries.has(current)) {
+        gitEntry = info.isDirectory() ? await hasGitEntry(current) : false;
+        gitEntries.set(current, gitEntry);
+      }
+      if (!isFinal && info.isDirectory() && gitEntry === true) {
+        reason = `inside submodule "${current}"`;
+        break;
+      }
+    }
+    if (reason) {
+      warnings.push(`Skipped preserved entry "${candidate}" ${reason}`);
+    } else {
+      // An unreadable path remains eligible. cloneEntry will record its failure,
+      // while readable entries in the same preserve batch are still copied.
+      entries.push(candidate);
+    }
+  }
+  return { entries, warnings };
+}
+
+async function hasGitEntry(directory: string): Promise<boolean | null> {
+  try {
+    await lstat(path.join(directory, '.git'));
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    return null;
+  }
 }
 
 type CheckoutRoots = { source: string; destination: string };

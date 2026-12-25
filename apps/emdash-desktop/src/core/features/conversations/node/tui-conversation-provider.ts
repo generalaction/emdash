@@ -1,8 +1,11 @@
 import type { GitCredentialsSessionSpec } from '@emdash/core/primitives/git-credentials/api';
 import type { HostRef } from '@emdash/core/primitives/host/api';
 import type { TuiAgentStartInput } from '@emdash/core/runtimes/tui-agents/api';
-import { and, eq } from 'drizzle-orm';
-import { conversationRegistryTable as conversations } from '@core/features/conversations/api/node/registry';
+import { and, eq, isNull, ne, or } from 'drizzle-orm';
+import {
+  conversationRegistryTable as conversations,
+  liveConversations,
+} from '@core/features/conversations/api/node/registry';
 import type {
   ConversationProvider,
   EnsureConversationSessionRequest,
@@ -29,6 +32,13 @@ const PROVIDER_SESSION_ID_REQUIRED_FOR_RESUME = new Set([
   'pi',
   'prime-agent',
 ]);
+
+/**
+ * Without a native session id these resume the latest session in the folder (`--continue`), which
+ * may be another conversation's. Do not add a provider that never captures a native id, or whose
+ * resume ignores it: beside a sibling it would start empty on every reopen.
+ */
+const PROVIDER_CONTINUES_LATEST_SESSION = new Set(['opencode', 'mimocode']);
 
 export type TuiConversationProviderOptions = {
   host: HostRef;
@@ -87,8 +97,24 @@ export class TuiConversationProvider implements ConversationProvider {
     initialSize = { cols: DEFAULT_COLS, rows: DEFAULT_ROWS },
     initialPrompt,
   }: EnsureConversationSessionRequest): Promise<EnsureConversationSessionResult> {
-    const input = await this.buildStartInput(conversation, initialSize, mode, initialPrompt);
-    const agentSession = resolveAgentSession(conversation, mode);
+    let agentSession = resolveAgentSession(conversation, mode);
+    if (
+      agentSession.isResuming &&
+      // The conversation's own id stands in for a native one that was never captured.
+      agentSession.sessionId === conversation.id &&
+      PROVIDER_CONTINUES_LATEST_SESSION.has(conversation.providerId) &&
+      (await this.hasSiblingInFolder(conversation))
+    ) {
+      // The latest session may be the sibling's.
+      agentSession = { sessionId: conversation.id, isResuming: false };
+    }
+    const input = await this.buildStartInput(
+      conversation,
+      initialSize,
+      mode,
+      initialPrompt,
+      agentSession
+    );
     const result = agentSession.isResuming
       ? await this.tuiAgents.resume(input)
       : await this.tuiAgents.startSession(input);
@@ -122,13 +148,42 @@ export class TuiConversationProvider implements ConversationProvider {
     // Runtime leases are held by renderer output bindings; no provider-owned PTY to detach.
   }
 
+  /**
+   * Another live conversation of the provider in the folder this one runs in. Conversations of
+   * archived tasks count too: their session can still be the latest one in the folder.
+   */
+  private async hasSiblingInFolder({ id, providerId }: Conversation): Promise<boolean> {
+    const onThisHost =
+      this.host.type === 'remote'
+        ? eq(conversations.sshConnectionId, this.host.id)
+        : isNull(conversations.sshConnectionId);
+    const siblings = await this.dependencies.db
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(
+        and(
+          eq(conversations.provider, providerId),
+          ne(conversations.id, id),
+          liveConversations(),
+          or(
+            and(eq(conversations.cwd, this.taskPath), onThisHost),
+            // Rows without a recorded folder: a task's conversations share its folder and host. The
+            // row's own host is not checked, as v1.2.0 to v1.2.6 imported remote ones as local.
+            and(isNull(conversations.cwd), eq(conversations.taskId, this.taskId))
+          )
+        )
+      )
+      .limit(1);
+    return siblings.length > 0;
+  }
+
   private async buildStartInput(
     conversation: Conversation,
     initialSize: { cols: number; rows: number },
     mode: 'start' | 'resume',
-    initialPrompt: string | undefined
+    initialPrompt: string | undefined,
+    agentSession: AgentSession
   ): Promise<TuiAgentStartInput> {
-    const agentSession = resolveAgentSession(conversation, mode);
     const effectiveInitialPrompt =
       !agentSession.isResuming && mode === 'start' ? initialPrompt : undefined;
     const sessionId = makePtySessionId(this.projectId, this.taskId, conversation.id);
@@ -185,10 +240,9 @@ export class TuiConversationProvider implements ConversationProvider {
   }
 }
 
-function resolveAgentSession(
-  conversation: Conversation,
-  mode: 'start' | 'resume'
-): { sessionId: string; isResuming: boolean } {
+type AgentSession = { sessionId: string; isResuming: boolean };
+
+function resolveAgentSession(conversation: Conversation, mode: 'start' | 'resume'): AgentSession {
   const isResuming = mode === 'resume';
   const nativeSessionId = conversation.sessionId;
   const hasNativeSessionId = Boolean(nativeSessionId) && nativeSessionId !== conversation.id;

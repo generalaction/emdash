@@ -49,7 +49,10 @@ export class EditorViewStore {
   pendingConflictPaths: string[] = [];
   private conflictPrompt: { stop: () => void; users: number } | null = null;
 
-  /** Monotonic signal used by the task-level search command to focus the sidebar input. */
+  /**
+   * Above 0 while the task-level search command waits for the sidebar input to take focus;
+   * the file tree consumes it once the input is focused.
+   */
   fileSearchFocusRequest = 0;
 
   /** One-shot presentation request consumed by the file tree after Runtime reveal settles. */
@@ -91,6 +94,7 @@ export class EditorViewStore {
       files: observable.ref,
       expandedPaths: computed.struct,
       requestFileSearchFocus: action,
+      consumeFileSearchFocusRequest: action,
       consumeRevealFileRequest: action,
       treeHandle: false,
     });
@@ -102,6 +106,10 @@ export class EditorViewStore {
 
   requestFileSearchFocus(): void {
     this.fileSearchFocusRequest += 1;
+  }
+
+  consumeFileSearchFocusRequest(): void {
+    this.fileSearchFocusRequest = 0;
   }
 
   async revealFile(path: string): Promise<void> {
@@ -231,13 +239,15 @@ export class EditorViewStore {
    * Rewrites open tabs after a rename/move: re-keys the OpenFileStore entry
    * first (preserving buffer text and dirty state under the new identity),
    * then retargets the pane entries so the replacement tab resources acquire
-   * the re-keyed entry.
+   * the re-keyed entry. Tabs of a file whose unsaved text could not move stay
+   * at the old path, where that text still is.
    */
   async retargetOpenFiles(oldPath: string, newPath: string): Promise<void> {
     const normalizedOld = normalizeTreePath(oldPath);
     const normalizedNew = normalizeTreePath(newPath);
     const retargets: Array<() => void> = [];
     const rekeyed = new Set<string>();
+    const kept = new Set<string>();
 
     for (const { pane } of this.paneLayout.groups) {
       for (const tab of pane.resolvedTabs) {
@@ -248,8 +258,16 @@ export class EditorViewStore {
         const ref = resource.ref;
         if (ref && !rekeyed.has(resource.path)) {
           rekeyed.add(resource.path);
-          await openFileStore.rekey(ref, hostFileRef(ref.host, hostPathFromNative(rewritten)));
+          const newRef = hostFileRef(ref.host, hostPathFromNative(rewritten));
+          if ((await openFileStore.rekey(ref, newRef)) === 'kept-old-path') {
+            kept.add(resource.path);
+            const name = normalizeTreePath(resource.path).split('/').at(-1);
+            toast.info(`Unsaved changes to ${name} are still in its old tab`, {
+              description: `The file at the new path has unsaved changes too. Create ${name} again at its old path to get these back.`,
+            });
+          }
         }
+        if (kept.has(resource.path)) continue;
         retargets.push(() => {
           pane.retargetEntry(tab.tabId, {
             state: { path: rewritten } satisfies FilePayload,
@@ -302,7 +320,8 @@ export class EditorViewStore {
 
   /**
    * Resolves the pending conflict on `path`: either reloads the buffer from disk ("Accept
-   * Incoming") or writes the user's buffer to disk ("Keep Mine").
+   * Incoming") or writes the user's buffer to disk ("Keep Mine"). A write that fails is
+   * reported and the question stays, since the file is still unsaved.
    */
   async resolveConflict(path: string, accept: boolean): Promise<void> {
     if (!this.pendingConflictPaths.includes(path)) return;
@@ -318,13 +337,31 @@ export class EditorViewStore {
         this.isSaving = true;
       });
       try {
-        await openFileStore.save(entry, { overwrite: true });
+        const result = await openFileStore.save(entry, { overwrite: true });
+        if (!result.success) {
+          log.error('[EditorViewStore] Failed to overwrite file:', path, result.error);
+          this.keepUnresolvedConflict(
+            path,
+            result.error.type === 'too-large' ? result.error.message : undefined
+          );
+        }
+      } catch (error) {
+        log.error('[EditorViewStore] Error overwriting file:', error);
+        this.keepUnresolvedConflict(path);
       } finally {
         runInAction(() => {
           this.isSaving = false;
         });
       }
     }
+  }
+
+  private keepUnresolvedConflict(
+    path: string,
+    description = 'Your changes to this file are still unsaved.'
+  ): void {
+    toast.error('Save failed', { description });
+    this.queueConflict(path);
   }
 
   /** Closes the question for `path` without a choice; the file stays conflicted. */

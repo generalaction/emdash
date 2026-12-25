@@ -86,7 +86,7 @@ export function CreateSkillModal({ host }: { host: HostRef }) {
               }}
               className="text-sm"
             />
-            <p className="text-muted-foreground text-[10px]">
+            <p className="text-[10px] text-muted-foreground">
               Lowercase letters, numbers, and hyphens
             </p>
           </div>
@@ -117,12 +117,12 @@ export function CreateSkillModal({ host }: { host: HostRef }) {
               }}
               className="field-sizing-fixed h-64 max-h-[40dvh] resize-y overflow-y-auto font-mono text-sm"
             />
-            <p className="text-muted-foreground text-[10px]">
+            <p className="text-[10px] text-muted-foreground">
               Define what this skill does and how agents should use it
             </p>
           </div>
 
-          {createError && <p className="text-destructive text-xs">{createError}</p>}
+          {createError && <p className="text-xs text-destructive">{createError}</p>}
         </div>
       </Dialog.Body>
 

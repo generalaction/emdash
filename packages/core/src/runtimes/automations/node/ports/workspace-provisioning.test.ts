@@ -32,7 +32,7 @@ import type {
   WorkspaceCreationAdmissionContract,
   WorkspaceCreationRefusal,
 } from '../../api/creation-admission';
-import { createWorkspacePortFromDependency } from './workspace-provisioning';
+import { createWorkspacePortFromDependency, parseNativePath } from './workspace-provisioning';
 
 const execFile = promisify(execFileCallback);
 
@@ -91,6 +91,13 @@ function admissionStub(refusal?: WorkspaceCreationRefusal) {
 }
 
 describe('createWorkspacePortFromDependency', () => {
+  it('UNC worktree root parses as win32', () => {
+    expect(parseNativePath('\\\\server\\share\\wt')).toMatchObject({
+      root: { kind: 'unc', server: 'server', share: 'share' },
+      segments: ['wt'],
+    });
+  });
+
   it('returns a directory workspace without calling the registry', async () => {
     const wire = registryWire();
     const admission = admissionStub();
