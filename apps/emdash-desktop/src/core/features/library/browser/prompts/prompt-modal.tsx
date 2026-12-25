@@ -1,5 +1,5 @@
 import { Button, Dialog, Field, Input, Textarea } from '@emdash/ui/react/primitives';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useModalController } from '@core/manifests/browser/modal-api';
 import { ConfirmButton } from '@core/primitives/keybindings/browser/confirm-button';
 import { defineModal } from '@core/primitives/modals/react';
@@ -8,21 +8,15 @@ import type { PromptLibraryPrompt } from '@core/primitives/prompt-library/api';
 export type PromptFormResult = Pick<PromptLibraryPrompt, 'title' | 'prompt'>;
 
 type PromptModalArgs = {
-  initialPrompt?: PromptLibraryPrompt | PromptFormResult;
+  initialPrompt?: PromptFormResult;
 };
 
-type Props = PromptModalArgs;
-
-export function PromptModal({ initialPrompt }: Props) {
+export function PromptModal({ initialPrompt }: PromptModalArgs) {
   const { complete, dismiss } = useModalController('promptModal');
-  const initialForm = useMemo<PromptFormResult>(
-    () => ({
-      title: initialPrompt?.title ?? '',
-      prompt: initialPrompt?.prompt ?? '',
-    }),
-    [initialPrompt]
-  );
-  const [form, setForm] = useState(initialForm);
+  const [form, setForm] = useState<PromptFormResult>(() => ({
+    title: initialPrompt?.title ?? '',
+    prompt: initialPrompt?.prompt ?? '',
+  }));
 
   const normalizedTitle = form.title.trim();
   const normalizedPrompt = form.prompt.trim();
