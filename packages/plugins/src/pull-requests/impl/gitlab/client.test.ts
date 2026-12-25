@@ -275,7 +275,8 @@ describe('GitLab pull request client', () => {
     expect(await redirect.client.openRepository(url, new AbortController().signal)).toMatchObject({
       success: false,
     });
-    expect(redirect.fetcher.mock.calls[0]?.[1]?.redirect).toBe('error');
+    expect(redirect.fetcher.mock.calls[0]?.[1]?.redirect).toBe('manual');
+    expect(redirect.fetcher).toHaveBeenCalledTimes(1);
     const mismatch = setup(project, undefined, undefined, {
       instanceUrl: 'https://other.example',
       apiToken: 'token',
@@ -284,6 +285,100 @@ describe('GitLab pull request client', () => {
       success: false,
     });
     expect(mismatch.fetcher).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'https://other.example/api/v4/projects/99',
+    'https://gitlab.com/api/v4/user',
+    'https://gitlab.com/api/v4/projects/99/access_tokens',
+    'https://gitlab.com/users/sign_in',
+    'https://user@gitlab.com/api/v4/projects/99',
+  ])('does not follow a project redirect to %s', async (location) => {
+    const { client, fetcher } = setup({
+      '/api/v4/projects/acme%2Fplatform%2Fapp': { data: {}, status: 301, headers: { location } },
+    });
+    expect(await client.openRepository(url, new AbortController().signal)).toMatchObject({
+      success: false,
+    });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('keys a renamed project by the opened URL and keeps the GitLab page for links', async () => {
+    const webUrl = 'https://gitlab.test:8443/New-Group/App';
+    const moved = { ...mr, web_url: `${webUrl}/-/merge_requests/42`, source_project_id: 100 };
+    const { client } = setup(
+      {
+        '/api/v4/projects/Old-Group%2FApp': {
+          data: 'moved',
+          status: 301,
+          headers: { location: 'https://gitlab.test:8443/api/v4/projects/99' },
+        },
+        '/api/v4/projects/99': { data: { id: 99, web_url: webUrl } },
+        '/api/v4/projects/100': { data: { web_url: 'https://gitlab.test:8443/Fork/App' } },
+        '/api/v4/projects/99/merge_requests': { data: [moved] },
+        '/api/v4/projects/99/merge_requests/42': { data: moved },
+        '/api/v4/projects/99/pipelines/10/jobs': {
+          data: [{ id: 1, name: 'build', status: 'success' }],
+        },
+        '/api/v4/projects/99/merge_requests/42/discussions': {
+          data: [
+            {
+              id: 'thread',
+              notes: [{ id: 5, body: 'Hi', author: null, created_at: '', updated_at: '' }],
+            },
+          ],
+        },
+        'POST /api/v4/projects/99/merge_requests': { data: moved },
+      },
+      undefined,
+      undefined,
+      { instanceUrl: 'https://gitlab.test:8443', apiToken: 'token' }
+    );
+    const signal = new AbortController().signal;
+    const opened = await client.openRepository('git@gitlab.test:Old-Group/App.git', signal);
+    if (!opened.success) throw new Error(JSON.stringify(opened.error));
+    const key = 'https://gitlab.test/old-group/app';
+    expect(opened.data.repositoryUrl).toBe(key);
+    expect(await opened.data.fetchOpenPage(null, signal)).toMatchObject({
+      data: {
+        data: {
+          prs: [
+            {
+              url: `${key}/-/merge_requests/42`,
+              webUrl: moved.web_url,
+              repositoryUrl: key,
+              headRepositoryUrl: 'https://gitlab.test/fork/app',
+            },
+          ],
+        },
+      },
+    });
+    expect(await opened.data.fetchChecks(42, signal)).toMatchObject({
+      data: { data: { checks: [{ pullRequestUrl: `${key}/-/merge_requests/42` }] } },
+    });
+    expect(await opened.data.fetchComments(42, signal)).toMatchObject({
+      data: {
+        data: [
+          {
+            pullRequestUrl: `${key}/-/merge_requests/42`,
+            url: `${webUrl}/-/merge_requests/42#note_5`,
+          },
+        ],
+      },
+    });
+    expect(
+      await client.createPullRequest(
+        {
+          repositoryUrl: 'git@gitlab.test:Old-Group/App.git',
+          headRepositoryUrl: 'https://gitlab.test:8443/old-group/app',
+          head: 'feature',
+          base: 'main',
+          title: 'Feature',
+          draft: false,
+        },
+        signal
+      )
+    ).toEqual(ok({ url: `${key}/-/merge_requests/42`, number: 42 }));
   });
 
   it('rejects pagination links outside the credential endpoint', async () => {

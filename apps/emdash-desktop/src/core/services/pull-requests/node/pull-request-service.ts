@@ -1,3 +1,4 @@
+import { parseRepositoryRef, repositoryUrlKey } from '@emdash/core/primitives/repository/api';
 import type {
   PullRequest,
   PullRequestFile,
@@ -24,6 +25,7 @@ import {
   type Readable,
 } from '@emdash/wire/state';
 import {
+  normalizePullRequestUrl,
   normalizeRepositoryUrl,
   type CreatePullRequestInput,
   type GitPlatformAuthContract,
@@ -471,7 +473,10 @@ export class PullRequestService {
   ): Result<{ prs: PullRequest[] }, PullRequestError> {
     const normalizedRepository = normalizeRepositoryUrl(repositoryUrl);
     if (!normalizedRepository) return err({ type: 'invalid_repository', input: repositoryUrl });
-    const normalizedHeadRepository = normalizeRepositoryUrl(headRepositoryUrl);
+    // Stored heads use the base repository's host spelling; the push remote may use another.
+    const normalizedHeadRepository = repositoryUrlKey(headRepositoryUrl, {
+      aliasOf: parseRepositoryRef(normalizedRepository)?.host,
+    });
     if (!normalizedHeadRepository) {
       return err({ type: 'invalid_repository', input: headRepositoryUrl });
     }
@@ -505,7 +510,7 @@ export class PullRequestService {
     try {
       const registered = this.options.store.getRegisteredRepository(normalized);
       if (!registered) return ok({ pr: null });
-      const pr = this.options.store.getPullRequestByUrl(url);
+      const pr = this.options.store.getPullRequestByUrl(normalizePullRequestUrl(url));
       return ok({ pr: pr && pr.repositoryUrl === normalized ? pr : null });
     } catch (error) {
       return err({

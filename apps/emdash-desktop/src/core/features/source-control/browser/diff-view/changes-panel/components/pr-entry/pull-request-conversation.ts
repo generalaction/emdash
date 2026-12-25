@@ -1,4 +1,5 @@
 import type { PullRequest, PullRequestComment } from '@emdash/plugins/pull-requests/schemas';
+import { pullRequestWebUrl } from '@core/services/pull-requests/api';
 
 export type PullRequestDescriptionItem = {
   id: string;
@@ -26,7 +27,7 @@ function descriptionItemForPr(pr: PullRequest): PullRequestDescriptionItem | nul
     pullRequestUrl: pr.url,
     kind: 'description',
     body,
-    url: pr.url,
+    url: pullRequestWebUrl(pr),
     author: pr.author,
     path: null,
     line: null,

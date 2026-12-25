@@ -52,6 +52,7 @@ export const pullRequests = sqliteTable(
   'pull_requests',
   {
     url: text('url').primaryKey(),
+    webUrl: text('web_url'),
     provider: text('provider').notNull().default('github'),
     repositoryUrl: text('repository_url').notNull(),
     baseRefName: text('base_ref_name').notNull(),
@@ -125,7 +126,7 @@ export const pullRequestAssignees = sqliteTable(
 export const pullRequestChecks = sqliteTable(
   'pull_request_checks',
   {
-    id: text('id').primaryKey(),
+    id: text('id').notNull(),
     pullRequestUrl: text('pull_request_url')
       .notNull()
       .references(() => pullRequests.url, { onDelete: 'cascade' }),
@@ -141,14 +142,14 @@ export const pullRequestChecks = sqliteTable(
     appLogoUrl: text('app_logo_url'),
   },
   (table) => ({
-    pullRequestUrlIdx: index('idx_pull_request_checks_pr_url').on(table.pullRequestUrl),
+    pk: primaryKey({ columns: [table.pullRequestUrl, table.id] }),
   })
 );
 
 export const pullRequestComments = sqliteTable(
   'pull_request_comments',
   {
-    id: text('id').primaryKey(),
+    id: text('id').notNull(),
     pullRequestUrl: text('pull_request_url')
       .notNull()
       .references(() => pullRequests.url, { onDelete: 'cascade' }),
@@ -166,7 +167,7 @@ export const pullRequestComments = sqliteTable(
     commentUpdatedAt: text('comment_updated_at').notNull(),
   },
   (table) => ({
-    pullRequestUrlIdx: index('idx_pull_request_comments_pr_url').on(table.pullRequestUrl),
+    pk: primaryKey({ columns: [table.pullRequestUrl, table.id] }),
   })
 );
 

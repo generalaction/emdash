@@ -3,6 +3,7 @@ export {
   normalizeRepositoryHost,
   parseRepositoryRef,
   parseRepositoryRefResult,
+  repositoryUrlKey,
   splitNameWithOwner,
   type RepositoryRef,
   type RepositoryRefParseError,

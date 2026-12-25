@@ -24,6 +24,7 @@ export type RegisteredRepository = {
 
 type PullRequestDbRow = {
   url: string;
+  webUrl: string | null;
   provider: string;
   repositoryUrl: string;
   baseRefName: string;
@@ -357,14 +358,15 @@ export class PullRequestStore {
       for (const assignee of pr.assignees) this.upsertUser(assignee);
       this.handle.connection.run(
         `INSERT INTO pull_requests (
-          url, provider, repository_url, base_ref_name, base_ref_oid,
+          url, web_url, provider, repository_url, base_ref_name, base_ref_oid,
           head_repository_url, head_ref_name, head_ref_oid, identifier,
           title, description, status, is_draft, author_user_id, additions,
           deletions, changed_files, commit_count, mergeable_status,
           merge_state_status, review_decision, pull_request_created_at,
           pull_request_updated_at, check_summary, metadata_fetched_at
-        ) VALUES (${placeholders(25)})
+        ) VALUES (${placeholders(26)})
         ON CONFLICT(url) DO UPDATE SET
+          web_url = excluded.web_url,
           provider = excluded.provider,
           repository_url = excluded.repository_url,
           base_ref_name = excluded.base_ref_name,
@@ -392,6 +394,7 @@ export class PullRequestStore {
           checks_fetched_at = CASE WHEN head_ref_oid != excluded.head_ref_oid THEN NULL ELSE checks_fetched_at END`,
         [
           pr.url,
+          pr.webUrl ?? null,
           pr.provider,
           pr.repositoryUrl,
           pr.baseRefName,
@@ -775,6 +778,7 @@ export class PullRequestStore {
       );
       return {
         url: row.url,
+        ...(row.webUrl === null ? {} : { webUrl: row.webUrl }),
         provider: row.provider,
         repositoryUrl: row.repositoryUrl,
         baseRefName: row.baseRefName,
@@ -821,6 +825,7 @@ export class PullRequestStore {
 
 const pullRequestSelectSql = `SELECT
   url,
+  web_url AS webUrl,
   provider,
   repository_url AS repositoryUrl,
   base_ref_name AS baseRefName,

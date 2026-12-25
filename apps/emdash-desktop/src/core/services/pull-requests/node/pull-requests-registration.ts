@@ -9,7 +9,10 @@ import { createScope, KeyedMutex, type Disposable } from '@emdash/shared/concurr
 import { log } from '@emdash/shared/logger';
 import { systemClock, type Clock, type TimerHandle } from '@emdash/shared/scheduling';
 import { observe, peek, type Readable } from '@emdash/wire/state';
-import type { PullRequestsRuntimeClient } from '@core/services/pull-requests/api';
+import {
+  normalizeRepositoryUrl,
+  type PullRequestsRuntimeClient,
+} from '@core/services/pull-requests/api';
 import type { PullRequestSyncIdentity } from './sync-identity';
 
 type PullRequestsRegistrationClient = Pick<
@@ -457,7 +460,9 @@ export class PullRequestsRegistration implements Disposable {
     isCurrent?: () => boolean
   ): Promise<string[] | undefined> {
     try {
-      return await this.options.resolveProjectRepositoryUrls(projectId);
+      // Keyed like the worker, so clones that differ only in spelling share one registration.
+      const urls = await this.options.resolveProjectRepositoryUrls(projectId);
+      return [...new Set(urls.map((url) => normalizeRepositoryUrl(url) ?? url))];
     } catch (error) {
       if (isCurrent && (!isCurrent() || this.deferWhileHostUnavailable(projectId)))
         return undefined;

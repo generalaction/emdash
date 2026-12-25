@@ -24,7 +24,7 @@ export function normalizeRepositoryHost(host: string): string {
 }
 
 function stripGitSuffix(value: string): string {
-  return value.endsWith('.git') ? value.slice(0, -4) : value;
+  return value.toLowerCase().endsWith('.git') ? value.slice(0, -4) : value;
 }
 
 const isSlash = isOneOf('/');
@@ -98,6 +98,33 @@ export function parseRepositoryRef(
   }
 
   return null;
+}
+
+/**
+ * The repository URL to key and compare repositories by. Hosts resolve owner and repository names
+ * case-insensitively, so the key folds case; `parseRepositoryRef` keeps the spelling for display.
+ *
+ * `aliasOf` is the host of a related repository: a URL on the same instance is keyed under that
+ * host's spelling, because SSH remotes omit the web port and `www.` names the same instance.
+ */
+export function repositoryUrlKey(
+  input?: string | null,
+  options: { aliasOf?: string } = {}
+): string | null {
+  const repository = parseRepositoryRef(input);
+  if (!repository) return null;
+  const { aliasOf } = options;
+  const host = aliasOf && isSameInstanceHost(repository.host, aliasOf) ? aliasOf : repository.host;
+  return `https://${host}/${repository.nameWithOwner}`.toLowerCase();
+}
+
+/** Whether two hosts can name one instance: equal names, and ports that do not contradict. */
+function isSameInstanceHost(left: string, right: string): boolean {
+  const [a, b] = [left, right].map((host) => {
+    const [, name, port] = /^(?:www\.)?(.*?)(?::(\d+))?$/.exec(normalizeRepositoryHost(host)) ?? [];
+    return { name, port };
+  });
+  return a.name === b.name && (!a.port || !b.port || a.port === b.port);
 }
 
 export function parseRepositoryRefResult(

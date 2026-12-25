@@ -59,7 +59,10 @@ export const pullRequestCommentSchema = z.object({
 });
 
 export const pullRequestSchema = z.object({
+  /** Identity: the request under the opened repository's key. Never open it; see `webUrl`. */
   url: z.string(),
+  /** The provider's own page for the request; its scheme, port and owner can differ from `url`. */
+  webUrl: z.string().optional(),
   provider: z.string(),
   repositoryUrl: z.string(),
   baseRefName: z.string(),

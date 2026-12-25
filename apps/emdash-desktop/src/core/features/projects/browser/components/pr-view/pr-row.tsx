@@ -5,7 +5,7 @@ import { memo } from 'react';
 import { useOpenModal } from '@core/manifests/browser/modal-api';
 import { openExternal } from '@core/primitives/desktop-host/browser/host-client';
 import { formatDiffLineCount } from '@core/primitives/formatting/browser/format-diff-line-count';
-import { getPrNumber } from '@root/src/core/services/pull-requests/api';
+import { getPrNumber, pullRequestWebUrl } from '@root/src/core/services/pull-requests/api';
 import { PrMergeLine } from '@root/src/core/services/pull-requests/browser/components/pr-merge-line';
 import { PrNumberBadge } from '@root/src/core/services/pull-requests/browser/components/pr-number-badge';
 import { StatusIcon } from '@root/src/core/services/pull-requests/browser/components/pr-status-icon';
@@ -38,7 +38,7 @@ export const PrRow = memo(function PrRow({
                   size="xs"
                   icon
                   className="opacity-0 transition-opacity group-hover:opacity-100"
-                  onClick={() => openExternal(pr.url)}
+                  onClick={() => openExternal(pullRequestWebUrl(pr))}
                 >
                   <ExternalLink className="size-3.5" />
                 </Button>

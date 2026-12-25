@@ -1,14 +1,13 @@
-import { parseRepositoryRef } from '@emdash/core/primitives/repository/api';
 import type { PullRequest } from '@emdash/plugins/pull-requests/schemas';
 import { Tooltip } from '@emdash/ui/react/primitives';
 import { ArrowRight, GitBranch } from 'lucide-react';
 import { cn } from '@core/primitives/styling/browser/cn';
+import { pullRequestOwners } from '@core/services/pull-requests/api';
 
 export function PrMergeLine({ pr, className }: { pr: PullRequest; className?: string }) {
   const author = pr.author?.userName;
-  const baseOwner = parseRepositoryRef(pr.repositoryUrl)?.owner;
+  const { base: baseOwner, head: headOwner } = pullRequestOwners(pr);
   const baseBranch = pr.baseRefName;
-  const headOwner = parseRepositoryRef(pr.headRepositoryUrl)?.owner ?? author;
   const headBranch = pr.headRefName;
   const actionText = getPrMergeLineActionText(pr.status);
 

@@ -3,7 +3,7 @@ import { Button, Popover, RelativeTime, Tooltip } from '@emdash/ui/react/primiti
 import { ExternalLink } from 'lucide-react';
 import { openExternal } from '@core/primitives/desktop-host/browser/host-client';
 import { cn } from '@core/primitives/styling/browser/cn';
-import { getPrNumber } from '@core/services/pull-requests/api';
+import { getPrNumber, pullRequestWebUrl } from '@core/services/pull-requests/api';
 import { PrMergeLine } from './pr-merge-line';
 import { PrNumberBadge } from './pr-number-badge';
 import { StatusIcon } from './pr-status-icon';
@@ -65,7 +65,7 @@ export function PrBadge({ variant = 'default', pr, className, hoverDelay }: PrBa
                     size="xs"
                     icon
                     className="cursor-pointer"
-                    onClick={() => openExternal(pr.url)}
+                    onClick={() => openExternal(pullRequestWebUrl(pr))}
                   >
                     <ExternalLink className="size-3.5" />
                   </Button>
@@ -74,7 +74,7 @@ export function PrBadge({ variant = 'default', pr, className, hoverDelay }: PrBa
                   Open {pr.provider === 'gitlab' ? 'MR on GitLab' : 'PR on GitHub'}
                 </Tooltip.Content>
               </Tooltip.Root>
-              <PrUrlCopyButton url={pr.url} provider={pr.provider} />
+              <PrUrlCopyButton url={pullRequestWebUrl(pr)} provider={pr.provider} />
             </div>
             <RelativeTime
               value={pr.createdAt}
