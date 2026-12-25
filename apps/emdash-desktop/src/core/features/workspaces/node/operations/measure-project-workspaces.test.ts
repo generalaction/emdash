@@ -53,14 +53,7 @@ function listRows(rows: ProjectWorkspaceRow[]) {
     sshConnectionId: null,
     repositoryWorkspaceId: 'ws-root',
   });
-  mocks.list.mockResolvedValue({
-    scannedAt: new Date().toISOString(),
-    projectId: 'project-1',
-    rows,
-    totalBytes: 0,
-    artifactBytes: 0,
-    warnings: [],
-  });
+  mocks.list.mockResolvedValue({ rows, warnings: [] });
 }
 
 describe('measureProjectWorkspaces', () => {

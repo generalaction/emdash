@@ -44,14 +44,3 @@ export async function tryAcquireWorkspaceRuntime(
     files: filesClientScope(runtime.data.files, identity.path),
   });
 }
-
-export async function withWorkspaceRuntime<T>(
-  runtimes: RuntimeBroker,
-  workspaceIdentity: WorkspaceRuntimeIdentityResolver,
-  workspaceId: string,
-  work: (access: WorkspaceRuntimeAccess) => Promise<T>
-): Promise<T | null> {
-  const access = await acquireWorkspaceRuntime(runtimes, workspaceIdentity, workspaceId);
-  if (!access) return null;
-  return await work(access);
-}

@@ -126,7 +126,7 @@ function applyWorkspaceRegistrySnapshotTx(
           : record.path,
     };
     if (existing === undefined) {
-      const adopted = registry.adopt(
+      registry.adopt(
         {
           id: record.id,
           type: input.host.location === 'remote' ? 'project-ssh' : 'local',
@@ -137,14 +137,6 @@ function applyWorkspaceRegistrySnapshotTx(
         { pathChecked: true }
       );
       counts.adopted += 1;
-      hostRowsById.set(record.id, {
-        ...adopted,
-        storedObservedJson: OBSERVED_JSON_COLUMNS.reduce(
-          (mask, column, index) =>
-            adopted[column] === null || adopted[column] === undefined ? mask : mask | (1 << index),
-          0
-        ),
-      });
       continue;
     }
     if (observationUnchanged(existing, observation)) continue;
@@ -230,7 +222,7 @@ const OBSERVED_JSON_COLUMNS = [
 
 type HostRow = WorkspaceRow & {
   /** Bit i is set when OBSERVED_JSON_COLUMNS[i] holds a non-NULL stored value. */
-  storedObservedJson?: number;
+  storedObservedJson: number;
 };
 
 const storedObservedJsonMask = sql<number>`(${sql.join(
@@ -247,11 +239,7 @@ function observationUnchanged(existing: HostRow, observation: WorkspaceObservati
     if (!isDeepEqual(stored, value)) return false;
     const jsonIndex = (OBSERVED_JSON_COLUMNS as readonly string[]).indexOf(key);
     // An undecodable stored value equals nothing: write the observation over it.
-    return !(
-      stored === null &&
-      jsonIndex >= 0 &&
-      (existing.storedObservedJson ?? 0) & (1 << jsonIndex)
-    );
+    return !(stored === null && jsonIndex >= 0 && existing.storedObservedJson & (1 << jsonIndex));
   });
 }
 

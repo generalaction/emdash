@@ -69,7 +69,6 @@ export type WorkspacePathRemovalInput = {
   projectId: string;
   workspaceId?: string;
   workspacePath: string;
-  branchName?: string;
 };
 
 export async function deleteWorkspaceThroughRegistry(
@@ -396,13 +395,11 @@ function untrackWorkspaceInline(
   return failure ? err(failure) : ok({});
 }
 
-/** Project name + repository-workspace host identity, for removal routing. */
+/** Repository-workspace host identity, for removal routing. */
 function getProjectRemovalRow(db: AppDb, projectId: string, options: { liveOnly?: boolean } = {}) {
   return db
     .select({
       id: projects.id,
-      name: projects.name,
-      repositoryPath: workspaces.path,
       repositoryLocation: workspaces.location,
       repositorySshConnectionId: workspaces.sshConnectionId,
     })

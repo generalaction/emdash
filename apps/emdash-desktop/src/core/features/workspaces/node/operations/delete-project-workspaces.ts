@@ -140,7 +140,6 @@ async function deleteProjectWorkspaceRow(
         projectId,
         workspaceId: row.workspaceId ?? undefined,
         workspacePath: row.path,
-        branchName: row.branch ?? undefined,
       },
       { deleteConversations: options.deleteConversations }
     );
@@ -170,6 +169,5 @@ function success(row: ProjectWorkspaceRow): ProjectWorkspaceActionResult {
     path: row.path,
     workspaceId: row.workspaceId ?? undefined,
     success: true,
-    reclaimedBytes: row.usage?.totalBytes,
   };
 }
