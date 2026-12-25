@@ -31,10 +31,6 @@ function unknownErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function filesLabel(files: string[]): string {
-  return files.length === 1 ? files[0] : files.join(', ');
-}
-
 export function ProjectConfigImportModal({
   migrations,
   migrateProjectConfig,
@@ -113,7 +109,7 @@ export function ProjectConfigImportModal({
                 <Select.Content align="start" alignItemWithTrigger={false} sideOffset={6}>
                   {migrations.map((migration) => (
                     <Select.Item key={migration.provider} value={migration.provider}>
-                      {migration.label} ({filesLabel(migration.files)})
+                      {migration.label} ({migration.files.join(', ')})
                     </Select.Item>
                   ))}
                 </Select.Content>

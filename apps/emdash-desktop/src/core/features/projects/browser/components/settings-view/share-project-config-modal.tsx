@@ -46,10 +46,6 @@ function parseTargetValue(
   return { type: 'workspace', workspaceId: target.workspaceId };
 }
 
-export function projectConfigWriteFieldLabel(field: ShareableProjectSettingsWriteField): string {
-  return SHAREABLE_FIELD_DESCRIPTOR_BY_ID[field].modalLabel;
-}
-
 function unknownErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -178,7 +174,7 @@ export function ShareProjectConfigModal({
                     checked={selectedFields.includes(field)}
                     onCheckedChange={(checked) => toggleField(field, checked === true)}
                   />
-                  <span>{projectConfigWriteFieldLabel(field)}</span>
+                  <span>{SHAREABLE_FIELD_DESCRIPTOR_BY_ID[field].modalLabel}</span>
                 </label>
               ))}
             </div>

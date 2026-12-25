@@ -6,12 +6,10 @@ import { useMemo, useState } from 'react';
 import type { SshConfig } from '@core/primitives/ssh/api';
 import type { Strategy } from './add-project-modal';
 
-type MachineOption = SshConfig & { id: string };
-
 interface LocationSelectorProps {
   strategy: Strategy;
   connectionId?: string;
-  machines: MachineOption[];
+  machines: SshConfig[];
   getMachineStatusKind: (machineId: string | undefined) => MachineStatusKind;
   onSelectLocal: () => void;
   onSelectMachine: (connectionId: string) => void;
@@ -131,7 +129,7 @@ function RemoteLocationSummary({
   machine,
   status,
 }: {
-  machine: MachineOption | undefined;
+  machine: SshConfig | undefined;
   status: MachineStatusKind;
 }) {
   return (
@@ -158,7 +156,7 @@ function MachineLocationItem({
   selected,
   onSelect,
 }: {
-  machine: MachineOption;
+  machine: SshConfig;
   status: MachineStatusKind;
   selected: boolean;
   onSelect: () => void;

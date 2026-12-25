@@ -48,10 +48,6 @@ export function useCreateRepositoryMode(
     handleOwnerChange,
   } = useRepositoryOwnerSelect(provider, accountId);
 
-  const handleRepositoryNameChange = (newRepositoryName: string) => {
-    setRepositoryName(newRepositoryName);
-  };
-
   const isValid =
     repositoryName.trim().length > 0 &&
     !repositoryNameError(provider, repositoryName) &&
@@ -67,7 +63,7 @@ export function useCreateRepositoryMode(
     setRepositoryVisibility,
     path,
     setPath: setPathOverride,
-    handleRepositoryNameChange,
+    handleRepositoryNameChange: setRepositoryName,
     handleOwnerChange,
     isValid,
   };
@@ -78,17 +74,13 @@ export function useCloneMode(defaultPath: string) {
   const [pathOverride, setPathOverride] = useState<string | undefined>(undefined);
   const path = pathOverride ?? defaultPath;
 
-  const handleRepositoryUrlChange = (newRepositoryUrl: string) => {
-    setRepositoryUrl(newRepositoryUrl);
-  };
-
   const isValid = repositoryUrl.trim().length > 0 && path.trim().length > 0;
 
   return {
     repositoryUrl,
     path,
     setPath: setPathOverride,
-    handleRepositoryUrlChange,
+    handleRepositoryUrlChange: setRepositoryUrl,
     isValid,
   };
 }
