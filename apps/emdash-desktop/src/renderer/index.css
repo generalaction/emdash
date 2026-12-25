@@ -71,7 +71,6 @@
   --color-status-in-progress: var(--status-in-progress);
   --color-status-in-review: var(--status-in-review);
   --color-status-done: var(--status-done);
-  --color-status-todo: var(--status-todo);
   --color-status-cancelled: var(--status-cancelled);
 
   --color-foreground-success: var(--foreground-success);
@@ -101,6 +100,11 @@
 ::selection {
   background: var(--selection);
   color: var(--selection-foreground);
+}
+
+.xterm .xterm-viewport {
+  background-color: transparent !important;
+  scrollbar-width: none;
 }
 
 @layer base {
@@ -175,8 +179,6 @@
     --background-secondary-3: color(display-p3 0.7703 0.7673 0.7681);
 
     --foreground-secondary: var(--neutral-12);
-    --foreground-secondary-muted: var(--neutral-11);
-    --foreground-secondary-passive: var(--neutral-8);
 
     --background-tertiary: var(--background-2);
     --background-tertiary-1: var(--background-3);
@@ -192,9 +194,7 @@
     --background-quaternary-2: var(--background-2);
 
     --background-destructive: var(--red-2);
-    --background-destructive-1: color(display-p3 0.9756 0.931 0.926);
     --foreground-destructive: var(--red-11);
-    --foreground-destructive-muted: color(display-p3 0.8746 0.3651 0.3565);
 
     --primary-button-background: var(--jade-12);
     --primary-button-background-hover: var(--jade-11);
@@ -215,13 +215,11 @@
     --status-in-progress: color(display-p3 0.4753 0.3235 0);
     --status-in-review: color(display-p3 0.2304 0.5845 0.236);
     --status-done: color(display-p3 0.5582 0.5525 0.554);
-    --status-todo: color(display-p3 0.5582 0.5525 0.554);
     --status-cancelled: color(display-p3 0.5582 0.5525 0.554);
 
     /* Monaco editor */
     --monaco-bg: var(--em-surface-paper);
     --monaco-fg: var(--foreground);
-    --monaco-error-fg: var(--foreground-destructive);
 
     --monaco-line-highlight: var(--background-2);
     --monaco-line-number: var(--foreground-passive);
@@ -251,7 +249,6 @@
     /* State / indicator tokens */
     --foreground-success: color(display-p3 0.2542 0.6265 0.2594);
     --background-success: color(display-p3 0.8675 0.9185 0.8638);
-    --background-success-hover: color(display-p3 0.8054 0.885 0.7999);
     --border-success: color(display-p3 0.6251 0.8728 0.6141);
 
     --foreground-error: var(--red-9);
@@ -378,8 +375,6 @@
     --background-secondary-3: color(display-p3 0.2206 0.2181 0.2188);
 
     --foreground-secondary: var(--foreground);
-    --foreground-secondary-muted: var(--foreground-muted);
-    --foreground-secondary-passive: var(--foreground-passive);
 
     --background-tertiary: var(--background-2);
     --background-tertiary-1: var(--background-3);
@@ -395,9 +390,7 @@
     --background-quaternary-2: var(--background-2);
 
     --background-destructive: var(--red-3);
-    --background-destructive-1: color(display-p3 0.25 0.102 0.122);
     --foreground-destructive: var(--red-9);
-    --foreground-destructive-muted: color(display-p3 0.661 0.263 0.26);
 
     --primary-button-background: var(--jade-4);
     --primary-button-background-hover: var(--jade-5);
@@ -418,13 +411,11 @@
     --status-in-progress: color(display-p3 0.8581 0.6803 0.314);
     --status-in-review: color(display-p3 0.3486 0.7012 0.3465);
     --status-done: color(display-p3 0.5721 0.5663 0.5679);
-    --status-todo: color(display-p3 0.5721 0.5663 0.5679);
     --status-cancelled: color(display-p3 0.5721 0.5663 0.5679);
 
     /* Monaco editor */
     --monaco-bg: var(--em-surface-paper);
     --monaco-fg: var(--foreground-muted);
-    --monaco-error-fg: color(display-p3 1 0.592 0.49);
 
     --monaco-line-highlight: var(--neutral-5);
     --monaco-line-number: color(display-p3 0.227 0.227 0.227);
@@ -458,7 +449,6 @@
     /* State / indicator tokens */
     --foreground-success: color(display-p3 0.2745 0.6459 0.278);
     --background-success: color(display-p3 0.101 0.138 0.099);
-    --background-success-hover: color(display-p3 0.1154 0.176 0.1127);
     --border-success: color(display-p3 0.1928 0.4218 0.1922);
 
     --foreground-error: var(--red-9);
