@@ -6,7 +6,7 @@ import type {
   SelectedSource,
 } from '@core/primitives/agents/api';
 import { resolveActiveInstallation, sourceKey } from '@core/primitives/agents/api';
-import { buildSourceRows, refFromUsed, toSelection } from './installation-sources';
+import { buildSourceRows, refFromUsed, seedSource, toSelection } from './installation-sources';
 
 function makeInstall(opts: {
   realpath?: string;
@@ -225,26 +225,6 @@ describe('refFromUsed', () => {
     expect(refFromUsed(pinned)).toEqual(pinned);
   });
 });
-
-// ---------------------------------------------------------------------------
-// seedSource logic — tests use the same primitives to replicate the helper
-// behaviour without importing it directly from the React module.
-// ---------------------------------------------------------------------------
-
-/** Replicates InstallSection.seedSource logic for unit-testing purposes. */
-function seedSource(
-  used: SelectedSource | undefined,
-  status: string,
-  opts: InstallOption[]
-): SelectedSource {
-  const liveRef = refFromUsed(used);
-  if (liveRef.kind !== 'auto') return liveRef;
-  if (status !== 'available') {
-    const rec = opts.find((o) => o.recommended);
-    if (rec) return { kind: 'method', method: rec.method } as SelectedSource;
-  }
-  return { kind: 'auto' };
-}
 
 describe('seedSource (initial selectedSource seeding)', () => {
   const optsWithRecommended: InstallOption[] = [
