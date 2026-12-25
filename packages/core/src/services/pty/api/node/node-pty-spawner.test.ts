@@ -88,7 +88,7 @@ describe('NodePtySpawner', () => {
 
     expect(spawnMock).toHaveBeenLastCalledWith(
       'C:\\Windows\\System32\\cmd.exe',
-      '/d /s /c ""C:\\Program Files\\npm\\pi.cmd" "hello world" "embedded^"quote""',
+      '/e:ON /v:OFF /d /c ""C:\\Program Files\\npm\\pi.cmd" "hello world" "embedded""quote""',
       expect.objectContaining({ cwd: process.cwd() })
     );
   });

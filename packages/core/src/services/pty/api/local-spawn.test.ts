@@ -75,7 +75,7 @@ describe('resolveLocalPtySpawn', () => {
       invocation: {
         kind: 'windows-command-line',
         executable: 'C:\\Windows\\System32\\cmd.exe',
-        rawArguments: expect.stringMatching(/^\/d \/s \/c .*provider\.cmd/i),
+        rawArguments: expect.stringMatching(/^\/e:ON \/v:OFF \/d \/c .*provider\.cmd/i),
       },
       warnings: [],
     });
@@ -195,6 +195,10 @@ describe('resolveLocalPtySpawn', () => {
       });
       expect(JSON.stringify(resolved.invocation)).toContain(shim.replaceAll('\\', '\\\\'));
       expect(JSON.stringify(resolved.invocation)).toContain('run');
+      if (resolved.invocation.kind !== 'windows-command-line') {
+        throw new Error('expected cmd invocation');
+      }
+      expect(resolved.invocation.rawArguments).toMatch(/^\/e:ON \/v:OFF \/d \/c /);
     }
   });
 

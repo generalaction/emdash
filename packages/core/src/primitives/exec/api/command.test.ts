@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { formatCommandLine, quoteArg } from './command';
+import {
+  formatCommandLine,
+  formatWindowsBatchCommandLine,
+  quoteArg,
+  UnquotableShellArgumentError,
+} from './command';
 
 describe('quoteArg', () => {
   it('quotes POSIX shell arguments', () => {
@@ -33,9 +38,25 @@ describe('quoteArg', () => {
   });
 
   it('quotes cmd.exe arguments', () => {
-    expect(quoteArg('', 'windows-cmd')).toBe('""');
+    expect(quoteArg('', 'windows-cmd')).toBe('^"^"');
     expect(quoteArg('plain', 'windows-cmd')).toBe('plain');
-    expect(quoteArg('a b&%x!', 'windows-cmd')).toBe('"a b^&%%x^^!"');
+    expect(quoteArg('a b&%x!', 'windows-cmd')).toBe('^"a b^&^%x^!^"');
+    expect(quoteArg('C:\\My Files\\%x', 'windows-cmd')).toBe('^"C:\\My Files\\^%x^"');
+    expect(() => quoteArg('line\nbreak', 'windows-cmd')).toThrow(UnquotableShellArgumentError);
+  });
+
+  it('uses Rust batch-file quoting for cmd and bat scripts', () => {
+    expect(
+      formatWindowsBatchCommandLine({
+        command: 'C:\\Program Files\\provider.cmd',
+        args: ['a&b', 'a^b', '%PATH%', 'a|b', 'space here', 'trailing\\', 'a\\"b', 'embedded"quote'],
+      })
+    ).toBe(
+      '"C:\\Program Files\\provider.cmd" "a&b" "a^b" "%%cd:~,%%PATH%%cd:~,%%" "a|b" "space here" "trailing\\\\" "a\\\\""b" "embedded""quote"'
+    );
+    expect(() => formatWindowsBatchCommandLine({ command: 'provider.cmd', args: ['line\nbreak'] })).toThrow(
+      'Windows cmd arguments cannot contain carriage returns or line feeds'
+    );
   });
 
   it('quotes PowerShell arguments', () => {

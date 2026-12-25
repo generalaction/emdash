@@ -1,7 +1,11 @@
 import { statSync } from 'node:fs';
 import path from 'node:path';
 import { getWindowsEnvValue } from '#primitives/agent-env/api';
-import { formatCommandLine, type NativeInvocation } from '#primitives/exec/api';
+import {
+  formatCommandLine,
+  formatWindowsBatchCommandLine,
+  type NativeInvocation,
+} from '#primitives/exec/api';
 
 export type ExecutableLaunchDiagnostic = {
   type: 'command-not-found';
@@ -56,13 +60,13 @@ export function planExecutableLaunch({
     : [{ type: 'command-not-found', command }];
   const extension = path.win32.extname(executable).toLowerCase();
 
-  if (extension === '.cmd' || extension === '.bat') {
-    const commandLine = formatCommandLine({ command: executable, args: [...args] }, 'windows-cmd');
+  if (extension === '.cmd' || extension === '.bat' || !resolved.found) {
+    const commandLine = formatWindowsBatchCommandLine({ command: executable, args: [...args] });
     return {
       invocation: {
         kind: 'windows-command-line',
         executable: resolveCmdExecutable(env),
-        rawArguments: `/d /s /c ${wrapCmdExeCommandLine(commandLine)}`,
+        rawArguments: `/e:ON /v:OFF /d /c ${wrapCmdExeCommandLine(commandLine)}`,
       },
       cwd,
       diagnostics,

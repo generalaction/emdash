@@ -2,6 +2,7 @@ export {
   assertFitsOneArgument,
   CommandTooLongError,
   formatCommandLine,
+  formatWindowsBatchCommandLine,
   formatPosixTrampoline,
   MAX_ARGUMENT_BYTES,
   quoteArg,

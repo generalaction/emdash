@@ -1,6 +1,7 @@
 import {
   assertFitsOneArgument,
   formatCommandLine,
+  formatWindowsBatchCommandLine,
   formatPosixTrampoline,
   UnquotableShellArgumentError,
   type CommandSpec,
@@ -178,15 +179,25 @@ function windowsShellLineSpawn({
   env,
   shellProfile,
   warnings,
+  batchFile = false,
 }: {
   commandLine: string;
   cwd: string;
   env: NodeJS.ProcessEnv;
   shellProfile: PtySpawnIntent['shellProfile'];
   warnings: LocalPtySpawnWarning[];
+  batchFile?: boolean;
 }): ResolvedPlatformSpawn {
+  const invocation =
+    batchFile && (shellProfile?.family ?? 'windows-cmd') === 'windows-cmd'
+      ? {
+          kind: 'windows-command-line' as const,
+          executable: shellProfile?.executable ?? resolveCmdExecutable(env),
+          rawArguments: `/e:ON /v:OFF /d /c ${wrapCmdExeCommandLine(commandLine)}`,
+        }
+      : planShellLaunch({ platform: 'win32', commandLine, env, shellProfile });
   return {
-    invocation: planShellLaunch({ platform: 'win32', commandLine, env, shellProfile }),
+    invocation,
     cwd,
     warnings,
   };
@@ -263,22 +274,29 @@ function resolveWindowsSpawn(
       fileExists,
     });
     const plannedCommandLine =
-      planned.diagnostics.length === 0
+      family === 'windows-cmd'
         ? planned.invocation.kind === 'argv'
           ? formatCommandLine(
               { command: planned.invocation.executable, args: [...planned.invocation.argv] },
               family
             )
-          : family === 'windows-cmd'
-            ? planned.invocation.rawArguments.replace(/^\/d \/s \/c /i, '')
-            : formatCommandLine({ command: planned.resolvedExecutable ?? command, args }, family)
-        : formatCommandLine({ command, args }, family);
+          : formatWindowsBatchCommandLine({ command: planned.resolvedExecutable ?? command, args })
+        : planned.diagnostics.length === 0 && planned.invocation.kind === 'argv'
+          ? formatCommandLine(
+              { command: planned.invocation.executable, args: [...planned.invocation.argv] },
+              family
+            )
+          : formatCommandLine({ command: planned.resolvedExecutable ?? command, args }, family);
+    const batchFile =
+      family === 'windows-cmd' &&
+      (planned.diagnostics.length > 0 || /\.(?:cmd|bat)$/iu.test(planned.resolvedExecutable ?? ''));
     return windowsShellLineSpawn({
       commandLine: combineShellSetup(intent.shellSetup, plannedCommandLine, family),
       cwd: intent.cwd,
       env: resolvedEnv,
       shellProfile: intent.shellProfile,
       warnings,
+      batchFile,
     });
   }
   if (intent.shellProfile?.family === 'wsl') {
