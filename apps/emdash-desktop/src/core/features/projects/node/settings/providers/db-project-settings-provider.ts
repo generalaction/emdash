@@ -190,7 +190,7 @@ export abstract class DbProjectSettingsProvider
       ? row.baseProjectSettingsJson
       : finalize
         ? JSON.stringify(compactUndefined(next))
-        : serializeStoredProjectSettings(next, row.baseProjectSettingsJson);
+        : serializeStoredProjectSettings(this.projectId, next, row.baseProjectSettingsJson);
     const shareable = finalize
       ? serializeShareableProjectSettings({}, { previousRaw: row.shareableProjectSettingsJson })
       : row.shareableProjectSettingsJson;
@@ -309,6 +309,7 @@ export abstract class DbProjectSettingsProvider
         else next.worktreeRoot = validated.data;
         return {
           baseProjectSettingsJson: serializeStoredProjectSettings(
+            this.projectId,
             next,
             row.baseProjectSettingsJson
           ),

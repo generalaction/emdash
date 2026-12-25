@@ -1,3 +1,4 @@
+import { inspect } from 'node:util';
 import { ok } from '@emdash/shared';
 import { log } from '@emdash/shared/logger';
 import { openFixture } from '@tooling/utils/db';
@@ -30,7 +31,7 @@ class Provider extends DbProjectSettingsProvider {
 }
 
 // The second row is valid JSON with one bad field: the other settings are still recoverable.
-describe.each(['{bad', '{"baseRemote":42,"pushRemote":"fork"}'])(
+describe.each(['{"TOKEN":hunter2}', '{"baseRemote":42,"pushRemote":"hunter2"}'])(
   'an unreadable project settings row (%s)',
   (corrupt) => {
     let fixture: Awaited<ReturnType<typeof openFixture>>;
@@ -98,8 +99,31 @@ describe.each(['{bad', '{"baseRemote":42,"pushRemote":"fork"}'])(
       expect(JSON.parse(await storedJson())).toEqual({ baseRemote: 'upstream' });
       expect(logged).toHaveBeenCalledExactlyOnceWith(
         'Replacing an unreadable project settings row',
-        { previousJson: corrupt }
+        { projectId: 'p', length: corrupt.length }
       );
+    });
+
+    it('never has its content logged', async () => {
+      const levels = (['debug', 'info', 'warn', 'error'] as const).map((level) =>
+        vi.spyOn(log, level).mockImplementation(() => {})
+      );
+      await storage.mutate('p', () => ({ legacyConfigMigratedAt: null }));
+
+      await authority.read('p');
+      await provider.migrateAncientConfig();
+      await provider.readLegacyLifecycleSettings();
+      await provider.finalizeLegacyLifecycleSettings();
+      await authority.patch('p', { gitIdentity: { stored: { baseRemote: 'upstream' } } });
+      await storage.mutate('p', () => ({ baseProjectSettingsJson: corrupt }));
+      await provider.setWorktreeRoot('/new');
+
+      const logged = inspect(
+        levels.flatMap((level) => level.mock.calls),
+        { depth: null }
+      );
+      expect(logged).toContain('Replacing an unreadable project settings row');
+      expect(logged).toContain('Failed to parse base project settings');
+      expect(logged).not.toContain('hunter2');
     });
 
     it('is logged and then replaced by a worktree root save', async () => {

@@ -148,11 +148,16 @@ function demoteIfMatchesInference(next: StoredBaseProjectSettings, repoFacts: Re
 
 /** Keep pending lifecycle migration sources until their explicit finalizer succeeds. */
 export function serializeStoredProjectSettings(
+  projectId: string,
   stored: StoredBaseProjectSettings,
   previousJson: string
 ): string {
   if (!isStoredProjectSettingsReadable(previousJson)) {
-    log.error('Replacing an unreadable project settings row', { previousJson });
+    // Never the content: it can hold secrets.
+    log.error('Replacing an unreadable project settings row', {
+      projectId,
+      length: previousJson.length,
+    });
   }
   const legacy = readJson(previousJson, legacyBaseProjectSettingsSchema, 'base project settings');
   return JSON.stringify(
