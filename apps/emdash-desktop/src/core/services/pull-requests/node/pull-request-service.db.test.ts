@@ -666,6 +666,48 @@ describe('PullRequestService ownership', () => {
     expect(h.context.fetchOpenPage).toHaveBeenCalledTimes(2);
   });
 
+  it('closes a previously open MR that no longer exists and completes the inventory', async () => {
+    const h = await harness();
+    h.store.savePullRequest(mergeRequestFixture(7));
+    h.store.savePullRequest(mergeRequestFixture(8));
+    h.context.fetchPullRequest.mockImplementation(async (number) =>
+      number === 7
+        ? err({
+            type: 'not_found_or_no_access',
+            host: 'gitlab.com',
+            message: 'GitLab request failed (404)',
+          })
+        : observed({ ...mergeRequestFixture(number), status: 'merged' })
+    );
+    expect(await h.service.refreshRepository({ repositoryUrl, policy: 'force' })).toEqual(ok());
+    expect(h.store.getPullRequestByNumber(repositoryUrl, 7)?.status).toBe('closed');
+    expect(h.store.getPullRequestByNumber(repositoryUrl, 8)?.status).toBe('merged');
+    expect(h.store.getOpenPullRequestNumbers(repositoryUrl)).toEqual([]);
+    expect(h.state()).toMatchObject({ phase: 'idle', lastSyncedAt: expect.any(Number) });
+    h.context.fetchPullRequest.mockClear();
+    expect(await h.service.refreshRepository({ repositoryUrl, policy: 'force' })).toEqual(ok());
+    expect(h.context.fetchPullRequest).not.toHaveBeenCalled();
+  });
+
+  it('refreshes every absent PR before reporting a failed one', async () => {
+    const h = await harness();
+    h.store.savePullRequest(mergeRequestFixture(7));
+    h.store.savePullRequest(mergeRequestFixture(8));
+    const failure: PullRequestError = { type: 'refresh_failed', message: 'GitLab unavailable' };
+    h.context.fetchPullRequest.mockImplementation(async (number) =>
+      number === 7 ? err(failure) : observed({ ...mergeRequestFixture(number), status: 'merged' })
+    );
+    expect(await h.service.refreshRepository({ repositoryUrl, policy: 'force' })).toEqual(
+      err(failure)
+    );
+    // The failing PR is visited first, so !8 is only refreshed if the loop keeps going.
+    expect(h.context.fetchPullRequest.mock.calls.map(([number]) => number)).toEqual([7, 8]);
+    expect(h.store.getPullRequestByNumber(repositoryUrl, 7)?.status).toBe('open');
+    expect(h.store.getPullRequestByNumber(repositoryUrl, 8)?.status).toBe('merged');
+    expect(h.state()).toMatchObject({ phase: 'error', error: failure });
+    expect(h.state().lastSyncedAt).toBeUndefined();
+  });
+
   it('keeps foreground inventory independent of delayed historical work', async () => {
     const h = await harness();
     let finish!: () => void;
@@ -889,6 +931,14 @@ function pullRequestFixture(overrides: Partial<PullRequest> = {}): PullRequest {
     checks: [],
     ...overrides,
   };
+}
+
+function mergeRequestFixture(number: number): PullRequest {
+  return pullRequestFixture({
+    provider: 'gitlab',
+    identifier: `!${number}`,
+    url: `${repositoryUrl}/-/merge_requests/${number}`,
+  });
 }
 
 function fakeGitHubAuth(): ContractClient<GitPlatformAuthContract> {
