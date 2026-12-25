@@ -2,7 +2,7 @@
  * Highlighter — ChatHighlighter interface + default factory.
  *
  * chat-ui defines the `ChatHighlighter` contract; consumers (emdash-desktop)
- * can inject their own implementation through ChatRootProps / MountChatOptions.
+ * can inject their own implementation through createChatContext({ highlighter }).
  * When no highlighter is provided, `createDefaultHighlighter()` is used, which
  * wraps a bundled Shiki singleton with the chat-ui owned em-light/em-dark themes.
  *
@@ -123,10 +123,7 @@ export function computeHighlightRaw(code: string, resolvedLang: string): Highlig
 /**
  * Create the default ChatHighlighter backed by the bundled em-light/em-dark
  * Shiki themes and a fixed set of common languages. Used automatically when no
- * highlighter is injected through ChatRootProps.
- *
- * For the emdash desktop app, inject a custom highlighter via the prop instead
- * so the app-singleton Shiki instance with the full language set is used.
+ * highlighter is passed to createChatContext.
  */
 export function createDefaultHighlighter(): ChatHighlighter {
   return {

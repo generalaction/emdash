@@ -5,22 +5,16 @@
  *   TypeError: Cannot read properties of undefined (reading 'id')
  *   RangeError: Maximum call stack size exceeded
  *
- * This story replicates the REAL desktop lifecycle and the REAL ACP data shape
- * (verified from apps/emdash-desktop/.emdash-logs/emdash.log), which earlier
- * versions of this story got wrong.
- *
- * Lifecycle (matches desktop):
+ * Lifecycle:
  *   - One process-wide ChatContext shared across conversations
  *     (getSharedChatContext singleton).
  *   - One ChatState per conversation (AcpChatStore.chatState), kept alive across
- *     tab switches by AcpChatResourceManager's grace period.
- *   - The ChatView is disposed IMMEDIATELY on tab switch: React unmounts the
- *     keyed AcpChatStorePanel, whose ChatTranscript useEffect cleanup calls
- *     view.dispose(). So there is exactly ONE live view per ChatState at a time —
- *     NOT two overlapping views (the previous theory was wrong).
- *   - The grace period preserves the STATE, not the view. So a conversation keeps
- *     streaming into its (view-less) ChatState while you are on another tab, and
- *     a FRESH view mounts onto that still-mutating state when you switch back.
+ *     tab switches by AcpChatResourceManager's grace period; it keeps streaming
+ *     while another tab is shown.
+ *   - overlapMode=false (default, what the desktop does): one persistent
+ *     ChatView swaps ChatState through setModel().
+ *   - overlapMode=true (legacy): the view is disposed on every switch and a
+ *     fresh one mounts on return — the lifecycle that crashed.
  *
  * Data (matches desktop ACP payloads):
  *   Claude emits a `thinking` update and the following `assistant message` update
@@ -116,8 +110,8 @@ function pick<T>(arr: T[], i: number): T {
 // ── Turn builder (mirrors the real ACP update stream) ──────────────────────────
 //
 // One agent turn = thinking -> assistant message (SHARING one messageId when
-// sharedMessageId is true) -> tool call -> plan. This is exactly the sequence
-// AcpChatStore._replayActiveUpdates folds from mapAgentUpdate output.
+// sharedMessageId is true) -> tool call -> plan. This is the sequence
+// the desktop folds from ACP updates.
 
 function buildAgentTurnEvents(
   convIdx: number,
@@ -224,13 +218,11 @@ type HarnessArgs = {
 };
 
 /**
- * Core story component. Mirrors the desktop ACP lifecycle faithfully:
+ * Core story component:
  *   - One shared ChatContext (getSharedChatContext singleton).
- *   - One ChatState per conversation (AcpChatStore.chatState), persistent.
- *   - Exactly one live ChatView at a time: disposed immediately on switch,
- *     recreated on return (React keyed remount of AcpChatStorePanel).
- *   - Each ChatState keeps streaming even with no view attached (IPC events keep
- *     calling activeTurn.set while the tab is in the background).
+ *   - One persistent ChatState per conversation (AcpChatStore.chatState) that
+ *     keeps streaming even with no view attached.
+ *   - View handling per `overlapMode`, see the View manager comment below.
  */
 function TabSwitchHarness(args: HarnessArgs) {
   const [activeIndex, setActiveIndex] = createSignal(0);
@@ -256,8 +248,8 @@ function TabSwitchHarness(args: HarnessArgs) {
   // Every conversation streams continuously regardless of whether a view is
   // attached — exactly like an ACP session whose IPC events keep folding into
   // activeTurn while the user is on another tab. Each tick folds events up to the
-  // current step and sets the whole snapshot (matches _replayActiveUpdates), so
-  // reconcile() restructures the array as the turn grows.
+  // current step and sets the whole snapshot, so reconcile() restructures the
+  // array as the turn grows.
 
   if (args.streaming) {
     states.forEach((state, convIdx) => {

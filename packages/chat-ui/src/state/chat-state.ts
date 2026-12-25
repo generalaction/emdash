@@ -63,9 +63,7 @@ import type { ScrollMode } from './scroll-mode';
  * Values are measured row heights in pixels from the most recent view mount.
  *
  * `lastWidth` is the container width (px) when the snapshot was written.
- * ChatRoot uses it to decide whether to seed heights as pixel-accurate (same
- * width → no scrollbar drift) or as best-effort estimates (width changed →
- * anchor-based restore corrects position without drift).
+ * ChatRoot only checks that it is > 0, which marks that a snapshot exists.
  */
 export type HeightmapStore = {
   /** Return the last-measured height for a unit id, or undefined on cache miss. */

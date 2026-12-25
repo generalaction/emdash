@@ -184,8 +184,7 @@ function phrasingsToRuns(
       }
 
       case 'image': {
-        // Images inside prose are treated as inline text (alt text); the slot path
-        // for block-level images is handled in blockToBlocks via the 'image' mdast type.
+        // Images inside prose are treated as inline text (alt text).
         const img = node as Image;
         runs.push({ kind: 'text', text: img.alt || '[image]', href: img.url } satisfies InlineText);
         break;
@@ -479,16 +478,9 @@ function blockToBlocks(
  * Parse a markdown string into a stable `Block[]` that both the measurement
  * engine and block renderer components consume.
  *
- * The unified pipeline (remarkParse → remarkGfm → remarkMath →
- * remarkInlineMentions) runs first, folding `@[label](target)` links and
- * splitting `@bare` / `/command` text spans into `MdastMention` nodes. The
- * resulting mdast tree is then compiled to `Block[]` by `blockToBlocks`.
- *
  * Block IDs are in the form `${messageId}#${index}` where `index` is the
  * position in the flat block list produced by the parse. IDs are stable as
- * long as the full text is re-parsed (not incrementally mutated). A streaming
- * message is kept as a single prose unit until `finalizeTurn()` freezes the
- * text and re-parses with the complete content.
+ * long as the full text is re-parsed (not incrementally mutated).
  *
  * @param messageId       - Stable item id used as the block-id prefix.
  * @param markdown        - Raw markdown string to parse.

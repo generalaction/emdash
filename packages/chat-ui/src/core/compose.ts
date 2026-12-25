@@ -1,11 +1,3 @@
-/**
- * Layout combinators — slim version.
- *
- * After Phase 3, only `stack` remains in use (by block-stack.ts and
- * BlockStackView). The bubble/pad/collapsible/scrollWindow/slot combinators
- * and SLOT_NAMES have been removed with the legacy ComponentDef machinery.
- */
-
 import type { Measured } from './define';
 
 // ── Layout payload types ───────────────────────────────────────────────────────

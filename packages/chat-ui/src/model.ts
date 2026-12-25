@@ -200,7 +200,7 @@ export type TerminalOutputSnapshot = {
  * A diff preview row — produced by ACP `kind: 'edit'` tool calls.
  *
  * Renders a compact, non-scrollable preview of the first changed region
- * (capped at 12 lines with ±1 context), with syntax + diff highlighting.
+ * (capped at 8 lines (DIFF_VARS.maxLines) with ±1 context), with syntax + diff highlighting.
  * One `ChatDiff` is created per changed file within a single tool call.
  *
  * `oldText` is the replaced region (old_string). `null` means a new file —
@@ -267,7 +267,6 @@ export type ChatResourceLink = {
   error?: string;
 };
 
-/** Lifecycle status of a single plan entry. Mirrors ACP `PlanEntryStatus`. */
 /**
  * A single task entry within an agent execution plan.
  *

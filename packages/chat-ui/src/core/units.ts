@@ -14,15 +14,13 @@
  *   `defineUnit<D>({ kind, estimate?, measure, Render })`
  *   measure returns a number (row height only) — no `Measured<L>` tree.
  *
- * Multi-unit items (message blocks):
- *   `defineSegmenter<T>({ kind, chrome?, segment })`
- *   segment() returns RenderUnit[] — one per block, entry, etc.
- *   Composites (diff / plan / thinking / file-op) are single-unit segmenters:
- *   segment() returns exactly [unit(...)]; their Render handles internal layout.
+ * Item segmenters:
+ *   `defineSegmenter({ kind, chrome?, segment })`
+ *   Every item (messages and composites such as diff / plan / thinking / file-op) is a
+ *   single-unit segmenter: segment() returns exactly [unit(...)]; its Render handles internal layout.
  *
  * ── State split (Lane A vs Lane B) ───────────────────────────────────────────
  *
- * Identical to the `ComponentDef` contract in `core/define.ts`:
  * Lane A (layout-affecting): width, expanded(id).
  * Lane B (presentational): hover, shimmer, copied state, timers.
  * Only Lane A values must appear in `UnitDef.measure` and the fingerprint.
@@ -63,12 +61,12 @@ export type GroupRole = 'solo' | 'first' | 'middle' | 'last';
  * `groupRole` — stamped by flatten(); used by UnitRow for chrome.
  * `gapBefore` — space reserved above this unit inside its virtualizer slot.
  *               flatten() resolves every inter-group seam via margin-collapse
- *               (max of adjacent UnitDef margins, falling back to turnGap) and
+ *               (max of adjacent UnitDef margins; a missing margin counts as 0) and
  *               stamps the result here. Turn boundaries resolve to 8px because
  *               the user message margin (8/8) is >= all other unit margins.
  *               The first group in the transcript gets 0.
  * `chrome`    — optional group chrome carried from the ItemSegmenter, stamped
- *               by flatten(); undefined for solo legacy units.
+ *               by flatten().
  */
 export type RenderUnit<D = unknown> = {
   id: string;
@@ -86,10 +84,6 @@ export type RenderUnit<D = unknown> = {
 /**
  * Declarative per-group chrome painted by UnitRow around each unit.
  *
- * Used for the multi-unit message group (user-bubble background + inset).
- * Composites (diff / plan / thinking / file-op) are single units and draw
- * their own borders/cards internally, so they do not use GroupChrome.
- *
  * `insetX` — horizontal padding (px) subtracted from the available width
  *             before measure(); also applied as left/right padding in the
  *             rendered row wrapper so the content is visually inset.
@@ -106,11 +100,9 @@ export type SegmentItem = ChatItem | SyntheticItem;
  * Minimal context available to every `segment()` call.
  *
  * Deliberately small: segment() decides *structure* (which units, which keys),
- * not *geometry* — it never measures. `expanded` is included because collapse
- * state changes the number of units emitted (e.g. expanded plan emits
- * per-entry units; collapsed emits just a preview unit).
+ * not *geometry* — it never measures.
  *
- * `caches.parseBlocks` is WeakMap-memoized; re-segmenting committed items is
+ * `caches.parseBlocks` is cached per message id; re-segmenting committed items is
  * cheap even if called on every tick.
  */
 export type SegmentCtx = {
@@ -129,12 +121,11 @@ export type SegmentCtx = {
  *
  * `kind`     — matches the `RenderUnit.kind` dispatch key in UNIT_REGISTRY.
  * `vars`     — typed numeric geometry constants declared once on the def and
- *              threaded into `measure`, `estimate`, and `Render`. Defs that
- *              have not yet been migrated to the Box algebra omit this field.
+ *              threaded into `measure`, `estimate`, and `Render`.
  * `margin`   — optional vertical margins (px). At every inter-group seam
  *              `flatten()` collapses adjacent margins to max(prev.bottom,
  *              cur.top) and assigns the result to the lower unit's `gapBefore`.
- *              Falls back to `density.turnGap` when absent. Turn boundaries
+ *              A missing margin counts as 0. Turn boundaries
  *              resolve to 8px via the user message's margin (top: 8, bottom: 8).
  * `estimate` — O(1) height heuristic for off-screen units at setCount/prepend.
  *              Falls back to `genericEstimate` when omitted.

@@ -166,7 +166,7 @@ export function DiffLines(props: DiffLinesProps) {
   });
 
   // Geometry source of truth: each row is pinned to the exact line height that
-  // diffDef.measure() reserved (theme.fonts.code.lineHeight). Applied inline so
+  // diffUnitDef.measure() reserved (theme.fonts.code.lineHeight). Applied inline so
   // the rendered height never drifts from the measured height via a CSS variable.
   const lineH = () => props.codeLineHeight();
 

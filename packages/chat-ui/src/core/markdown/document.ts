@@ -99,7 +99,6 @@ export type ProseBlock = {
 
 /**
  * A fenced or indented code block.
- * Height is computed via: `lines.length * CODE_LINE_HEIGHT + 2 * CODE_BLOCK_PAD_Y`.
  */
 export type CodeBlock = {
   kind: 'code';

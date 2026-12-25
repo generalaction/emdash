@@ -23,7 +23,7 @@ import { applyTurnEvent } from '@/stories/_harness/turn-reducer';
  * Reads the current desired snapshot from `api.activeTurn.get()`, folds in the
  * event immutably, and pushes the result via `api.activeTurn.set`.  Used by all
  * scenario step functions so they work with both the raw transcript and any
- * wrapTranscript adapter (e.g. createStreamSmoother).
+ * wrapTranscript adapter.
  */
 function driveEvent(api: TranscriptApi, event: ActiveTurnEvent): void {
   const current = api.activeTurn.get();

@@ -4,7 +4,7 @@
  * Covers:
  *  - Bracket @[label](target) form (new canonical form for file mentions)
  *  - Bare @token form (legacy agent output, still supported)
- *  - AT_TOKEN_RE trailing-dot stripping
+ *  - AT_BARE_PATTERN trailing-dot stripping
  *  - /command slash tokens
  *  - Rule, blockquote, and block structural tests
  *

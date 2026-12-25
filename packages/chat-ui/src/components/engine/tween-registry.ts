@@ -1,11 +1,6 @@
 /**
  * createTweenRegistry — central height-tween store advanced by the frame scheduler.
  *
- * Replaces per-row createHeightTween rAF loops with a single registry that is
- * advanced once per frame in the scheduler's animate phase. All tween logic
- * (easing, shouldAnimate gate, reduced-motion snap, retarget mid-flight) is
- * preserved from create-height-tween.ts.
- *
  * Key design points:
  * - Entries are keyed by **itemId** (not index) so they survive re-flatten
  *   (prepend / reorder operations that shift row indices).
@@ -13,12 +8,10 @@
  *   an isolated owner root that is disposed on unregister.
  * - UnitRow registers its target via `registry.set(itemId, getIndex, target,
  *   shouldAnimate)` from a reactive effect; the registry detects target changes
- *   and decides snap-vs-animate the same way createHeightTween did.
+ *   and decides snap-vs-animate the same way createHeightTween does.
  * - `advance(now)` is called by the frame scheduler; it interpolates all active
  *   entries, calls virt.setSize + onHeightChanged, and returns true while any
  *   entry is still animating so the scheduler stays awake.
- * - `height(itemId)` / `animating(itemId)` / `clipHeight(itemId, logicalH)` are
- *   reactive read accessors for UnitRow to build its RenderCtx.
  */
 
 import type { Virtualizer } from '@core/virtualizer';
@@ -63,7 +56,7 @@ type TweenEntry = {
 };
 
 export type TweenHandle = {
-  /** Animated height reactive accessor — use for virt.setSize. */
+  /** Animated height reactive accessor. */
   height: Accessor<number>;
   /** True while a tween is in progress. */
   animating: Accessor<boolean>;

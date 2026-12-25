@@ -654,9 +654,9 @@ export function ChatRoot(props: ChatRootProps) {
         const u = us.at(i);
         if (!u) return 60;
         // Use the persisted measured height if available (avoids scrollbar drift
-        // on remount). Falls back to the cheap estimate for rows never measured
-        // or when the heightmap was seeded at a different container width
-        // (the scroll anchor will still restore the correct position).
+        // on remount); rows never measured fall back to the cheap estimate. The
+        // snapshot is used whatever width it was taken at; the scroll anchor
+        // restores the position.
         if (hasHeightmapSnapshot) {
           const snapped = currentState.heightmap.get(u.id);
           if (snapped !== undefined) return snapped;
@@ -823,9 +823,6 @@ export function ChatRoot(props: ChatRootProps) {
     return top < st + vh && bottom > st;
   }
 
-  // ── Scroll intent (ScrollMode) ────────────────────────────────────────────
-  //
-  // A declarative intent loaded from ChatState on mount/swap and persisted back
   // ── Scroll anchor (event-sourced intent) ─────────────────────────────────
   //
   // `anchor` is the single source of truth for scroll intent. It changes only
@@ -1598,12 +1595,10 @@ export function ChatRoot(props: ChatRootProps) {
     attach(state());
 
     // ── Model-swap effect (view.setModel path) ────────────────────────────
-    // When the host calls view.setModel(newState), the `state` signal changes.
-    // The reset effect (created before onMount in component scope) runs first
-    // and snapshots the outgoing model's heightmap into it before clearing
-    // committedUnitsArr. By the time this swap effect fires, virt is already
-    // re-seeded by the count-sync effect. We only need to attach the incoming
-    // model's intent and force a fresh geometry pass.
+    // When the host calls view.setModel(newState) the `state` signal changes.
+    // The committed-build effect above snapshots the outgoing model and rebuilds
+    // from the incoming one; this effect only attaches the incoming model's
+    // intent and forces a fresh geometry pass.
     createEffect(
       on(
         state,

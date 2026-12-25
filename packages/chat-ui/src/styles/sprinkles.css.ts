@@ -1,7 +1,5 @@
 /**
- * sprinkles.css.ts — atomic CSS utilities replacing Tailwind.
- *
- * Covers the recurring utility patterns in ~25 chat-ui components.
+ * sprinkles.css.ts — atomic CSS utilities (`sx`) for recurring patterns.
  * Component-specific one-off rules use VE style() / recipe() directly
  * in companion *.css.ts files.
  *

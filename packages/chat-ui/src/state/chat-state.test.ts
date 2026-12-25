@@ -8,8 +8,6 @@
  * which pulls in decode-named-character-reference and requires a DOM. These
  * tests therefore exercise the individual state primitives directly rather
  * than through createChatState, keeping them runnable in the `node` project.
- * The full integration lifecycle is covered by the desktop tab-switch manual
- * test described in the plan.
  */
 
 import { describe, expect, it } from 'vitest';

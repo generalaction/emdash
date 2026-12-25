@@ -1,15 +1,14 @@
 /**
  * Thin helpers around pretext's `prepareRichInline`.
  *
- * The per-instance richInlineCache has moved to ChatCaches (core/caches.ts).
- * This module now exports:
+ * This module exports:
  *   registerFontsReadyClear  — font-load hook; calls onCleared which should
  *                              invoke caches.clearTextMeasure() + remeasure.
  */
 
 /**
  * Named font faces to pre-load.  These must exactly match the font-family names
- * used in metrics.ts so `document.fonts.load()` resolves them correctly.
+ * used in core/config.ts so `document.fonts.load()` resolves them correctly.
  */
 const FONT_LOAD_SPECS = [
   '400 14px "Inter Variable"',
@@ -26,8 +25,6 @@ const FONT_LOAD_SPECS = [
  * we wait for the exact faces pretext needs, not just "all fonts document-wide".
  * Without this, pretext measures with the fallback metrics during first paint
  * and produces wrong line-break positions until the cache is cleared.
- *
- * Call this once when ChatTranscript mounts.
  */
 export function registerFontsReadyClear(onCleared?: () => void): void {
   if (typeof document === 'undefined') return;

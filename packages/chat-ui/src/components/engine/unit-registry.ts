@@ -58,9 +58,6 @@ import type {
 import { ROW_INSET_X } from './row-metrics';
 
 // ── Native single-unit segmenter for composites ───────────────────────────────
-//
-// Each composite item becomes exactly one RenderUnit with chrome.insetX so
-// the native UnitDef.measure receives the same effective width as Row.tsx used.
 
 type ToolPresentationData =
   | ChatExecute
@@ -83,7 +80,7 @@ function nativePassthrough<T extends SegmentItem>(
   };
 }
 
-/** Chrome shared by all non-user-message composite rows (matches legacy Row.tsx inset). */
+/** Chrome shared by all non-user-message composite rows. */
 const COMPOSITE_CHROME: GroupChrome = { insetX: ROW_INSET_X };
 
 /**
@@ -176,10 +173,8 @@ function toolNodeSegment(kind: ToolNode['kind']): ItemSegmenter {
 /**
  * Maps ChatItem.kind to its ItemSegmenter.
  *
- * Composites use nativePassthrough with COMPOSITE_CHROME so that their native
- * UnitDef.measure receives the same effective width as the old Row.tsx path
- * (rowWidth - 2 * ROW_INSET_X). The chrome.insetX is applied visually by
- * UnitRow and subtracted from rowWidth before nativeMeasureCtx.
+ * Composites use nativePassthrough with COMPOSITE_CHROME: chrome.insetX is subtracted from
+ * the row width on both sides before measure() and applied as padding by UnitRow.
  */
 export const SEGMENTERS: Record<string, ItemSegmenter> = {
   message: messageSegmenter,

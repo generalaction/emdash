@@ -3,14 +3,6 @@
  *
  * Renders plain text first (synchronous), then applies Shiki highlighting
  * asynchronously on an idle callback.
- *
- * Layout: BlockFrame positions the block (absolute, full-width, height from
- * layout). Inside it:
- *   - CopyButton: absolute top-right, stays pinned because it is a sibling of
- *     the scroll container (not inside it).
- *   - inner div: absolute inset-0, is the actual scroll+card element. It has
- *     no .pblock class, so overflow-x-auto wins without a specificity fight
- *     against block-frame's `overflow: visible` base rule.
  */
 
 import { useCaches } from '@components/contexts/CachesContext';
@@ -52,9 +44,6 @@ export function Code(props: CodeProps) {
     const lang = props.block.lang;
     if (!lang) return;
 
-    // Defer highlighting until this specific block has settled into the stable
-    // parse prefix. For committed messages streamAnim is null so settled() is
-    // always true; for streaming messages it flips true once and stays true.
     if (!settled()) return;
 
     const code = props.rawBlock.code;

@@ -1,10 +1,8 @@
 /**
  * bundled-themes.ts — chat-ui owned copy of the emdash Shiki themes.
  *
- * These theme objects are replicated from @emdash/ui/theme/shiki-themes
- * so that the default ChatHighlighter in this package does not need to import
- * from @emdash/ui at runtime. The values must stay in sync with the generated
- * shiki-themes.ts when the design token palette is regenerated.
+ * chat-ui owned em-light/em-dark Shiki themes, so the default ChatHighlighter does not import
+ * @emdash/ui at runtime. Hand-maintained; not generated from @emdash/theme.
  */
 
 export const BUNDLED_LIGHT_THEME = {

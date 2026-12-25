@@ -1,18 +1,16 @@
 /**
- * ViewState — Solid signal-based replacement for MobX ViewStateStore.
+ * ViewState — per-item expand/collapse flags in a Solid store.
  *
  * Uses a Solid store (Record<string, boolean>) for fine-grained per-key
  * reactivity: when isCollapsed(id) is called inside a reactive context
  * (createMemo, createEffect, JSX), only computations reading that specific
  * key re-run when it toggles.
  *
- * ViewState now lives in ChatState (not per-mount ChatRoot) so that collapse
+ * ViewState lives in ChatState (not per-mount ChatRoot) so that collapse
  * state persists across view dispose/recreate (e.g. tab switches).
  *
- * Note: the stored boolean flag uses inverted semantics inherited from the
- * original store — `collapsed[id] === true` means "expanded". This is
- * intentionally preserved to avoid a large rename in this change; a future
- * rename to `isExpanded` is planned as Phase 3.
+ * Note: the stored flag has inverted semantics — `collapsed[id] === true` means
+ * "expanded".
  */
 
 import { createStore, produce } from 'solid-js/store';

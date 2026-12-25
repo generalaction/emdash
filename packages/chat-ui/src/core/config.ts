@@ -3,8 +3,7 @@
  *
  * Exports:
  *   ChatConfig     — the one object a host provides (or omits to use defaults).
- *   DEFAULT_CONFIG — the only fallback; all values match today's hard-coded
- *                    constants so a host that omits `config` gets identical output.
+ *   DEFAULT_CONFIG — the only fallback, used when a host omits `config`.
  *   ResolvedTheme  — output of buildChatTheme; consumed by ThemeContext/MeasureCtx.
  *   buildChatTheme — derives ResolvedTheme from ChatConfig, call once at creation.
  *
@@ -136,9 +135,7 @@ export type ResolvedTheme = {
 // ── DEFAULT_CONFIG ────────────────────────────────────────────────────────────
 
 /**
- * The only fallback for chat-ui styling. Values are byte-identical to the
- * previously hard-coded constants scattered across tokens.ts, metrics.ts, and
- * core/theme.ts. A host that does not pass a custom config gets this.
+ * The only fallback for chat-ui styling: a host that does not pass a custom config gets this.
  */
 export const DEFAULT_CONFIG: ChatConfig = {
   fonts: {

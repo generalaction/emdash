@@ -1,7 +1,7 @@
 /**
  * Collapse/expand animation story.
  *
- * All collapsible row types start pre-expanded. Click any header to toggle.
+ * The thinking row starts expanded; click any header to toggle.
  * The animation duration is adjustable via the `durationMs` control — it writes
  * to `collapseAnimationDefaults` so the change takes effect on the next toggle.
  *
@@ -98,8 +98,8 @@ type PlaygroundArgs = {
 /**
  * Interactive playground with all collapsible row types.
  *
- * All rows start expanded — click any header/bubble to collapse, click again
- * to expand. The `durationMs` slider controls animation speed; the change is
+ * The thinking row starts expanded — click any header/bubble to toggle.
+ * The `durationMs` slider controls animation speed; the change is
  * applied on the next toggle (the module-level default is updated reactively).
  */
 function CollapsePlayground(args: PlaygroundArgs) {

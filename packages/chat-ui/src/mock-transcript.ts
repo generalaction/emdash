@@ -467,7 +467,7 @@ const RESOURCE_LINK_NAMES = [
  * resource-link rows.
  *
  * All rows have terminal status so the perf stories don't spin live timers.
- * IDs are stable (`msg-0`, `exec-4`, …) — the height cache and ViewStateStore
+ * IDs are stable (`msg-0`, `exec-4`, …) — the height cache and ViewState
  * are keyed by item id.
  *
  * The 15-item cycle is:

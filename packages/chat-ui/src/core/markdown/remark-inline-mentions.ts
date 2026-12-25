@@ -11,7 +11,6 @@
  *
  * Pass 2 — text split: walk `text` nodes and split any `@bare` or `/command`
  *   spans into separate `mention` nodes, resolving via the providers.
- *   Inherits the same boundary rules as the old `splitAtMentions` helper.
  *
  * Per-call data (providers, uri) is read from `file.data` so the processor
  * can be built once at module scope and reused across calls.

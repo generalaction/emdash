@@ -5,7 +5,7 @@
  *   1. rAF frame-time distribution — avg/p50/p95/max ms during a scripted scroll sweep.
  *   2. MutationObserver DOM node-churn count — proves slot-pool removes create/destroy.
  *
- * Usage: see perf.stories.tsx.
+ * Usage: see stories/perf/.
  */
 
 // ── Frame-time recorder ───────────────────────────────────────────────────────

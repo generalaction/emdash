@@ -6,7 +6,7 @@
  * pretext and FontConfig — keeping it out of core/markdown/ preserves that
  * module as a pure, dependency-free document model.
  *
- * Mention icon geometry (mentionIconW, mentionIconGap) is now read from the
+ * Mention icon geometry (mentionIconW, mentionIconGap) is read from the
  * FontConfig passed in so there is no import-time coupling to the Prose renderer.
  */
 

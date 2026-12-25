@@ -229,8 +229,8 @@ export const MultiLevel: Story = {
 
 /**
  * Active streaming: a parent tool starts running, then children stream in one
- * by one. The preview window auto-scrolls to the newest child while the parent
- * is still active. A final commit settles the turn and shows the collapsed summary.
+ * by one; the group stays header-only while it runs. A final commit settles the
+ * turn and shows the collapsed summary.
  *
  * Click the parent header to expand and see the full child stack.
  */
