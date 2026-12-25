@@ -75,14 +75,6 @@ export type TaskManagerHooks = {
   'task:provisioned': (info: {
     projectId: string;
     taskId: string;
-    branchName: string | undefined;
-    workspaceId: string;
-    worktreeGitDir?: string;
-  }) => void | Promise<void>;
-  'task:torn-down': (info: {
-    projectId: string;
-    taskId: string;
-    workspaceId: string;
   }) => void | Promise<void>;
 };
 
@@ -188,7 +180,7 @@ export class TaskSessionManager {
   /**
    * Registers a fully-provisioned task into the lifecycle map.
    * Idempotent — if the task is already registered, returns immediately.
-   * Fires `task:provisioned` hook for telemetry, git watchers, PR sync.
+   * Fires `task:provisioned` hook for telemetry.
    */
   async registerTask(
     taskId: string,
@@ -211,9 +203,6 @@ export class TaskSessionManager {
     this._hooks.callHookBackground('task:provisioned', {
       projectId,
       taskId,
-      branchName: result.taskProvider.taskBranch,
-      workspaceId: result.persistData.workspaceId,
-      worktreeGitDir: result.persistData.worktreeGitDir,
     });
   }
 
@@ -398,12 +387,6 @@ export class TaskSessionManager {
     if (!stored || !isRemovedState(change.current)) return;
 
     this.removeTaskFromProjectIndex(stored.projectId, change.key);
-
-    this._hooks.callHookBackground('task:torn-down', {
-      projectId: stored.projectId,
-      taskId: change.key,
-      workspaceId: stored.persistData.workspaceId,
-    });
   }
 
   private removeTaskFromProjectIndex(projectId: string, taskId: string): void {

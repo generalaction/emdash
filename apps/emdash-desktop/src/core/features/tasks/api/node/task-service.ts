@@ -36,7 +36,6 @@ import {
   type WorkspaceCreations,
 } from '@core/features/workspaces/api/node/registry-verbs';
 import { tryAcquireWorkspaceRuntime } from '@core/features/workspaces/api/node/runtime-access';
-import { deriveBranchName } from '@core/features/workspaces/api/node/workspace-branch';
 import type { TaskProviderOpts } from '@core/features/workspaces/api/node/workspace-factory';
 import type { WorkspaceIdentityService } from '@core/features/workspaces/api/node/workspace-identity-service';
 import { HookCore, type Hookable } from '@core/primitives/hooks/api/hookable';
@@ -83,7 +82,6 @@ export type TaskLifecycleHooks = {
   'task:updated': (task: Task) => void | Promise<void>;
   'task:archived': (taskId: string, projectId: string) => void | Promise<void>;
   'task:deleted': (taskId: string, projectId: string) => void | Promise<void>;
-  'task:workspace-ready': (taskId: string, result: ProvisionResult) => void | Promise<void>;
   /** Fires after a full (non-fast-path) provision succeeds, with the wall-clock cost. */
   'task:provision-timing': (info: { taskId: string; durationMs: number }) => void | Promise<void>;
 };
@@ -158,8 +156,6 @@ export class TaskService implements Hookable<TaskLifecycleHooks> {
    * Provisions the workspace for a task: ensures the path is on disk, acquires
    * the workspace (running lifecycle scripts), builds task providers, and
    * registers the task session. Idempotent — fast-paths when already provisioned.
-   * Fires the `task:workspace-ready` hook on success so the workspaces wire host
-   * can publish durable status to renderer replicas.
    */
   async provisionWorkspace(
     taskId: string,
@@ -202,7 +198,6 @@ export class TaskService implements Hookable<TaskLifecycleHooks> {
         workspaceId: wsId,
         sshConnectionId: pd?.sshConnectionId,
       };
-      this._hooks.callHookBackground('task:workspace-ready', taskId, provisionResult);
       return ok(provisionResult);
     }
 
@@ -225,7 +220,6 @@ export class TaskService implements Hookable<TaskLifecycleHooks> {
       taskId,
       durationMs: Date.now() - startedAt,
     });
-    this._hooks.callHookBackground('task:workspace-ready', taskId, provisionResult);
     return ok(provisionResult);
   }
 
@@ -319,8 +313,7 @@ export class TaskService implements Hookable<TaskLifecycleHooks> {
         },
         project.projectId,
         this.dependencies.sessionLaunchContexts,
-        this.dependencies.createConversationProvider,
-        workspaceRow.config ? (deriveBranchName(workspaceRow.config.git) ?? undefined) : undefined
+        this.dependencies.createConversationProvider
       );
     } catch (error) {
       await deactivateWorkspaceParticipants(
