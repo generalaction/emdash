@@ -151,6 +151,11 @@ describe('TuiAgentsRuntime launch contract', () => {
       new Promise<'timed-out'>((resolve) => setTimeout(() => resolve('timed-out'), 100)),
     ]);
     expect(result).not.toBe('timed-out');
+    expect(
+      (runtime as unknown as { queuedLaunches: Map<string, unknown> }).queuedLaunches.has(
+        'conversation-1'
+      )
+    ).toBe(false);
     await expect(unknown).resolves.toMatchObject({
       success: false,
       error: { type: 'unknown-provider', providerId: 'missing' },
