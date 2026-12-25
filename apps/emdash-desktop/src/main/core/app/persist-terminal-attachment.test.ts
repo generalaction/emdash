@@ -2,11 +2,7 @@ import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  cleanupPersistedDroppedBlobs,
-  persistDroppedBlobBytes,
-  terminalFileSources,
-} from './persist-terminal-attachment';
+import { persistDroppedBlobBytes, terminalFileSources } from './persist-terminal-attachment';
 
 const mocks = vi.hoisted(() => ({
   temp: '',
@@ -21,7 +17,6 @@ beforeEach(async () => {
   mocks.temp = await mkdtemp(join(tmpdir(), 'terminal-source-'));
 });
 afterEach(async () => {
-  await cleanupPersistedDroppedBlobs();
   await rm(mocks.temp, { recursive: true, force: true });
 });
 

@@ -8,12 +8,6 @@ export function step(name: string): void {
   }
 }
 
-export function endStep(): void {
-  if (isCI) {
-    console.log('::endgroup::');
-  }
-}
-
 export function info(msg: string): void {
   console.log(`    ${msg}`);
 }
