@@ -22,7 +22,8 @@ export type FileLinkMatch = {
   isExternal: boolean;
 };
 
-type LogicalLine = {
+/** Rows of the buffer read as one text. */
+export type LogicalLine = {
   startBufferIndex: number;
   lineTexts: string[];
   /** Per row, the 1-based cell column of an offset in that row's `lineTexts` entry. */
@@ -198,7 +199,7 @@ function trailingToken(text: string): string {
   return match?.[0] ?? '';
 }
 
-function mapOffsetRangeToBufferRange(
+export function mapOffsetRangeToBufferRange(
   logicalLine: LogicalLine,
   startOffset: number,
   endOffset: number
