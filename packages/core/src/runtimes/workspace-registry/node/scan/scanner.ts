@@ -380,7 +380,14 @@ export class RegistryScanner {
       await this.landing.vanished(record.id, now);
       return;
     }
-    const git = await this.observe.refs(record.path, record.git);
+    // The refs path carries dirty state forward. With nothing to carry it would record an
+    // unobserved worktree as clean, so take the full observation instead.
+    const git =
+      record.git === null
+        ? await this.observe.full(record.path, undefined, {
+            untrackedCache: this.untrackedCacheFor(record.id),
+          })
+        : await this.observe.refs(record.path, record.git);
     await this.landing.refreshConfig(record.id, record.path);
     await this.landing.observation(record.id, { observedStatus: 'present', git }, now);
   }
