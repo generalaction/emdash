@@ -55,6 +55,18 @@ it('fetches again after Git reports an incorrect old value', async () => {
   expect(exec.mock.calls[1]).toEqual(exec.mock.calls[0]);
 });
 
+it('ignores remote progress output alongside an incorrect old value', async () => {
+  const { exec, run } = setup();
+  exec
+    .mockRejectedValueOnce(failure(`${incorrectOldValue}\nremote: Enumerating objects: 5, done.`))
+    .mockResolvedValueOnce({ stdout: '', stderr: '' })
+    .mockResolvedValueOnce({ stdout: latest, stderr: '' })
+    .mockResolvedValueOnce({ stdout: head, stderr: '' })
+    .mockRejectedValueOnce(failure('')); // latest is not already contained in HEAD
+  expect(await run()).toEqual({ status: 'updated', fromOid: head, toOid: latest });
+  expect(exec.mock.calls[1]).toEqual(exec.mock.calls[0]);
+});
+
 it('retries when several mapped refs report an incorrect old value', async () => {
   const { exec, run } = setup();
   const secondRef = incorrectOldValue.replace('/topic ', '/other ');
@@ -82,6 +94,7 @@ it.each([mismatch, 'fatal: could not read from remote repository'])(
 it.each([
   failure(`remote: ${mismatch}`),
   failure(`remote: ${incorrectOldValue}`),
+  failure(incorrectOldValue.replace('error:', 'fatal:')),
   failure(incorrectOldValue.replace('refs/remotes/', 'refs/heads/')),
   failure(mismatch.replace('refs/remotes/', 'refs/heads/')),
   failure("error: cannot lock ref 'refs/remotes/origin/topic': File exists"),
