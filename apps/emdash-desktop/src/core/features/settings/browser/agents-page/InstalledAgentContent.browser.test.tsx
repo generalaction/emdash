@@ -4,16 +4,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render } from 'vitest-browser-react';
 import { page } from 'vitest/browser';
+import { getAgentsClient } from '@core/features/agents/api/browser/client';
 import { useAgentSettings } from '@core/features/agents/api/browser/use-agent-settings';
 import type { ProviderCustomConfig } from '@core/primitives/app-settings/api';
 import { InstalledAgentContent } from './InstalledAgentContent';
 
-const mocks = vi.hoisted(() => ({ getAgentsClient: vi.fn() }));
-
-vi.mock('@core/features/agents/api/browser/client', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  getAgentsClient: mocks.getAgentsClient,
-}));
+vi.mock('@core/features/agents/api/browser/client', { spy: true });
 
 afterEach(async () => {
   await cleanup();
@@ -29,7 +25,6 @@ async function renderForm(initial: ProviderCustomConfig) {
     <InstalledAgentContent
       storedConfig={storedConfig}
       isOverridden={isOverridden}
-      isLoading={false}
       update={update}
       reset={reset}
     />
@@ -60,17 +55,17 @@ async function renderConnectedForm(initial: ProviderCustomConfig) {
     if (writes.push(config) === 1) await firstRefresh;
     return ok();
   };
-  mocks.getAgentsClient.mockResolvedValue({
+  vi.mocked(getAgentsClient).mockResolvedValue({
     getSettings: async () => ok({ value: stored, defaults: {}, overrides: stored }),
     updateSettings,
-  });
+  } as never);
   function ConnectedForm() {
     const settings = useAgentSettings('codex', LOCAL_HOST_REF);
+    if (!settings.value) return null;
     return (
       <InstalledAgentContent
         storedConfig={settings.value}
         isOverridden={settings.isOverridden}
-        isLoading={settings.isLoading}
         update={settings.update}
         reset={settings.reset}
       />

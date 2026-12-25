@@ -34,9 +34,9 @@ const FieldTooltip: React.FC<{ content: string }> = ({ content }) => (
 );
 
 export interface InstalledAgentContentProps {
-  storedConfig: ProviderCustomConfig | undefined;
+  /** The settings as read; render the form only once they have been. */
+  storedConfig: ProviderCustomConfig;
   isOverridden: boolean;
-  isLoading: boolean;
   update: (
     cfg: ProviderCustomConfig,
     opts?: { onSuccess?: () => void; onError?: (e: unknown) => void }
@@ -47,10 +47,10 @@ export interface InstalledAgentContentProps {
   ) => void;
 }
 
-function makeDefaultValues(cfg: ProviderCustomConfig | undefined) {
+function makeDefaultValues(cfg: ProviderCustomConfig) {
   return {
-    extraArgs: cfg?.extraArgs ?? '',
-    envEntries: cfg?.env
+    extraArgs: cfg.extraArgs ?? '',
+    envEntries: cfg.env
       ? (Object.entries(cfg.env).map(([key, value]) => ({
           key,
           value,
@@ -67,7 +67,6 @@ function editedFields(cfg: ProviderCustomConfig | undefined) {
 export const InstalledAgentContent = observer(function InstalledAgentContent({
   storedConfig,
   isOverridden,
-  isLoading,
   update,
   reset,
 }: InstalledAgentContentProps) {
@@ -88,7 +87,6 @@ export const InstalledAgentContent = observer(function InstalledAgentContent({
   // Re-sync the form when the config changes elsewhere. A save of this form coming back must not
   // re-sync: the user may have typed more since, and blank rows are not stored.
   useEffect(() => {
-    if (isLoading) return;
     const stored = editedFields(storedConfig);
     const ownSave = ownSaves.current.findIndex((save) => isDeepEqual(save, stored));
     ownSaves.current = ownSave === -1 ? [] : ownSaves.current.slice(ownSave + 1);
@@ -96,7 +94,7 @@ export const InstalledAgentContent = observer(function InstalledAgentContent({
     const next = makeDefaultValues(storedConfig);
     form.setFieldValue('extraArgs', next.extraArgs);
     form.setFieldValue('envEntries', next.envEntries);
-  }, [isLoading, storedConfig, form]);
+  }, [storedConfig, form]);
 
   const commit = useCallback(
     (entries?: EnvironmentVariableEntry[]) => {
@@ -122,7 +120,7 @@ export const InstalledAgentContent = observer(function InstalledAgentContent({
         });
       } else {
         const config: ProviderCustomConfig = {
-          ...(storedConfig ?? {}),
+          ...storedConfig,
           extraArgs: extraArgs.trim() || undefined,
           env: Object.keys(envRecord).length > 0 ? envRecord : undefined,
         };
