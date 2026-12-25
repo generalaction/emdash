@@ -1,8 +1,8 @@
+import type { ProjectViewState } from '@core/features/projects/contributions/mementos';
+import type { MementoHandle } from '@core/primitives/mementos/browser';
 import { observable, reaction } from 'mobx';
 import type * as React from 'react';
 import { describe, expect, it } from 'vitest';
-import type { ProjectViewState } from '@core/features/projects/contributions/mementos';
-import type { MementoHandle } from '@core/primitives/mementos/browser';
 import { ProjectViewStore } from './project-view';
 
 const shiftClick = { shiftKey: true } as unknown as React.MouseEvent;
@@ -130,7 +130,6 @@ function createHandle(): MementoHandle<ProjectViewState> {
       return value;
     },
     ready: Promise.resolve(),
-    isPending: false,
     hasStoredValue: true,
     read: () => value,
     update: (next) => {

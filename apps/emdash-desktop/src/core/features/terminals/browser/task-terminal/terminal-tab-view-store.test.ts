@@ -1,6 +1,3 @@
-import { toast } from '@emdash/ui/react/primitives';
-import { observable, runInAction } from 'mobx';
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TaskTerminalSelectionState } from '@core/features/tasks/contributions/mementos';
 import { terminalRegistry } from '@core/features/terminals/api/browser/stores/terminal-registry';
 import type {
@@ -11,6 +8,9 @@ import { TerminalTabViewStore } from '@core/features/terminals/api/browser/task-
 import type { MementoHandle } from '@core/primitives/mementos/browser';
 import { handle } from '@core/primitives/mementos/browser/testing';
 import type { Terminal } from '@core/primitives/terminals/api';
+import { toast } from '@emdash/ui/react/primitives';
+import { observable, runInAction } from 'mobx';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 function makeTerminal(id: string, name = 'Terminal 1'): TerminalStore {
   return {

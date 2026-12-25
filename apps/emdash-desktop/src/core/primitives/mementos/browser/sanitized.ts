@@ -36,10 +36,6 @@ class SanitizedMementoHandle<TValue, TDependencies> implements MementoHandle<TVa
     return this.handle.ready;
   }
 
-  get isPending(): boolean {
-    return this.handle.isPending;
-  }
-
   get hasStoredValue(): boolean {
     return this.handle.hasStoredValue;
   }

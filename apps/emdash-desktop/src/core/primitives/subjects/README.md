@@ -79,5 +79,6 @@ Subjects are identity values, not domain objects. Do not add:
 Lifecycle operations consume subjects. For example,
 `MementoClient.deleteBySubject(taskSubject({ taskId }))` removes every memento
 owned by that task, regardless of which features defined those mementos.
-For bulk maintenance, `deleteOrphans(taskSubject.kind, validEncodedKeys)` removes
-state for domain entities that no longer exist.
+For bulk maintenance, the mementos wire procedure
+`deleteOrphans({ kind, validKeys })` removes state for domain entities that no
+longer exist.

@@ -1,19 +1,13 @@
-import { defineVersionedSchema } from '@emdash/core/primitives/versioned-schema/api';
-import { createTestWire, type TestWire } from '@emdash/wire/testing';
-import { reaction } from 'mobx';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { z } from 'zod';
 import { defineChromeStore } from '@core/primitives/chrome-stores/api';
 import { createChromeStore } from '@core/primitives/chrome-stores/browser';
 import { defineMemento, mementosWireContract } from '@core/primitives/mementos/api';
 import { MementoClient } from '@core/primitives/mementos/browser/memento-client';
 import { defineSubject } from '@core/primitives/subjects/api';
-import { MementoService } from '@core/services/mementos/node/memento-service';
-import {
-  MementoPersistenceService,
-  mementosSqliteStore,
-} from '@core/services/mementos/node/persistence';
-import { createMementosWireController } from '@core/services/mementos/node/wire-controller';
+import { defineVersionedSchema } from '@emdash/core/primitives/versioned-schema/api';
+import { reaction } from 'mobx';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+import { createSetup } from './testing/memento-setup';
 
 const taskSubject = defineSubject({
   kind: 'task',
@@ -229,22 +223,3 @@ describe('createChromeStore', () => {
     expect(store.state.sidebarCollapsed).toBe(false);
   });
 });
-
-async function createSetup(cleanups: Array<() => Promise<void>>): Promise<{
-  client: MementoClient;
-  persistence: MementoPersistenceService;
-  service: MementoService;
-  wire: TestWire<typeof mementosWireContract>;
-}> {
-  const handle = await mementosSqliteStore.openTemp();
-  const persistence = new MementoPersistenceService(handle);
-  const service = new MementoService({ persistence });
-  const wire = createTestWire(mementosWireContract, createMementosWireController(service));
-  const client = new MementoClient(wire.client, { registerBeforeUnload: false });
-  cleanups.push(async () => {
-    await client.dispose();
-    await wire.dispose();
-    await service.dispose();
-  });
-  return { client, persistence, service, wire };
-}

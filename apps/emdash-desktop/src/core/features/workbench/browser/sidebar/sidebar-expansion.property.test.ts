@@ -1,3 +1,10 @@
+import { taskViewDef } from '@core/features/tasks/contributions/views';
+import {
+  workbenchSidebarMemento,
+  type WorkbenchSidebarState,
+} from '@core/features/workbench/contributions/mementos';
+import type { MementoHandle } from '@core/primitives/mementos/browser';
+import type { NavigationEvent } from '@core/primitives/navigation/browser/navigation-store';
 // Law (model-based): for every sequence of user toggles and task navigations, only user toggles
 // change the persisted expansion; a user-initiated task traversal (direct or history) reveals its
 // project for the session only; startup restore, view-sourced and refinement navigations and pinned
@@ -11,13 +18,6 @@
 import { createEmitter } from '@emdash/shared';
 import fc from 'fast-check';
 import { describe, expect, it, vi } from 'vitest';
-import { taskViewDef } from '@core/features/tasks/contributions/views';
-import {
-  workbenchSidebarMemento,
-  type WorkbenchSidebarState,
-} from '@core/features/workbench/contributions/mementos';
-import type { MementoHandle } from '@core/primitives/mementos/browser';
-import type { NavigationEvent } from '@core/primitives/navigation/browser/navigation-store';
 import { SidebarNavigationController } from './sidebar-navigation';
 import { SidebarStore } from './sidebar-store';
 
@@ -41,7 +41,6 @@ function mementoHandle(initial: WorkbenchSidebarState): MementoHandle<WorkbenchS
       return value;
     },
     ready: Promise.resolve(),
-    isPending: false,
     hasStoredValue: true,
     read: () => value,
     update: (next) => {

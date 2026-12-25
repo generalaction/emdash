@@ -1,3 +1,14 @@
+import {
+  DEFAULT_TRANSIENT_MAX_ENTRIES,
+  mementoKeyId,
+  mementosWireContract,
+  persistedMementosForSubjectKind,
+  type MementoCatalogEntry,
+  type MementoDef,
+  type MementoModelKey,
+  type MementoRow,
+} from '@core/primitives/mementos/api';
+import type { Subject, SubjectDef } from '@core/primitives/subjects/api';
 import { createScope, type Scope } from '@emdash/shared/concurrency';
 import type { ContractClient } from '@emdash/wire/rpc';
 import {
@@ -20,17 +31,6 @@ import {
   type IReactionDisposer,
 } from 'mobx';
 import type { z } from 'zod';
-import {
-  DEFAULT_TRANSIENT_MAX_ENTRIES,
-  mementoKeyId,
-  mementosWireContract,
-  persistedMementosForSubjectKind,
-  type MementoCatalogEntry,
-  type MementoDef,
-  type MementoModelKey,
-  type MementoRow,
-} from '@core/primitives/mementos/api';
-import type { Subject, SubjectDef } from '@core/primitives/subjects/api';
 
 // The mementos node integration test pulls this file into the node program
 // (no DOM lib), so `window` is declared structurally here; the runtime guards
@@ -51,16 +51,9 @@ type BoundMementoDef<TValue, TKind extends string> = MementoDef<
 >;
 type MementoUpdater<TValue> = TValue | ((current: TValue) => TValue);
 
-interface ModelLease {
-  readonly model: PersistentMementoModel;
-  readonly ready: Promise<void>;
-  release(): Promise<void>;
-}
-
 export interface MementoHandle<TValue> {
   readonly value: TValue;
   readonly ready: Promise<void>;
-  readonly isPending: boolean;
   readonly hasStoredValue: boolean;
   read(): TValue;
   update(next: MementoUpdater<TValue>): void;
@@ -141,18 +134,6 @@ export class MementoClient {
     return result.data.deleted;
   }
 
-  async deleteOrphans(kind: string, validKeys: readonly string[]): Promise<number> {
-    this.assertActive();
-    const valid = new Set(validKeys);
-    await this.discardPendingWhere(
-      (handle) => handle.subject.kind === kind && !valid.has(handle.subject.key)
-    );
-    const result = await this.wire.deleteOrphans({ kind, validKeys: [...validKeys] });
-    if (!result.success) throw new Error(result.error.message);
-    this.transient.deleteOrphans(kind, valid);
-    return result.data.deleted;
-  }
-
   async flush(): Promise<void> {
     const results = await Promise.allSettled(
       [...this.persistentHandles].map(async (handle) => await handle.flush())
@@ -193,18 +174,8 @@ export class MementoClient {
     if (flushError) throw flushError;
   }
 
-  acquirePersistentModel(key: MementoModelKey): ModelLease {
-    const model = new PersistentMementoModel(this.scope, this.remoteModel, key);
-    let released = false;
-    return {
-      model,
-      ready: model.ready,
-      release: async () => {
-        if (released) return;
-        released = true;
-        await model.dispose();
-      },
-    };
+  acquirePersistentModel(key: MementoModelKey): PersistentMementoModel {
+    return new PersistentMementoModel(this.scope, this.remoteModel, key);
   }
 
   createPersistentHandle<TValue>(
@@ -262,7 +233,7 @@ export class SubjectSpace<TKind extends string> {
   isHydrated = false;
 
   private readonly handles = new Map<string, MementoHandle<unknown>>();
-  private readonly prefetch: ModelLease[];
+  private readonly prefetch: PersistentMementoModel[];
   private released = false;
 
   constructor(
@@ -318,7 +289,7 @@ export class SubjectSpace<TKind extends string> {
     this.handles.clear();
     await Promise.all([
       ...handles.map(async (handle) => await handle.dispose()),
-      ...this.prefetch.map(async (lease) => await lease.release()),
+      ...this.prefetch.map(async (model) => await model.dispose()),
     ]);
   }
 }
@@ -335,32 +306,24 @@ class PersistentMementoModel {
   readonly ready: Promise<void>;
   value: MementoRow | null | undefined;
   private readonly scope: Scope;
-  private loading = true;
 
   constructor(parentScope: Scope, remoteModel: PersistentRemote, key: MementoModelKey) {
     this.scope = parentScope.child(`memento:${mementoKeyId(key)}`);
     this.member = remoteModel(key);
     this.view = optimistic(this.member.states.value);
-    makeObservable<this, 'loading'>(this, {
+    makeObservable(this, {
       value: observable.ref,
-      loading: observable,
-      isPending: computed,
     });
     observe(
       this.view,
       (snapshot) => {
         runInAction(() => {
           this.value = snapshot.value;
-          this.loading = snapshot.status === 'loading';
         });
       },
       { scope: this.scope }
     );
     this.ready = whenReady(this.view, { scope: this.scope }).then(() => undefined);
-  }
-
-  get isPending(): boolean {
-    return this.loading;
   }
 
   /**
@@ -373,7 +336,6 @@ class PersistentMementoModel {
     const current = snapshot(this.view);
     runInAction(() => {
       this.value = current.value;
-      this.loading = current.status === 'loading';
     });
   }
 
@@ -384,7 +346,7 @@ class PersistentMementoModel {
 
 class PersistentMementoHandle<TValue> implements MementoHandle<TValue> {
   readonly ready: Promise<void>;
-  private readonly lease: ModelLease;
+  private readonly model: PersistentMementoModel;
   private readonly parser: ParsedMementoValue<TValue>;
   private readonly debounceMs: number;
   private readonly now: () => number;
@@ -401,8 +363,8 @@ class PersistentMementoHandle<TValue> implements MementoHandle<TValue> {
     private readonly definition: MementoDef<TValue, SubjectDef<string, z.ZodType>>,
     options: { debounceMs: number; now: () => number; onError: (error: unknown) => void }
   ) {
-    this.lease = client.acquirePersistentModel(toModelKey(subject, definition.id));
-    this.ready = this.lease.ready;
+    this.model = client.acquirePersistentModel(toModelKey(subject, definition.id));
+    this.ready = this.model.ready;
     this.parser = new ParsedMementoValue(definition);
     this.debounceMs = options.debounceMs;
     this.now = options.now;
@@ -410,21 +372,16 @@ class PersistentMementoHandle<TValue> implements MementoHandle<TValue> {
     makeObservable<this, 'dirty'>(this, {
       dirty: observable.ref,
       value: computed,
-      isPending: computed,
       hasStoredValue: computed,
     });
   }
 
   get value(): TValue {
-    return this.dirty?.value ?? this.parser.parse(this.lease.model.value);
-  }
-
-  get isPending(): boolean {
-    return this.dirty !== undefined || this.lease.model.isPending;
+    return this.dirty?.value ?? this.parser.parse(this.model.value);
   }
 
   get hasStoredValue(): boolean {
-    return this.dirty !== undefined || this.lease.model.value != null;
+    return this.dirty !== undefined || this.model.value != null;
   }
 
   read(): TValue {
@@ -459,7 +416,7 @@ class PersistentMementoHandle<TValue> implements MementoHandle<TValue> {
       this.revision += 1;
     });
     await this.activeWrite?.catch(() => {});
-    const invocation = await this.lease.model.member.mutations.reset(undefined);
+    const invocation = await this.model.member.mutations.reset(undefined);
     if (!invocation.result.success) throw new Error(invocation.result.error.message);
     await invocation.settled;
   }
@@ -505,7 +462,7 @@ class PersistentMementoHandle<TValue> implements MementoHandle<TValue> {
       this.disposed = true;
       this.cancelTimer();
       this.client.unregisterPersistentHandle(this as PersistentMementoHandle<unknown>);
-      await this.lease.release();
+      await this.model.dispose();
     }
   }
 
@@ -514,14 +471,14 @@ class PersistentMementoHandle<TValue> implements MementoHandle<TValue> {
       // view.run applies the row as a synchronous optimistic patch; syncing
       // the mirror before dropping the local draft keeps the observable value
       // from flapping back to the stale row while the write is in flight.
-      const pendingResult = this.lease.model.view.run(
-        this.lease.model.member.mutations.save,
+      const pendingResult = this.model.view.run(
+        this.model.member.mutations.save,
         dirty.row,
         (_current, row) => row
       );
-      this.lease.model.syncFromView();
+      this.model.syncFromView();
       runInAction(() => {
-        const patchVisible = this.lease.model.value?.data === dirty.row.data;
+        const patchVisible = this.model.value?.data === dirty.row.data;
         if (this.dirty?.revision === dirty.revision && patchVisible) this.dirty = undefined;
       });
       const result = await pendingResult;
@@ -645,10 +602,6 @@ class TransientMementoStore {
     );
   }
 
-  deleteOrphans(kind: string, validKeys: ReadonlySet<string>): void {
-    this.deleteWhere((entry) => entry.subject.kind === kind && !validKeys.has(entry.subject.key));
-  }
-
   clear(): void {
     this.deleteWhere(() => true);
   }
@@ -681,7 +634,6 @@ class TransientMementoStore {
 
 class TransientMementoHandle<TValue> implements MementoHandle<TValue> {
   readonly ready = Promise.resolve();
-  readonly isPending = false;
   private disposed = false;
 
   constructor(

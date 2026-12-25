@@ -7,7 +7,6 @@ export function handle<T>(value: T, options: { hasStoredValue?: boolean } = {}):
       return current;
     },
     ready: Promise.resolve(),
-    isPending: false,
     hasStoredValue: options.hasStoredValue ?? true,
     read: () => current,
     update: (next) => {
