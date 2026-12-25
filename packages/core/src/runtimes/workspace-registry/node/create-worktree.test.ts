@@ -53,6 +53,26 @@ async function makeRepo(root: string, name: string): Promise<string> {
   return repoPath;
 }
 
+function contextWithGitHook(
+  repositoryPath: string,
+  hook: (args: string[]) => Promise<void> | void
+): RegistryGitContext {
+  const context = createRegistryGitContext();
+  return {
+    ...context,
+    exec: (cwd, options) => {
+      const inner = context.exec(cwd, options);
+      return {
+        ...inner,
+        exec: async (args, execOptions) => {
+          if (cwd === repositoryPath) await hook(args);
+          return inner.exec(args, execOptions);
+        },
+      };
+    },
+  };
+}
+
 /**
  * Seeds a bare "remote" carrying a PR-style ref (refs/pull/7/head) whose commit is not
  * on main, plus main itself. Returns the remote path and the PR head's OID.
@@ -365,27 +385,6 @@ describe('executeCreateWorktree stale registrations', () => {
     });
     expect(registrations()).toContain('locked offline drive');
   });
-
-
-  function contextWithGitHook(
-    repositoryPath: string,
-    hook: (args: string[]) => Promise<void> | void
-  ): RegistryGitContext {
-    const context = createRegistryGitContext();
-    return {
-      ...context,
-      exec: (cwd, options) => {
-        const inner = context.exec(cwd, options);
-        return {
-          ...inner,
-          exec: async (args, execOptions) => {
-            if (cwd === repositoryPath) await hook(args);
-            return inner.exec(args, execOptions);
-          },
-        };
-      },
-    };
-  }
 
   /** A context whose first cleanup (a `worktree` mutation besides add) waits on `race`. */
   function racingCleanup(race: () => unknown): RegistryGitContext {
