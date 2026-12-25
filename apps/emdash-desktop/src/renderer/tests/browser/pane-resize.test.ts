@@ -44,7 +44,6 @@ describe('PaneDimensionProvider', () => {
 
     const zeroHost = document.createElement('div');
     zeroHost.style.cssText = 'width: 0; height: 0';
-    document.body.append(zeroHost);
     const zeroRoot = createRoot(zeroHost);
     const zeroSink = createPaneDimensionSink();
     await act(async () => {
