@@ -9,8 +9,8 @@ import {
   type DeleteWorktreeExecution,
 } from './delete-worktree';
 import { createRegistryGitContext } from './git-context';
-import { exists, git } from './registry-test-support';
 import { WorktreeWriteLocks } from './git-schedule';
+import { exists, git } from './registry-test-support';
 
 // A `git worktree remove --force` that fails part-way (a busy or unwritable file) has already
 // deleted the worktree's admin entry, so the directory stays with a `.git` file git no longer

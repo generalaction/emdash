@@ -28,7 +28,6 @@ import { createWorkspaceRegistryController } from './controller';
 // (sessions + teardown), force-removes the artifact, optionally deletes the branch, and
 // unregisters — with no host-side dirty/unpushed refusals, and idempotent on absent ids.
 
-
 describe('workspace registry deleteWorktree', () => {
   let root: string;
   let handle: TempStoreHandle<WorkspaceRegistryDb>;

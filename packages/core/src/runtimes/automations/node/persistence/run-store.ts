@@ -294,4 +294,3 @@ function validateLimit(limit: number, label: string): void {
     throw new RangeError(`${label} must be a positive safe integer: ${limit}`);
   }
 }
-
