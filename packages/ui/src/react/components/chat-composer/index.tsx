@@ -11,7 +11,7 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Combobox } from '@/react/primitives/combobox/combobox';
 import { DropdownMenu } from '@/react/primitives/dropdown-menu';
 import { Popover } from '@/react/primitives/popover';
@@ -473,7 +473,7 @@ function ComposerAgentSelector({
 }: ComposerAgentSelectorProps) {
   const [open, setOpen] = useState(false);
   const selected = selectedId ? (options.find((o) => o.id === selectedId) ?? null) : null;
-  const groups = buildAgentGroups(options);
+  const groups = useMemo(() => buildAgentGroups(options), [options]);
   const isDisabled = disabled || locked;
 
   const triggerLabel = selected
@@ -500,6 +500,7 @@ function ComposerAgentSelector({
 
   return (
     <Combobox.Root
+      items={groups}
       value={selected ?? null}
       onValueChange={(item: ComposerAgentOption | null) => {
         if (!item || item.disabled) return;
@@ -525,11 +526,11 @@ function ComposerAgentSelector({
       <Combobox.Content className={composerThemeScope} style={{ minWidth: '11.25rem' }}>
         <Combobox.Input showTrigger={false} placeholder="Search agents…" />
         <Combobox.List>
-          {groups.map((group) =>
-            group.label ? (
-              <Combobox.Group key={group.label}>
-                <Combobox.Label>{group.label}</Combobox.Label>
-                {group.items.map((item) => (
+          {(group: AgentGroup) => (
+            <Combobox.Group key={group.label} items={group.items}>
+              {group.label && <Combobox.Label>{group.label}</Combobox.Label>}
+              <Combobox.Collection>
+                {(item: ComposerAgentOption) => (
                   <Combobox.Item key={item.id} value={item} disabled={item.disabled}>
                     {item.icon && <span style={{ flexShrink: 0 }}>{item.icon}</span>}
                     <span
@@ -544,26 +545,9 @@ function ComposerAgentSelector({
                       {item.name}
                     </span>
                   </Combobox.Item>
-                ))}
-              </Combobox.Group>
-            ) : (
-              group.items.map((item) => (
-                <Combobox.Item key={item.id} value={item} disabled={item.disabled}>
-                  {item.icon && <span style={{ flexShrink: 0 }}>{item.icon}</span>}
-                  <span
-                    style={{
-                      minWidth: 0,
-                      flex: '1 1 0%',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {item.name}
-                  </span>
-                </Combobox.Item>
-              ))
-            )
+                )}
+              </Combobox.Collection>
+            </Combobox.Group>
           )}
         </Combobox.List>
       </Combobox.Content>

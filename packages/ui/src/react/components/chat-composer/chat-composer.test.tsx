@@ -31,6 +31,29 @@ describe('ChatComposer', () => {
     expect(filled(await findByText('Intelligence'))).toBe(4);
   });
 
+  it('agent search filters the list', async () => {
+    const { findByPlaceholderText, getByRole, getAllByRole, queryByText } = render(
+      <ChatComposer
+        agentOptions={[
+          { id: 'claude', name: 'Claude', groupLabel: 'Installed' },
+          { id: 'codex', name: 'Codex', groupLabel: 'Installed' },
+          { id: 'gemini', name: 'Gemini', groupLabel: 'Not installed', disabled: true },
+        ]}
+        onAgentChange={() => {}}
+        onSubmit={() => {}}
+      />
+    );
+    fireEvent.click(getByRole('combobox', { name: 'Select agent' }));
+    const search = await findByPlaceholderText('Search agents…');
+    expect(getAllByRole('option')).toHaveLength(3);
+    fireEvent.change(search, { target: { value: 'cla' } });
+    await waitFor(() =>
+      expect(getAllByRole('option').map((option) => option.textContent)).toEqual(['Claude'])
+    );
+    expect(queryByText('Installed')).not.toBeNull();
+    expect(queryByText('Not installed')).toBeNull();
+  });
+
   it('identifies send and delete by queue position, not by repeated prompt text', () => {
     const send = vi.fn();
     const remove = vi.fn();
