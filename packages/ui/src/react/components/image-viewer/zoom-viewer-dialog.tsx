@@ -50,7 +50,10 @@ export interface ZoomViewerDialogProps {
  * Computes the scale at which the content fits the wrapper and centers on it.
  * Returns null when either element has no layout yet.
  */
-function fitContentToView(controls: ReactZoomPanPinchContentRef, animationTime = 0): number | null {
+export function fitContentToView(
+  controls: ReactZoomPanPinchContentRef,
+  animationTime = 0
+): number | null {
   const { wrapperComponent, contentComponent } = controls.instance;
   if (!wrapperComponent || !contentComponent) return null;
 
@@ -60,13 +63,8 @@ function fitContentToView(controls: ReactZoomPanPinchContentRef, animationTime =
 
   const scale = Math.min(
     MAX_INITIAL_ZOOM,
-    Math.max(
-      MIN_ZOOM,
-      Math.min(
-        wrapperComponent.offsetWidth / contentWidth,
-        wrapperComponent.offsetHeight / contentHeight
-      )
-    )
+    wrapperComponent.offsetWidth / contentWidth,
+    wrapperComponent.offsetHeight / contentHeight
   );
 
   controls.centerView(scale, animationTime);
@@ -74,9 +72,9 @@ function fitContentToView(controls: ReactZoomPanPinchContentRef, animationTime =
 }
 
 /** Derives dynamic zoom limits from the fit scale so small and huge content both zoom sensibly. */
-function zoomBoundsForFitScale(fitScale: number): ZoomBounds {
+export function zoomBoundsForFitScale(fitScale: number): ZoomBounds {
   return {
-    minScale: Math.max(MIN_ZOOM, fitScale * MIN_ZOOM_OUT_FACTOR),
+    minScale: Math.min(MIN_ZOOM, fitScale * MIN_ZOOM_OUT_FACTOR),
     maxScale: Math.min(MAX_ZOOM, Math.max(fitScale * MAX_ZOOM_IN_FACTOR, fitScale + 4)),
   };
 }

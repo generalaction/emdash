@@ -92,7 +92,11 @@ export class SearchService {
 
   initialize(): void {
     this.deps.tasks.on('task:created', (task) => void this.upsertTaskWithBranch(task));
-    this.deps.tasks.on('task:updated', (task) => void this.upsertTaskWithBranch(task));
+    this.deps.tasks.on('task:updated', (task) => {
+      // An archived task can still be renamed, and stays out of the index.
+      if (task.archivedAt) this.removeByType('task', task.id);
+      else void this.upsertTaskWithBranch(task);
+    });
     this.deps.tasks.on('task:archived', (taskId) => this.removeByType('task', taskId));
     this.deps.tasks.on('task:deleted', (taskId) => this.removeByType('task', taskId));
 

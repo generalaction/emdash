@@ -68,6 +68,7 @@ function makeDependencies(fixture: Fixture, disk: Set<string>) {
         deleteOrphans: async () => ok,
       }) as unknown as MementosRuntimeClient,
     logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() } as unknown as Logger,
+    hosts: { lease: () => {}, requireReady: () => ({ success: false }) as never },
     projects: { invalidate: async () => {} },
     pullRequests: { deleteProjectData: async () => {} },
     sessionCleanup: {

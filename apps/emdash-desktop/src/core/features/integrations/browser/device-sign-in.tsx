@@ -12,6 +12,9 @@ const BROWSER_OPEN_DELAY_SECONDS = 3;
 /** Completion waits for the user, so its call deadline outlasts the code's lifetime. */
 const COMPLETE_DEADLINE_MARGIN_SECONDS = 60;
 
+/** Controls that handle Enter themselves. */
+const ENTER_CONTROLS = 'button, a[href], input, textarea, select';
+
 type State =
   | { kind: 'starting' }
   | {
@@ -182,6 +185,13 @@ export function DeviceSignIn({
         event.preventDefault();
         void copyCode();
       } else if (event.key === 'Enter' || (modifier && event.key === 'r')) {
+        if (
+          event.key === 'Enter' &&
+          (event.defaultPrevented ||
+            (event.target instanceof Element && event.target.closest(ENTER_CONTROLS)))
+        ) {
+          return;
+        }
         event.preventDefault();
         openProvider();
       }

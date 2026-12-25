@@ -9,21 +9,27 @@
  */
 
 import { Show } from 'solid-js';
-import { IconCheck, IconCopy } from './icons';
+import { IconCheck, IconCopy, IconError } from './icons';
 import { createClipboard } from './use-clipboard';
 import { copyButtonInline, copyButtonOverlay } from './copy-button.css';
 
 export type CopyButtonProps = {
   text: string;
   variant: 'inline' | 'overlay';
-  /** aria-label prefix shown before 'Copy' / 'Copied'. Defaults to 'Copy'. */
+  /** aria-label, followed by the result of the last copy. Defaults to 'Copy'. */
   label?: string;
 };
 
 export function CopyButton(props: CopyButtonProps) {
-  const { copied, copy } = createClipboard();
+  const { copied, failed, copy } = createClipboard();
   const label = () => props.label ?? 'Copy';
-  const ariaLabel = () => (copied() ? `${label()} — copied` : label());
+  const ariaLabel = () =>
+    copied() ? `${label()} — copied` : failed() ? `${label()} — failed` : label();
+  const icon = () => (
+    <Show when={copied()} fallback={failed() ? <IconError /> : <IconCopy />}>
+      <IconCheck />
+    </Show>
+  );
 
   if (props.variant === 'overlay') {
     return (
@@ -33,9 +39,7 @@ export function CopyButton(props: CopyButtonProps) {
         aria-label={ariaLabel()}
         onClick={() => copy(props.text)}
       >
-        <Show when={copied()} fallback={<IconCopy />}>
-          <IconCheck />
-        </Show>
+        {icon()}
       </button>
     );
   }
@@ -47,10 +51,8 @@ export function CopyButton(props: CopyButtonProps) {
       aria-label={ariaLabel()}
       onClick={() => copy(props.text)}
     >
-      <Show when={copied()} fallback={<IconCopy />}>
-        <IconCheck />
-      </Show>
-      <span>{copied() ? 'Copied' : 'Copy'}</span>
+      {icon()}
+      <span>{copied() ? 'Copied' : failed() ? 'Copy failed' : 'Copy'}</span>
     </button>
   );
 }

@@ -96,14 +96,6 @@ const ALLOWLIST = new Set([
   'is_draft',
   'exit_code',
   'setting',
-  'severity',
-  'component',
-  'action',
-  'user_action',
-  'operation',
-  'endpoint',
-  'session_errors',
-  'error_timestamp',
   'schema_version',
   'provider',
   'source',
@@ -155,7 +147,7 @@ const ALLOWLIST = new Set([
   'long_task_total_ms',
   'inp_ms',
 ]);
-const ALLOWED = ['view', 'trigger', 'project_id', 'task_id', 'severity', 'action', 'exit_code'];
+const ALLOWED = ['view', 'trigger', 'project_id', 'task_id', 'exit_code'];
 const UNKNOWN = ['email', 'path', 'prompt', 'token', 'cwd'];
 const EVENTS = ['task_created', 'task_deleted', 'project_added', 'setting_changed', 'app_closed'];
 

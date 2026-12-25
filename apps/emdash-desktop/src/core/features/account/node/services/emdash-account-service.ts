@@ -103,7 +103,8 @@ export class EmdashAccountService implements Hookable<AccountServiceHooks> {
   /**
    * Only EMDASH_SIGN_IN_PROVIDER signs in to (or creates) an Emdash account; other
    * providers are linked once signed in. `accountId` reconnects that integration
-   * account; a token for another identity is not saved.
+   * account; a token for another identity is not saved. The session is saved first, so a provider
+   * token that cannot be stored leaves the user signed in and is reported as `providerTokenWarning`.
    */
   async signIn(
     provider: string = EMDASH_SIGN_IN_PROVIDER.id,
@@ -127,12 +128,6 @@ export class EmdashAccountService implements Hookable<AccountServiceHooks> {
               new Date().toISOString()
             )
           )
-            .andThen(
-              async () =>
-                await ResultUtil.fromAsync(
-                  this.providerTokenDispatcher.dispatchOptional(exchange.providerToken, options)
-                )
-            )
             .tap(() =>
               this._hooks.callHookBackground(
                 'accountChanged',
@@ -141,7 +136,16 @@ export class EmdashAccountService implements Hookable<AccountServiceHooks> {
                 exchange.user.email
               )
             )
-            .map(() => ({ user: exchange.user }))
+            .andThen(async () => {
+              const dispatched = await this.providerTokenDispatcher.dispatchOptional(
+                exchange.providerToken,
+                options
+              );
+              return ok<SignInResult>({
+                user: exchange.user,
+                ...(dispatched.success ? {} : { providerTokenWarning: dispatched.error.message }),
+              });
+            })
       );
   }
 

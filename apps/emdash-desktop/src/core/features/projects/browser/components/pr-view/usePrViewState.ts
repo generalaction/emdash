@@ -25,11 +25,12 @@ export function usePrViewState(projectId: string, repositoryUrl: string, provide
   const [refreshError, setRefreshError] = useState<string | null>(null);
 
   useEffect(() => {
+    // `set` merges, so a cleared filter must be passed as undefined.
     const filters: PullRequestFilters = {
       status: statusFilter,
-      ...(selectedAuthorUserId ? { authorUserIds: [selectedAuthorUserId] } : {}),
-      ...(selectedLabelNames.length > 0 ? { labelNames: selectedLabelNames } : {}),
-      ...(selectedAssigneeUserId ? { assigneeUserIds: [selectedAssigneeUserId] } : {}),
+      authorUserIds: selectedAuthorUserId ? [selectedAuthorUserId] : undefined,
+      labelNames: selectedLabelNames.length > 0 ? selectedLabelNames : undefined,
+      assigneeUserIds: selectedAssigneeUserId ? [selectedAssigneeUserId] : undefined,
     };
     listView.filter?.set(filters);
   }, [listView, selectedAssigneeUserId, selectedAuthorUserId, selectedLabelNames, statusFilter]);

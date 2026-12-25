@@ -1,22 +1,27 @@
 import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
-import type { McpServer } from '@emdash/core/primitives/mcp/api';
+import type { McpCatalogEntry, McpServer } from '@emdash/core/primitives/mcp/api';
 import { err, ok } from '@emdash/shared';
 import { toast } from '@emdash/ui/react/primitives';
 import { defineContract } from '@emdash/wire/rpc';
-import { cell, expose } from '@emdash/wire/state';
+import { cell, expose, type Readable } from '@emdash/wire/state';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { getMcpClient } from '@core/features/mcp/api/browser/client';
 import { seedSliceWire } from '@core/primitives/wire/browser/testing';
 import { mcpContract, mcpDomain } from '../api';
+import { McpCard } from './components/McpCard';
+import { McpServersList } from './components/McpServersList';
 import { useMcps } from './components/useMcps';
 import {
   resetInstalledMcpServersLiveModelForTests,
   useInstalledMcpServersLiveModel,
 } from './live-model-hooks';
+import { McpServerIcon } from './mcpIcons';
+
+vi.mock('@core/manifests/browser/modal-api', () => ({ useOpenModal: () => vi.fn() }));
 
 // Done-proof for the core wire seam: the mcp slice's client and live-model
 // hook run unmodified against a fake controller impl seeded through
@@ -32,9 +37,19 @@ function fakeServer(name: string): McpServer {
 // def, exactly as production mounts slice contracts in the desktop wire.
 const nestedMcpContract = defineContract({ [mcpDomain]: mcpContract })[mcpDomain];
 
+const asana: McpCatalogEntry = {
+  key: 'asana',
+  name: 'Asana',
+  description: 'Asana tasks',
+  docsUrl: 'https://example.com/asana',
+  defaultConfig: { command: 'npx' },
+  credentialKeys: [],
+};
+
 describe('mcp slice through the wire seam', () => {
   const servers = cell<McpServer[]>([fakeServer('context7')]);
   const savedInputs: unknown[] = [];
+  let openServers: () => Promise<Readable<McpServer[]>>;
   let handle: { dispose: () => Promise<void> };
   let container: HTMLDivElement;
   let root: Root;
@@ -42,8 +57,9 @@ describe('mcp slice through the wire seam', () => {
   beforeEach(() => {
     savedInputs.length = 0;
     servers.set([fakeServer('context7')]);
+    openServers = async () => servers;
     handle = seedSliceWire(mcpDomain, mcpContract, {
-      servers: expose(nestedMcpContract.servers, { list: servers }),
+      servers: expose(nestedMcpContract.servers, { list: () => openServers() }),
       saveServer: async (input: unknown) => {
         savedInputs.push(input);
         return ok(undefined);
@@ -101,6 +117,84 @@ describe('mcp slice through the wire seam', () => {
       notify.mockRestore();
       queries.clear();
     }
+  });
+
+  it('shows an error when installed servers fail to load', async () => {
+    openServers = async () => {
+      throw new Error('Host disconnected');
+    };
+    const queries = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
+    queries.setQueryData(['mcp', 'catalog'], [{ ...asana, key: 'context7', name: 'Context7' }]);
+    queries.setQueryData(['agents', 'status', 'local'], []);
+    function Servers() {
+      const mcp = useMcps(LOCAL_HOST_REF);
+      return (
+        <McpServersList
+          mcp={{ ...mcp, isLoading: mcp.installedError === undefined && !mcp.installed.length }}
+          host={LOCAL_HOST_REF}
+          drawerMode={null}
+          onDrawerModeChange={() => {}}
+        />
+      );
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          <QueryClientProvider client={queries}>
+            <Servers />
+          </QueryClientProvider>
+        );
+      });
+      await expect.element(page.getByText('Could not load MCP servers.')).toBeVisible();
+      expect(container.textContent).not.toContain('Recommended');
+
+      openServers = async () => servers;
+      await page.getByRole('button', { name: 'Retry' }).click();
+      await expect.element(page.getByText('Added')).toBeVisible();
+      expect(container.textContent).not.toContain('Recommended');
+    } finally {
+      queries.clear();
+    }
+  });
+
+  it('Enter on the docs button does not open the drawer', async () => {
+    const onAdd = vi.fn();
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    try {
+      await act(async () =>
+        root.render(<McpCard catalogEntry={asana} providers={[]} onAdd={onAdd} />)
+      );
+      container.querySelector<HTMLElement>('[aria-label="View Asana docs"]')!.focus();
+      await userEvent.keyboard('{Enter}');
+
+      expect(open).toHaveBeenCalledWith(asana.docsUrl, '_blank', 'noopener,noreferrer');
+      expect(onAdd).not.toHaveBeenCalled();
+      // One tab stop per action, so there is no wrapper whose click reaches the card.
+      expect(container.querySelectorAll('button')).toHaveLength(2);
+
+      container.querySelector<HTMLElement>('[role="button"]')!.focus();
+      await userEvent.keyboard('{Enter}');
+      expect(onAdd).toHaveBeenCalledExactlyOnceWith(asana);
+    } finally {
+      open.mockRestore();
+    }
+  });
+
+  it('renders the catalog icon for a known server', async () => {
+    await act(async () =>
+      root.render(
+        <>
+          <McpServerIcon name="Asana" iconKey="asana" />
+          <McpServerIcon name="Unknown" iconKey="mcp_default" />
+        </>
+      )
+    );
+
+    const [known, fallback] = [...container.querySelectorAll('svg')].map((svg) => svg.outerHTML);
+    expect(fallback).toBeTruthy();
+    expect(known).toBeTruthy();
+    expect(known).not.toBe(fallback);
   });
 
   it('streams live-model updates into the slice hook', async () => {

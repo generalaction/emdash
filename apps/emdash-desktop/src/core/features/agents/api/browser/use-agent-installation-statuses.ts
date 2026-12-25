@@ -192,14 +192,14 @@ export function useAgentInstallationStatuses(host: HostRef) {
     ...query,
     install: installMutation.mutate,
     update: updateMutation.mutate,
-    uninstall: uninstallMutation.mutate,
+    uninstall: uninstallMutation.mutateAsync,
     installFailures: installFailureMap.failures,
     updateFailures: updateFailureMap.failures,
     dismissInstallFailure: installFailureMap.clearFailure,
     dismissUpdateFailure: updateFailureMap.clearFailure,
     setUsedInstallation: setUsedMutation.mutateAsync,
-    refreshLatestVersion: refreshLatestMutation.mutate,
-    probeAll: probeAllMutation.mutate,
+    refreshLatestVersion: refreshLatestMutation.mutateAsync,
+    probeAll: probeAllMutation.mutateAsync,
     isInstalling: installMutation.isPending,
     isUpdating: updateMutation.isPending,
     isUninstalling: uninstallMutation.isPending,
@@ -227,6 +227,7 @@ export type HostDependencyInstallation = {
   updateFailure: DependencyOperationFailure | null;
   install(method: InstallMethod, elevate?: boolean): Promise<void>;
   update(method?: InstallMethod, elevate?: boolean): Promise<void>;
+  /** Rejects when it fails, like `refresh`; both settle even after the caller unmounts. */
   uninstall(method?: InstallMethod): Promise<void>;
   dismissInstallFailure(): void;
   dismissUpdateFailure(): void;
@@ -313,10 +314,9 @@ export function useAgentInstallationStatus(
   );
 
   const uninstall = useCallback(
-    (method?: InstallMethod) =>
-      new Promise<void>((resolve) => {
-        uninstallMutate({ id: id as AgentProviderId, method }, { onSettled: () => resolve() });
-      }),
+    async (method?: InstallMethod) => {
+      await uninstallMutate({ id: id as AgentProviderId, method });
+    },
     [uninstallMutate, id]
   );
 
@@ -325,19 +325,10 @@ export function useAgentInstallationStatus(
     [setUsedInstallation, id]
   );
 
-  const refresh = useCallback(
-    () =>
-      new Promise<void>((resolve) => {
-        probeAll(undefined, { onSettled: () => resolve() });
-      }),
-    [probeAll]
-  );
+  const refresh = useCallback(() => probeAll(), [probeAll]);
 
   const fetchLatestVersion = useCallback(
-    () =>
-      new Promise<void>((resolve) => {
-        refreshLatestVersion(id, { onSettled: () => resolve() });
-      }),
+    () => refreshLatestVersion(id),
     [refreshLatestVersion, id]
   );
 

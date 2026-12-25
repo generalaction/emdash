@@ -1,4 +1,3 @@
-import { emdashConfigSchema } from '@emdash/core/primitives/emdash-config/api';
 import type { HostRef } from '@emdash/core/primitives/host/api';
 import { hostFileRef } from '@emdash/core/primitives/path/api';
 import type { AutomationDeployment } from '@emdash/core/runtimes/automations/api';
@@ -15,7 +14,6 @@ import { projectSettings } from '@core/services/app-db/node/schema';
 
 type DeploymentProjectSettings = {
   baseRemote: string | null;
-  preservePatterns: string[];
   pushRemote: string | null;
   stalePushRemote: string | null;
 };
@@ -111,7 +109,8 @@ async function buildAutomationDeploymentOnce(
         repository: hostFileRef(projectHost, hostPathFromNative(project.path)),
         worktreePoolPath: hostPathFromNative(pool.data),
         baseRemote,
-        preservePatterns: settings.preservePatterns,
+        // The host resolves its own patterns when it creates the worktree.
+        preservePatterns: [],
         git: {
           kind: 'create-branch',
           fromBranch: taskWorkspace.git.fromBranch,
@@ -124,7 +123,7 @@ async function buildAutomationDeploymentOnce(
         repository: hostFileRef(projectHost, hostPathFromNative(project.path)),
         worktreePoolPath: hostPathFromNative(pool.data),
         baseRemote,
-        preservePatterns: settings.preservePatterns,
+        preservePatterns: [],
         git: { kind: 'use-branch', branchName: taskWorkspace.git.branchName },
       };
     } else {
@@ -203,7 +202,10 @@ async function buildAutomationDeploymentOnce(
 function runtimeUnavailable(error: unknown): AutomationDefinitionError {
   return {
     type: 'runtime-unavailable',
-    message: error instanceof Error ? error.message : String(error),
+    message:
+      typeof error === 'object' && error !== null && 'message' in error
+        ? String(error.message)
+        : String(error),
   };
 }
 
@@ -219,21 +221,16 @@ async function loadDeploymentProjectSettings(
   project: Project
 ): Promise<DeploymentProjectSettings> {
   const [row] = await dependencies.db
-    .select({
-      base: projectSettings.baseProjectSettingsJson,
-      shareable: projectSettings.shareableProjectSettingsJson,
-    })
+    .select({ base: projectSettings.baseProjectSettingsJson })
     .from(projectSettings)
     .where(eq(projectSettings.projectId, project.id))
     .limit(1);
 
   const facts = await dependencies.getRepoFacts(project);
   let stored = {};
-  let preservePatterns: string[] = [];
   if (row) {
     try {
       stored = storedGitSettingsFromRow(row.base, facts);
-      preservePatterns = emdashConfigSchema.parse(JSON.parse(row.shareable)).preservePatterns ?? [];
     } catch {
       stored = {};
     }
@@ -247,7 +244,6 @@ async function loadDeploymentProjectSettings(
   );
   return {
     baseRemote: effective.baseRemote.value,
-    preservePatterns,
     pushRemote: effective.pushRemote.value,
     stalePushRemote:
       effective.pushRemote.provenance.kind === 'broken-setting'

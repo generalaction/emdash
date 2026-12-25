@@ -42,7 +42,8 @@ export class AppDbKeyValueStore<TSchema extends Record<string, unknown>> {
     try {
       await this.write(key, value);
     } catch (error) {
-      this.logger?.error('Failed to set KV', { key, value, error });
+      // Not the value: it can be user content, such as the prompt library.
+      this.logger?.error('Failed to set KV', { key, error });
     }
   }
 

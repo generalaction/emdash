@@ -212,6 +212,11 @@ export const linkFragment = style({
   cursor: 'pointer',
 });
 
+export const strikeFragment = style({ textDecorationLine: 'line-through' });
+
+/** Declared after linkFragment, whose underline it keeps. */
+export const strikeLinkFragment = style({ textDecorationLine: 'underline line-through' });
+
 export const bulletColor = style({ color: vars.fgMuted });
 
 export const quoteRailBar = style({

@@ -12,7 +12,7 @@ export const ManualForwardButton = observer(function ManualForwardButton() {
   const disabledReason = projectAvailabilityUi.getLiveActionDisabledReason(taskView.projectId);
 
   return (
-    <Dialog.Root open={open} onOpenChange={(next) => !disabledReason && setOpen(next)}>
+    <Dialog.Root open={open} onOpenChange={(next) => setOpen(next && !disabledReason)}>
       <Tooltip.Root>
         <Tooltip.Trigger
           render={

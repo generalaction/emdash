@@ -23,6 +23,8 @@
 import type {
   BlockContent,
   DefinitionContent,
+  FootnoteDefinition,
+  FootnoteReference,
   Heading,
   Image,
   InlineCode,
@@ -207,8 +209,20 @@ function phrasingsToRuns(
         break;
       }
 
+      case 'footnoteReference': {
+        runs.push({
+          kind: 'text',
+          text: footnoteMarker(node),
+          bold: opts.bold,
+          italic: opts.italic,
+          strike: opts.strike,
+          href: opts.href,
+        } satisfies InlineText);
+        break;
+      }
+
       default:
-        // Ignore unknown inline node types (footnote references, …)
+        // Ignore unknown inline node types
         break;
     }
   }
@@ -245,9 +259,14 @@ function mergeAdjacentTextRuns(runs: InlineRun[]): InlineRun[] {
 /** Longest number that fits into the indent of a list item, such as `100.`. */
 const MAX_MARKER_LENGTH = 4;
 
-/** Puts a list number into the text, where the margin has no place for it. */
+/** Puts a list number or footnote marker into the text, where the margin has no place for it. */
 function withInlineNumber(marker: string, runs: InlineRun[]): InlineRun[] {
   return [{ kind: 'text', text: `${marker} ` }, ...runs];
+}
+
+/** The same text marks a footnote's reference and the start of its note. */
+function footnoteMarker(node: FootnoteReference | FootnoteDefinition): string {
+  return `[${node.label ?? node.identifier}]`;
 }
 
 /** Checkbox of a task list item (`- [x]`), undefined for other items. */
@@ -407,6 +426,27 @@ function blockToBlocks(
         kind: 'rule',
         id: nextId(),
       } satisfies RuleBlock);
+      break;
+    }
+
+    case 'footnoteDefinition': {
+      const marker = footnoteMarker(node);
+      const inner = node.children.flatMap((child) =>
+        blockToBlocks(child, messageId, counter, depth, inQuote)
+      );
+      const [first] = inner;
+      if (first?.kind === 'prose' && first.marker === undefined) {
+        first.runs = mergeAdjacentTextRuns(withInlineNumber(marker, first.runs));
+      } else {
+        blocks.push({
+          kind: 'prose',
+          id: nextId(),
+          variant: inQuote ? 'quote' : 'body',
+          runs: [{ kind: 'text', text: marker }],
+          depth,
+        } satisfies ProseBlock);
+      }
+      blocks.push(...inner);
       break;
     }
 

@@ -1,6 +1,7 @@
 import { err, ok } from '@emdash/shared';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  accountsForRemoteUrl,
   ensureForgeRepository,
   linkRemoteAndPublish,
   type ForgeRepositoryRequest,
@@ -57,6 +58,34 @@ function fakeRepository(initial: Record<string, string> = {}) {
       }),
   };
 }
+
+describe('accountsForRemoteUrl', () => {
+  const account = (providerId: string, accountId: string, host?: string) => ({
+    providerId,
+    accountId,
+    host,
+    isDefault: false,
+    displayName: accountId,
+  });
+  const accounts = [
+    account('github', 'gh', 'github.com'),
+    account('github', 'gh-legacy'),
+    account('github', 'ghe', 'git.example.com'),
+    account('gitlab', 'gl', 'gitlab.com'),
+  ];
+
+  it.each([
+    ['https://github.com/acme/repo.git', ['gh', 'gh-legacy']],
+    ['git@github.com:acme/repo.git', ['gh', 'gh-legacy']],
+    ['https://git.example.com/acme/repo', ['ghe']],
+    ['https://gitlab.com/group/sub/repo', ['gl']],
+    ['https://github.com.example.org/acme/repo', []],
+    ['file:///srv/git/repo.git', []],
+    ['', []],
+  ])('offers only accounts of the host of %j', (url, expected) => {
+    expect(accountsForRemoteUrl(accounts, url).map((a) => a.accountId)).toEqual(expected);
+  });
+});
 
 describe('linkRemoteAndPublish', () => {
   it('continues to fetch and publish when addRemote succeeded but the remote list refresh timed out', async () => {

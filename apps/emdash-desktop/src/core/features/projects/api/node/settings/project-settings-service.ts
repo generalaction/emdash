@@ -140,6 +140,26 @@ export class ProjectSettingsService implements Hookable<ProjectSettingsHooks> {
         : undefined;
     if (project && !project.success) return project;
 
+    // The writes below are separate, so one can fail after another was stored. Observers must
+    // reload in that case too.
+    let stored = false;
+    try {
+      const written = await this.writeProjectSettings(projectId, patch, project?.data, () => {
+        stored = true;
+      });
+      if (!written.success) return written;
+      return await this.getProjectSettingsPage(projectId);
+    } finally {
+      if (stored) this.emitSettingsChanged(projectId);
+    }
+  }
+
+  private async writeProjectSettings(
+    projectId: string,
+    patch: ProjectSettingsDomainPatch,
+    project: ProjectProvider | undefined,
+    onStored: () => void
+  ): Promise<Result<void, ProjectSettingsError>> {
     if (
       patch.gitIdentity ||
       patch.integrationAccounts ||
@@ -153,6 +173,7 @@ export class ProjectSettingsService implements Hookable<ProjectSettingsHooks> {
           : {}),
       });
       if (!durable.success) return durable;
+      onStored();
     }
 
     const personalPatch = {
@@ -161,28 +182,26 @@ export class ProjectSettingsService implements Hookable<ProjectSettingsHooks> {
       ...patch.environment?.personal,
     };
     if (Object.keys(personalPatch).length > 0) {
-      if (!project?.success) return err({ type: 'error' });
-      const workspaceId = project.data.project.repositoryWorkspaceId;
+      if (!project) return err({ type: 'error' });
+      const workspaceId = project.project.repositoryWorkspaceId;
       if (!workspaceId) return err({ type: 'error' });
-      const result = await project.data.workspaceRegistry.patchPersonalProjectConfig({
+      const result = await project.workspaceRegistry.patchPersonalProjectConfig({
         workspaceId,
         patch: personalPatch,
       });
       if (!result.success) return err({ type: 'error' });
+      onStored();
     }
 
     if (patch.placement && Object.hasOwn(patch.placement.stored, 'worktreeRoot')) {
-      if (!project?.success) return err({ type: 'error' });
-      const result = await project.data.settings.setWorktreeRoot(
+      if (!project) return err({ type: 'error' });
+      const result = await project.settings.setWorktreeRoot(
         patch.placement.stored.worktreeRoot ?? null
       );
       if (!result.success) return result;
+      onStored();
     }
-
-    const page = await this.getProjectSettingsPage(projectId);
-    if (!page.success) return page;
-    this.emitSettingsChanged(projectId);
-    return page;
+    return ok();
   }
 
   async shareProjectSettingsToConfig(

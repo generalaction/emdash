@@ -164,6 +164,33 @@ describe('RegistryScanner', () => {
     expect(log.observations).toEqual([repository.id]);
   });
 
+  it('a ref-only request takes a full observation when there is no dirty state to carry', async () => {
+    const unobserved = await standaloneRecord('wt-unobserved');
+    const observed = await standaloneRecord('wt-observed');
+    observed.git = { dirty: true } as DurableWorkspaceRecord['git'];
+    const { landing } = fakeLanding([unobserved, observed]);
+    const calls: string[] = [];
+    const scanner = new RegistryScanner(landing, {
+      git: createRegistryGitContext(),
+      observe: {
+        full: async (workspacePath) => {
+          calls.push(`full:${path.basename(workspacePath)}`);
+          return null;
+        },
+        refs: async (workspacePath) => {
+          calls.push(`refs:${path.basename(workspacePath)}`);
+          return null;
+        },
+      },
+    });
+
+    await scanner.executeScanRequest({ kind: 'workspace', id: unobserved.id, mode: 'refs' });
+    await scanner.executeScanRequest({ kind: 'workspace', id: observed.id, mode: 'refs' });
+
+    // The refs path would report the never-observed worktree as clean.
+    expect(calls).toEqual(['full:wt-unobserved', 'refs:wt-observed']);
+  });
+
   it('a content request for a vanished worktree falls back to the reconcile pass', async () => {
     const repository = await standaloneRecord('repo-reconcile');
     repository.kind = 'repository';

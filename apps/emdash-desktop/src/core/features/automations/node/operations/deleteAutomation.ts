@@ -94,26 +94,38 @@ export async function deleteAutomation(
  * not register with the entity-generic reconcile sweep; AutomationsService runs it when
  * a runtime comes up (boot, reconnect-and-restart). Each pass retries the host cleanup
  * and purges the desktop rows only after it succeeds; an unreachable host keeps its
- * tombstones for the next pass. Never throws — a failed item just stays tombstoned.
+ * tombstones for the next pass, and so does an automation whose project is gone. Never
+ * throws — a failed item just stays tombstoned.
  */
 export async function sweepAutomationDeletionTombstones(
   dependencies: AutomationDeletionDependencies
 ): Promise<void> {
   const { db } = dependencies;
   for (const automation of await listTombstonedAutomations(db)) {
+    // Without its project the host is unknown. Cleaning up on the local host instead would
+    // report success and drop the only record of a deployment that may still run elsewhere.
+    if (automation.projectId === null) continue;
     try {
       const client = await dependencies.resolveClient(automation.projectId);
-      await cancelActiveRuns(client, automation.id);
-      await removeDeployment(client, automation.id);
+      await finishAutomationDeletion(db, client, automation.id);
     } catch (error) {
       dependencies.logger.warn(
         'deleteAutomation sweep: host cleanup failed, tombstone kept for the next pass',
         { automationId: automation.id, error: String(error) }
       );
-      continue;
     }
-    await purgeAutomationRows(db, automation.id);
   }
+}
+
+/** The host cleanup of a tombstoned automation, then its desktop rows. Throws if the host fails. */
+export async function finishAutomationDeletion(
+  db: AppDb,
+  client: HostRuntimesClient['automations'],
+  automationId: string
+): Promise<void> {
+  await cancelActiveRuns(client, automationId);
+  await removeDeployment(client, automationId);
+  await purgeAutomationRows(db, automationId);
 }
 
 async function cancelActiveRuns(

@@ -74,9 +74,15 @@ export class DiffTabManager {
 
   private _validKeys(session: DiffSession): Set<string> {
     const valid = new Set<string>();
-    for (const c of session.gitCheckout.unstagedFileChanges) valid.add(`disk:${c.path}`);
-    for (const c of session.gitCheckout.stagedFileChanges) valid.add(`staged:${c.path}`);
+    const { gitCheckout } = session;
+    for (const c of gitCheckout.unstagedFileChanges) valid.add(`disk:${c.path}`);
+    for (const c of gitCheckout.stagedFileChanges) valid.add(`staged:${c.path}`);
+    // While git status is unknown the lists say nothing about which files are still changed.
+    const statusKnown = gitCheckout.hasData && !gitCheckout.statusIssue;
     for (const r of this._resources) {
+      if (!statusKnown && (r.diffGroup === 'disk' || r.diffGroup === 'staged')) {
+        valid.add(`${r.diffGroup}:${r.path}`);
+      }
       if (r.diffGroup !== 'pr' || r.prNumber == null) continue;
       const matchedPr = session.pr.pullRequests.find((p) => getPrNumber(p) === r.prNumber);
       if (!matchedPr) {
