@@ -106,7 +106,11 @@ describe('mapApiError', () => {
   it('recognizes a secondary rate limit from the error message', () => {
     expect(
       mapApiError(
-        httpError(403, { 'x-ratelimit-remaining': '4999' }, 'You have exceeded a secondary rate limit.'),
+        httpError(
+          403,
+          { 'x-ratelimit-remaining': '4999' },
+          'You have exceeded a secondary rate limit.'
+        ),
         'fallback',
         'github.com'
       )
