@@ -1,3 +1,4 @@
+import { deferred } from '@emdash/shared/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { eventStream, resourcedStream } from '../../api';
@@ -237,14 +238,3 @@ describe('resourced event streams', () => {
     host.dispose();
   });
 });
-
-function deferred<T>(): {
-  promise: Promise<T>;
-  resolve(value: T): void;
-} {
-  let resolve: (value: T) => void = () => {};
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}

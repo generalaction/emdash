@@ -305,17 +305,7 @@ describe('wire serve/connect', () => {
     transport.reconnect();
     transport.resolveAttach('live.topic');
     await waitFor(() => gaps.length === 1);
-    transport.emit({
-      kind: 'update',
-      topic: 'live.topic',
-      update: {
-        generation: 1,
-        baseSequence: 0,
-        sequence: 1,
-        timestamp: 0,
-        delta: {},
-      },
-    });
+    transport.emitUpdate('live.topic');
 
     expect(errors).toEqual([{ code: 'DISCONNECTED', retrying: true }]);
     expect(updates).toHaveLength(1);
@@ -341,17 +331,7 @@ describe('wire serve/connect', () => {
     transport.reconnect();
     transport.rejectAttach('live.topic', 'UNKNOWN_TOPIC');
     await waitFor(() => errors.length === 1);
-    transport.emit({
-      kind: 'update',
-      topic: 'live.topic',
-      update: {
-        generation: 1,
-        baseSequence: 0,
-        sequence: 1,
-        timestamp: 0,
-        delta: {},
-      },
-    });
+    transport.emitUpdate('live.topic');
     detach();
 
     expect(errors).toEqual([{ code: 'UNKNOWN_TOPIC', retrying: false }]);
@@ -382,17 +362,7 @@ describe('wire serve/connect', () => {
     transport.rejectAttach('live.topic', 'UNKNOWN_TOPIC', staleAttachId);
     transport.resolveAttach('live.topic');
     await waitFor(() => gaps.length === 1);
-    transport.emit({
-      kind: 'update',
-      topic: 'live.topic',
-      update: {
-        generation: 1,
-        baseSequence: 0,
-        sequence: 1,
-        timestamp: 0,
-        delta: {},
-      },
-    });
+    transport.emitUpdate('live.topic');
 
     expect(errors).toEqual([]);
     expect(updates).toHaveLength(1);
@@ -494,27 +464,8 @@ describe('wire serve/connect', () => {
   });
 
   it('cancels an in-flight call with a caller signal', async () => {
-    let aborted = false;
-    let started = false;
+    const { controller, flags } = abortTrackingController();
     const pair = memoryTransportPair();
-    const slowContract = defineContract({
-      slow: procedure({ input: z.void().optional(), output: z.string() }),
-    });
-    const controller = createController(slowContract, {
-      slow: (_input, meta) =>
-        new Promise<string>((_resolve, reject) => {
-          started = true;
-          if (meta.signal?.aborted) {
-            aborted = true;
-            reject(new Error('aborted'));
-            return;
-          }
-          meta.signal?.addEventListener('abort', () => {
-            aborted = true;
-            reject(new Error('aborted'));
-          });
-        }),
-    });
     const serverEvents: unknown[] = [];
     serve(pair.right, controller, {
       instrumentation: {
@@ -526,11 +477,11 @@ describe('wire serve/connect', () => {
     const abort = new AbortController();
 
     const result = connection.call('slow', undefined, { signal: abort.signal });
-    await waitFor(() => started);
+    await waitFor(() => flags.started);
     abort.abort();
 
     await expect(result).rejects.toMatchObject({ code: 'CANCELLED' });
-    await waitFor(() => aborted);
+    await waitFor(() => flags.aborted);
     expect(serverEvents).toContainEqual({
       kind: 'cancel',
       event: expect.objectContaining({ callId: expect.any(String), side: 'server' }),
@@ -558,36 +509,17 @@ describe('wire serve/connect', () => {
   });
 
   it('aborts in-flight calls when the transport disconnects', async () => {
-    let aborted = false;
-    let started = false;
+    const { controller, flags } = abortTrackingController();
     const pair = memoryTransportPair();
-    const slowContract = defineContract({
-      slow: procedure({ input: z.void().optional(), output: z.string() }),
-    });
-    const controller = createController(slowContract, {
-      slow: (_input, meta) =>
-        new Promise<string>((_resolve, reject) => {
-          started = true;
-          if (meta.signal?.aborted) {
-            aborted = true;
-            reject(new Error('aborted'));
-            return;
-          }
-          meta.signal?.addEventListener('abort', () => {
-            aborted = true;
-            reject(new Error('aborted'));
-          });
-        }),
-    });
     serve(pair.right, controller);
     const connection = connect(pair.left);
 
     const result = connection.call('slow', undefined);
-    await waitFor(() => started);
+    await waitFor(() => flags.started);
     pair.disconnect();
 
     await expect(result).rejects.toMatchObject({ code: 'DISCONNECTED' });
-    await waitFor(() => aborted);
+    await waitFor(() => flags.aborted);
   });
 
   it('ignores a late result after local cancellation', async () => {
@@ -609,6 +541,30 @@ describe('wire serve/connect', () => {
     await Promise.resolve();
   });
 });
+
+/** A controller whose only call hangs until its signal aborts; `flags` records both steps. */
+function abortTrackingController() {
+  const flags = { started: false, aborted: false };
+  const slowContract = defineContract({
+    slow: procedure({ input: z.void().optional(), output: z.string() }),
+  });
+  const controller = createController(slowContract, {
+    slow: (_input, meta) =>
+      new Promise<string>((_resolve, reject) => {
+        flags.started = true;
+        if (meta.signal?.aborted) {
+          flags.aborted = true;
+          reject(new Error('aborted'));
+          return;
+        }
+        meta.signal?.addEventListener('abort', () => {
+          flags.aborted = true;
+          reject(new Error('aborted'));
+        });
+      }),
+  });
+  return { controller, flags };
+}
 
 class ControlledTransport implements WireTransport {
   readonly sent: WireMessage[] = [];
@@ -649,6 +605,14 @@ class ControlledTransport implements WireTransport {
 
   rejectAttach(topic: string, code: WireError['code'], id = this.latestAttachId(topic)): void {
     this.emit({ kind: 'result', id, ok: false, code, message: `${code} ${topic}` });
+  }
+
+  emitUpdate(topic: string): void {
+    this.emit({
+      kind: 'update',
+      topic,
+      update: { generation: 1, baseSequence: 0, sequence: 1, timestamp: 0, delta: {} },
+    });
   }
 
   latestAttachId(topic: string): string {

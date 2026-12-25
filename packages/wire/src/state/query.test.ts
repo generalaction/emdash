@@ -1,6 +1,6 @@
 import { createScope, type Scope } from '@emdash/shared/concurrency';
 import type { Clock, TimerHandle } from '@emdash/shared/scheduling';
-import { createManualClock, type ManualClock } from '@emdash/shared/testing';
+import { createManualClock, deferred, type ManualClock } from '@emdash/shared/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { snapshot } from './core';
 import { pokeChannel } from './poke';
@@ -874,18 +874,4 @@ function mulberry32(seed: number): () => number {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-}
-
-function deferred<T>(): {
-  promise: Promise<T>;
-  resolve(value: T): void;
-  reject(error: unknown): void;
-} {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-  return { promise, resolve, reject };
 }

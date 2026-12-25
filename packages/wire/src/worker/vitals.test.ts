@@ -2,8 +2,9 @@ import type { Scope } from '@emdash/shared/concurrency';
 import type { Logger } from '@emdash/shared/logger';
 import { recordSpawn, setSpawnObserver } from '@emdash/shared/perf';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { FakeWorkerProcessSpawner } from '../testing';
 import { installWorkerVitals, type WorkerVitalsPort } from './node/vitals';
-import type { ProcessExit, WorkerProcess, WorkerProcessSpawner, WorkerProcessSpec } from './types';
+import type { WorkerProcessSpec } from './types';
 import { WORKER_NAME_ENV_VAR } from './types';
 import {
   createVitalsCollectingSpawner,
@@ -14,49 +15,6 @@ import {
   workerVitalsStart,
 } from './vitals';
 
-function fakeWorkerProcess(): WorkerProcess & {
-  sent: unknown[];
-  emitMessage(message: unknown): void;
-  emitExit(): void;
-} {
-  const sent: unknown[] = [];
-  const messageHandlers: Array<(message: unknown) => void> = [];
-  const exitHandlers: Array<(exit: ProcessExit) => void> = [];
-  return {
-    pid: 123,
-    sent,
-    send(message) {
-      sent.push(message);
-    },
-    onMessage(cb) {
-      messageHandlers.push(cb);
-      return () => {};
-    },
-    onExit(cb) {
-      exitHandlers.push(cb);
-      return () => {};
-    },
-    onStdio() {
-      return () => {};
-    },
-    kill() {},
-    emitMessage(message) {
-      for (const handler of messageHandlers) handler(message);
-    },
-    emitExit() {
-      for (const handler of exitHandlers) handler({ code: 0, signal: null });
-    },
-  };
-}
-
-function fakeSpawner(processes: WorkerProcess[]): WorkerProcessSpawner {
-  return {
-    async spawn() {
-      return processes.shift()!;
-    },
-  };
-}
-
 const scope = {} as Scope;
 
 function spec(name: string): WorkerProcessSpec {
@@ -65,64 +23,63 @@ function spec(name: string): WorkerProcessSpec {
 
 describe('createVitalsCollectingSpawner', () => {
   it('forwards worker vitals reports tagged with the worker name', async () => {
-    const child = fakeWorkerProcess();
+    const fake = new FakeWorkerProcessSpawner();
     const onReport = vi.fn();
-    const spawner = createVitalsCollectingSpawner(fakeSpawner([child]), { onReport });
+    const spawner = createVitalsCollectingSpawner(fake, { onReport });
 
     await spawner.spawn(spec('git'), scope);
-    child.emitMessage(workerVitalsReport({ rss_mb: 42 }));
-    child.emitMessage({ unrelated: true });
+    const child = fake.latest();
+    child.childPort.send(workerVitalsReport({ rss_mb: 42 }));
+    child.childPort.send({ unrelated: true });
 
     expect(onReport).toHaveBeenCalledTimes(1);
     expect(onReport).toHaveBeenCalledWith('git', { rss_mb: 42 });
   });
 
   it('sends no start message until sampling is activated', async () => {
-    const child = fakeWorkerProcess();
-    const spawner = createVitalsCollectingSpawner(fakeSpawner([child]), { onReport: vi.fn() });
+    const fake = new FakeWorkerProcessSpawner();
+    const spawner = createVitalsCollectingSpawner(fake, { onReport: vi.fn() });
 
     await spawner.spawn(spec('git'), scope);
-    expect(child.sent).toEqual([]);
+    const child = fake.latest();
+    expect(child.parentMessages).toEqual([]);
 
     spawner.startSampling(300_000);
-    expect(child.sent).toHaveLength(1);
-    expect(isWorkerVitalsStart(child.sent[0])).toBe(true);
-    expect((child.sent[0] as { intervalMs: number }).intervalMs).toBe(300_000);
+    expect(child.parentMessages).toHaveLength(1);
+    expect(isWorkerVitalsStart(child.parentMessages[0])).toBe(true);
+    expect((child.parentMessages[0] as { intervalMs: number }).intervalMs).toBe(300_000);
   });
 
   it('sends the start message to workers spawned after activation (restarts)', async () => {
-    const first = fakeWorkerProcess();
-    const second = fakeWorkerProcess();
-    const spawner = createVitalsCollectingSpawner(fakeSpawner([first, second]), {
-      onReport: vi.fn(),
-    });
+    const fake = new FakeWorkerProcessSpawner();
+    const spawner = createVitalsCollectingSpawner(fake, { onReport: vi.fn() });
 
     await spawner.spawn(spec('acp'), scope);
     spawner.startSampling(300_000);
-    first.emitExit();
+    fake.latest().emitExit({ code: 0 });
 
     await spawner.spawn(spec('acp'), scope);
-    expect(second.sent).toHaveLength(1);
-    expect(isWorkerVitalsStart(second.sent[0])).toBe(true);
+    const second = fake.latest();
+    expect(second.parentMessages).toHaveLength(1);
+    expect(isWorkerVitalsStart(second.parentMessages[0])).toBe(true);
   });
 
   it('broadcasts spawn-log toggles to live and future workers', async () => {
-    const first = fakeWorkerProcess();
-    const second = fakeWorkerProcess();
-    const spawner = createVitalsCollectingSpawner(fakeSpawner([first, second]), {
-      onReport: vi.fn(),
-    });
+    const fake = new FakeWorkerProcessSpawner();
+    const spawner = createVitalsCollectingSpawner(fake, { onReport: vi.fn() });
 
     await spawner.spawn(spec('git'), scope);
+    const first = fake.latest();
     spawner.setSpawnLogging(true);
-    expect(first.sent).toEqual([workerSpawnLogToggle(true)]);
+    expect(first.parentMessages).toEqual([workerSpawnLogToggle(true)]);
 
     await spawner.spawn(spec('acp'), scope);
-    expect(second.sent).toEqual([workerSpawnLogToggle(true)]);
+    const second = fake.latest();
+    expect(second.parentMessages).toEqual([workerSpawnLogToggle(true)]);
 
     spawner.setSpawnLogging(false);
-    expect(first.sent[1]).toEqual(workerSpawnLogToggle(false));
-    expect(isWorkerSpawnLogToggle(first.sent[1])).toBe(true);
+    expect(first.parentMessages[1]).toEqual(workerSpawnLogToggle(false));
+    expect(isWorkerSpawnLogToggle(first.parentMessages[1])).toBe(true);
   });
 });
 
