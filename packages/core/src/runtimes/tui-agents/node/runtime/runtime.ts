@@ -56,6 +56,7 @@ import {
   type PtyExitInfo,
   type PtySession,
   type PtySpawnSpec,
+  workspaceLabel,
   XTERM_PTY_DEFAULT_ENV,
 } from '#services/pty/api';
 import { resolveTerminalShell } from '#services/pty/node';
@@ -1485,10 +1486,6 @@ export class TuiAgentsRuntime {
     const identity = decodeLegacyTmuxSessionName(tmuxSessionName);
     return this.normalizePlatformInput(identity ? { ...current, tmux: { identity } } : current);
   }
-}
-
-function workspaceLabel(path: string): string {
-  return path.split(/[\\/]/u).filter(Boolean).at(-1) ?? 'workspace';
 }
 
 function tmuxActivityForInput(

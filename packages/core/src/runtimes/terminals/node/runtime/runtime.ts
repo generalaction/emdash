@@ -42,6 +42,7 @@ import {
   PtyRegistry,
   type PtySession,
   type PtySpawner,
+  workspaceLabel,
   XTERM_PTY_DEFAULT_ENV,
 } from '#services/pty/api';
 import type {
@@ -561,10 +562,6 @@ export class TerminalsRuntime {
   private removeSessionListEntry(sessionKey: string): void {
     this.sessionsList.update((previous) => omitKey(previous, sessionKey));
   }
-}
-
-function workspaceLabel(path: string): string {
-  return path.split(/[\\/]/u).filter(Boolean).at(-1) ?? 'workspace';
 }
 
 function sessionKeyFor(key: TerminalKey): string {

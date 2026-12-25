@@ -6,6 +6,10 @@ export const TMUX_IDENTITY_OPTION = '@emdash_identity';
 const TMUX_NAME_MAX_LENGTH = 48;
 const TMUX_HASH_LENGTH = 10;
 
+export function workspaceLabel(path: string): string {
+  return path.split(/[\\/]/u).filter(Boolean).at(-1) ?? 'workspace';
+}
+
 export function makeTmuxSessionName(identity: string, label = 'session'): string {
   const hash = createHash('sha256').update(identity).digest('hex').slice(0, TMUX_HASH_LENGTH);
   const sanitized = sanitizeTmuxSessionLabel(label);

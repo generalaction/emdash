@@ -4,6 +4,7 @@ import {
   type HostRef,
   type SerializedHostRef,
 } from '@emdash/core/primitives/host/api';
+import { workspaceLabel } from '@emdash/core/services/pty/api';
 import { and, eq, isNull, ne, or } from 'drizzle-orm';
 import { hostFileRefFromNativePath } from '@core/primitives/desktop-runtime/api';
 import { makePtySessionId } from '@core/primitives/pty/api';
@@ -157,10 +158,6 @@ export async function killLifecycleTerminalSessions(
     sessionIdentities: targets.tmuxSessionIdentities,
     workspaceLabel: context.workspacePath ? workspaceLabel(context.workspacePath) : undefined,
   });
-}
-
-function workspaceLabel(path: string): string {
-  return path.split(/[\\/]/u).filter(Boolean).at(-1) ?? 'workspace';
 }
 
 function toArrays(targets: SessionTargetSets): LifecycleSessionTargets {
