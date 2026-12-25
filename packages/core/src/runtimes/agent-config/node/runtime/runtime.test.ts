@@ -28,15 +28,6 @@ import { AgentConfigRuntime } from './runtime';
 class FakeExecutionContext implements IExecutionContext {
   readonly exec = vi.fn(
     async (_command: string, _args: string[] = [], _opts: ExecContextOptions = {}) => {
-      if (_command === 'which' && _args[0] === 'fake-agent') {
-        return { stdout: '/opt/fake-agent\n', stderr: '' };
-      }
-      if (_command === 'which' && _args[0] === '-a' && _args[1] === 'fake-agent') {
-        return { stdout: '/opt/fake-agent\n', stderr: '' };
-      }
-      if (_command === 'realpath' && _args[0]) {
-        return { stdout: `${_args[0]}\n`, stderr: '' };
-      }
       return { stdout: '', stderr: '' };
     }
   );
@@ -670,14 +661,11 @@ describe('AgentConfigRuntime', () => {
     await vi.waitFor(() => {
       expect(authCheckStatus).toHaveBeenCalledTimes(1);
     });
-    runtime.auth.markUnauthenticated('claude', 'expired');
+    expect(runtime.invalidateAuthStatus('claude')).toEqual(ok(undefined));
     resolveProbe();
 
     await expect(refresh).resolves.toEqual({ kind: 'authenticated' });
-    await expect(runtime.auth.getStatus('claude')).resolves.toEqual({
-      kind: 'unauthenticated',
-      message: 'expired',
-    });
+    expect(runtime.install.getAuth('claude').status).toEqual({ kind: 'unknown' });
     await runtime.dispose();
   });
 });

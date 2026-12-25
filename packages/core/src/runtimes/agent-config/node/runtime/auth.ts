@@ -149,14 +149,6 @@ export class AgentAuthManager {
     this.pruneStatusEntries(providerId);
   }
 
-  markUnauthenticated(providerId: string, message?: string): AgentAuthStatus {
-    const status: AgentAuthStatus = { kind: 'unauthenticated', message };
-    this.nextStatusGeneration(providerId);
-    this.statusCache.set(this.statusEntry(providerId, 'none').key, status);
-    this.publishStatus(providerId, status);
-    return status;
-  }
-
   async refreshAuthStatus(
     providerId: string,
     env?: AgentEnv
