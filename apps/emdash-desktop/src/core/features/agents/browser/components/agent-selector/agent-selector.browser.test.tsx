@@ -2,7 +2,7 @@ import '@emdash/ui/style.css';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { AgentSelector } from '@core/features/agents/contributions/browser/agent-selector';
 
 vi.mock(
@@ -47,7 +47,12 @@ vi.mock('@core/features/agents/browser/components/agent-selector/agent-info-card
   const { createElement } = await import('react');
   return {
     AgentInfoCard: ({ id }: { id: string }) =>
-      createElement('div', { 'data-testid': 'agent-details' }, `Details for ${id}`),
+      createElement(
+        'div',
+        { 'data-testid': 'agent-details' },
+        `Details for ${id}`,
+        createElement('input', { 'aria-label': 'Executable path' })
+      ),
   };
 });
 
@@ -121,5 +126,50 @@ describe('AgentSelector', () => {
       },
       { timeout: 2_000 }
     );
+  });
+
+  describe('dismissing the agent details', () => {
+    const details = page.getByTestId('agent-details');
+    const search = page.getByPlaceholder('Search agents...');
+    /** Longer than the hover card's close delay. */
+    const pastCloseDelay = () => new Promise((resolve) => setTimeout(resolve, 500));
+
+    beforeEach(async () => {
+      await act(async () => {
+        root.render(<AgentSelector value="codex" onChange={vi.fn()} />);
+      });
+      const trigger = host.querySelector<HTMLElement>('[data-slot="combobox-trigger"]');
+      await act(async () => trigger!.click());
+      await page.getByRole('option', { name: 'Grok' }).hover();
+      await expect.element(details, { timeout: 2_000 }).toBeVisible();
+    });
+
+    it('closes when the pointer leaves the row', async () => {
+      await search.hover();
+      await expect.poll(() => details.query()).toBeNull();
+    });
+
+    it('closes on Escape', async () => {
+      await userEvent.keyboard('{Escape}');
+      await expect.poll(() => details.query()).toBeNull();
+    });
+
+    it('stays open while the pointer is on the details', async () => {
+      await details.hover();
+      await pastCloseDelay();
+      await expect.element(details).toBeVisible();
+
+      await search.hover();
+      await expect.poll(() => details.query()).toBeNull();
+    });
+
+    it('stays open, with the list, while its input is in use', async () => {
+      await page.getByRole('textbox', { name: 'Executable path' }).click();
+      await search.hover();
+      await pastCloseDelay();
+
+      await expect.element(details).toBeVisible();
+      await expect.element(page.getByRole('option', { name: 'Codex' })).toBeVisible();
+    });
   });
 });
