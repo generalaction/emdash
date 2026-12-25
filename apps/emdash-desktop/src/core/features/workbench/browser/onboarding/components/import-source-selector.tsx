@@ -52,42 +52,34 @@ function SourceCard({
 }
 
 export function ImportSourceSelector({
-  sources,
   v0Preview,
   betaPreview,
   selectedSources,
   disabled = false,
   onToggle,
 }: {
-  sources: LegacyImportSource[];
   v0Preview: LegacyPortPreviewSource;
   betaPreview: LegacyPortPreviewSource;
   selectedSources: LegacyImportSource[];
   disabled?: boolean;
   onToggle: (source: LegacyImportSource) => void;
 }) {
-  if (sources.length === 0) return null;
-
   return (
     <div className="grid shrink-0 grid-cols-1 gap-3 sm:grid-cols-2">
-      {sources.includes('v0') && (
-        <SourceCard
-          source="v0"
-          preview={v0Preview}
-          selected={selectedSources.includes('v0')}
-          disabled={disabled}
-          onToggle={() => onToggle('v0')}
-        />
-      )}
-      {sources.includes('v1-beta') && (
-        <SourceCard
-          source="v1-beta"
-          preview={betaPreview}
-          selected={selectedSources.includes('v1-beta')}
-          disabled={disabled}
-          onToggle={() => onToggle('v1-beta')}
-        />
-      )}
+      <SourceCard
+        source="v0"
+        preview={v0Preview}
+        selected={selectedSources.includes('v0')}
+        disabled={disabled}
+        onToggle={() => onToggle('v0')}
+      />
+      <SourceCard
+        source="v1-beta"
+        preview={betaPreview}
+        selected={selectedSources.includes('v1-beta')}
+        disabled={disabled}
+        onToggle={() => onToggle('v1-beta')}
+      />
     </div>
   );
 }

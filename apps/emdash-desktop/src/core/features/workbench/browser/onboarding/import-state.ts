@@ -12,17 +12,9 @@ export function availableSources(preview: ImportStepPreview | undefined): Legacy
   return sources;
 }
 
-export function shouldShowSourceSelector(preview: ImportStepPreview | undefined): boolean {
-  return availableSources(preview).length > 1;
-}
-
 export function singleAvailableSource(
   preview: ImportStepPreview | undefined
 ): LegacyImportSource | null {
   const sources = availableSources(preview);
   return sources.length === 1 ? sources[0] : null;
-}
-
-export function shouldCenterImportContent(preview: ImportStepPreview | undefined): boolean {
-  return singleAvailableSource(preview) !== null;
 }
