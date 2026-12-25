@@ -765,13 +765,15 @@ describe('resolveSshConnectConfig', () => {
 
   it('reads the known_hosts files ssh config sets for a manual host', async () => {
     const read = vi.fn(async (_path: string) => null);
-    const resolveSshConfig = vi.fn(async () => resolvedConfig({
-      hostname: 'dev.example.com',
-      user: 'someone-else',
-      port: 2222,
-      userKnownHostsFile: ['/home/test/corp_known_hosts'],
-      globalKnownHostsFile: ['/opt/corp/ssh_known_hosts'],
-    }));
+    const resolveSshConfig = vi.fn(async () =>
+      resolvedConfig({
+        hostname: 'dev.example.com',
+        user: 'someone-else',
+        port: 2222,
+        userKnownHostsFile: ['/home/test/corp_known_hosts'],
+        globalKnownHostsFile: ['/opt/corp/ssh_known_hosts'],
+      })
+    );
     const result = await resolveSshConnectConfig(
       {
         kind: 'persisted',

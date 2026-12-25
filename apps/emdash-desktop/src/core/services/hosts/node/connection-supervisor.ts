@@ -998,15 +998,10 @@ export class HostConnectionSupervisor {
         if (this.explicitRequested) continue;
         const scheduled = this.retrySchedule.delayFor(attempt - 1);
         const outageMs = this.clock.now() - (this.episode?.startedAt ?? startedAt);
-        const early =
-          outageMs < DEFAULT_EARLY_OUTAGE_WINDOW_MS;
+        const early = outageMs < DEFAULT_EARLY_OUTAGE_WINDOW_MS;
         const cap = Math.min(
-          linkAlive
-            ? DEFAULT_LIVE_LINK_RETRY_CAP_MS
-            : Infinity,
-          early
-            ? DEFAULT_EARLY_OUTAGE_RETRY_CAP_MS
-            : Infinity
+          linkAlive ? DEFAULT_LIVE_LINK_RETRY_CAP_MS : Infinity,
+          early ? DEFAULT_EARLY_OUTAGE_RETRY_CAP_MS : Infinity
         );
         // A capped delay keeps its own jitter below the cap, so Hosts that lose access together
         // do not all retry in lockstep at exactly the cap.

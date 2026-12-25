@@ -346,19 +346,11 @@ Host corp-dev
 
 describe('resolveWindowsSshExecutable', () => {
   it.each([
-    [
-      { SystemRoot: 'D:\\Windows' },
-      'D:\\Windows\\System32\\OpenSSH\\ssh.exe',
-    ],
-    [
-      { SYSTEMROOT: 'E:\\Windows' },
-      'E:\\Windows\\System32\\OpenSSH\\ssh.exe',
-    ],
+    [{ SystemRoot: 'D:\\Windows' }, 'D:\\Windows\\System32\\OpenSSH\\ssh.exe'],
+    [{ SYSTEMROOT: 'E:\\Windows' }, 'E:\\Windows\\System32\\OpenSSH\\ssh.exe'],
     [{ SystemRoot: '/invalid' }, 'C:\\Windows\\System32\\OpenSSH\\ssh.exe'],
   ])('uses the Windows system root when OpenSSH exists', (env, expected) => {
-    expect(
-      resolveWindowsSshExecutable(env, (candidate) => candidate === expected)
-    ).toBe(expected);
+    expect(resolveWindowsSshExecutable(env, (candidate) => candidate === expected)).toBe(expected);
   });
 
   it('leaves a missing fallback as a plain ssh spawn failure', () => {

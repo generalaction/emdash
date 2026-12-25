@@ -101,7 +101,6 @@ async function readSshConfigWithIncludes(
       expandedLines.push(line);
       continue;
     }
-
     const includeFiles = await resolveIncludePaths(includeMatch[1], configDir);
     for (const includeFile of includeFiles) {
       expandedLines.push(await readSshConfigWithIncludes(includeFile, nextIncludeStack, configDir));
