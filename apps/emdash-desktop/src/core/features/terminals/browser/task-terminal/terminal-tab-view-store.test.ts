@@ -41,7 +41,7 @@ function makeLoadingManager(terminals: TerminalManagerStore['terminals']): Termi
 function makeHandle(
   initial: Partial<TaskTerminalSelectionState> = {}
 ): MementoHandle<TaskTerminalSelectionState> {
-  let value: TaskTerminalSelectionState = {
+  const value: TaskTerminalSelectionState = {
     version: '1',
     tabOrder: [],
     ...initial,

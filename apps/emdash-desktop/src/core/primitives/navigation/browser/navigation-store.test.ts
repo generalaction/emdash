@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { JsonObject } from '@core/primitives/json/api';
-import type { MementoHandle } from '@core/primitives/mementos/browser';
 import { handle } from '@core/primitives/mementos/browser/testing';
 import type { Resolution } from '../api';
 import {
