@@ -44,10 +44,9 @@ function shouldApplyRootCurrentColorFill(svgContent: string): boolean {
     return false;
   }
 
-  const hasFilledPaths = /<path\b[^>]*\bfill\s*=\s*"(?!none|currentColor)[^"]*"/i.test(svgContent);
   const hasStrokePaths = /<path\b[^>]*\bstroke\s*=/i.test(svgContent);
 
-  if (hasStrokePaths && !hasFilledPaths) {
+  if (hasStrokePaths) {
     return false;
   }
 
