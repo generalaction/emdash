@@ -182,7 +182,7 @@ describe('Resource (property)', () => {
             {
               kind: 'event',
               subscribe: (handler) => {
-                emit = () => handler(undefined);
+                emit = () => handler();
                 return () => {
                   emit = undefined;
                 };
