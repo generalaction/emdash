@@ -85,6 +85,7 @@ describe('project deletion search cleanup', () => {
           deleteOrphans: async () => ok(undefined),
         }),
         logger: log,
+        hosts: { lease: () => {}, requireReady: () => ({ success: false }) as never },
         projects: { invalidate: vi.fn(async () => {}) },
         pullRequests: { deleteProjectData: vi.fn(async () => {}) },
         sessionCleanup: {

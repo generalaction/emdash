@@ -357,7 +357,7 @@ function plainTextDoc(text: string, mentions: readonly MentionItem[] = []): JSON
 
 function serializedOffsetAtPosition(doc: ProseMirrorNode, position: number): number {
   const clamped = Math.max(0, Math.min(position, doc.content.size));
-  return serializeDoc(doc.cut(0, clamped)).length;
+  return serializeDoc(doc.cut(0, clamped), { trimTrailing: false }).length;
 }
 
 function mentionInsertContent(item: MentionItem): JSONContent[] {

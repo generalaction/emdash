@@ -53,7 +53,11 @@ describe('DraftCommentsStore', () => {
 
   it('deleteSent removes sent comments but keeps ones edited since', () => {
     const store = new DraftCommentsStore('task-1');
-    const keptId = store.addComment({ target: diskTarget, lineNumber: 1, content: 'Before edit.' });
+    const keptId = store.addComment({
+      target: diskTarget,
+      lineNumber: 1,
+      content: 'Before edit.',
+    })!;
     store.addComment({ target: diskTarget, lineNumber: 2, content: 'Unchanged.' });
     const sent = store.comments;
 

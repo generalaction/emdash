@@ -45,7 +45,11 @@ export function bootBackground(services: ServicesBundle, runtimes: DesktopRuntim
     }
 
     try {
-      await services.github.cliImport.importAccounts();
+      const imported = await services.github.cliImport.importAccounts();
+      // Most users do not have the GitHub CLI; only the connect dialog reports that.
+      if (!imported.success && imported.error.type !== 'gh-not-found') {
+        log.warn('GitHub CLI accounts were not imported during startup', { error: imported.error });
+      }
     } catch (error) {
       log.warn('Failed to import GitHub CLI accounts during startup', { error });
     }

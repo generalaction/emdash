@@ -26,7 +26,7 @@ export function IssueStatusIndicator({
           fill="currentColor"
           strokeWidth="1.5"
           viewBox="0 0 512 512"
-          className={cn('size-3 fill-status-done hover:fill-status-done-hover shrink-0', className)}
+          className={cn('size-3 fill-status-done shrink-0', className)}
           height="1em"
           width="1em"
         >
@@ -40,10 +40,7 @@ export function IssueStatusIndicator({
           fill="currentColor"
           strokeWidth="1.5"
           viewBox="0 0 512 512"
-          className={cn(
-            'size-3 fill-status-canceled hover:fill-status-canceled-hover shrink-0',
-            className
-          )}
+          className={cn('size-3 fill-status-cancelled shrink-0', className)}
           height="1em"
           width="1em"
           xmlns="http://www.w3.org/2000/svg"

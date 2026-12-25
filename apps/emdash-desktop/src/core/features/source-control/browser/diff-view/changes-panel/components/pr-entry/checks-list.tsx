@@ -103,9 +103,13 @@ export const PrChecksList = observer(function PrChecksList({
 }) {
   const comments = details?.comments ?? EMPTY_COMMENTS;
   const isLoading = !details || (details.refreshing && details.commentsFetchedAt === null);
-  const error = details?.errors.comments
-    ? new Error(pullRequestErrorMessage(details.errors.comments))
-    : null;
+  // Comments are read after the details, so failing details leave comments never fetched.
+  const commentsError =
+    details?.errors.comments ??
+    (details?.commentsFetchedAt === null && !details.refreshing
+      ? details.errors.metadata
+      : undefined);
+  const error = commentsError ? new Error(pullRequestErrorMessage(commentsError)) : null;
   const conversationItems = useMemo(
     () => buildPullRequestConversationItems(pr, comments),
     [pr, comments]

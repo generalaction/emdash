@@ -1,4 +1,5 @@
 import { ok } from '@emdash/shared';
+import { deferred } from '@emdash/shared/testing';
 import { observable, runInAction } from 'mobx';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
@@ -265,6 +266,50 @@ describe('PreviewServerStore', () => {
     expect(store.observation.kind).toBe('live');
     store.dispose();
   });
+
+  it.each([
+    ['ready', 1, 0],
+    ['offline', 1, 1],
+  ] as const)(
+    'host change during pending subscribe makes one subscription (ends %s)',
+    async (end, subscribeCalls, unsubscribeCalls) => {
+      const ready = { kind: 'ready', hostGeneration: 1 } as const;
+      const offline = { kind: 'degraded', situation: 'offline', recovery: 'automatic' } as const;
+      const state = observable.box<ProjectHostAccessState>(ready);
+      const hostAccess = {
+        get state() {
+          return state.get();
+        },
+        get liveAction() {
+          const current = state.get();
+          return current.kind === 'ready'
+            ? ({ kind: 'enabled' } as const)
+            : ({ kind: 'disabled', state: current } as const);
+        },
+      } as ProjectHostAccess;
+      wireMocks.listForWorkspace.mockResolvedValue(ok([]));
+      const unsubscribe = vi.fn();
+      const pending = deferred<() => void>();
+      wireMocks.subscribe.mockImplementationOnce(() => pending.promise);
+      const store = new PreviewServerStore({
+        projectId: 'project-1',
+        workspaceId: 'workspace-1',
+        hostAccess,
+      });
+      store.start();
+      await vi.waitFor(() => expect(wireMocks.subscribe).toHaveBeenCalledOnce());
+
+      runInAction(() => state.set(offline));
+      if (end === 'ready') runInAction(() => state.set({ kind: 'ready', hostGeneration: 2 }));
+      pending.resolve(unsubscribe);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(wireMocks.subscribe).toHaveBeenCalledTimes(subscribeCalls);
+      expect(unsubscribe).toHaveBeenCalledTimes(unsubscribeCalls);
+      store.dispose();
+      expect(unsubscribe).toHaveBeenCalledOnce();
+    }
+  );
 
   it('reports never-observed preview data unavailable without calling live seams', () => {
     const state: ProjectHostAccessState = {

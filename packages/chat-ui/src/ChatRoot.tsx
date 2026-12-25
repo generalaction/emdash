@@ -864,6 +864,7 @@ export function ChatRoot(props: ChatRootProps) {
 
   const writeScrollTop = (top: number) => {
     if (!scrollEl) return;
+    endSmoothScroll();
     // Clamp arithmetically: projectAnchor already wrote canvasEl.style.height =
     // contentH() before calling us, so maxScrollTop() matches what the browser
     // would compute. Avoiding the read-back (scrollEl.scrollTop after the write)
@@ -969,6 +970,14 @@ export function ChatRoot(props: ChatRootProps) {
   let smoothScrolling = false;
   let smoothScrollTarget: number | undefined;
 
+  // The target can be unreachable (clamped, measured later, or gone after a model
+  // swap), so reaching it is not the only end: anything that stops the animation
+  // must call this, or scroll tracking and stick-to-bottom stay off.
+  const endSmoothScroll = () => {
+    smoothScrolling = false;
+    smoothScrollTarget = undefined;
+  };
+
   // performance.now() of the last real user scroll or smooth-scroll animation
   // frame. Projection (projectAnchor) is suppressed until SCROLL_SETTLE_MS ms
   // after this timestamp — covering the whole gesture, not just one frame.
@@ -1012,9 +1021,7 @@ export function ChatRoot(props: ChatRootProps) {
       lastUserScrollAt = performance.now();
       expectedScrollTop = st;
       const target = smoothScrollTarget;
-      if (target !== undefined && Math.abs(st - target) < 1) {
-        smoothScrolling = false;
-      }
+      if (target !== undefined && Math.abs(st - target) < 1) endSmoothScroll();
       schedulePrefetch();
       return;
     }
@@ -1491,8 +1498,13 @@ export function ChatRoot(props: ChatRootProps) {
       scheduler.request();
     };
     el.addEventListener('scroll', onScroll, { passive: true });
+    const smoothScrollEnders = ['scrollend', 'wheel', 'pointerdown', 'keydown'] as const;
+    for (const type of smoothScrollEnders) {
+      el.addEventListener(type, endSmoothScroll, { passive: true });
+    }
     onCleanup(() => {
       el.removeEventListener('scroll', onScroll);
+      for (const type of smoothScrollEnders) el.removeEventListener(type, endSmoothScroll);
       cancelPrefetch();
     });
 
@@ -1602,6 +1614,7 @@ export function ChatRoot(props: ChatRootProps) {
           // conversation, even if the boolean value happens to be the same.
           lastActiveUserVisible = undefined;
           lastAtBottom = undefined;
+          endSmoothScroll();
           // Load the incoming model's scroll intent and project it onto the DOM.
           attach(next);
           needsProject = true;

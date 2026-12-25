@@ -1,7 +1,8 @@
 /**
  * @vitest-environment jsdom
  */
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { observer } from 'mobx-react-lite';
 import * as React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ListViewSection } from '../list-view/virtual-list';
@@ -306,6 +307,39 @@ describe('CollectionView state mode', () => {
     expect(screen.getByText('boom')).toBeTruthy();
     const slot = label.closest('[data-slot="empty-state"]');
     expect(slot?.className).toContain(emptyStateStyles.bare);
+  });
+
+  it('grouped layout keeps rows when a refetch fails', async () => {
+    let fail = false;
+    const view = createListView({
+      getItemId: (item: Fixture) => item.id,
+      source: {
+        kind: 'async',
+        load: () => (fail ? Promise.reject(new Error('boom')) : Promise.resolve(ITEMS)),
+      },
+    });
+    let reload = () => Promise.resolve();
+    let status = '';
+    const Probe = observer(function Probe() {
+      const list = view.useListView();
+      reload = list.reload;
+      status = list.status;
+      return null;
+    });
+
+    render(
+      <view.Root>
+        <Probe />
+        <CollectionView view={view} columns={NAME_COLUMNS} layout="grouped" />
+      </view.Root>
+    );
+    await screen.findByText('Alpha');
+
+    fail = true;
+    await act(() => reload());
+    expect(status).toBe('error');
+    expect(screen.getByText('Alpha')).toBeTruthy();
+    expect(screen.queryByText('Something went wrong')).toBeNull();
   });
 
   it('renders toolbar and footer slots', () => {

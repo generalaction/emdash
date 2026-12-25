@@ -295,6 +295,8 @@ function DraftFolderRow({
         spellCheck={false}
         onChange={(event) => setValue(event.currentTarget.value)}
         onKeyDown={(event) => {
+          // The key belongs to the input method; some report only the legacy code 229.
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === 'Enter') {
             event.preventDefault();
             const name = value.trim();

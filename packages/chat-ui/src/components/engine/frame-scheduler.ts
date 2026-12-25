@@ -8,12 +8,12 @@
  *
  * Hardened invariants (aligned with CodeMirror's measure cycle):
  *
- * 1. Liveness-through-failure: phases run inside try/catch; the re-arm
- *    decision always executes in `finally` so a throwing phase cannot
- *    permanently stall the loop.
+ * 1. Liveness-through-failure: phases run inside try/catch; the error is
+ *    reported and the re-arm decision always executes in `finally`, so a
+ *    throwing phase or publication cannot strand the publications after it.
  *
- * 2. Bounded converge: if write returns true more than MAX_CONVERGE consecutive
- *    frames the loop stops re-arming to prevent a spin loop. A warning is
+ * 2. Bounded converge: if write returns true, or a failure leaves publications
+ *    pending, for more than MAX_CONVERGE consecutive frames the loop stops re-arming to prevent a spin loop. A warning is
  *    logged in development.
  *
  * 3. Force-reconcile: `forceReconcile()` marks work pending and arms the loop.
@@ -68,6 +68,7 @@ export function createFrameScheduler(phases: FrameSchedulerPhases): FrameSchedul
     cancelTick = undefined;
     let moreAnimate = false;
     let moreWrite = false;
+    let failed = false;
     try {
       phases.read();
       presenting = true;
@@ -77,13 +78,13 @@ export function createFrameScheduler(phases: FrameSchedulerPhases): FrameSchedul
       moreAnimate = phases.animate();
       moreWrite = phases.write();
     } catch (err) {
-      if (import.meta.env.DEV) {
-        console.error('[chat-ui] frame scheduler phase error', err);
-      }
+      failed = true;
+      console.error('[chat-ui] frame scheduler phase error', err);
     } finally {
       presenting = false;
       let halted = false;
-      if (moreWrite) {
+      const stranded = failed && pending.size > 0;
+      if (moreWrite || stranded) {
         consecutiveWrites++;
         if (consecutiveWrites > MAX_CONVERGE) {
           if (import.meta.env.DEV) {
@@ -97,7 +98,7 @@ export function createFrameScheduler(phases: FrameSchedulerPhases): FrameSchedul
       } else {
         consecutiveWrites = 0;
       }
-      if (!halted && (moreAnimate || moreWrite)) request();
+      if (!halted && (moreAnimate || moreWrite || stranded)) request();
     }
   };
 

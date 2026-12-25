@@ -1,3 +1,4 @@
+import { toast } from '@emdash/ui/react/primitives';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,6 +7,8 @@ import { TerminalsPanel } from './terminal-panel';
 const mocks = vi.hoisted(() => ({
   drawerScopeFocused: false,
   tabBarIsFocused: undefined as boolean | undefined,
+  onRenameTerminal: undefined as ((id: string, name: string) => void) | undefined,
+  renameTerminal: vi.fn(),
 }));
 
 vi.mock('@core/features/tasks/api/browser/hooks/use-is-active-task', () => ({
@@ -26,8 +29,15 @@ vi.mock('@core/features/terminals/api/browser/use-terminal-shell-availability', 
 }));
 
 vi.mock('@core/features/terminals/browser/task-terminal/terminal-drawer-tab-bar', () => ({
-  TerminalDrawerTabBar: ({ isFocused }: { isFocused: boolean }) => {
+  TerminalDrawerTabBar: ({
+    isFocused,
+    onRenameTerminal,
+  }: {
+    isFocused: boolean;
+    onRenameTerminal: (id: string, name: string) => void;
+  }) => {
     mocks.tabBarIsFocused = isFocused;
+    mocks.onRenameTerminal = onRenameTerminal;
     return null;
   },
 }));
@@ -67,7 +77,7 @@ vi.mock('@core/features/workbench/api/browser/task-composition-context', () => (
   useTerminals: () => ({
     hostAccess: null,
     sessions: new Map(),
-    renameTerminal: vi.fn(),
+    renameTerminal: mocks.renameTerminal,
   }),
   useWorkspace: () => ({
     get: () => null,
@@ -97,7 +107,7 @@ beforeAll(() => {
   ).IS_REACT_ACT_ENVIRONMENT = true;
 });
 
-describe('TerminalsPanel focus indicator', () => {
+describe('TerminalsPanel', () => {
   let host: HTMLDivElement;
   let root: Root;
 
@@ -112,6 +122,23 @@ describe('TerminalsPanel focus indicator', () => {
   afterEach(async () => {
     await act(async () => root.unmount());
     host.remove();
+  });
+
+  it('failed rename shows a toast', async () => {
+    const errorToast = vi.spyOn(toast, 'error').mockImplementation(() => 'toast');
+    mocks.renameTerminal.mockRejectedValueOnce(new Error('Host unavailable'));
+    try {
+      await act(async () => root.render(<TerminalsPanel />));
+      mocks.onRenameTerminal?.('terminal-1', 'Build');
+      await vi.waitFor(() =>
+        expect(errorToast).toHaveBeenCalledWith('Failed to rename terminal', {
+          description: 'Host unavailable',
+        })
+      );
+      expect(mocks.renameTerminal).toHaveBeenCalledWith('terminal-1', 'Build');
+    } finally {
+      errorToast.mockRestore();
+    }
   });
 
   it('uses the live drawer scope instead of the remembered focused region', async () => {
