@@ -8,9 +8,6 @@ export const BINARY_SNIFF_BYTES = 8 * 1024;
 
 /** Git's heuristic: a NUL in the sniff means binary, with or without a UTF-8 BOM. */
 export function isBinarySample(sample: Uint8Array): boolean {
-  if (sample.length >= 3 && sample[0] === 0xef && sample[1] === 0xbb && sample[2] === 0xbf) {
-    sample = sample.subarray(3);
-  }
   return sample.includes(0);
 }
 

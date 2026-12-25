@@ -2,7 +2,7 @@ import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ROOT_RELATIVE_PATH } from '#primitives/path/api';
-import { DefaultFileSearchExclusions } from '../../exclusions';
+import { DEFAULT_SEARCH_EXCLUDE, ExclusionPolicy } from '#primitives/exclusion-policy/api';
 import { relativePath as relative, createTempRoots } from '../../testing/paths';
 import { NodePathScanner } from './scanner';
 
@@ -59,7 +59,7 @@ async function scan(root: string, relativeRoot: ReturnType<typeof relative>) {
   const scanner = new NodePathScanner();
   for await (const entry of scanner.scan(root, relativeRoot, {
     signal: new AbortController().signal,
-    exclusions: new DefaultFileSearchExclusions({ caseSensitive: true }),
+    exclusions: new ExclusionPolicy(DEFAULT_SEARCH_EXCLUDE, { caseSensitive: true }),
   })) {
     entries.push(entry);
   }

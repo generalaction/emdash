@@ -45,6 +45,7 @@ import type {
 import { enumerateFiles } from './enumerate';
 import {
   BINARY_SNIFF_BYTES,
+  isBinarySample,
   mimeTypeForPath,
   normalizeMaxBytes,
   readStrongSnapshot,
