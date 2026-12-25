@@ -4,11 +4,11 @@ import type { ParsedKey, SignCallback } from 'ssh2';
 import { BaseAgent, utils } from 'ssh2';
 import { describe, expect, it, vi } from 'vitest';
 import type { SshConfig } from '@core/primitives/ssh/api';
+import type { ResolvedSshConfig } from '../config/resolve-ssh-config';
 import type { SshConnectionRow } from '@core/services/app-db/node/schema';
 import {
   createSshConnectConfigResolver,
   resolveSshConnectConfig,
-  type ResolvedSshConfig,
   type SshConnectDeps,
 } from './resolve-ssh-connect-config';
 
