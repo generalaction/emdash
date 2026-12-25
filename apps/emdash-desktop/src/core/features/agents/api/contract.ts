@@ -16,7 +16,6 @@ import {
 import { agentAuthStatusSchema } from '@emdash/core/services/agent-plugins/api/plugins/capabilities/auth';
 import { hostDependencyOperationProgressSchema } from '@emdash/core/services/host-dependencies/api';
 import { runtimeResolveErrorSchema } from '@emdash/core/services/runtime-broker/api';
-import type { Result } from '@emdash/shared';
 import {
   defineContract,
   fallible,
@@ -33,7 +32,6 @@ import type {
   AgentMetadata,
   AgentPayload,
   AgentSettings,
-  AgentUninstallError,
   AgentUpdateError,
   InstallMethod,
 } from '@core/primitives/agents/api';
@@ -82,11 +80,6 @@ export const agentsContract = defineContract({
     result: z.custom<AgentInstallationStatus>(),
     error: z.union([z.custom<AgentUpdateError>(), runtimeResolveErrorSchema]),
   }),
-  uninstall: fallible({
-    input: agentInputSchema.extend({ method: z.custom<InstallMethod>().optional() }),
-    data: z.custom<Result<AgentInstallationStatus, AgentUninstallError>>(),
-    error: runtimeResolveErrorSchema,
-  }),
   getDefaultSettings: fallible({
     input: agentInputSchema,
     data: z.custom<ProviderCustomConfig>(),
@@ -111,11 +104,6 @@ export const agentsContract = defineContract({
     input: agentInputSchema.extend({ selection: hostDependencySelectionSchema.optional() }),
     data: resolvedHostDependencySchema,
     error: z.union([hostDependencyErrorSchema, runtimeResolveErrorSchema]),
-  }),
-  refreshLatestVersion: fallible({
-    input: agentInputSchema,
-    data: z.void(),
-    error: runtimeResolveErrorSchema,
   }),
   probeAll: fallible({
     input: hostInputSchema,

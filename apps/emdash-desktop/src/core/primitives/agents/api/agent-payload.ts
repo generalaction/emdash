@@ -41,7 +41,6 @@ export type DependencyStatus = 'available' | 'missing' | 'error';
 export type Provenance = {
   kind: InstallMethod | 'manual' | 'version-manager' | 'unknown';
   confidence: 'confirmed' | 'inferred';
-  managerRef?: string;
 };
 
 /**
@@ -82,14 +81,10 @@ export type Installation = {
   pathEntry: string | null;
   /** True when this is the current PATH winner (first `which` result). */
   isActive: boolean;
-  /** Whether emdash can manage (update/uninstall) this installation. */
-  manageable: boolean;
   /** How this binary was installed and how confidently we know it. */
   provenance: Provenance;
   status: DependencyStatus;
   version: string | null;
-  latestVersion: string | null;
-  updateAvailable: boolean;
 };
 
 /**
@@ -102,11 +97,9 @@ export function resolveActiveInstallation(
 ): Installation | undefined {
   if (used.kind === 'auto') return installations.find((i) => i.isActive);
   if (used.kind === 'pinned') return installations.find((i) => i.realpath === used.realpath);
-  if (used.kind === 'method') {
-    return installations.find((i) => i.provenance.kind === used.method && i.manageable);
-  }
   if (used.kind === 'path') return installations.find((i) => i.id === 'path');
   if (used.kind === 'cli') return installations.find((i) => i.id === 'cli');
+  // 'method' names a way to install, not an installation.
   return undefined;
 }
 
@@ -133,33 +126,9 @@ export type AgentUpdateError =
   | { type: 'no-update-strategy'; id: string }
   | { type: 'not-detected-after-update'; id: string };
 
-export type AgentUninstallError =
-  | Extract<
-      HostDependencyError,
-      { type: 'unknown-dependency' | 'permission-denied' | 'command-failed' }
-    >
-  | { type: 'no-uninstall-strategy'; id: string }
-  | { type: 'no-uninstall-command'; id: string };
-
 // ---------------------------------------------------------------------------
 // Narrowed capability types — only the subset the renderer reads
 // ---------------------------------------------------------------------------
-
-export type AgentUpdateStrategy =
-  | { kind: 'package-manager' }
-  | { kind: 'cli'; args: string[] }
-  | { kind: 'auto' }
-  | { kind: 'none' };
-
-export type AgentUninstallStrategy =
-  | { kind: 'package-manager' }
-  | { kind: 'cli'; args: string[] }
-  | { kind: 'none' };
-
-export type AgentHostDependencyInfo = {
-  updates: { kind: 'supported'; update: AgentUpdateStrategy } | { kind: 'none' };
-  uninstall?: AgentUninstallStrategy;
-};
 
 export type AgentModelOption = {
   name: string;
@@ -198,7 +167,6 @@ export type AgentAuthDescriptor =
 export type AgentCapabilities = {
   acp: { kind: string };
   auth: AgentAuthDescriptor;
-  hostDependency: AgentHostDependencyInfo;
   models: AgentModelsCapability;
   effort: { kind: string };
   prompt: { kind: string };
@@ -261,8 +229,6 @@ export type AgentInstallationStatus = {
   connectionId?: string;
   status: DependencyStatus;
   version: string | null;
-  latestVersion: string | null;
-  updateAvailable: boolean;
   command: string | null;
   installations: Installation[];
   /** The authoritative source (persisted override or auto). */

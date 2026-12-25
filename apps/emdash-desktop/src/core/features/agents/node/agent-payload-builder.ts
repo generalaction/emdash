@@ -28,18 +28,6 @@ function buildMetadata(provider: CLIAgentPluginProvider): AgentMetadata {
     capabilities: {
       acp: capabilities.acp,
       auth: buildAuthDescriptor(provider),
-      hostDependency: {
-        updates: capabilities.hostDependency.updateCommand
-          ? {
-              kind: 'supported' as const,
-              update: {
-                kind: 'cli' as const,
-                args: capabilities.hostDependency.updateCommand.args,
-              },
-            }
-          : { kind: 'none' as const },
-        uninstall: { kind: 'none' as const },
-      },
       models: capabilities.models,
       effort: capabilities.effort,
       prompt: capabilities.prompt,
@@ -91,8 +79,6 @@ async function buildOne(
     connectionId,
     status: view?.status ?? 'missing',
     version: null,
-    latestVersion: null,
-    updateAvailable: false,
     command: view?.resolved?.path ?? null,
     settings: settingsMeta,
     installOptions: view?.installOptions ?? [],
@@ -139,8 +125,6 @@ export function toAgentInstallationStatus(
     connectionId,
     status: view?.status ?? 'missing',
     version: null,
-    latestVersion: null,
-    updateAvailable: false,
     command: view?.resolved?.path ?? null,
     installations: view ? installationsFromView(view) : [],
     used,
@@ -155,12 +139,9 @@ function installationsFromView(view: HostDependencyView): Installation[] {
     realpath: candidate.realpath,
     pathEntry: candidate.path,
     isActive: !view.selection && candidate.isPathDefault,
-    manageable: false,
     provenance: { kind: 'unknown', confidence: 'inferred' },
     status: 'available',
     version: null,
-    latestVersion: null,
-    updateAvailable: false,
   }));
   if (view.selection) {
     const value = view.selection.kind === 'path' ? view.selection.path : view.selection.command;
@@ -169,12 +150,9 @@ function installationsFromView(view: HostDependencyView): Installation[] {
       realpath: view.resolved?.realpath ?? value,
       pathEntry: value,
       isActive: true,
-      manageable: false,
       provenance: { kind: 'manual', confidence: 'confirmed' },
       status: view.status,
       version: null,
-      latestVersion: null,
-      updateAvailable: false,
     });
   }
   return installations;
