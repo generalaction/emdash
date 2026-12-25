@@ -9,7 +9,7 @@ import {
 } from '@emdash/ui/react/primitives';
 import { useQuery } from '@tanstack/react-query';
 import { ExternalLink, ImageIcon, Info, Paperclip, XIcon } from 'lucide-react';
-import React, { useCallback, useState } from 'react';
+import React, { useState } from 'react';
 import { useAccounts } from '@core/features/integrations/api/browser/use-provider-accounts';
 import { getUpdateStore } from '@core/features/updates/contributions/app-stores';
 import { useModalController } from '@core/manifests/browser/modal-api';
@@ -20,10 +20,6 @@ import { useAttachments } from '@core/primitives/react-hooks/browser/use-attachm
 import { cn } from '@core/primitives/styling/browser/cn';
 import { EMDASH_ISSUES_NEW_URL } from '@core/primitives/urls/api/urls';
 import { useFeedbackSubmit } from './use-feedback-submit';
-
-type FeedbackModalArgs = {
-  blurb?: string;
-};
 
 function AttachmentThumbnail({
   name,
@@ -52,7 +48,7 @@ function AttachmentThumbnail({
   );
 }
 
-export function FeedbackModal({ blurb }: FeedbackModalArgs) {
+export function FeedbackModal() {
   const controller = useModalController('feedbackModal');
   const [includeDiagnosticLogs, setIncludeDiagnosticLogs] = useState(false);
   const { data: githubAccounts } = useAccounts('github');
@@ -101,24 +97,21 @@ export function FeedbackModal({ blurb }: FeedbackModalArgs) {
     },
   });
 
-  const handleFormSubmit = useCallback(
-    async (event: React.FormEvent<HTMLFormElement>) => {
-      event.preventDefault();
-      const loadDiagnosticLog = includeDiagnosticLogs
-        ? async () => {
-            const attachment = await (await getHostClient()).getDiagnosticLogAttachment();
-            return new File([attachment.content], attachment.filename, {
-              type: attachment.mimeType,
-            });
-          }
-        : undefined;
-      await handleSubmit(
-        attachments.map((attachment) => attachment.file),
-        loadDiagnosticLog
-      );
-    },
-    [handleSubmit, attachments, includeDiagnosticLogs]
-  );
+  const handleFormSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const loadDiagnosticLog = includeDiagnosticLogs
+      ? async () => {
+          const attachment = await (await getHostClient()).getDiagnosticLogAttachment();
+          return new File([attachment.content], attachment.filename, {
+            type: attachment.mimeType,
+          });
+        }
+      : undefined;
+    await handleSubmit(
+      attachments.map((attachment) => attachment.file),
+      loadDiagnosticLog
+    );
+  };
 
   return (
     <div
@@ -139,7 +132,6 @@ export function FeedbackModal({ blurb }: FeedbackModalArgs) {
       <Dialog.Header>
         <div className="flex flex-col gap-1">
           <Dialog.Title>Feedback</Dialog.Title>
-          {blurb ? <Dialog.Description className="text-xs">{blurb}</Dialog.Description> : null}
         </div>
       </Dialog.Header>
       <Dialog.Body>

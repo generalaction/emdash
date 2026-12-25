@@ -10,17 +10,9 @@ export function availableSources(preview: LegacyPortPreview | undefined): Legacy
   return sources;
 }
 
-export function shouldShowSourceSelector(preview: LegacyPortPreview | undefined): boolean {
-  return availableSources(preview).length > 1;
-}
-
 export function singleAvailableSource(
   preview: LegacyPortPreview | undefined
 ): LegacyImportSource | null {
   const sources = availableSources(preview);
   return sources.length === 1 ? sources[0] : null;
-}
-
-export function shouldCenterImportContent(preview: LegacyPortPreview | undefined): boolean {
-  return singleAvailableSource(preview) !== null;
 }
