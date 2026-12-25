@@ -46,6 +46,16 @@ describe('PaneDimensionProvider', () => {
     zeroHost.style.cssText = 'width: 0; height: 0';
     const zeroRoot = createRoot(zeroHost);
     const zeroSink = createPaneDimensionSink();
+    const realResizeObserver = globalThis.ResizeObserver;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(_callback: ResizeObserverCallback) {}
+        observe() {}
+        disconnect() {}
+        unobserve() {}
+      }
+    );
     await act(async () => {
       zeroRoot.render(
         createElement(
@@ -57,6 +67,7 @@ describe('PaneDimensionProvider', () => {
     expect(zeroSink.dimensions).toBeNull();
     await act(async () => zeroRoot.unmount());
     zeroHost.remove();
+    vi.stubGlobal('ResizeObserver', realResizeObserver);
   });
 });
 
