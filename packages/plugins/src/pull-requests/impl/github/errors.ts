@@ -80,7 +80,8 @@ export function mapApiError(
     };
   }
   // GraphQL reports an exhausted rate limit as HTTP 200 with a typed error.
-  if (status === 429 || readGraphQlErrors(error).some((item) => item.type === 'RATE_LIMITED')) {
+  const graphQlRateLimited = readGraphQlErrors(error).some((item) => item.type === 'RATE_LIMITED');
+  if (status === 429 || (status !== 403 && graphQlRateLimited)) {
     return { type: 'rate_limited', host, message };
   }
   if (status === 403) {
@@ -88,7 +89,7 @@ export function mapApiError(
     const ssoHeader = readHeader(headers, 'x-github-sso');
     const ssoUrl = ssoHeader?.match(/url=([^;,\s]+)/)?.[1];
     if (ssoUrl) return { type: 'sso_required', integrationId, host, message, ssoUrl };
-    if (isGitHubRateLimited(status, headers, message)) {
+    if (isGitHubRateLimited(status, headers, message) || graphQlRateLimited) {
       const resetAt = readHeader(headers, 'x-ratelimit-reset');
       const resetTimestamp = Number(resetAt);
       return {
