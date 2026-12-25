@@ -129,6 +129,56 @@ describe('executeCopyArtifacts', () => {
     expect(outcome.warnings).toEqual([expect.stringContaining('vendor/sub')]);
   });
 
+  it('copies a preserve match naming an ignored nested clone', async () => {
+    const nested = path.join(repoPath, 'tools');
+    await fs.mkdir(nested);
+    git(nested, 'init', '--initial-branch=main');
+    await fs.writeFile(path.join(nested, 'tool.txt'), 'tool\n');
+    git(nested, 'add', 'tool.txt');
+    git(nested, 'commit', '-m', 'nested clone');
+    await fs.appendFile(path.join(repoPath, '.gitignore'), 'tools/\n');
+    git(repoPath, 'add', '.gitignore');
+    git(repoPath, 'commit', '-m', 'ignore tools clone');
+
+    const outcome = await executeCopyArtifacts({
+      git: gitContext,
+      repositoryPath: repoPath,
+      worktreePath,
+      preservePatterns: ['tools'],
+    });
+
+    expect(outcome).toMatchObject({ status: 'succeeded', entries: 1, warnings: [] });
+    expect(await fs.readFile(path.join(worktreePath, 'tools', 'tool.txt'), 'utf8')).toBe('tool\n');
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'copies other entries and reports an unreadable preserved folder failure',
+    async () => {
+      const unreadable = path.join(repoPath, 'pgdata');
+      await fs.mkdir(unreadable);
+      await fs.writeFile(path.join(unreadable, 'data'), 'private\n');
+      await fs.appendFile(path.join(repoPath, '.gitignore'), 'pgdata/\n');
+      git(repoPath, 'add', '.gitignore');
+      git(repoPath, 'commit', '-m', 'ignore pgdata');
+      await fs.chmod(unreadable, 0o000);
+
+      try {
+        const outcome = await executeCopyArtifacts({
+          git: gitContext,
+          repositoryPath: repoPath,
+          worktreePath,
+          preservePatterns: ['.env', 'pgdata'],
+        });
+
+        expect(outcome.status).toBe('failed');
+        expect(await fs.readFile(path.join(worktreePath, '.env'), 'utf8')).toBe('SECRET=1\n');
+        expect(outcome.status === 'failed' && outcome.message).toContain('pgdata');
+      } finally {
+        await fs.chmod(unreadable, 0o700);
+      }
+    }
+  );
+
   it('early git exit during check-ignore is a failed copy, not a crash', async () => {
     class FakeChild extends EventEmitter {
       readonly stdout = new EventEmitter();

@@ -448,6 +448,52 @@ describe('AutomationScheduler', () => {
     expect(replacement?.scheduledAt).toBeGreaterThan(scheduled.scheduledAt!);
   });
 
+  it('does not advance a schedule after disable and re-enable', async () => {
+    const harness = await createHarness({});
+    schedulers.push(harness.scheduler);
+    handles.push(harness.handle);
+    harness.scheduler.start();
+    const scheduled = harness.runStore.getScheduledRun('auto-1');
+    expect(scheduled?.scheduledAt).toBe(START + MINUTE);
+    if (!scheduled) return;
+
+    harness.deploymentStore.upsertDeployment(deployment({ enabled: false, revision: 2 }), START);
+    harness.scheduler.reconcile();
+    expect(harness.runStore.getRun(scheduled.id)).toMatchObject({
+      status: 'skipped',
+      error: { code: 'automation_disabled' },
+    });
+
+    harness.deploymentStore.upsertDeployment(deployment({ enabled: true, revision: 3 }), START);
+    harness.scheduler.reconcile();
+
+    expect(harness.runStore.getScheduledRun('auto-1')?.scheduledAt).toBe(scheduled.scheduledAt);
+  });
+
+  it('does not carry a redeployed schedule into the new expression', async () => {
+    const harness = await createHarness({
+      deployments: [deployment({ schedule: { expr: '0 0 1 1 *', tz: 'UTC' } })],
+    });
+    schedulers.push(harness.scheduler);
+    handles.push(harness.handle);
+    harness.scheduler.start();
+    const yearly = harness.runStore.getScheduledRun('auto-1');
+    expect(yearly?.scheduledAt).toBe(Date.UTC(2027, 0, 1));
+    if (!yearly) return;
+
+    harness.deploymentStore.upsertDeployment(
+      deployment({ revision: 2, schedule: { expr: '* * * * *', tz: 'UTC' } }),
+      START
+    );
+    harness.scheduler.reconcile();
+
+    expect(harness.runStore.getRun(yearly.id)).toMatchObject({
+      status: 'skipped',
+      error: { code: 'redeployed' },
+    });
+    expect(harness.runStore.getScheduledRun('auto-1')?.scheduledAt).toBe(START + MINUTE);
+  });
+
   it('failure while recording executor failure is logged, not unhandled', async () => {
     const harness = await createHarness({
       execute: async () => {

@@ -14,8 +14,7 @@
  *   4. every run reported through `onRunChanged` equals what the store holds, and every run store
  *      write is reported once, in write order;
  *   5. after each reconcile (including the one at start after downtime) every enabled automation
- *      has exactly one scheduled run, at the next occurrence after now and the latest recorded
- *      cron occurrence; no due occurrence is left
+ *      has exactly one scheduled run, at the next occurrence after now; no due occurrence is left
  *      behind; each occurrence runs at most once;
  *   6. a queued run is only left waiting while all worker slots are busy, and a run is only
  *      skipped as `previous_running` while another run of its automation is in flight.
@@ -477,21 +476,7 @@ class World {
         expect(scheduled, `scheduled runs of disabled ${id}`).toEqual([]);
         continue;
       }
-      const latestCronScheduledAt = runs.reduce<number | null>((latest, run) => {
-        if (
-          run.automationId !== id ||
-          run.status === 'scheduled' ||
-          run.triggerKind !== 'cron' ||
-          run.scheduledAt === null
-        ) {
-          return latest;
-        }
-        return latest === null ? run.scheduledAt : Math.max(latest, run.scheduledAt);
-      }, null);
-      const expected = expectedNext(
-        EXPRS[id][automation.exprIndex],
-        Math.max(now, latestCronScheduledAt ?? Number.NEGATIVE_INFINITY)
-      );
+      const expected = expectedNext(EXPRS[id][automation.exprIndex], now);
       expect(
         scheduled.map((run) => run.scheduledAt),
         `scheduled runs of ${id} at ${new Date(now).toISOString()}`
