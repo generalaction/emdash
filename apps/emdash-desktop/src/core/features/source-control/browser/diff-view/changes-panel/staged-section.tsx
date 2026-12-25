@@ -117,7 +117,7 @@ export const StagedSectionBody = observer(function StagedSectionBody() {
         />
       )}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        {hasChanges && changesView.stagedSelection.size > 0 && (
+        {hasChanges && (
           <ActionCard
             selectedCount={changesView.stagedSelection.size}
             selectionActions={
