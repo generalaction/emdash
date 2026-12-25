@@ -27,13 +27,9 @@ export type ReportProviderSessionIdInput = z.infer<typeof reportProviderSessionI
 export const reportSessionActivityInputSchema = z.object({
   conversationId: z.string().min(1),
 });
-export type ReportSessionActivityInput = z.infer<typeof reportSessionActivityInputSchema>;
-
 export const reportSessionEndedInputSchema = z.object({
   conversationId: z.string().min(1),
 });
-export type ReportSessionEndedInput = z.infer<typeof reportSessionEndedInputSchema>;
-
 export const conversationReportErrorSchema = z.object({
   type: z.literal('conversation-not-found'),
   conversationId: z.string(),

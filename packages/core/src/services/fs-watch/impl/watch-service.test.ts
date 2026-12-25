@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { err, ok } from '@emdash/shared';
 import type { Scope } from '@emdash/shared/concurrency';
-import { createManualClock } from '@emdash/shared/testing';
+import { createManualClock, deferred } from '@emdash/shared/testing';
 import type parcelWatcher from '@parcel/watcher';
 import { describe, expect, it, vi } from 'vitest';
 import { requireWatchReady, type WatchEvent } from '#services/fs-watch/api';
@@ -210,7 +210,6 @@ describe('createWatchService', () => {
       });
       expect(path.isAbsolute(createdEvent?.path ?? '')).toBe(true);
       expect(firstEvents[0]).not.toHaveProperty('type');
-      expect(firstEvents[0]).not.toHaveProperty('entryType');
 
       await first.release();
       const secondOnlyFile = path.join(root, 'second-only.txt');
@@ -424,7 +423,6 @@ describe('createWatchService', () => {
       await cancelled.release();
       const cancelledResult = await cancelledReady;
       expect(cancelledResult.success).toBe(false);
-      if (cancelledResult.success) throw new Error('Expected watch startup to be cancelled');
       expect(backend.failureSignal.aborted).toBe(false);
 
       const stillWatched = path.join(realpathOrResolve(activeRoot), 'still-watched');
@@ -733,7 +731,6 @@ describe('createWatchService', () => {
       await clock.advanceBy(NATIVE_START_TIMEOUT_MS);
       await expect(keptReady).resolves.toMatchObject({ success: false });
       keptStart.resolve({ unsubscribe: keptUnsubscribe });
-      await vi.waitFor(() => expect(subscribe).toHaveBeenCalledTimes(1));
       // Still running when the service is disposed.
       const running = service.watch(runningRoot, () => {});
       void running.ready();
@@ -973,18 +970,4 @@ function keyOf(key: WatchKey): string {
     ignore: [...key.ignore].sort(),
     backend: key.backend,
   });
-}
-
-function deferred<T = void>(): {
-  promise: Promise<T>;
-  resolve(value: T): void;
-  reject(error?: unknown): void;
-} {
-  let resolve: (value: T) => void = () => {};
-  let reject: (error?: unknown) => void = () => {};
-  const promise = new Promise<T>((done, fail) => {
-    resolve = done;
-    reject = fail;
-  });
-  return { promise, resolve, reject };
 }

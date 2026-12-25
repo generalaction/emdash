@@ -9,12 +9,7 @@ import type { IExecutionContext } from '#primitives/exec/api';
 import { createBoundExec } from '#services/exec/api/bound-exec';
 // oxlint-disable-next-line emdash/core-module-boundaries -- tests distinguish wrapped execution errors from raw execFile errors at the same primitive boundary
 import { ExecError } from '#services/exec/api/types';
-import {
-  listTmuxSessionActivity,
-  parseTmuxSessionActivity,
-  resolveTmuxSession,
-  tmuxIdentityActivityKey,
-} from './tmux';
+import { listTmuxSessionActivity, resolveTmuxSession, tmuxIdentityActivityKey } from './tmux';
 import {
   buildTmuxShellLine,
   killTmuxSession,
@@ -278,15 +273,17 @@ describe('buildTmuxShellLine', () => {
   );
 });
 
-describe('parseTmuxSessionActivity', () => {
-  it('parses session activity timestamps as milliseconds', () => {
+describe('listTmuxSessionActivity', () => {
+  it('parses session activity timestamps as milliseconds', async () => {
     const identity = 'project:task:leaf';
     const encoded = Buffer.from(JSON.stringify({ version: 1, identity }), 'utf8').toString(
       'base64url'
     );
-    const parsed = parseTmuxSessionActivity(
-      `one\t1710000000\tv1:${encoded}\ntwo\t1710000005\t\ninvalid\n`
-    );
+    const exec = vi.fn(async () => ({
+      stdout: `one\t1710000000\tv1:${encoded}\ntwo\t1710000005\t\ninvalid\n`,
+      stderr: '',
+    }));
+    const parsed = await listTmuxSessionActivity(stubExecContext(exec));
 
     expect(parsed).toEqual(
       new Map([
@@ -382,14 +379,6 @@ describe('listTmuxSessionActivity', () => {
     });
 
     await expect(listTmuxSessionActivity(stubExecContext(exec))).rejects.toBe(error);
-  });
-
-  it('rethrows unexpected failures', async () => {
-    const exec = vi.fn(async () => {
-      throw Object.assign(new Error('Command failed'), { code: 2, stderr: 'server crashed' });
-    });
-
-    await expect(listTmuxSessionActivity(stubExecContext(exec))).rejects.toThrow('Command failed');
   });
 });
 

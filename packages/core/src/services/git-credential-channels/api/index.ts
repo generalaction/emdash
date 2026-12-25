@@ -1,1 +1,1 @@
-export { gitCredentialChannelsContract, type GitCredentialChannelsContract } from './contract';
+export { gitCredentialChannelsContract } from './contract';

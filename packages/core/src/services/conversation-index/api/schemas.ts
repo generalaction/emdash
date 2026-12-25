@@ -29,8 +29,6 @@ export const conversationIndexRecordSchema = z.object({
   lastResumeOutcome: z.enum(['loaded', 'replaced-by-new', 'never-resumed']),
   updatedAt: z.number(),
 });
-export type ConversationIndexRecord = z.infer<typeof conversationIndexRecordSchema>;
-
 export const createConversationIndexRecordInputSchema = z.object({
   conversationId: z.string().min(1),
   provider: z.string().min(1),
@@ -52,6 +50,3 @@ export const createConversationIndexRecordErrorSchema = z.object({
   fields: z.array(z.string()),
   message: z.string(),
 });
-export type CreateConversationIndexRecordError = z.infer<
-  typeof createConversationIndexRecordErrorSchema
->;

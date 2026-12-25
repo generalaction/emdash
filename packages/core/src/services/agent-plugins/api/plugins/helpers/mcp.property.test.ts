@@ -38,65 +38,56 @@ const CONFIG_PATH = 'cfg/mcp-config';
 
 type Adapter = ReturnType<typeof adapters.createMcpAdapter>;
 
-const ADAPTERS: Array<{ id: string; adapter: Adapter; format: 'json' | 'toml'; key: string }> = [
+const ADAPTERS: Array<{ id: string; adapter: Adapter; format: 'json' | 'toml' }> = [
   {
     id: 'passthrough',
     adapter: adapters.passthroughMcpAdapter(CONFIG_PATH),
     format: 'json',
-    key: 'mcpServers',
   },
   {
     id: 'cursor',
     adapter: adapters.cursorMcpAdapter(CONFIG_PATH),
     format: 'json',
-    key: 'mcpServers',
   },
-  { id: 'bob', adapter: adapters.bobMcpAdapter(CONFIG_PATH), format: 'json', key: 'mcpServers' },
+  { id: 'bob', adapter: adapters.bobMcpAdapter(CONFIG_PATH), format: 'json' },
   {
     id: 'codex',
     adapter: adapters.codexMcpAdapter(CONFIG_PATH),
     format: 'toml',
-    key: 'mcp_servers',
   },
-  { id: 'grok', adapter: adapters.grokMcpAdapter(CONFIG_PATH), format: 'toml', key: 'mcp_servers' },
+  { id: 'grok', adapter: adapters.grokMcpAdapter(CONFIG_PATH), format: 'toml' },
   {
     id: 'gemini',
     adapter: adapters.geminiMcpAdapter(CONFIG_PATH),
     format: 'json',
-    key: 'mcpServers',
   },
-  { id: 'qwen', adapter: adapters.qwenMcpAdapter(CONFIG_PATH), format: 'json', key: 'mcpServers' },
+  { id: 'qwen', adapter: adapters.qwenMcpAdapter(CONFIG_PATH), format: 'json' },
   {
     id: 'opencode',
     adapter: adapters.opencodeMcpAdapter(CONFIG_PATH, []),
     format: 'json',
-    key: 'mcp',
   },
   {
     id: 'mimocode',
     adapter: adapters.mimocodeMcpAdapter(CONFIG_PATH, []),
     format: 'json',
-    key: 'mcp',
   },
   {
     id: 'copilot',
     adapter: adapters.copilotMcpAdapter(CONFIG_PATH, []),
     format: 'json',
-    key: 'mcpServers',
   },
   {
     id: 'droid',
     adapter: adapters.droidMcpAdapter(CONFIG_PATH, []),
     format: 'json',
-    key: 'mcpServers',
   },
   {
     id: 'amp',
     adapter: adapters.ampMcpAdapter(CONFIG_PATH, []),
     format: 'json',
-    key: 'amp.mcpServers',
   },
-  { id: 'crush', adapter: adapters.crushMcpAdapter(CONFIG_PATH), format: 'json', key: 'mcp' },
+  { id: 'crush', adapter: adapters.crushMcpAdapter(CONFIG_PATH), format: 'json' },
 ];
 
 /** HTTP-server fields an adapter does not keep. Bob: its HTTP shape has no `env`, by design. */
@@ -214,7 +205,7 @@ const otherTopLevel = fc.dictionary(
   { maxKeys: 3, noNullPrototype: true }
 );
 
-describe.each(ADAPTERS)('MCP adapter $id', ({ id, adapter, format, key }) => {
+describe.each(ADAPTERS)('MCP adapter $id', ({ id, adapter, format }) => {
   it(
     'round-trips every canonical server list',
     async () => {
@@ -270,7 +261,6 @@ describe.each(ADAPTERS)('MCP adapter $id', ({ id, adapter, format, key }) => {
             }
             const parsed = parseFile(format, fs.files.get(CONFIG_PATH)!);
             for (const [k, v] of Object.entries(rest)) {
-              if (k === key) continue;
               expect(parsed[k]).toEqual(v);
             }
           }

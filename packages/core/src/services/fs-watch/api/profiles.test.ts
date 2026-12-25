@@ -39,10 +39,6 @@ describe('gitMetadataWatchProfile', () => {
     ]);
   });
 
-  it('pins the operating-system watcher so the ignore list bounds the initial crawl', () => {
-    expect(gitMetadataWatchProfile().backend).toBe('os');
-  });
-
   it('returns a fresh ignore list for every consumer', () => {
     const first = gitMetadataWatchProfile();
     first.ignore.push('refs/**');

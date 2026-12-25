@@ -177,7 +177,7 @@ export class TuiAgentsRuntime {
       (conversationId, providerSessionId) => {
         this.lifecycle.saveIntent(conversationId);
         // Hook-driven session-id capture reports through the same surface as ACP rebinds.
-        this.lifecycle.providerSessionId(conversationId, { conversationId, providerSessionId });
+        this.lifecycle.providerSessionId({ conversationId, providerSessionId });
       },
       (conversationId) => {
         this.lifecycle.saveIntent(conversationId);

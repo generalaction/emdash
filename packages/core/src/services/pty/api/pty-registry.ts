@@ -1,4 +1,3 @@
-import type { LiveLogSource } from '@emdash/wire/live';
 import { PtySession, type PtySessionOptions } from './pty-session';
 import type { PtyProcess, PtySpawnSpec, PtySpawner } from './types';
 
@@ -93,10 +92,6 @@ export class PtyRegistry {
     return this.sessions.get(key);
   }
 
-  getLog(key: string): LiveLogSource | null {
-    return this.sessions.get(key)?.output ?? null;
-  }
-
   write(key: string, data: string): boolean {
     const session = this.sessions.get(key);
     if (!session) return false;
@@ -108,13 +103,6 @@ export class PtyRegistry {
     const session = this.sessions.get(key);
     if (!session) return false;
     session.resize(cols, rows);
-    return true;
-  }
-
-  kill(key: string): boolean {
-    const session = this.sessions.get(key);
-    if (!session) return false;
-    session.kill();
     return true;
   }
 

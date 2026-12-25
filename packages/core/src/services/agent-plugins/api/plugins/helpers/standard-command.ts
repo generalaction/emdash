@@ -11,10 +11,7 @@ export function wrapWithStdinPipe(cmd: AgentCommand, prompt: string): AgentComma
   return { command: 'bash', args: ['-c', shellLine], env: cmd.env };
 }
 
-/**
- * Spec for standard command building; mirrors `AgentProviderDefinition` fields
- * but typed for use in buildStandardCommand.
- */
+/** Flag patterns `buildStandardCommand` applies to build a provider command. */
 export type StandardCommandSpec = {
   /** Args always appended after the binary. */
   defaultArgs?: string[];
@@ -147,7 +144,7 @@ export function buildStandardCommand(ctx: CommandContext, spec: StandardCommandS
   const promptArgs: string[] = [];
   if (!ctx.isResuming && ctx.initialPrompt) {
     if (spec.initialPromptViaStdinPipe) {
-      // Handled later by caller via wrapWithStdinPipe
+      // Delivered below through wrapWithStdinPipe.
     } else if (spec.initialPromptFlag !== undefined) {
       promptArgs.push(
         ...promptArguments(ctx.initialPrompt, spec.initialPromptFlag, spec.promptForm)

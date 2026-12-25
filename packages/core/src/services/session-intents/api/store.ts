@@ -19,7 +19,7 @@ export type SaveSessionIntentStateInput = SaveActiveSessionIntentInput & {
    * active again: the next boot would try to resume it. An intent already suspended keeps the
    * cause it was suspended with.
    */
-  suspendedCause?: string;
+  suspendedCause: string;
 };
 
 export type SessionIntentStore = {
@@ -132,18 +132,16 @@ export function createKvSessionIntentStore(
     async saveIntentState(input) {
       const key = intentKey(input.conversationId);
       let cause = input.suspendedCause;
-      if (cause) {
-        const loaded = await store.get(key);
-        if (!loaded.success) return err(toSessionIntentError(loaded.error));
-        const existing = loaded.data === null ? null : sessionIntentSchema.safeParse(loaded.data);
-        if (existing?.success && existing.data.status === 'suspended') {
-          cause = existing.data.suspendedCause ?? cause;
-        }
+      const loaded = await store.get(key);
+      if (!loaded.success) return err(toSessionIntentError(loaded.error));
+      const existing = loaded.data === null ? null : sessionIntentSchema.safeParse(loaded.data);
+      if (existing?.success && existing.data.status === 'suspended') {
+        cause = existing.data.suspendedCause ?? cause;
       }
       const intent: SessionIntent = {
         conversationId: input.conversationId,
-        status: cause === undefined ? 'active' : 'suspended',
-        ...(cause === undefined ? {} : { suspendedCause: cause }),
+        status: 'suspended',
+        suspendedCause: cause,
         payload: input.payload,
         sessionId: input.sessionId,
         updatedAt: now(),
@@ -189,11 +187,11 @@ export function createMemorySessionIntentStore(
     async saveIntentState(input) {
       const existing = intents.get(input.conversationId);
       const kept = existing?.status === 'suspended' ? existing.suspendedCause : undefined;
-      const cause = input.suspendedCause === undefined ? undefined : (kept ?? input.suspendedCause);
+      const cause = kept ?? input.suspendedCause;
       intents.set(input.conversationId, {
         conversationId: input.conversationId,
-        status: cause === undefined ? 'active' : 'suspended',
-        ...(cause === undefined ? {} : { suspendedCause: cause }),
+        status: 'suspended',
+        suspendedCause: cause,
         payload: input.payload,
         sessionId: input.sessionId,
         updatedAt: now(),

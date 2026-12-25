@@ -104,13 +104,6 @@ describe('createKvSessionIntentStore', () => {
         },
       ],
     });
-
-    // Without a cause the same write is an ordinary active save.
-    await acp.saveIntentState({ conversationId: 'conv-1', payload: { held: [] } });
-    await expect(acp.list()).resolves.toMatchObject({
-      success: true,
-      data: [{ status: 'active', payload: { held: [] } }],
-    });
   });
 
   it('ignores malformed entries when listing', async () => {

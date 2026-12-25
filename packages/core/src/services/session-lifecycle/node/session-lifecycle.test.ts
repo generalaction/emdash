@@ -18,7 +18,7 @@ import {
   type SessionSnapshotJudgment,
 } from '#services/session-lifecycle/api';
 import { createSessionLifecycle } from './session-lifecycle';
-import { expectNoSessionResidue, mapContainer, recordContainer } from './testing';
+import { expectNoSessionResidue, mapContainer } from './testing';
 
 type Harness = {
   keys: Set<string>;
@@ -176,10 +176,7 @@ describe('createSessionLifecycle', () => {
     it('schedules the next tick only after the current sweep settles', async () => {
       const clock = createManualClock(0);
       const harness = makeHarness();
-      let releaseDeactivate!: () => void;
-      const blocked = new Promise<void>((resolve) => {
-        releaseDeactivate = resolve;
-      });
+      const blocked = deferred<void>();
       let sweepEntries = 0;
       createSessionLifecycle({
         ...baseOptions(harness, {
@@ -187,7 +184,7 @@ describe('createSessionLifecycle', () => {
             sweepEntries += 1;
             return harness.keys;
           },
-          deactivate: () => blocked,
+          deactivate: () => blocked.promise,
         }),
         clock,
         idlePolicy: { kind: 'idle-after', outputMs: 1 },
@@ -203,7 +200,7 @@ describe('createSessionLifecycle', () => {
       await clock.advanceBy(1_000);
       expect(sweepEntries).toBe(1);
 
-      releaseDeactivate();
+      blocked.resolve(undefined);
       await settle();
       await clock.advanceBy(100);
       expect(sweepEntries).toBe(2);
@@ -212,10 +209,7 @@ describe('createSessionLifecycle', () => {
     it('coalesces sweepNow onto an in-flight sweep', async () => {
       const clock = createManualClock(0);
       const harness = makeHarness();
-      let releaseDeactivate!: () => void;
-      const blocked = new Promise<void>((resolve) => {
-        releaseDeactivate = resolve;
-      });
+      const blocked = deferred<void>();
       let sweepEntries = 0;
       const lifecycle = createSessionLifecycle({
         ...baseOptions(harness, {
@@ -223,7 +217,7 @@ describe('createSessionLifecycle', () => {
             sweepEntries += 1;
             return harness.keys;
           },
-          deactivate: () => blocked,
+          deactivate: () => blocked.promise,
         }),
         clock,
         idlePolicy: { kind: 'idle-after', outputMs: 1 },
@@ -234,7 +228,7 @@ describe('createSessionLifecycle', () => {
 
       const first = lifecycle.sweepNow();
       const second = lifecycle.sweepNow();
-      releaseDeactivate();
+      blocked.resolve(undefined);
       await Promise.all([first, second]);
 
       expect(sweepEntries).toBe(1);
@@ -515,10 +509,7 @@ describe('createSessionLifecycle', () => {
         payload: {},
         updatedAt: 0,
       });
-      let releaseSuspend!: () => void;
-      const suspendGate = new Promise<void>((resolve) => {
-        releaseSuspend = resolve;
-      });
+      const suspendGate = deferred<void>();
       const removeCalls: string[] = [];
       const intents: SessionIntentStore = {
         async list() {
@@ -562,7 +553,7 @@ describe('createSessionLifecycle', () => {
       // Without FIFO ordering the remove would land inside markSuspended's
       // read-modify-write window and the suspended write would resurrect it.
       expect(removeCalls).toEqual([]);
-      releaseSuspend();
+      suspendGate.resolve(undefined);
       await vi.waitFor(() => expect(removeCalls).toEqual(['s1']));
       expect(stored.has('s1')).toBe(false);
     });
@@ -697,10 +688,7 @@ describe('createSessionLifecycle', () => {
       const clock = createManualClock(0);
       const harness = makeHarness();
       let runs = 0;
-      let release!: () => void;
-      const gate = new Promise<void>((resolve) => {
-        release = resolve;
-      });
+      const gate = deferred<void>();
       const lifecycle = createSessionLifecycle({
         ...baseOptions(harness, {
           evictSteps: [
@@ -719,7 +707,7 @@ describe('createSessionLifecycle', () => {
       const first = lifecycle.evict('s1');
       const second = lifecycle.evict('s1');
       expect(second).toBe(first);
-      release();
+      gate.resolve(undefined);
       await Promise.all([first, second]);
 
       expect(runs).toBe(1);
@@ -1096,7 +1084,7 @@ describe('createSessionLifecycle', () => {
         },
       });
 
-      lifecycle.providerSessionId('s1', { conversationId: 's1', providerSessionId: 'rebound' });
+      lifecycle.providerSessionId({ conversationId: 's1', providerSessionId: 'rebound' });
 
       expect(reports.providerIds).toEqual([{ conversationId: 's1', providerSessionId: 'rebound' }]);
     });
@@ -1285,7 +1273,7 @@ describe('createSessionLifecycle', () => {
       // @ts-expect-error started is a compile error on a subset instance
       subset.started('s1');
       // @ts-expect-error providerSessionId is a compile error on a subset instance
-      subset.providerSessionId('s1', { conversationId: 's1', providerSessionId: 'x' });
+      subset.providerSessionId({ conversationId: 's1', providerSessionId: 'x' });
       // @ts-expect-error saveIntent is a compile error on a subset instance
       subset.saveIntent('s1');
       type SubsetHasReconcile = 'reconcile' extends keyof typeof subset ? true : false;
@@ -1311,23 +1299,23 @@ describe('leak-check helper', () => {
   it('passes when no container holds the key and names the leaking containers otherwise', () => {
     const logs = new Map<string, string>();
     const startCounts = new Map<string, number>();
-    const list: Record<string, unknown> = {};
+    const list = new Map<string, unknown>();
 
     expect(() =>
       expectNoSessionResidue('s1', [
         mapContainer('logs', logs),
         mapContainer('startCounts', startCounts),
-        recordContainer('sessionsList', () => list),
+        mapContainer('sessionsList', list),
       ])
     ).not.toThrow();
 
     logs.set('s1', 'scrollback');
-    list['s1'] = { status: 'exited' };
+    list.set('s1', { status: 'exited' });
     expect(() =>
       expectNoSessionResidue('s1', [
         mapContainer('logs', logs),
         mapContainer('startCounts', startCounts),
-        recordContainer('sessionsList', () => list),
+        mapContainer('sessionsList', list),
       ])
     ).toThrow(/logs, sessionsList/);
   });

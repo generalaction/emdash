@@ -30,7 +30,7 @@ export const fsWatchComponent = defineWireComponent({
     const failureSignal = backend.failureSignal;
     const onBackendFailure = (): void => {
       nativeCallHung = true;
-      fatal(failureSignal.reason ?? new Error('Native watcher backend failed'));
+      fatal(failureSignal.reason);
     };
     failureSignal.addEventListener('abort', onBackendFailure, { once: true });
     scope.add(() => failureSignal.removeEventListener('abort', onBackendFailure));

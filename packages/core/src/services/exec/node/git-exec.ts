@@ -42,5 +42,3 @@ export function nonInteractiveGitEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv
 export function createNonInteractiveGitExec(cwd: string): BoundExec {
   return createBoundExec({ file: 'git', cwd, env: nonInteractiveGitEnv(process.env) });
 }
-
-export const defaultGitExecFactory: GitExecFactory = (cwd) => createNonInteractiveGitExec(cwd);
