@@ -1,7 +1,6 @@
 import { CollectionToolbar } from '@emdash/ui/react/patterns';
 import { Button } from '@emdash/ui/react/primitives';
 import { RefreshCw } from 'lucide-react';
-import React from 'react';
 
 type AgentsToolbarProps = {
   searchQuery: string;

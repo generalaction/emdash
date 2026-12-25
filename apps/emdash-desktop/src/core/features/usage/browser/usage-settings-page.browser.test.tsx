@@ -21,23 +21,12 @@ describe('Usage settings', () => {
           key: 'account',
           providerId: 'claude',
           account: { email: 'one@example.com', plan: 'Claude Max', organization: 'Design team' },
-          sources: [
-            { machineId: 'laptop', machineName: 'Laptop', status: 'ready', refreshing: false },
-            {
-              machineId: 'server',
-              machineName: 'Server',
-              status: 'disconnected',
-              refreshing: false,
-            },
-          ],
           windows: [
             {
               id: 'five_hour',
               label: '5-hour',
               usedPercent: 75,
               resetsAt: Date.now() + 100000,
-              observedAt: Date.now(),
-              sourceName: 'Laptop',
               stale: false,
             },
             {
@@ -45,8 +34,6 @@ describe('Usage settings', () => {
               label: 'Weekly',
               usedPercent: null,
               resetsAt: null,
-              observedAt: Date.now() - 600000,
-              sourceName: 'Server',
               stale: true,
             },
             {
@@ -54,8 +41,6 @@ describe('Usage settings', () => {
               label: 'Weekly · Fable',
               usedPercent: 40,
               resetsAt: Date.now() + 100000,
-              observedAt: Date.now(),
-              sourceName: 'Laptop',
               stale: false,
             },
           ],
@@ -98,7 +83,6 @@ describe('Usage settings', () => {
       expect(cards).toHaveLength(3);
       expect(cards[1]?.querySelector('h3')?.textContent).toBe('Claude Max (Design team)');
       expect(cards[1]?.textContent).toContain('Session');
-      expect(cards[1]?.textContent).toContain('Weekly');
       expect(cards[1]?.textContent).toContain('Weekly · Fable');
       expect(cards[1]?.querySelectorAll('[role="meter"]')).toHaveLength(2);
       expect(host.textContent).toContain('25%');
@@ -154,7 +138,6 @@ describe('Usage settings', () => {
                 key,
                 providerId: 'claude',
                 account: {},
-                sources: [],
                 windows: [],
               })),
             }}

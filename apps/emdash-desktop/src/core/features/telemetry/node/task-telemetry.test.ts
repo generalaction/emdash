@@ -47,11 +47,6 @@ describe('task telemetry', () => {
     mocks.capture.mockClear();
   });
 
-  it('registers task lifecycle listeners when loaded', () => {
-    expect(getTaskCreatedHandler()).toBeTypeOf('function');
-    expect(getTaskProvisionedHandler()).toBeTypeOf('function');
-  });
-
   it('captures task creation and linked issue properties', () => {
     const handler = getTaskCreatedHandler();
     expect(handler).toBeTypeOf('function');

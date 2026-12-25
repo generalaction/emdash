@@ -12,9 +12,7 @@ export type IntegrationProviderDescriptor = {
   id: string;
   name: string;
   description: string;
-  websiteUrl: string;
   features: string[];
-  disconnectCredentialLabel?: string;
   issueCapabilities: IssueProviderCapabilities;
   auth: IntegrationAuthDescriptor;
   icon: IntegrationPluginDefinition['assets']['icon'];
@@ -39,9 +37,7 @@ export type DeviceFlowCompleteResult =
   | {
       success: true;
       accountId: string;
-      displayName?: string;
       login?: string;
-      avatarUrl?: string;
     }
   | { success: false; error: string; cancelled?: boolean };
 

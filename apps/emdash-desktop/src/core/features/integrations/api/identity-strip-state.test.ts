@@ -33,7 +33,6 @@ describe.each([
       kind: 'account',
       account: chosen,
       provenance: { kind: 'set' },
-      isActionOverride: true,
     });
   });
 
@@ -49,7 +48,6 @@ describe.each([
       kind: 'account',
       account: inferred,
       provenance: { kind: 'inferred', from: 'default account' },
-      isActionOverride: false,
     });
   });
 

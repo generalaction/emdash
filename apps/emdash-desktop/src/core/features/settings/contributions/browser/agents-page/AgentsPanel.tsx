@@ -1,6 +1,6 @@
 import { PageLayout } from '@emdash/ui/react/patterns';
 import { toast } from '@emdash/ui/react/primitives';
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { hostRefFromConnectionId } from '@core/features/agents/api/browser/client';
 import { useAgentInstallationStatuses } from '@core/features/agents/api/browser/use-agent-installation-statuses';
 import { AgentsToolbar } from '@core/features/settings/browser/agents-page/AgentsToolbar';
@@ -28,12 +28,12 @@ export function AgentsPanel({
   const searchQuery = controlledSearchQuery ?? localSearchQuery;
   const setSearchQuery = onSearchQueryChange ?? setLocalSearchQuery;
 
-  const handleRefresh = useCallback(() => {
+  const handleRefresh = () => {
     setRefreshing(true);
     void probeAll()
       .catch(() => toast.error('Failed to refresh installations'))
       .finally(() => setRefreshing(false));
-  }, [probeAll]);
+  };
 
   const list = (
     <CliAgentsList

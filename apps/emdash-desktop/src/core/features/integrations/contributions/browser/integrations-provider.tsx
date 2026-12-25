@@ -34,7 +34,6 @@ type IntegrationsContextValue = {
   accountErrors: IntegrationAccountInventory['errors'];
   isLoadingAccounts: boolean;
   accountsError: Error | null;
-  isCheckingConnections: boolean;
   connectIntegration: (
     integrationId: string,
     input: IntegrationFormInput,
@@ -86,7 +85,7 @@ export function IntegrationsProvider({ children }: { children: React.ReactNode }
     registerIssueMentionIcons(integrations);
   }, [integrations]);
 
-  const { data: statusData, isFetching: isCheckingConnections } = useQuery({
+  const { data: statusData } = useQuery({
     queryKey: ISSUE_CONNECTION_STATUS_QUERY_KEY,
     queryFn: async () => (await getIssuesClient()).checkAllConnections(undefined),
     staleTime: 30_000,
@@ -229,7 +228,6 @@ export function IntegrationsProvider({ children }: { children: React.ReactNode }
         accountErrors,
         isLoadingAccounts,
         accountsError,
-        isCheckingConnections,
         connectIntegration,
         disconnectIntegration,
         clearStoredConnection,

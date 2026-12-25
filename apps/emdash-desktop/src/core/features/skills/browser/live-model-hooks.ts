@@ -26,9 +26,3 @@ function getInstalledRemote(): Promise<RemoteModel<typeof skillsContract.install
   );
   return installedRemotePromise;
 }
-
-export async function resetInstalledSkillsLiveModelForTests(): Promise<void> {
-  const remoteModel = await installedRemotePromise;
-  installedRemotePromise = undefined;
-  await remoteModel?.dispose();
-}

@@ -47,5 +47,3 @@ export const mcpContract = defineContract({
     error: mcpErrorSchema,
   }),
 });
-
-export type McpContract = typeof mcpContract;

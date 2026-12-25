@@ -17,7 +17,6 @@ export const settingsPageTabSchema = z.enum([
   'mcp',
   'skills',
   'connections',
-  'docs',
 ]);
 
 export type SettingsPageTab = z.infer<typeof settingsPageTabSchema>;

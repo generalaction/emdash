@@ -36,13 +36,6 @@ export const OpenInMenu: React.FC<OpenInMenuProps> = ({
   const defaultApp: OpenInAppId | null =
     openIn?.default && isValidOpenInAppId(openIn.default) ? openIn.default : null;
 
-  const persistPreferredApp = useCallback(
-    (appId: OpenInAppId) => {
-      update({ default: appId });
-    },
-    [update]
-  );
-
   const triggerOpenIn = useCallback(
     async (appId: OpenInAppId) => {
       const label = labels[appId] || appId;
@@ -69,13 +62,10 @@ export const OpenInMenu: React.FC<OpenInMenuProps> = ({
     [isRemote, labels, path, sshConnectionId, toast]
   );
 
-  const selectAndOpenApp = useCallback(
-    (appId: OpenInAppId) => {
-      persistPreferredApp(appId);
-      void triggerOpenIn(appId);
-    },
-    [persistPreferredApp, triggerOpenIn]
-  );
+  const selectAndOpenApp = (appId: OpenInAppId) => {
+    update({ default: appId });
+    void triggerOpenIn(appId);
+  };
 
   const sortedApps = useMemo(() => {
     const availableApps = isRemote
@@ -179,7 +169,7 @@ export const OpenInMenu: React.FC<OpenInMenuProps> = ({
           <DropdownMenu.RadioGroup
             value={defaultApp ?? undefined}
             onValueChange={(value) => {
-              if (isValidOpenInAppId(value)) selectAndOpenApp(value as OpenInAppId);
+              if (isValidOpenInAppId(value)) selectAndOpenApp(value);
             }}
           >
             {menuApps.map((app) => (

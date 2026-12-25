@@ -11,6 +11,7 @@ import { createTestWire } from '@emdash/wire/testing';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { MachinesService } from '@core/features/machines/api/node/machines-service';
 import type { HostAvailabilityState, HostInvalidation } from '@core/services/hosts/api';
+import type { UsageOverview } from '../api/schemas';
 import { createUsageOverview } from './usage-overview';
 
 function createFixture() {
@@ -122,11 +123,16 @@ function createFixture() {
   };
 }
 
+/** Machines that have reported a reading, each for the fixture's one account. */
+function reportingMachines(overview: UsageOverview) {
+  return overview.machines.filter((machine) => machine.providers.length > 0);
+}
+
 describe('Usage overview', () => {
   it('observes ready protocol 12 hosts without activating disconnected machines', async () => {
     const f = createFixture();
     const overview = f.overview.observe(f.scope.child('view'));
-    await waitFor(() => peek(overview).accounts[0]?.sources.length === 2);
+    await waitFor(() => reportingMachines(peek(overview)).length === 2);
     expect(f.resolve.mock.calls.map(([host]) => host.id).sort()).toEqual(['current', 'local']);
     f.setUsage(60);
     await waitFor(() => peek(overview).accounts[0]?.windows[0]?.usedPercent === 60);
@@ -136,12 +142,12 @@ describe('Usage overview', () => {
         peek(overview).machines.find((machine) => machine.id === 'current')?.status ===
         'disconnected'
     );
-    expect(peek(overview).accounts[0]?.sources).toHaveLength(2);
+    expect(reportingMachines(peek(overview))).toHaveLength(2);
     f.inventory.splice(0, 1);
     f.invalidate({ connectionId: 'current', reason: 'machine-mutation' });
     f.mutate();
-    await waitFor(() => peek(overview).accounts[0]?.sources.length === 1);
-    expect(peek(overview).accounts[0]?.sources[0]?.machineId).toBe('local');
+    await waitFor(() => reportingMachines(peek(overview)).length === 1);
+    expect(reportingMachines(peek(overview))[0]?.id).toBe('local');
     expect(f.resolve).toHaveBeenCalledTimes(2);
     expect(f.lease.mock.calls.map(([host]) => host)).toEqual([LOCAL_HOST_REF]);
   });
@@ -155,7 +161,7 @@ describe('Usage overview', () => {
     const second = f.scope.child('second-view');
     const overview = f.overview.observe(first);
     f.overview.observe(second);
-    await waitFor(() => peek(overview).accounts[0]?.sources.length === 2);
+    await waitFor(() => reportingMachines(peek(overview)).length === 2);
     expect(f.lease).toHaveBeenCalledTimes(1);
     expect(f.getMachines).toHaveBeenCalledTimes(1);
 
@@ -182,19 +188,17 @@ describe('Usage overview', () => {
     const f = createFixture();
     const view = f.scope.child('view');
     const overview = f.overview.observe(view);
-    await waitFor(() => peek(overview).accounts[0]?.sources.length === 2);
+    await waitFor(() => reportingMachines(peek(overview)).length === 2);
     await view.dispose();
     await waitFor(() => f.release.mock.calls.length === 1);
     f.setUsage(60);
     expect(peek(overview).accounts[0]?.windows[0]?.usedPercent).toBe(25);
-    expect(peek(overview).accounts[0]?.sources).toHaveLength(2);
+    expect(reportingMachines(peek(overview))).toHaveLength(2);
 
     f.inventory.splice(0, 1);
     f.invalidate({ connectionId: 'current', reason: 'machine-mutation' });
     f.mutate();
-    expect(peek(overview).accounts[0]?.sources.map((source) => source.machineId)).toEqual([
-      'local',
-    ]);
+    expect(reportingMachines(peek(overview)).map((machine) => machine.id)).toEqual(['local']);
     expect(f.getMachines).toHaveBeenCalledTimes(1);
     const reopened = f.overview.observe(f.scope.child('reopened'));
     await waitFor(() => peek(reopened).accounts[0]?.windows[0]?.usedPercent === 60);
@@ -210,7 +214,7 @@ describe('Usage overview', () => {
     const overview = f.overview.observe(f.scope.child('view'));
     await waitFor(() => f.resolve.mock.calls.length === 1);
     f.availability.current.set({ kind: 'ready', generation: 4 });
-    await waitFor(() => peek(overview).accounts[0]?.sources.length === 1);
+    await waitFor(() => reportingMachines(peek(overview)).length === 1);
     pending.reject(new Error('Previous connection closed'));
     f.setUsage(60);
     await waitFor(() => peek(overview).accounts[0]?.windows[0]?.usedPercent === 60);
@@ -224,15 +228,16 @@ describe('Usage overview', () => {
   it('preserves readings when refreshing a provider fails', async () => {
     const f = createFixture();
     const overview = f.overview.observe(f.scope.child('view'));
-    await waitFor(() => peek(overview).accounts[0]?.sources.length === 2);
+    await waitFor(() => reportingMachines(peek(overview)).length === 2);
     f.refresh.mockRejectedValue(new Error('Provider unavailable'));
     await f.overview.refresh();
     expect(f.refresh).toHaveBeenCalledTimes(2);
     expect(peek(overview).accounts[0]?.windows[0]?.usedPercent).toBe(25);
     expect(peek(overview).accounts[0]?.windows[0]?.stale).toBe(true);
-    expect(peek(overview).accounts[0]?.sources.every((source) => source.status === 'error')).toBe(
-      true
-    );
+    expect(reportingMachines(peek(overview)).map((machine) => machine.status)).toEqual([
+      'error',
+      'error',
+    ]);
   });
 
   it('reattaches usage readings on refresh after worker startup fails', async () => {

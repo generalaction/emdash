@@ -42,7 +42,6 @@ export class UpdateStore {
       availableVersion: observable,
       setState: action,
       hasUpdate: computed,
-      progressLabel: computed,
     });
   }
 
@@ -54,12 +53,6 @@ export class UpdateStore {
   setState(state: UpdateState): void {
     this.stateRevision++;
     this.state = state;
-  }
-
-  get progressLabel(): string {
-    if (this.state.status !== 'downloading') return '';
-    const p = this.state.progress?.percent ?? 0;
-    return `${p.toFixed(0)}%`;
   }
 
   start(): void {
@@ -147,15 +140,6 @@ export class UpdateStore {
       runInAction(() => {
         this.state = { status: 'error', message: 'Failed to install update' };
       });
-    }
-  }
-
-  async openLatest(): Promise<void> {
-    try {
-      const client = await getUpdatesClient();
-      await client.openLatest(undefined);
-    } catch {
-      // openLatest quits the app — errors are best-effort
     }
   }
 
@@ -295,7 +279,7 @@ export class UpdateStore {
       const parsed = JSON.parse(raw) as { version?: string; at?: number };
       if (parsed.version === version) {
         const at = parsed.at ?? 0;
-        if (Date.now() - at < Math.max(1, SNOOZE_HOURS) * 3_600_000) return false;
+        if (Date.now() - at < SNOOZE_HOURS * 3_600_000) return false;
       }
       return true;
     } catch {

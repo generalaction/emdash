@@ -4,7 +4,6 @@ import {
   APP_SETTINGS_STALE_TIME_MS,
   type AppSettingsMeta,
   appSettingsMetaQueryKey,
-  getAllAppSettingsFromCache,
   getAppSettingValueSnapshot,
   invalidateAppSettingsKey,
   mergeAppSettingsValue,
@@ -33,7 +32,7 @@ export function useAppSettingsKey<K extends AppSettingsKey>(key: K) {
     void,
     Error,
     Partial<AppSettings[K]>,
-    { prev: AppSettingsMeta<K> | undefined; prevAll: AppSettings | undefined }
+    { prev: AppSettingsMeta<K> | undefined }
   >({
     mutationFn: (partial) => {
       const current = queryClient.getQueryData<AppSettingsMeta<K>>(appSettingsMetaQueryKey(key));
@@ -43,13 +42,12 @@ export function useAppSettingsKey<K extends AppSettingsKey>(key: K) {
     onMutate: async (partial) => {
       await queryClient.cancelQueries({ queryKey: appSettingsMetaQueryKey(key) });
       const prev = queryClient.getQueryData<AppSettingsMeta<K>>(appSettingsMetaQueryKey(key));
-      const prevAll = getAllAppSettingsFromCache();
       const merged = mergeAppSettingsValue(prev?.value, partial);
       setAppSettingsValueInCache(key, merged);
-      return { prev, prevAll };
+      return { prev };
     },
     onError: (_err, _partial, ctx) => {
-      if (ctx) restoreAppSettingsCache(key, ctx.prev, ctx.prevAll);
+      if (ctx) restoreAppSettingsCache(key, ctx.prev);
       invalidateAppSettingsKey(key);
     },
     onSettled: () => {

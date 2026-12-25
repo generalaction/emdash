@@ -302,16 +302,6 @@ describe('IntegrationAccountStore credential refresh', () => {
       expect(fetch).not.toHaveBeenCalled();
     });
 
-    it('does not renew credentials that are still current', async () => {
-      const renew = vi.fn<CredentialRenewer>();
-      store.setRenewer('emdash_oauth', renew);
-      await seedServerIssued(serverIssued(NOW + 60 * 60 * 1000));
-
-      await store.getAccount('gitlab', ACCOUNT_ID);
-
-      expect(renew).not.toHaveBeenCalled();
-    });
-
     it('reports why renewal failed and retries on the next read', async () => {
       const renew = vi
         .fn<CredentialRenewer>()

@@ -340,8 +340,8 @@ pnpm run test
   `src/core/manifests/browser/browser-contributions.ts`; renderer app registries compose host entries.
 - Task tab providers are aggregated through
   `src/core/manifests/browser/task-tab-contributions.ts`.
-- MCP server config handling lives in `src/core/features/mcp/node/` (wire controller and
-  registration utils), canonical types in `src/core/primitives/mcp/api/`, and UI in
+- MCP server config handling lives in `src/core/features/mcp/node/` (wire controller),
+  canonical types in `src/core/primitives/mcp/api/`, and UI in
   `src/core/features/mcp/browser/`.
 - Skills types and validation live in Core primitives; skills UI and service code live in
   `src/core/features/skills/browser/` and `src/core/features/skills/node/`.
