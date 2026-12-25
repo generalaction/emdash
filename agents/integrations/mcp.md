@@ -15,7 +15,8 @@
 - The shared MCP adapter expects an object for the config root and the server map. It skips
   malformed maps and individual non-object entries when listing servers. A save refuses to
   overwrite a malformed map or an entry skipped from the list.
-- the renderer MCP UI manages installed servers and catalog entries
+- the renderer MCP UI manages installed servers and catalog entries. Saving an existing stdio
+  server preserves its original arguments unless the arguments field changes.
 - ACP chats send each new or loaded session the provider's synced servers as `mcpServers`, except
   when the provider's MCP capability sets `agentLoadsConfig`. Such an agent loads its own config
   file and applies its own server review and disable rules, so its sessions get
