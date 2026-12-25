@@ -19,7 +19,7 @@ export function simulateCmdLaunch(
   env: Record<string, string>,
   options: { wrapper: boolean }
 ): CmdLaunch {
-  let line = rawArguments.replace(/^\/d \/s \/[ck] /, '');
+  let line = rawArguments.replace(/^(?:\/e:ON )?(?:\/v:OFF )?\/d (?:\/s )?\/[ck] /i, '');
   // `/s`: a leading quote and the last quote of the line are removed.
   if (line.startsWith('"')) {
     const last = line.lastIndexOf('"');

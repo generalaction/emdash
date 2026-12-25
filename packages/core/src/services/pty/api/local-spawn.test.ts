@@ -153,6 +153,89 @@ describe('resolveLocalPtySpawn', () => {
     expect(resolved.invocation.argv[2]).toContain('run');
   });
 
+  it('uses the cmd setup form for native executables, including percent neutralization', () => {
+    const executable = 'C:\\Program Files\\Provider\\provider.exe';
+    const resolved = resolveLocalPtySpawn({
+      platform: 'win32',
+      env: { ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
+      intent: {
+        kind: 'run-command',
+        cwd: 'C:\\workspace',
+        command: { kind: 'argv', command: executable, args: ['a b^&aaa', '%CMDCMDLINE:^=%'] },
+        shellSetup: 'set READY=1',
+        shellProfile: {
+          ...powershellProfile,
+          family: 'windows-cmd',
+          executable: 'C:\\Windows\\System32\\cmd.exe',
+          commandArgs: ['/d', '/s', '/c'],
+        },
+      },
+      fileExists: (candidate) => candidate === executable,
+    });
+
+    expect(resolved.invocation).toMatchObject({
+      kind: 'windows-command-line',
+      rawArguments: expect.stringContaining('/e:ON /v:OFF /d /c'),
+    });
+    if (resolved.invocation.kind !== 'windows-command-line') throw new Error('expected cmd');
+    expect(resolved.invocation.rawArguments).toContain(
+      '"C:\\Program Files\\Provider\\provider.exe"'
+    );
+    expect(resolved.invocation.rawArguments).toContain('%%cd:~,%CMDCMDLINE:^^=%%cd:~,%');
+  });
+
+  it('refuses an unbalanced cmd shell setup', () => {
+    expect(() =>
+      resolveLocalPtySpawn({
+        platform: 'win32',
+        env: { ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
+        intent: {
+          kind: 'run-command',
+          cwd: 'C:\\workspace',
+          command: { kind: 'argv', command: 'provider.exe', args: [] },
+          shellSetup: 'set Q="un',
+        },
+        fileExists: () => true,
+      })
+    ).toThrow('Windows cmd shell setup has unbalanced quotes');
+  });
+
+  it('keeps unresolved commands batch-quoted only when setup is present', () => {
+    const resolved = resolveLocalPtySpawn({
+      platform: 'win32',
+      env: { ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
+      intent: {
+        kind: 'run-command',
+        cwd: 'C:\\workspace',
+        command: { kind: 'argv', command: 'missing-provider', args: ['a&b'] },
+        shellSetup: 'set READY=1',
+      },
+      fileExists: () => false,
+    });
+    expect(resolved.invocation).toMatchObject({
+      kind: 'windows-command-line',
+      rawArguments: expect.stringContaining('missing-provider'),
+    });
+  });
+
+  it('passes a relative command through setup after a directory change', () => {
+    const resolved = resolveLocalPtySpawn({
+      platform: 'win32',
+      env: { ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
+      intent: {
+        kind: 'run-command',
+        cwd: 'C:\\workspace',
+        command: { kind: 'argv', command: '.\\recv.exe', args: ['run'] },
+        shellSetup: 'cd "sub dir"',
+      },
+      fileExists: (candidate) => candidate === 'C:\\workspace\\recv.exe',
+    });
+    expect(resolved.invocation).toMatchObject({ kind: 'windows-command-line' });
+    if (resolved.invocation.kind !== 'windows-command-line') throw new Error('expected cmd');
+    expect(resolved.invocation.rawArguments).toContain('".\\recv.exe"');
+    expect(resolved.invocation.rawArguments).not.toContain('C:\\workspace\\recv.exe');
+  });
+
   it.each([
     {
       name: 'cmd',

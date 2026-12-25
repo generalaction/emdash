@@ -2,6 +2,7 @@ import {
   assertFitsOneArgument,
   formatCommandLine,
   formatWindowsBatchCommandLine,
+  formatWindowsCmdSetupCommandLine,
   formatPosixTrampoline,
   UnquotableShellArgumentError,
   type CommandSpec,
@@ -203,12 +204,33 @@ function windowsShellLineSpawn({
   };
 }
 
+function isRelativeWindowsPath(command: string): boolean {
+  return /^(?:\.\.?[\\/])/.test(command);
+}
+
+function assertBalancedWindowsCmdSetup(setup: string): void {
+  let quoted = false;
+  for (let index = 0; index < setup.length; index += 1) {
+    if (setup[index] !== '"') continue;
+    let carets = 0;
+    for (let cursor = index - 1; cursor >= 0 && setup[cursor] === '^'; cursor -= 1) carets += 1;
+    if (!quoted && carets % 2 === 1) continue;
+    quoted = !quoted;
+  }
+  if (quoted) {
+    throw new Error('Windows cmd shell setup has unbalanced quotes');
+  }
+}
+
 function resolveWindowsSpawn(
   intent: PtySpawnIntent,
   env: NodeJS.ProcessEnv,
   fileExists?: FileExists
 ): ResolvedPlatformSpawn {
   const warnings = windowsWarnings(intent);
+  if (intent.shellSetup && (intent.shellProfile?.family ?? 'windows-cmd') === 'windows-cmd') {
+    assertBalancedWindowsCmdSetup(intent.shellSetup);
+  }
   const resolvedEnv =
     intent.kind === 'run-command' ? withWindowsSafeExeSearchEnv(env, 'win32') : env;
   const shell = intent.shellProfile?.executable ?? getWindowsShell(env);
@@ -273,23 +295,23 @@ function resolveWindowsSpawn(
       shellProfile: intent.shellProfile,
       fileExists,
     });
+    const commandForSetup = isRelativeWindowsPath(command)
+      ? command
+      : (planned.resolvedExecutable ?? command);
     const plannedCommandLine =
       family === 'windows-cmd'
-        ? planned.invocation.kind === 'argv'
-          ? formatCommandLine(
-              { command: planned.invocation.executable, args: [...planned.invocation.argv] },
-              family
-            )
-          : formatWindowsBatchCommandLine({ command: planned.resolvedExecutable ?? command, args })
+        ? planned.diagnostics.length > 0
+          ? formatWindowsBatchCommandLine({ command: commandForSetup, args })
+          : planned.invocation.kind === 'argv'
+            ? formatWindowsCmdSetupCommandLine({ command: commandForSetup, args })
+            : formatWindowsBatchCommandLine({ command: commandForSetup, args })
         : planned.diagnostics.length === 0 && planned.invocation.kind === 'argv'
           ? formatCommandLine(
               { command: planned.invocation.executable, args: [...planned.invocation.argv] },
               family
             )
-          : formatCommandLine({ command: planned.resolvedExecutable ?? command, args }, family);
-    const batchFile =
-      family === 'windows-cmd' &&
-      (planned.diagnostics.length > 0 || /\.(?:cmd|bat)$/iu.test(planned.resolvedExecutable ?? ''));
+          : formatCommandLine({ command: commandForSetup, args }, family);
+    const batchFile = family === 'windows-cmd';
     return windowsShellLineSpawn({
       commandLine: combineShellSetup(intent.shellSetup, plannedCommandLine, family),
       cwd: intent.cwd,

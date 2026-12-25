@@ -124,7 +124,7 @@ describe('planExecutableLaunch', () => {
     });
   });
 
-  it('uses batch quoting for an unresolved command', () => {
+  it('preserves an unresolved command as a direct spawn failure', () => {
     const plan = planExecutableLaunch({
       platform: 'win32',
       command: 'missing-provider',
@@ -134,10 +134,9 @@ describe('planExecutableLaunch', () => {
     });
 
     expect(plan.invocation).toEqual({
-      kind: 'windows-command-line',
-      executable: 'C:\\Windows\\System32\\cmd.exe',
-      rawArguments:
-        '/e:ON /v:OFF /d /c ""missing-provider" "a&b" "%%cd:~,%PATH%%cd:~,%" "a\\\\""b" "trailing\\\\""',
+      kind: 'argv',
+      executable: 'missing-provider',
+      argv: ['a&b', '%PATH%', 'a\\"b', 'trailing\\'],
     });
   });
 
@@ -305,7 +304,7 @@ describe('planExecutableLaunch', () => {
     });
 
     expect(plan).toMatchObject({
-      invocation: { kind: 'windows-command-line', executable: 'C:\\Windows\\System32\\cmd.exe' },
+      invocation: { kind: 'argv', executable: 'missing-provider', argv: ['run'] },
       diagnostics: [{ type: 'command-not-found', command: 'missing-provider' }],
     });
   });
@@ -337,7 +336,7 @@ describe('planExecutableLaunch', () => {
       },
     });
 
-    expect(plan.invocation).toMatchObject({ executable: 'C:\\Windows\\System32\\cmd.exe' });
+    expect(plan.invocation).toMatchObject({ executable: 'git', kind: 'argv' });
     expect(plan.diagnostics).toEqual([{ type: 'command-not-found', command: 'git' }]);
     expect(candidates).toEqual([
       'C:\\Tools\\git.COM',

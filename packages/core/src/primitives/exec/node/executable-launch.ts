@@ -56,7 +56,14 @@ export function planExecutableLaunch({
     : [{ type: 'command-not-found', command }];
   const extension = path.win32.extname(executable).toLowerCase();
 
-  if (extension === '.cmd' || extension === '.bat' || !resolved.found) {
+  if (!resolved.found && extension !== '.cmd' && extension !== '.bat') {
+    return {
+      ...directPlan(command, args, cwd),
+      diagnostics,
+    };
+  }
+
+  if (extension === '.cmd' || extension === '.bat') {
     const commandLine = formatWindowsBatchCommandLine({ command: executable, args: [...args] });
     return {
       invocation: {

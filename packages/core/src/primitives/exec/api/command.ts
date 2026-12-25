@@ -70,6 +70,18 @@ export function formatWindowsBatchCommandLine(command: Pick<Command, 'command' |
   ].join(' ');
 }
 
+/** Formats a native executable and arguments for a cmd shell setup. */
+export function formatWindowsCmdSetupCommandLine(
+  command: Pick<Command, 'command' | 'args'>
+): string {
+  assertWindowsCmdLine(command.command);
+  if (command.command.includes('"')) {
+    throw new UnquotableShellArgumentError('windows-cmd');
+  }
+  const executable = `"${command.command.replaceAll('%', '%%cd:~,%')}"`;
+  return [executable, ...command.args.map(quoteCmdArg)].join(' ');
+}
+
 export function formatCommandLine(
   command: Pick<Command, 'command' | 'args'>,
   family: ShellFamily,
@@ -188,8 +200,13 @@ function quoteCshArg(value: string): string {
 }
 
 function quoteCmdArg(value: string): string {
+  // A shim that invokes its target with `call` can expand or garble percent text on its second
+  // parse. Prompts containing percent signs are spilled to a file before this path, so they stay
+  // safe. A PowerShell setup before a .cmd agent has the same limitation as the main branch.
   assertWindowsCmdLine(value);
-  return quoteWindowsArg(value).replace(/[\^&|<>()%!"]/g, (character) => `^${character}`);
+  return quoteWindowsArg(value)
+    .replaceAll('%', '%%cd:~,%')
+    .replace(/[\^&|<>()!"]/g, (character) => `^${character}`);
 }
 
 function quoteWindowsArg(value: string): string {
