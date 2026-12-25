@@ -332,7 +332,6 @@ function makeRuntime(home: string, execFn: (...args: never[]) => unknown): Agent
   const registry = createPluginRegistry<CLIAgentPluginProvider>();
   registry.register(pluginRegistry.get('claude')!);
   const exec = {
-    supportsLocalSpawn: true,
     exec: execFn,
     execStreaming: vi.fn(async () => ({ exitCode: 0 })),
     dispose: vi.fn(),

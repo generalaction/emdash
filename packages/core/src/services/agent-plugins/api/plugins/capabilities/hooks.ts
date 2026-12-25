@@ -2,15 +2,14 @@ import { definePluginCapability } from '@emdash/shared/plugins';
 import z from 'zod';
 import type { PluginFs } from '#primitives/plugin-fs/api';
 import type { ConfigRootContext } from '../helpers/config-root';
+import { HOOK_EVENTS } from './hooks-types';
 import type { CanonicalHookEvent, HookRegistration } from './hooks-types';
 
-export type { HookRegistration };
 export type { CanonicalHookEvent, HookEvent, NotificationType } from './hooks-types';
 export { HOOK_EVENTS } from './hooks-types';
 
 export type IHooksBehavior = {
   resolveConfigRoots(context: ConfigRootContext): string[];
-  readHooks(fs: PluginFs): Promise<HookRegistration[]>;
   /** Write hooks and return the root-relative paths written. */
   writeHooks(fs: PluginFs, hooks: HookRegistration[]): Promise<string[]>;
   deleteHooks(fs: PluginFs): Promise<void>;
@@ -35,16 +34,12 @@ export const hooksCapability = definePluginCapability<IHooksBehavior>()(
     z.object({
       kind: z.literal('config'),
       scope: z.enum(['global', 'workspace']),
-      supportedEvents: z.array(
-        z.enum(['notification', 'stop', 'session', 'start', 'tool-use', 'tool-use-failure'])
-      ),
+      supportedEvents: z.array(z.enum(HOOK_EVENTS)),
     }),
     z.object({
       kind: z.literal('plugin'),
       scope: z.enum(['global', 'workspace']),
-      supportedEvents: z.array(
-        z.enum(['notification', 'stop', 'session', 'start', 'tool-use', 'tool-use-failure'])
-      ),
+      supportedEvents: z.array(z.enum(HOOK_EVENTS)),
     }),
     z.object({ kind: z.literal('none') }),
   ]),

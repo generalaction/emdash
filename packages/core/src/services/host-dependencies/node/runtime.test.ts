@@ -809,8 +809,6 @@ function createFakeExec(options: {
   const resolvedPath = options.resolvedPath ?? `/usr/local/bin/${binaryName}`;
   const hostElevation = options.hostElevation ?? 'unavailable';
   const exec: IExecutionContext = {
-    root: '',
-    supportsLocalSpawn: true,
     exec: vi.fn(async (command, args = []) => {
       if (command === 'id' && args[0] === '-u') {
         return { stdout: hostElevation === 'root' ? '0\n' : '1000\n', stderr: '' };

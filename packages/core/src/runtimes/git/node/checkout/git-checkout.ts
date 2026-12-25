@@ -409,7 +409,7 @@ export class GitCheckout {
   }
 
   private toRelativePath(filePath: string): PortableRelativePath {
-    const parsed = parsePortableRelativePath(filePath, { unicodeNormalization: 'preserve' });
+    const parsed = parsePortableRelativePath(filePath);
     if (!parsed.success || !parsed.data || (path.sep === '\\' && parsed.data.includes('\\'))) {
       throw new InvalidCheckoutPathError(filePath);
     }

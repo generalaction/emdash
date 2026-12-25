@@ -80,15 +80,6 @@ function parseUriHeader(
   }
 }
 
-export function tryDecodeResourceUri(input: string): HostFileRef | null {
-  const decoded = decodeResourceUri(input);
-  return decoded.success ? decoded.data : null;
-}
-
-export function isResourceUri(input: string): input is ResourceUri {
-  return decodeResourceUri(input).success;
-}
-
 function rootUriParts(root: HostPathRoot): string[] {
   switch (root.kind) {
     case 'posix':

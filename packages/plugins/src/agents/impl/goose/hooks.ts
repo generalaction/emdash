@@ -1,7 +1,6 @@
-import type { PluginFs } from '@emdash/core/services/agent-plugins/api/plugins';
 import type { HookRegistration } from '@emdash/core/services/agent-plugins/api/plugins';
+import type { PluginFs } from '@emdash/core/services/agent-plugins/api/plugins';
 import {
-  EMDASH_MARKER,
   buildNestedEntry,
   configRoots,
   filterUserHooks,
@@ -49,12 +48,6 @@ function hasAllManagedHooks(hooks: Record<string, unknown[]>): boolean {
 export function buildGooseHookConfig() {
   return {
     resolveConfigRoots: configRoots(homeConfigRoot('.agents')),
-    async readHooks(fs: PluginFs): Promise<HookRegistration[]> {
-      const config = await readJsonConfig(fs, GOOSE_HOOKS_PATH);
-      return hasAllManagedHooks(hookMapFromConfig(config, GOOSE_HOOKS_PATH))
-        ? [{ event: 'emdash', command: EMDASH_MARKER }]
-        : [];
-    },
     async writeHooks(fs: PluginFs, _hooks: HookRegistration[]): Promise<string[]> {
       await writeJsonConfig(fs, GOOSE_PLUGIN_MANIFEST_PATH, GOOSE_PLUGIN_MANIFEST);
 

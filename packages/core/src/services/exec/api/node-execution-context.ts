@@ -17,7 +17,6 @@ import type {
 import type { ExecResult } from './types';
 
 export type NodeExecutionContextOptions = {
-  root?: string;
   env?: NodeJS.ProcessEnv | EnvSource;
   refreshShellEnv?: () => Promise<void>;
   platform?: NodeJS.Platform;
@@ -25,16 +24,12 @@ export type NodeExecutionContextOptions = {
 };
 
 export class NodeExecutionContext implements IExecutionContext {
-  readonly supportsLocalSpawn = true;
-  readonly root: string;
-
   private readonly lifetime = new AbortController();
   private readonly refreshShellEnvDelegate: (() => Promise<void>) | undefined;
   private readonly platform: NodeJS.Platform;
   private readonly fileExists: FileExists | undefined;
 
   constructor(options: NodeExecutionContextOptions = {}) {
-    this.root = options.root ?? '';
     this.env = options.env;
     this.refreshShellEnvDelegate = options.refreshShellEnv;
     this.platform = options.platform ?? process.platform;
@@ -53,7 +48,7 @@ export class NodeExecutionContext implements IExecutionContext {
     if (signal.aborted) throw abortReason(signal);
     return createBoundExec({
       file: command,
-      cwd: this.root || process.cwd(),
+      cwd: process.cwd(),
       env,
       platform: this.platform,
       fileExists: this.fileExists,
@@ -77,7 +72,7 @@ export class NodeExecutionContext implements IExecutionContext {
       platform: this.platform,
       command,
       args,
-      cwd: this.root || undefined,
+      cwd: undefined,
       env: spawnEnv,
       fileExists: this.fileExists,
     });

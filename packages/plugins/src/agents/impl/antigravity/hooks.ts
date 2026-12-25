@@ -1,7 +1,6 @@
 import type { CanonicalHookEvent, PluginFs } from '@emdash/core/services/agent-plugins/api/plugins';
 import {
   configRoots,
-  EMDASH_MARKER,
   filterUserHooks,
   homeConfigRoot,
   type HookCommandOptions,
@@ -68,9 +67,6 @@ export function buildAntigravityHookConfig(opts: HookCommandOptions = {}) {
     // Its antigravity-cli directory stores CLI state, but plugins there are not discovered.
     resolveConfigRoots: configRoots(homeConfigRoot('.gemini/config')),
     getHooksInstalled,
-    async readHooks(fs: PluginFs) {
-      return (await getHooksInstalled(fs)) ? [{ event: 'emdash', command: EMDASH_MARKER }] : [];
-    },
     async writeHooks(fs: PluginFs) {
       const { manifest, config, hooks } = await readConfig(fs);
       for (const [key, handler] of Object.entries(managedHooks)) {

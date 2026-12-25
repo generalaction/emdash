@@ -1,6 +1,5 @@
 import type { HookRegistration, PluginFs } from '@emdash/core/services/agent-plugins/api/plugins';
 import {
-  EMDASH_MARKER,
   buildMinimalJsonHookConfig,
   configRoots,
   envConfigRoot,
@@ -65,14 +64,6 @@ function hasAllV3Hooks(entries: unknown[]): boolean {
 export function buildKiroHookConfig() {
   return {
     resolveConfigRoots: configRoots(envConfigRoot('KIRO_HOME', '.kiro')),
-    async readHooks(fs: PluginFs): Promise<HookRegistration[]> {
-      const classicHooks = await classicBehavior.readHooks(fs);
-      const config = await readJsonConfig(fs, KIRO_V3_HOOKS_PATH);
-      const v3Installed = hasAllV3Hooks(hookEntriesFromConfig(config, KIRO_V3_HOOKS_PATH));
-      return classicHooks.length > 0 && v3Installed
-        ? [{ event: 'emdash', command: EMDASH_MARKER }]
-        : [];
-    },
     async writeHooks(fs: PluginFs, hooks: HookRegistration[]): Promise<string[]> {
       const v3Config = await readJsonConfig(fs, KIRO_V3_HOOKS_PATH);
       const v3Hooks = hookEntriesFromConfig(v3Config, KIRO_V3_HOOKS_PATH);

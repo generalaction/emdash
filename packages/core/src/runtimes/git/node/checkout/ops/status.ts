@@ -133,7 +133,7 @@ async function attachUntrackedStats(
 }
 
 function toPortablePath(filePath: string): PortableRelativePath {
-  const parsed = parsePortableRelativePath(filePath, { unicodeNormalization: 'preserve' });
+  const parsed = parsePortableRelativePath(filePath);
   if (!parsed.success || !parsed.data) {
     throw new Error(parsed.success ? 'Git returned an empty file path' : parsed.error.message);
   }

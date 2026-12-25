@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  formatPortableRelativePath,
   joinPortableRelativePath,
   parsePortableRelativePath,
   portableRelativePathBasename,
@@ -51,12 +50,25 @@ describe('portable relative paths', () => {
     });
   });
 
+  it('accepts a single leading backslash as a literal character', () => {
+    expect(parsePortableRelativePath('\\notes.txt')).toEqual({
+      success: true,
+      data: '\\notes.txt',
+    });
+  });
+
+  it('rejects two leading backslashes as a UNC path', () => {
+    expect(parsePortableRelativePath('\\\\notes.txt')).toMatchObject({
+      success: false,
+      error: { type: 'invalid-path' },
+    });
+  });
+
   it('supports portable path utilities', () => {
     const parsed = parsePortableRelativePath('src/components/Button.tsx');
     expect(parsed.success).toBe(true);
     if (!parsed.success) return;
 
-    expect(formatPortableRelativePath(parsed.data)).toBe('src/components/Button.tsx');
     expect(portableRelativePathParts(parsed.data)).toEqual(['src', 'components', 'Button.tsx']);
     expect(portableRelativePathBasename(parsed.data)).toBe('Button.tsx');
     expect(portableRelativePathDirname(parsed.data)).toBe('src/components');

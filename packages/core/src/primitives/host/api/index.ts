@@ -9,11 +9,5 @@ export {
   parseHostRef,
   sshConnectionIdOf,
 } from './ref';
-export {
-  hostRefSchema,
-  hostTypeSchema,
-  serializedHostRefSchema,
-  type HostRefInput,
-  type HostRefOutput,
-} from './schemas';
+export { hostRefSchema, hostTypeSchema, serializedHostRefSchema } from './schemas';
 export type { HostRef, HostType, SerializedHostRef } from './types';

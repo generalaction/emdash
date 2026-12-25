@@ -27,7 +27,6 @@ import { FakePtySpawner } from '#services/pty/testing';
 import { AgentConfigRuntime } from './runtime';
 
 class FakeExecutionContext implements IExecutionContext {
-  readonly supportsLocalSpawn = true;
   readonly exec = vi.fn(
     async (command: string, args: string[] = [], _opts: ExecContextOptions = {}) => {
       if (command === 'which' && args[0] === 'fake-agent') {

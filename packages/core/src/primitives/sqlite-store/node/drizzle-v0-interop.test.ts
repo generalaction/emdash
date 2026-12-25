@@ -1,12 +1,9 @@
-import { randomUUID } from 'node:crypto';
-import { rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { BundledMigration } from '../api';
 import { betterSqlite3Driver } from './better-sqlite3-driver';
 import { drizzleV0Interop } from './drizzle-v0-interop';
 import { defineDurableSqliteStore } from './store';
+import { cleanup, tempPath } from './test-support';
 
 const migration: BundledMigration = {
   idx: 0,
@@ -15,14 +12,6 @@ const migration: BundledMigration = {
   hash: 'users-hash',
   sql: 'CREATE TABLE users (id INTEGER PRIMARY KEY);',
 };
-
-function tempPath(): string {
-  return join(tmpdir(), `sqlite-store-drizzle-v0-${randomUUID()}.db`);
-}
-
-function cleanup(path: string): void {
-  for (const suffix of ['', '-wal', '-shm']) rmSync(`${path}${suffix}`, { force: true });
-}
 
 function createLegacyDatabase(path: string, hash: string, when: number): void {
   const connection = betterSqlite3Driver.open(path);
@@ -40,7 +29,7 @@ function createLegacyDatabase(path: string, hash: string, when: number): void {
 
 describe('drizzle v0 migration interop', () => {
   it('backfills by journal timestamp', () => {
-    const path = tempPath();
+    const path = tempPath('sqlite-store-drizzle-v0');
     createLegacyDatabase(path, migration.hash, migration.when);
     const store = defineDurableSqliteStore({
       name: 'legacy-test',
@@ -61,7 +50,7 @@ describe('drizzle v0 migration interop', () => {
   });
 
   it('stores the canonical hash when a timestamp match has a different legacy hash', () => {
-    const path = tempPath();
+    const path = tempPath('sqlite-store-drizzle-v0');
     createLegacyDatabase(path, 'legacy-hash', migration.when);
     const store = defineDurableSqliteStore({
       name: 'legacy-canonical-hash-test',
@@ -88,7 +77,7 @@ describe('drizzle v0 migration interop', () => {
   });
 
   it('falls back to hash when the journal timestamp does not match', () => {
-    const path = tempPath();
+    const path = tempPath('sqlite-store-drizzle-v0');
     createLegacyDatabase(path, migration.hash, 9999);
     const store = defineDurableSqliteStore({
       name: 'legacy-hash-test',
@@ -109,7 +98,7 @@ describe('drizzle v0 migration interop', () => {
   });
 
   it('throws when hash fallback matches multiple bundled migrations', () => {
-    const path = tempPath();
+    const path = tempPath('sqlite-store-drizzle-v0');
     createLegacyDatabase(path, migration.hash, 9999);
     const duplicateHashMigration: BundledMigration = {
       ...migration,
@@ -132,7 +121,7 @@ describe('drizzle v0 migration interop', () => {
   });
 
   it('throws when an applied legacy migration cannot be identified', () => {
-    const path = tempPath();
+    const path = tempPath('sqlite-store-drizzle-v0');
     createLegacyDatabase(path, 'unknown-hash', 9999);
     const store = defineDurableSqliteStore({
       name: 'legacy-invalid-test',

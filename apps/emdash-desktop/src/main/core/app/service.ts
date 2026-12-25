@@ -196,9 +196,7 @@ class AppService implements Disposable {
       });
     }
 
-    const relativePath = parsePortableRelativePath(args.relativePath, {
-      unicodeNormalization: 'preserve',
-    });
+    const relativePath = parsePortableRelativePath(args.relativePath);
     if (!relativePath.success) {
       return err({
         type: 'invalid-path',

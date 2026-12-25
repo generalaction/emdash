@@ -21,8 +21,6 @@ it('serves concurrent agent reads during slow Windows discovery within the Wire 
   Object.defineProperty(process, 'platform', { value: 'win32' });
   vi.useFakeTimers();
   const exec = {
-    root: '',
-    supportsLocalSpawn: true,
     exec: vi.fn(async (command: string, args: string[] = []) => {
       expect(command).toBe('where');
       await new Promise((resolve) => setTimeout(resolve, 400));

@@ -1,6 +1,6 @@
 import { parse as parseTOML, stringify as stringifyTOML } from 'smol-toml';
+import type { McpServerRegistration } from '#primitives/mcp/api';
 import type { PluginFs } from '#primitives/plugin-fs/api';
-import type { McpServerRegistration } from '#services/agent-plugins/api/plugins/capabilities/mcp';
 import { backupTomlConfig } from './hook-config';
 
 // ── Internal helpers ────────────────────────────────────────────────────────

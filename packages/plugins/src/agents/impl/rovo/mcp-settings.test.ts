@@ -145,7 +145,6 @@ function makeRuntime() {
   const registry = createPluginRegistry<CLIAgentPluginProvider>();
   registry.register(provider as unknown as CLIAgentPluginProvider);
   const exec = {
-    supportsLocalSpawn: true,
     exec: vi.fn(async () => ({ stdout: '', stderr: '' })),
     execStreaming: vi.fn(async () => ({ exitCode: 0 })),
     dispose: vi.fn(),

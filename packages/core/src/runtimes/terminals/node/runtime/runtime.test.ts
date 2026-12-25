@@ -1047,8 +1047,6 @@ function testUserEnv(): Record<string, string> {
 
 function fakeExec(): IExecutionContext & { exec: ReturnType<typeof vi.fn> } {
   return {
-    root: '',
-    supportsLocalSpawn: true,
     exec: vi.fn().mockResolvedValue({ stdout: '', stderr: '' }),
     execStreaming: vi.fn().mockResolvedValue({ exitCode: 0 }),
     dispose: vi.fn(),

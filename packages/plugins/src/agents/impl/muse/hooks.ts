@@ -4,7 +4,6 @@ import {
   buildNestedJsonHookConfig,
   configRoots,
   defaultHookEventParser,
-  EMDASH_MARKER,
   extractProviderSessionId,
   makeStdinHookCommand,
   readJsonConfig,
@@ -68,13 +67,9 @@ export function buildMuseHookConfig() {
   return {
     resolveConfigRoots: configRoots(xdgConfigRoot('muse')),
     getHooksInstalled,
-    async readHooks(fs: PluginFs) {
-      return (await getHooksInstalled(fs)) ? [{ event: 'emdash', command: EMDASH_MARKER }] : [];
-    },
     async writeHooks(fs: PluginFs) {
       const { settings, envVars, hooksPath } = await readSettings(fs);
       // Validate the existing hook document before changing files.
-      await hookConfig(hooksPath).readHooks(fs);
       await hookConfig(hooksPath).writeHooks(fs, []);
       // Muse strips these variables from ordinary user hooks. Only managed
       // hooks receive the explicit allowlist from user settings.

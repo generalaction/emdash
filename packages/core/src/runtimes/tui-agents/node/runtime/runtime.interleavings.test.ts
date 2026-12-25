@@ -112,8 +112,6 @@ class Harness {
         this.gate('command', true, () => ok({ command: 'agent', args: ['run'], env: {} })),
     } as unknown as AgentPluginHost;
     const exec = {
-      root: '',
-      supportsLocalSpawn: true,
       exec: () => this.gate('exec', false, () => ({ stdout: '', stderr: '' })),
       execStreaming: () => Promise.resolve({ exitCode: 0 }),
       dispose: () => undefined,

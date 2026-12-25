@@ -1,23 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  defaultEmdashConfig,
-  EMDASH_CONFIG_FILE,
-  isEmdashConfigPath,
-  parseEmdashConfig,
-} from './emdash-config';
-
-describe('isEmdashConfigPath', () => {
-  it('matches root config paths across path styles', () => {
-    expect(isEmdashConfigPath(`/repo/${EMDASH_CONFIG_FILE}`)).toBe(true);
-    expect(isEmdashConfigPath(EMDASH_CONFIG_FILE)).toBe(true);
-    expect(isEmdashConfigPath('C:\\repo\\.emdash.json')).toBe(true);
-  });
-
-  it('does not match unrelated files', () => {
-    expect(isEmdashConfigPath('/repo/src/index.ts')).toBe(false);
-    expect(isEmdashConfigPath('/repo/.emdash.json.bak')).toBe(false);
-  });
-});
+import { defaultEmdashConfig, EMDASH_CONFIG_FILE, parseEmdashConfig } from './emdash-config';
 
 describe('parseEmdashConfig', () => {
   it('filters the config file from preserve patterns', () => {

@@ -2,14 +2,10 @@ import { resultSchema } from '@emdash/shared';
 import type { Result } from '@emdash/shared';
 import { z } from 'zod';
 import {
+  dependencyStatusSchema,
   hostDependencyDescriptorSchema,
   installCommandOptionSchema,
   installMethodSchema,
-  type DependencyStatus,
-  type InstallMethod,
-  type Platform,
-  type ProbeResult,
-  type hostDependencyUpdateCommandSchema,
 } from './capability';
 
 export type DependencyCategory = 'core' | 'agent';
@@ -18,7 +14,6 @@ export type DependencyId = string;
 
 export const dependencyCategorySchema = z.enum(['core', 'agent']);
 export const dependencyIdSchema = z.string().min(1);
-export const dependencyStatusSchema = z.enum(['available', 'missing', 'error']);
 export const hostElevationSchema = z.enum(['root', 'passwordless-sudo', 'unavailable']);
 export type HostElevation = z.output<typeof hostElevationSchema>;
 
@@ -37,6 +32,7 @@ export const hostDependencySelectionSchema = z
   ])
   .nullable();
 export type HostDependencySelection = z.output<typeof hostDependencySelectionSchema>;
+export type InstallOverride = NonNullable<HostDependencySelection>;
 
 export const pathCandidateSchema = z.object({
   command: z.string(),
@@ -138,120 +134,3 @@ export interface HostDependencyResolver {
     selection?: HostDependencySelection
   ): Promise<HostDependencyResolveResult>;
 }
-
-export interface DependencyState {
-  id: DependencyId;
-  category: DependencyCategory;
-  status: DependencyStatus;
-  version: string | null;
-  path: string | null;
-  checkedAt: number;
-  error?: string;
-  latestVersion?: string | null;
-  updateAvailable?: boolean;
-}
-
-export type DependencyStatusMap = Record<string, DependencyState>;
-
-export type InstallCommandError =
-  | {
-      type: 'permission-denied';
-      message: string;
-      output: string;
-      exitCode?: number | null;
-      canRetryWithSudo?: boolean;
-      elevatedCommand?: string;
-      interactiveCommand?: string;
-      command?: string;
-    }
-  | { type: 'command-failed'; message: string; output: string; exitCode?: number | null }
-  | { type: 'pty-open-failed'; message: string };
-
-export type DependencyInstallError =
-  | { type: 'unknown-dependency'; id: string }
-  | { type: 'no-install-command'; id: string }
-  | { type: 'installer-missing'; id: string; tool: string; method: InstallMethod }
-  | InstallCommandError
-  | { type: 'not-detected-after-install'; id: string; output?: string };
-
-export type DependencyInstallResult = Result<DependencyState, DependencyInstallError>;
-
-export type DependencyUpdateError =
-  | { type: 'unknown-dependency'; id: string }
-  | { type: 'no-update-strategy'; id: string }
-  | InstallCommandError
-  | { type: 'not-detected-after-update'; id: string };
-
-export type DependencyUpdateResult = Result<DependencyState, DependencyUpdateError>;
-
-export type DependencyUninstallError =
-  | { type: 'unknown-dependency'; id: string }
-  | { type: 'no-uninstall-strategy'; id: string }
-  | { type: 'no-uninstall-command'; id: string }
-  | { type: 'still-present'; id: string }
-  | InstallCommandError;
-
-export type DependencyUninstallResult = Result<DependencyState, DependencyUninstallError>;
-
-export type InstallOverride = NonNullable<HostDependencySelection>;
-
-export type SelectedSource = { kind: 'auto' } | InstallOverride;
-
-export type Installation = {
-  id: string;
-  realpath: string;
-  pathEntry: string | null;
-  isActive: boolean;
-  manageable: false;
-  status: DependencyStatus;
-  version: string | null;
-  latestVersion: string | null;
-  updateAvailable: boolean;
-};
-
-export type HostDependency = {
-  hostId: string;
-  dependencyId: DependencyId;
-  installations: Installation[];
-  used: SelectedSource;
-};
-
-export type DependencyStatusUpdatedEvent = {
-  id: string;
-  state: DependencyState;
-  connectionId?: string;
-  hostDependency?: HostDependency;
-};
-
-export interface DependencyDescriptor {
-  id: DependencyId;
-  name: string;
-  category: DependencyCategory;
-  /** Binary names to try in order; first success wins. */
-  commands: string[];
-  docUrl?: string;
-  updateCommand?: z.output<typeof hostDependencyUpdateCommandSchema>;
-  status?: 'active' | 'deprecated';
-}
-
-export type DependencyProbeOptions = {
-  refreshShellEnv?: boolean;
-};
-
-export type HostDependencyRunOptions = {
-  run?: (command: string) => Promise<Result<void, InstallCommandError>>;
-};
-
-export interface HostDependencyManagerPort {
-  readonly platform: Platform;
-  initialize(): void;
-  getAll(): Map<DependencyId, DependencyState>;
-  get(id: DependencyId): DependencyState | undefined;
-  getByCategory(cat: DependencyCategory): DependencyState[];
-  getHostDependency(id: DependencyId): HostDependency | undefined;
-  probe(id: DependencyId): Promise<DependencyState>;
-  probeCategory(cat: DependencyCategory, options?: DependencyProbeOptions): Promise<void>;
-}
-
-export type { DependencyStatus, ProbeResult };
-export type { Platform };

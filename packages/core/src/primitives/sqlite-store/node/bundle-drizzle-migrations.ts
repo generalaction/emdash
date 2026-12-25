@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { BundledMigration } from '../api';
 
@@ -62,14 +62,4 @@ export function renderBundledMigrationsModule(migrations: readonly BundledMigrat
   lines.push('');
 
   return lines.join('\n');
-}
-
-/**
- * Lists the `.sql` files in a drizzle-kit `out` directory that are referenced
- * by the journal. Useful for verifying no orphaned or missing files.
- */
-export function listMigrationSqlFiles(outDir: string): string[] {
-  return readdirSync(outDir)
-    .filter((f) => f.endsWith('.sql'))
-    .sort();
 }

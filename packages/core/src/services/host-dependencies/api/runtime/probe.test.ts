@@ -47,8 +47,6 @@ function createExec(
   options: { uid?: string; sudo?: boolean | 'password' } = {}
 ): IExecutionContext {
   return {
-    root: '',
-    supportsLocalSpawn: true,
     exec: vi.fn(async (command, args = []) => {
       if (command === 'id' && args[0] === '-u') {
         return { stdout: `${options.uid ?? '1000'}\n`, stderr: '' };

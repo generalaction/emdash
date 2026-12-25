@@ -4,7 +4,6 @@ import type {
   HookRegistration,
 } from '@emdash/core/services/agent-plugins/api/plugins';
 import {
-  EMDASH_MARKER,
   buildNestedEntry,
   configRoots,
   defaultHookEventParser,
@@ -182,16 +181,6 @@ export function buildCodexHookConfig() {
 
   return {
     resolveConfigRoots: configRoots(envConfigRoot('CODEX_HOME', '.codex')),
-    async readHooks(fs: PluginFs): Promise<HookRegistration[]> {
-      const config = await readTomlConfig(fs, CODEX_CONFIG_PATH);
-      if (hasCodexEmdashHooks(getHooks(config, CODEX_CONFIG_PATH), specs)) {
-        return [{ event: 'emdash', command: EMDASH_MARKER }];
-      }
-
-      return hasCodexEmdashHooks(await readLegacyHooks(fs), specs)
-        ? [{ event: 'emdash', command: EMDASH_MARKER }]
-        : [];
-    },
     async writeHooks(fs: PluginFs, _hooks: HookRegistration[]): Promise<string[]> {
       const config = await readTomlConfig(fs, CODEX_CONFIG_PATH);
       const hooks = getHooks(config, CODEX_CONFIG_PATH);

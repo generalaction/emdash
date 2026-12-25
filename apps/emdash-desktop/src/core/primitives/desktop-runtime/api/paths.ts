@@ -43,7 +43,7 @@ export function hostFileRefFromNativePath(path: string, connectionId?: string): 
 }
 
 export function portablePath(input: string): PortableRelativePath {
-  const parsed = parsePortableRelativePath(input, { unicodeNormalization: 'preserve' });
+  const parsed = parsePortableRelativePath(input);
   if (!parsed.success) throw new Error(parsed.error.message);
   return parsed.data;
 }

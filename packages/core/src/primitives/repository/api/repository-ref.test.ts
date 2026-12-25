@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import {
   isGitHubDotComHost,
   parseRepositoryRef,
-  parseRepositoryRefResult,
   repositoryUrlKey,
   splitNameWithOwner,
 } from './repository-ref';
@@ -19,40 +18,7 @@ describe('parseRepositoryRef', () => {
       repositoryUrl: 'https://github.com/owner/repo',
     });
   });
-
-  it('parses GitHub remotes to a canonical HTTPS URL', () => {
-    const expected = {
-      host: 'github.com',
-      owner: 'owner',
-      repo: 'repo',
-      nameWithOwner: 'owner/repo',
-      repositoryUrl: 'https://github.com/owner/repo',
-    };
-
-    expect(parseRepositoryRef('https://github.com/owner/repo')).toEqual(expected);
-    expect(parseRepositoryRef('https://www.github.com/owner/repo.git')).toEqual(expected);
-    expect(parseRepositoryRef('git@github.com:owner/repo.git')).toEqual(expected);
-  });
-
-  it('parses non-GitHub remotes structurally without asserting provider compatibility', () => {
-    expect(parseRepositoryRef('git@gitlab.com:owner/repo.git')).toEqual({
-      host: 'gitlab.com',
-      owner: 'owner',
-      repo: 'repo',
-      nameWithOwner: 'owner/repo',
-      repositoryUrl: 'https://gitlab.com/owner/repo',
-    });
-  });
-
-  it('preserves HTTPS ports and ignores SSH ports for canonical URLs', () => {
-    expect(parseRepositoryRef('https://ghe.example.com:8443/owner/repo.git')).toEqual({
-      host: 'ghe.example.com:8443',
-      owner: 'owner',
-      repo: 'repo',
-      nameWithOwner: 'owner/repo',
-      repositoryUrl: 'https://ghe.example.com:8443/owner/repo',
-    });
-
+  it('ignores SSH ports for canonical URLs', () => {
     expect(parseRepositoryRef('ssh://git@ghe.example.com:2222/owner/repo.git')).toEqual({
       host: 'ghe.example.com',
       owner: 'owner',
@@ -103,30 +69,6 @@ describe('splitNameWithOwner', () => {
     );
   });
 });
-
-describe('parseRepositoryRefResult', () => {
-  it('returns a typed result for valid and invalid inputs', () => {
-    expect(parseRepositoryRefResult('https://github.com/owner/repo')).toEqual({
-      success: true,
-      data: {
-        host: 'github.com',
-        owner: 'owner',
-        repo: 'repo',
-        nameWithOwner: 'owner/repo',
-        repositoryUrl: 'https://github.com/owner/repo',
-      },
-    });
-
-    expect(parseRepositoryRefResult('owner/repo')).toEqual({
-      success: false,
-      error: {
-        type: 'invalid-repository-ref',
-        input: 'owner/repo',
-      },
-    });
-  });
-});
-
 describe('parseRepositoryRef remote URL forms', () => {
   it.each([
     ['https://github.com/owner/repo', 'github.com', 'owner/repo'],

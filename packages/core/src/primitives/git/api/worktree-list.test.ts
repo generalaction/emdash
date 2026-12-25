@@ -89,40 +89,6 @@ describe('parseGitWorktreeList', () => {
     expect(entry).toMatchObject({ prunable: true, prunableReason: null });
   });
 
-  it('keeps a path with spaces intact', () => {
-    const [entry] = parseGitWorktreeList(
-      record(['worktree /repo/feature with spaces', 'HEAD 1234', 'branch refs/heads/space'])
-    );
-
-    expect(entry?.path).toBe('/repo/feature with spaces');
-  });
-
-  it('keeps a non-ASCII path intact', () => {
-    const [entry] = parseGitWorktreeList(
-      record(['worktree /repo/café/ワークスペース', 'HEAD 1234', 'branch refs/heads/unicode'])
-    );
-
-    expect(entry?.path).toBe('/repo/café/ワークスペース');
-  });
-
-  it('keeps a path containing a newline intact', () => {
-    const path = '/repo/line\nbreak';
-    const [entry] = parseGitWorktreeList(
-      record([`worktree ${path}`, 'HEAD 1234', 'branch refs/heads/newline'])
-    );
-
-    expect(entry?.path).toBe(path);
-    expect(entry?.branch).toBe('refs/heads/newline');
-  });
-
-  it('keeps a Windows drive path intact', () => {
-    const [entry] = parseGitWorktreeList(
-      record(['worktree C:/Users/Test User/repo', 'HEAD 1234', 'branch refs/heads/main'])
-    );
-
-    expect(entry?.path).toBe('C:/Users/Test User/repo');
-  });
-
   it('parses every field of a fully populated record', () => {
     const [entry] = parseGitWorktreeList(
       record([

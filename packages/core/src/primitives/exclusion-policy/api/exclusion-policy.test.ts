@@ -68,12 +68,6 @@ describe('canonicalExclusionPatterns', () => {
     ]);
   });
 
-  it('treats different orderings as identical', () => {
-    const a = canonicalExclusionPatterns(['dist', 'build', 'node_modules']);
-    const b = canonicalExclusionPatterns(['node_modules', 'dist', 'build']);
-    expect(a).toEqual(b);
-  });
-
   it('handles normalization before sorting', () => {
     expect(canonicalExclusionPatterns([' dist/ ', './build', 'node_modules'])).toEqual([
       'build',

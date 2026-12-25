@@ -267,8 +267,6 @@ function explicitShellLabel(shell: TerminalShellId, platform: NodeJS.Platform): 
       return 'Git Bash';
     case 'powershell':
       return 'PowerShell';
-    case 'pwsh':
-      return 'PowerShell 7';
     case 'wsl':
       return 'WSL';
     default:

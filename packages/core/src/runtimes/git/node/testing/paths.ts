@@ -18,7 +18,7 @@ export function hostPath(input: string): HostAbsolutePath {
 }
 
 export function gitPath(input: string): PortableRelativePath {
-  const parsed = parsePortableRelativePath(input, { unicodeNormalization: 'preserve' });
+  const parsed = parsePortableRelativePath(input);
   if (!parsed.success || !parsed.data) throw new Error(`Invalid Git path: ${input}`);
   return parsed.data;
 }

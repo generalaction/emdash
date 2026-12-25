@@ -18,7 +18,7 @@ export function hostPath(input: string): HostAbsolutePath {
 }
 
 export function relativePath(input: string): PortableRelativePath {
-  const parsed = parsePortableRelativePath(input, { unicodeNormalization: 'preserve' });
+  const parsed = parsePortableRelativePath(input);
   if (!parsed.success) throw new Error(parsed.error.message);
   return parsed.data;
 }
