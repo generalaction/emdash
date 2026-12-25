@@ -14,6 +14,7 @@ import {
   splitKnownHostsFileList,
   resolveAgentSocketFromResolved,
   resolveSshConfig,
+  resolveWindowsSshExecutable,
 } from './resolve-ssh-config';
 
 vi.mock('node:child_process', async (original) => {
@@ -340,6 +341,20 @@ Host corp-dev
         resolveAgentSocketFromResolved(await resolveSshConfig('corp-dev', { runner }), env)
       ).toEqual(expected);
     }
+  });
+});
+
+describe('resolveWindowsSshExecutable', () => {
+  it.each([
+    [{ SystemRoot: 'D:\\Windows' }, 'D:\\Windows\\System32\\OpenSSH\\ssh.exe'],
+    [{ SYSTEMROOT: 'E:\\Windows' }, 'E:\\Windows\\System32\\OpenSSH\\ssh.exe'],
+    [{ SystemRoot: '/invalid' }, 'C:\\Windows\\System32\\OpenSSH\\ssh.exe'],
+  ])('uses the Windows system root when OpenSSH exists', (env, expected) => {
+    expect(resolveWindowsSshExecutable(env, (candidate) => candidate === expected)).toBe(expected);
+  });
+
+  it('leaves a missing fallback as a plain ssh spawn failure', () => {
+    expect(resolveWindowsSshExecutable({ SystemRoot: 'C:\\Windows' }, () => false)).toBe('ssh');
   });
 });
 
