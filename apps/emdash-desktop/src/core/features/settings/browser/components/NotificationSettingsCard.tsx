@@ -3,8 +3,7 @@ import { Button, Select, SeparatedList, Switch, Tooltip } from '@emdash/ui/react
 import { FolderOpen, Play } from 'lucide-react';
 import React from 'react';
 import { useAppSettingsKey } from '@core/features/settings/api/browser/use-app-settings-key';
-import { configureSoundPlayer, soundPlayer } from '@core/features/settings/browser/sound-player';
-import type { NotificationSettings } from '@core/primitives/app-settings/api';
+import { soundPlayer } from '@core/features/settings/browser/sound-player';
 import { getHostClient } from '@core/primitives/desktop-host/browser/host-client';
 import { cn } from '@core/primitives/styling/browser/cn';
 import { ResetToDefaultButton } from './ResetToDefaultButton';
@@ -58,27 +57,7 @@ const NotificationSettingsCard: React.FC = () => {
     resetField,
   } = useAppSettingsKey('notifications');
 
-  const currentNotifications: NotificationSettings = notifications ?? {
-    enabled: true,
-    sound: true,
-    customSoundPath: '',
-    osNotifications: true,
-    soundFocusMode: 'always',
-  };
-  const customSoundPath = currentNotifications.customSoundPath?.trim() ?? '';
-
-  const updateNotifications = (partial: Partial<NotificationSettings>) => {
-    configureSoundPlayer({ ...currentNotifications, ...partial });
-    update(partial);
-  };
-
-  const resetNotificationField = <K extends keyof NotificationSettings>(
-    field: K,
-    value: NotificationSettings[K]
-  ) => {
-    configureSoundPlayer({ ...currentNotifications, [field]: value });
-    resetField(field);
-  };
+  const customSoundPath = notifications?.customSoundPath?.trim() ?? '';
 
   const chooseCustomSound = async () => {
     const result = await (
@@ -87,7 +66,7 @@ const NotificationSettingsCard: React.FC = () => {
       title: 'Choose custom sound',
       message: 'Select an audio file to play for agent events',
     });
-    if (result) updateNotifications({ customSoundPath: result });
+    if (result) update({ customSoundPath: result });
   };
 
   return (
@@ -107,7 +86,7 @@ const NotificationSettingsCard: React.FC = () => {
               <Switch
                 checked={notifications?.enabled ?? true}
                 disabled={loading}
-                onCheckedChange={(next) => updateNotifications({ enabled: next })}
+                onCheckedChange={(next) => update({ enabled: next })}
               />
             </>
           }
@@ -127,14 +106,14 @@ const NotificationSettingsCard: React.FC = () => {
                   <ResetToDefaultButton
                     visible={isFieldOverridden('sound')}
                     defaultLabel="on"
-                    onReset={() => resetNotificationField('sound', true)}
+                    onReset={() => resetField('sound')}
                     disabled={loading}
                   />
                   {!customSoundPath && <PreviewSoundButton path="" disabled={loading} />}
                   <Switch
                     checked={notifications?.sound ?? true}
                     disabled={loading}
-                    onCheckedChange={(next) => updateNotifications({ sound: next })}
+                    onCheckedChange={(next) => update({ sound: next })}
                   />
                 </>
               }
@@ -148,7 +127,7 @@ const NotificationSettingsCard: React.FC = () => {
                   <ResetToDefaultButton
                     visible={isFieldOverridden('customSoundPath')}
                     defaultLabel="built-in"
-                    onReset={() => resetNotificationField('customSoundPath', '')}
+                    onReset={() => resetField('customSoundPath')}
                     disabled={loading}
                   />
                   {customSoundPath && (
@@ -194,13 +173,13 @@ const NotificationSettingsCard: React.FC = () => {
                   <ResetToDefaultButton
                     visible={isFieldOverridden('soundFocusMode')}
                     defaultLabel="always"
-                    onReset={() => resetNotificationField('soundFocusMode', 'always')}
+                    onReset={() => resetField('soundFocusMode')}
                     disabled={loading}
                   />
                   <Select.Root
                     value={notifications?.soundFocusMode ?? 'always'}
                     onValueChange={(next) =>
-                      updateNotifications({ soundFocusMode: next as 'always' | 'unfocused' })
+                      update({ soundFocusMode: next as 'always' | 'unfocused' })
                     }
                   >
                     <Select.Trigger className="w-auto shrink-0 gap-2 capitalize [&>span]:line-clamp-none">
@@ -223,13 +202,13 @@ const NotificationSettingsCard: React.FC = () => {
                   <ResetToDefaultButton
                     visible={isFieldOverridden('osNotifications')}
                     defaultLabel="on"
-                    onReset={() => resetNotificationField('osNotifications', true)}
+                    onReset={() => resetField('osNotifications')}
                     disabled={loading}
                   />
                   <Switch
                     checked={notifications?.osNotifications ?? true}
                     disabled={loading}
-                    onCheckedChange={(next) => updateNotifications({ osNotifications: next })}
+                    onCheckedChange={(next) => update({ osNotifications: next })}
                   />
                 </>
               }
