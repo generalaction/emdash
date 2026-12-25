@@ -12,7 +12,7 @@ const loadProject = vi.fn<(projectId: string) => Promise<{ id: string } | undefi
 function mockProject(remoteState: { hasRemote: boolean; selectedRemoteUrl?: string | null }) {
   mockProjectManager.requireAttached.mockReturnValue(
     ok({
-      getRemoteState: vi.fn().mockResolvedValue(remoteState),
+      gitRepository: { getRemoteState: vi.fn().mockResolvedValue(remoteState) },
     } as never)
   );
 }

@@ -21,7 +21,7 @@ export class ProviderRepositoryService {
     if (!attached.success) return attached;
     const project = attached.data;
 
-    const remoteState = await project.getRemoteState();
+    const remoteState = await project.gitRepository.getRemoteState();
     if (!remoteState.hasRemote) return err({ type: 'no_remote' });
     if (!remoteState.selectedRemoteUrl) return err({ type: 'invalid_remote' });
 

@@ -93,11 +93,13 @@ export class ProjectProvider implements Disposable {
   readonly hasRepository: boolean;
   readonly files: FilesClientScope;
   readonly projectConfigPath: string;
+  /** Transitional desktop-owned path helper. See ProjectProviderTransport. */
+  readonly resolveProjectPath: (relativePath: string) => string;
+  /** Transitional desktop-owned path helper. See ProjectProviderTransport. */
+  readonly configPathForDirectory: (directoryPath: string) => string;
   readonly terminals: TerminalsRuntimeClient;
   readonly workspaceRegistry: WorkspaceRegistryRuntimeClient;
 
-  private readonly _resolveProjectPath: (relativePath: string) => string;
-  private readonly _configPathForDirectory: (directoryPath: string) => string;
   private releasePromise: Promise<void> | undefined;
   private disposePromise: Promise<void> | undefined;
 
@@ -121,8 +123,8 @@ export class ProjectProvider implements Disposable {
     this.repoFacts = transport.repoFacts;
     this.files = transport.files;
     this.projectConfigPath = transport.projectConfigPath;
-    this._resolveProjectPath = transport.resolveProjectPath;
-    this._configPathForDirectory = transport.configPathForDirectory;
+    this.resolveProjectPath = transport.resolveProjectPath;
+    this.configPathForDirectory = transport.configPathForDirectory;
     this.git = git;
     this.terminals = terminals;
     this.repository = repository;
@@ -132,24 +134,6 @@ export class ProjectProvider implements Disposable {
 
   get host(): HostRef {
     return projectHostRef(this.project);
-  }
-
-  /**
-   * Transitional desktop-owned path helper. See ProjectProviderTransport.
-   */
-  resolveProjectPath(relativePath: string): string {
-    return this._resolveProjectPath(relativePath);
-  }
-
-  /**
-   * Transitional desktop-owned path helper. See ProjectProviderTransport.
-   */
-  configPathForDirectory(directoryPath: string): string {
-    return this._configPathForDirectory(directoryPath);
-  }
-
-  getRemoteState(): Promise<ProjectRemoteState> {
-    return this.gitRepository.getRemoteState();
   }
 
   async findTaskWorktree(taskBranch: LocalBranchRef): Promise<string | null> {
