@@ -104,15 +104,15 @@ export function ProjectDirectoryPicker({
       return;
     }
 
-    const result = await (
-      await getProjectsClient()
-    ).createHostDirectory({
-      host,
-      root,
-      path: childPath.data,
-    });
-    if (!result.success) {
-      toast.error('Could not create folder', { description: fsErrorMessage(result.error) });
+    try {
+      const client = await getProjectsClient();
+      const result = await client.createHostDirectory({ host, root, path: childPath.data });
+      if (!result.success) {
+        toast.error('Could not create folder', { description: fsErrorMessage(result.error) });
+        return;
+      }
+    } catch (error) {
+      toast.error('Could not create folder', { description: errorMessage(error) });
       return;
     }
 
@@ -231,8 +231,9 @@ function directoryListing({
   listError: string | null;
   entries: HostDirectoryEntry[] | null;
 }): DirectoryListing {
-  if (homeError) return { status: 'error', message: errorMessage(homeError) };
   if (listError) return { status: 'error', message: listError };
+  // An explicit location lists without the home directory.
+  if (homeError && !entries) return { status: 'error', message: errorMessage(homeError) };
   if (homePending || !entries) return { status: 'loading' };
   return {
     status: 'ready',

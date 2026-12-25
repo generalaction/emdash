@@ -141,6 +141,7 @@ it.each(['claude', 'codex'] as const)(
         {
           db: fixture.db,
           runtimes,
+          hosts: { lease: () => {}, requireReady: () => ({ success: false }) as never },
           projects: { invalidate: async () => {} },
           automations: { removeProjectDeployments: async () => {} },
           pullRequests: { deleteProjectData: async () => {} },

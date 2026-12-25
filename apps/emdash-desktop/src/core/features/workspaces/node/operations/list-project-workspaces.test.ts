@@ -290,6 +290,37 @@ describe('listProjectWorkspaces', () => {
     });
   });
 
+  it('remote worktree rows can be deleted and cleaned', async () => {
+    const remote = { type: 'project-ssh', location: 'remote', sshConnectionId: 'ssh-1' };
+    select
+      .mockReturnValueOnce(projectQuery([{ id: 'project-1', path: '/repo' }], remote))
+      .mockReturnValueOnce(taskRows([]))
+      .mockReturnValueOnce(
+        workspaceRows([
+          mirrorRow({
+            id: 'project-1-repository-workspace',
+            kind: 'repository',
+            path: '/repo',
+            ...remote,
+          }),
+          mirrorRow({
+            id: 'workspace-1',
+            path: '/repo/feature',
+            config: { version: '2' },
+            ...remote,
+          }),
+        ])
+      );
+
+    const result = await list({ client: vi.fn() });
+
+    expect(result.rows.find((row) => row.kind === 'root')).toMatchObject({ canDelete: false });
+    expect(result.rows.find((row) => row.workspaceId === 'workspace-1')).toMatchObject({
+      canDelete: true,
+      canCleanArtifacts: true,
+    });
+  });
+
   it('projects prunable worktrees from the git observation', async () => {
     select
       .mockReturnValueOnce(projectQuery([{ id: 'project-1', path: '/repo' }]))
@@ -357,7 +388,13 @@ function mirrorRow(overrides: Record<string, unknown>) {
   };
 }
 
-function projectQuery(rows: Array<{ id: string; path: string }>) {
+function projectQuery(
+  rows: Array<{ id: string; path: string }>,
+  host: { location: string; sshConnectionId: string | null } = {
+    location: 'local',
+    sshConnectionId: null,
+  }
+) {
   return {
     from: () => ({
       leftJoin: () => ({
@@ -367,8 +404,8 @@ function projectQuery(rows: Array<{ id: string; path: string }>) {
               id: row.id,
               repositoryWorkspaceId: `${row.id}-repository-workspace`,
               repositoryWorkspacePath: row.path,
-              repositoryWorkspaceLocation: 'local',
-              repositoryWorkspaceSshConnectionId: null,
+              repositoryWorkspaceLocation: host.location,
+              repositoryWorkspaceSshConnectionId: host.sshConnectionId,
             })),
         }),
       }),

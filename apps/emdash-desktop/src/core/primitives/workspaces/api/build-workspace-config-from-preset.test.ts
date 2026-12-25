@@ -2,7 +2,8 @@ import type { PullRequest } from '@emdash/plugins/pull-requests/schemas';
 import { describe, expect, it } from 'vitest';
 import type { GitBranchRef } from '@core/primitives/git/api';
 import { buildWorkspaceConfigFromPreset } from './build-workspace-config-from-preset';
-import type { PresetContext } from './workspace-presets';
+import { compileWorktreeGitPlan } from './compile-worktree-git-plan';
+import type { PresetContext, WorkspacePresetId } from './workspace-presets';
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -217,5 +218,39 @@ describe('pr-new-branch preset', () => {
 
   it('throws when no PR is provided', () => {
     expect(() => buildWorkspaceConfigFromPreset('pr-new-branch', {})).toThrow('PR');
+  });
+});
+
+// ─── deleted fork: the provider reports no head repository ───────────────────
+
+describe('PR whose head repository is gone', () => {
+  const plan = (preset: WorkspacePresetId) => {
+    const pr = makePR({ headRepositoryUrl: '' });
+    const { git } = buildWorkspaceConfigFromPreset(preset, { pr }, { taskBranch: 'task/42' });
+    if (git.kind === 'none') throw new Error('expected a git setup');
+    expect(git).toMatchObject({ kind: 'pr-branch', isFork: true });
+    return compileWorktreeGitPlan(git, { baseRemote: 'upstream', pushRemote: 'origin' });
+  };
+  const sourceRef = 'refs/pull/42/head';
+
+  it('checks out the PR head ref from the base remote as an untrusted fork', () => {
+    expect(plan('checkout-pr')).toEqual({
+      branch: 'pr/42/feat/my-pr',
+      untrusted: true,
+      gitSetup: {
+        fetchBranch: { remote: 'upstream', sourceRef },
+        upstream: { remote: 'upstream', mergeRef: sourceRef },
+        breadcrumb: { prUrl: 'https://github.com/org/repo/pull/42' },
+        followRef: true,
+      },
+    });
+  });
+
+  it('bases an untrusted task branch on the PR head ref', () => {
+    expect(plan('pr-new-branch')).toMatchObject({
+      branch: 'task/42',
+      untrusted: true,
+      gitSetup: { fetchBranch: { remote: 'upstream', sourceRef } },
+    });
   });
 });

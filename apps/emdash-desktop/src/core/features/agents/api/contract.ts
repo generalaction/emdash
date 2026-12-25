@@ -87,11 +87,6 @@ export const agentsContract = defineContract({
     data: z.custom<Result<AgentInstallationStatus, AgentUninstallError>>(),
     error: runtimeResolveErrorSchema,
   }),
-  getDefaultSettings: fallible({
-    input: agentInputSchema,
-    data: z.custom<ProviderCustomConfig>(),
-    error: runtimeResolveErrorSchema,
-  }),
   getSettings: fallible({
     input: agentInputSchema,
     data: z.custom<AgentSettings>(),

@@ -81,6 +81,11 @@ export const PrSyncStatusCard = observer(function PrSyncStatusCard({
     setShowSuccess(false);
   }, [state?.lastSyncedAt, state?.phase, state?.outcome]);
 
+  // Dismissing hides one failure; a new run may fail the same way and must say so.
+  useEffect(() => {
+    if (state?.phase === 'running') setDismissedError(null);
+  }, [state?.phase]);
+
   if (manualError && !canCancelHistory && (!state || state.phase === 'idle')) {
     return <SyncErrorStatusCard error={manualError} />;
   }

@@ -33,6 +33,9 @@
   it; scan bounded); a refusal says what was found. Registered or adopted worktrees are never
   removed this way. The Workspaces delete dialog states a worktree's uncommitted changes, or
   that a worktree Git cannot read may hold some
+- the Delete task dialog reads its stakes again on every opening. A worktree whose status was never
+  observed counts as unknown, not clean, and the dialog says so; if the check itself fails it
+  offers Retry and keeps the worktree
 - newly created task branches use `git worktree add --no-track`; the selected base ref is a
   starting point, not the branch's upstream
 - gitignored files named in `preservePatterns` are copied from the repository into the new

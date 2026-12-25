@@ -22,7 +22,6 @@ export interface CreateRepositoryModeData extends BaseModeData {
   repositoryName: string;
   repositoryOwner: string;
   repositoryVisibility: 'public' | 'private';
-  githubAccountId?: string;
   repositoryProvider?: 'github' | 'gitlab';
   repositoryAccountId?: string;
 }

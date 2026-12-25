@@ -383,21 +383,25 @@ export class TaskComposition {
     workspace: WorkspaceStore,
     workspaceId: string
   ): Promise<void> {
-    this.previewServers = new PreviewServerStore({
+    const previewServers = new PreviewServerStore({
       projectId: this.projectId,
       workspaceId,
       connectionId: workspace.sshConnectionId,
       hostAccess: this._terminals.hostAccess,
     });
-    this.previewServers.start();
+    this.previewServers = previewServers;
+    previewServers.start();
 
     try {
       await this.hydrateAndSeedPaneLayout();
     } catch (error) {
       log.error('Failed to hydrate task pane layout:', error);
     }
-    if (this._workspace !== workspace || this._acquiredWorkspaceId !== workspaceId) {
+    // `suspend` drops the preview servers, so another instance (or none) means this run is stale.
+    // `initialize` did nothing while it was pending: start over for the current workspace.
+    if (this.previewServers !== previewServers) {
       this._initializing = false;
+      this.initialize();
       return;
     }
     const gitCheckout = workspace.get(gitCheckoutStoreToken);

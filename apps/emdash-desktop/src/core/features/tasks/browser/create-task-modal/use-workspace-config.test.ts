@@ -22,6 +22,7 @@ const repositoryStoreMock = vi.hoisted(() => ({
     baseRemote: { name: 'origin', url: 'https://github.com/acme/repo.git' },
     pushRemote: { name: 'fork', url: 'https://github.com/me/repo.git' },
   } as {
+    remotes?: { name: string }[];
     baseRemote: { name: string; url: string } | null;
     pushRemote: { name: string; url: string } | null;
     effectiveGitSettings?: {
@@ -63,13 +64,14 @@ vi.mock('@core/features/tasks/api/browser/create-task-modal/use-project-workspac
 const branchNameMock = vi.hoisted(() => ({
   current: 'generated-task-branch',
   prefixPending: false,
+  taken: false,
 }));
 
 vi.mock('./use-branch-name', () => ({
   useBranchName: () => ({
     branchName: branchNameMock.current,
     setBranchName: vi.fn(),
-    branchAlreadyExists: false,
+    branchAlreadyExists: branchNameMock.taken,
     branchPrefixPending: branchNameMock.prefixPending,
   }),
 }));
@@ -156,6 +158,7 @@ describe('useWorkspaceConfig branch selection', () => {
     defaultBranch = { type: 'local', branch: 'main' };
     branchNameMock.current = 'generated-task-branch';
     branchNameMock.prefixPending = false;
+    branchNameMock.taken = false;
     workspaceOptionsMock.current = [];
     projectConfigMock.preservePatterns = ['.env'];
     pushOnCreateMock.current = true;
@@ -692,5 +695,32 @@ describe('useWorkspaceConfig branch selection', () => {
     expect(latestState?.presetId).toBe('repo-root');
     expect(latestState?.isValid).toBe(true);
     expect(latestState?.resolvedConfig.git).toEqual({ kind: 'none' });
+  });
+
+  it('reports a taken branch name only while the preset creates a branch', async () => {
+    branchNameMock.taken = true;
+    await renderProbe(undefined);
+    expect(latestState?.branchNameTaken).toBe(true);
+    expect(latestState?.isValid).toBe(false);
+
+    act(() => latestState?.branchSelection.setCreateBranchAndWorktree(false));
+    expect(latestState?.branchNameTaken).toBe(false);
+    expect(latestState?.isValid).toBe(true);
+  });
+
+  it.each([
+    ['feature/main', false],
+    ['origin/main', true],
+    ['main', true],
+  ])('checking out main with a worktree on %s: in use is %j', async (branchName, inUse) => {
+    repositoryStoreMock.current = {
+      ...repositoryStoreMock.current!,
+      remotes: [{ name: 'origin' }],
+    };
+    workspaceOptionsMock.current = [{ kind: 'worktree', workspaceId: 'ws-1', branchName }];
+    await renderProbe({ branchSelection: { createBranchAndWorktree: false } });
+
+    expect(latestState?.branchConflict !== null).toBe(inUse);
+    expect(latestState?.isValid).toBe(!inUse);
   });
 });

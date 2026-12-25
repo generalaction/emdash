@@ -1,3 +1,4 @@
+import { toast } from '@emdash/ui/react/primitives';
 import { observer } from 'mobx-react-lite';
 import { projectViewDef } from '@core/features/projects/contributions/views';
 import { useAppSettingsKey } from '@core/features/settings/api/browser/use-app-settings-key';
@@ -59,7 +60,7 @@ export const SidebarTaskItem = observer(function SidebarTaskItem({
 
   const handleArchive = () => {
     if (isActive) navigate(projectViewDef({ projectId }));
-    void taskManager?.archiveTask(taskId);
+    void taskManager?.archiveTask(taskId).catch(() => toast.error('Could not archive task'));
   };
 
   const handleRename = () => {

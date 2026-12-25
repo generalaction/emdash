@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { userEvent } from 'vitest/browser';
 import { createChatContext } from '@/chat-context';
 import { createChatView } from '@/chat-view';
 import type { ChatThinking, TranscriptTurn } from '@/model';
@@ -73,6 +74,30 @@ describe('thinking group contract', () => {
     expect(header.textContent).toContain('Reasoned in 2 steps · 16s');
     expect(header.getAttribute('aria-expanded')).toBe('false');
     expect(host.querySelector('[data-collapse-id="thinking-1"]')).toBeNull();
+  });
+
+  it('collapse header is a keyboard-focusable button', async () => {
+    const { header } = await mountThinkingGroup();
+    expect(header.tagName).toBe('BUTTON');
+    header.focus();
+    expect(document.activeElement).toBe(header);
+
+    await userEvent.keyboard('{Enter}');
+    await nextPaint();
+    expect(header.getAttribute('aria-expanded')).toBe('true');
+    await userEvent.keyboard(' ');
+    await expect.poll(() => header.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('collapse header fills the row without button chrome', async () => {
+    const { header } = await mountThinkingGroup();
+    const style = getComputedStyle(header);
+    expect(header.offsetHeight).toBe(Number.parseFloat(header.style.height));
+    expect(header.offsetWidth).toBe(header.parentElement!.clientWidth);
+    expect(style.borderTopWidth).toBe('0px');
+    expect(style.paddingLeft).toBe('0px');
+    expect(style.backgroundColor).toBe('rgba(0, 0, 0, 0)');
+    expect(style.fontFamily).toBe(getComputedStyle(header.parentElement!).fontFamily);
   });
 
   it('reveals collapsed thinking rows that expand independently', async () => {

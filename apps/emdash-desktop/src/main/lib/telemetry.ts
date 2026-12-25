@@ -121,14 +121,6 @@ class DesktopTelemetryService implements Disposable, TelemetryServicePort {
       'is_draft',
       'exit_code',
       'setting',
-      'severity',
-      'component',
-      'action',
-      'user_action',
-      'operation',
-      'endpoint',
-      'session_errors',
-      'error_timestamp',
       'schema_version',
       'provider',
       'source',
@@ -183,19 +175,12 @@ class DesktopTelemetryService implements Disposable, TelemetryServicePort {
       'long_task_total_ms',
       'inp_ms',
     ]);
-    const passthroughProps = new Set([
-      '$exception_message',
-      '$exception_type',
-      '$exception_stack_trace_raw',
-      '$exception_fingerprint',
-    ]);
-
     if (props) {
       for (const [key, value] of Object.entries(props)) {
-        if (!allowedProps.has(key) && !passthroughProps.has(key)) continue;
+        if (!allowedProps.has(key)) continue;
 
         if (typeof value === 'string') {
-          const maxLength = passthroughProps.has(key) ? 2_000 : 100;
+          const maxLength = 100;
           sanitized[key] = value.trim().slice(0, maxLength);
         } else if (typeof value === 'number') {
           if (key === 'event_ts_ms') {
@@ -471,22 +456,6 @@ class DesktopTelemetryService implements Disposable, TelemetryServicePort {
     void this.posthogCapture(event, {
       ...(properties as Record<string, unknown> | undefined),
       ...envelope,
-    });
-  }
-
-  /**
-   * Capture an exception for PostHog error tracking.
-   */
-  captureException(error: Error | unknown, additionalProperties?: Record<string, unknown>): void {
-    if (!this.isEnabled()) return;
-
-    const errorObj = error instanceof Error ? error : new Error(String(error));
-
-    void this.posthogCapture('$exception', {
-      $exception_message: errorObj.message || 'Unknown error',
-      $exception_type: errorObj.name || 'Error',
-      $exception_stack_trace_raw: errorObj.stack || '',
-      ...additionalProperties,
     });
   }
 

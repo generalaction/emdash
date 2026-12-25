@@ -1,6 +1,7 @@
 import { normalizeTerminalHttpUrl } from '@emdash/core/services/preview-detection/api';
 import type { ILink } from '@xterm/xterm';
 import type { BufferLike, BufferLineLike } from './file-link-detection';
+import { columnMapForLine } from './terminal-cell-columns';
 
 const URL_PATTERN = /https?:\/\/[^\s"'<>`]+/gi;
 const URL_BREAK_PATTERN = /[\s"'<>`]/;
@@ -13,16 +14,6 @@ const HAS_HTTP_URL = /https?:\/\//i;
 export type UrlLinkMatch = {
   range: ILink['range'];
   text: string;
-};
-
-type CellLike = {
-  getChars(): string;
-  getWidth(): number;
-};
-
-type BufferLineWithCells = BufferLineLike & {
-  length: number;
-  getCell(index: number): CellLike | undefined;
 };
 
 type Row = {
@@ -125,33 +116,6 @@ function readRow(buffer: BufferLike, bufferIndex: number): Row | null {
   // xterm trims only empty cells (e.g. padding left when a wide character wraps),
   // so a printed space at the wrap boundary still separates a URL from prose.
   return line ? { line, text: line.translateToString(true) } : null;
-}
-
-function columnMapForLine(line: BufferLineLike): (offset: number) => number {
-  if (!hasCellAccess(line)) {
-    return (offset) => offset + 1;
-  }
-
-  const offsetColumns: number[] = [];
-  for (let cellIndex = 0; cellIndex < line.length; cellIndex += 1) {
-    const cell = line.getCell(cellIndex);
-    if (!cell || cell.getWidth() === 0) continue;
-    const chars = cell.getChars() || ' ';
-    const column = cellIndex + 1;
-    for (let i = 0; i < chars.length; i += 1) {
-      offsetColumns.push(column);
-    }
-  }
-  return (offset) => offsetColumns[offset] ?? offset + 1;
-}
-
-function hasCellAccess(line: BufferLineLike): line is BufferLineWithCells {
-  return (
-    'length' in line &&
-    'getCell' in line &&
-    typeof (line as BufferLineWithCells).length === 'number' &&
-    typeof (line as BufferLineWithCells).getCell === 'function'
-  );
 }
 
 function mapOffsetRangeToBufferRange(

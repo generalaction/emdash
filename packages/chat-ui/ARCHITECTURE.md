@@ -196,7 +196,7 @@ engine can compute exact prose height in pure JS.
 Because measurement happens off-DOM, the rendered DOM must reproduce pretext's
 metrics _exactly_. This is enforced by:
 
-- **Font shorthands** in `FontConfig` (`src/core/measure/fonts.ts`) that exactly
+- **Font shorthands** in `FontConfig` (`src/core/config.ts`) that exactly
   match the CSS `font` applied to each fragment variant (body/bold/italic/code/…).
 - **Geometry-coupled CSS** in `prose.module.css` (`font-size`, `font-family`,
   `white-space: pre`, `line-height: 1`, inline-code chip padding) that pretext
@@ -796,5 +796,5 @@ constant or padding value is wrong.
 | Registry | `src/components/registry.ts` |
 | Slot names | `src/core/compose.ts` (`SLOT_NAMES`, `SlotName`) |
 | Caching | `src/core/caches.ts`, `src/components/CachesContext.ts` |
-| Theme | `src/core/theme.ts`, `src/core/metrics.ts`, `src/core/measure/fonts.ts` |
+| Theme | `src/core/theme.ts`, `src/core/metrics.ts`, `src/core/config.ts` |
 | Contexts | `src/components/{ThemeContext,CachesContext,CommandsContext}.ts` |
