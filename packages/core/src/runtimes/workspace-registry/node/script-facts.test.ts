@@ -2,18 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ok } from '@emdash/shared';
-import { createController } from '@emdash/wire/rpc';
-import { cell, expose } from '@emdash/wire/state';
-import { createTestWire, type TestWire } from '@emdash/wire/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { TempStoreHandle } from '#primitives/sqlite-store/api';
-import {
-  scriptsContract,
-  type ScriptRunState,
-  type ScriptRuns,
-  type StartScriptRunInput,
-} from '#runtimes/scripts/api';
 import { LocalAttachmentStore } from '#services/attachments/node/local-attachment-store';
 import { workspaceRegistryStore, type WorkspaceRegistryDb } from './persistence/store';
 import { branchNameForRef } from './remote-names';
@@ -45,49 +35,17 @@ describe('WorkspaceRegistryRuntime script facts', () => {
   let root: string;
   let handle: TempStoreHandle<WorkspaceRegistryDb>;
   let runtime: WorkspaceRegistryRuntime;
-  let wire: TestWire<typeof scriptsContract>;
-  let started: StartScriptRunInput[];
 
   beforeEach(async () => {
     root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'script-facts-')));
     handle = await workspaceRegistryStore.openTemp();
-    started = [];
-    const unused = () => {
-      throw new Error('not exercised by this test');
-    };
-    wire = createTestWire(
-      scriptsContract,
-      createController(scriptsContract, {
-        runs: expose(scriptsContract.runs, { current: cell<ScriptRuns>({}) }),
-        devServers: expose(scriptsContract.devServers, { list: cell({}) }),
-        output: unused,
-        start: async (input) => {
-          started.push(input);
-          const state: ScriptRunState = {
-            runId: 'run-1',
-            script: input.script,
-            provenance: input.provenance,
-            status: 'running',
-            startedAt: 1,
-            outputTail: '',
-          };
-          return ok(state);
-        },
-        wait: unused,
-        stop: unused,
-        sendInput: unused,
-        resize: unused,
-      })
-    );
     runtime = new WorkspaceRegistryRuntime({
       attachments: new LocalAttachmentStore(path.join(root, 'attachments')),
       handle,
-      scripts: wire.client,
     });
   });
 
   afterEach(async () => {
-    wire.dispose();
     runtime.dispose();
     handle.close();
     await fs.rm(root, { recursive: true, force: true });
@@ -118,19 +76,15 @@ describe('WorkspaceRegistryRuntime script facts', () => {
     });
     expect(worktree.success).toBe(true);
 
-    const configured = await runtime.patchPersonalProjectConfig({
-      workspaceId: 'repo',
-      patch: { scripts: { setup: 'echo setup' } },
-    });
-    expect(configured.success).toBe(true);
-
-    const result = await runtime.runScript({
-      workspaceId: 'worktree',
-      script: 'setup',
-      provenance: 'manual',
-    });
-    expect(result.success).toBe(true);
-    expect(started[0]?.facts).toMatchObject({
+    const facts = await (
+      runtime as unknown as {
+        scriptFactsFor(workspacePath: string): Promise<{
+          workspaceId: string;
+          defaultBranch?: string;
+        }>;
+      }
+    ).scriptFactsFor(worktreePath);
+    expect(facts).toMatchObject({
       workspaceId: 'worktree',
       defaultBranch: 'main',
     });
