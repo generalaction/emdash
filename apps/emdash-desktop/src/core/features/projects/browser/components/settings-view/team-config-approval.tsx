@@ -130,8 +130,8 @@ function ApprovedCommandsGuidance({ commands }: { commands: EmdashExecutableConf
       ) : null}
       {shellSetup !== undefined ? (
         <Alert.Description>
-          Shell setup runs in new terminals and agent sessions, including those in open tasks.
-          Terminals that are already open don&apos;t change.
+          Shell setup runs in new terminals, including those in open tasks. Terminals that are
+          already open don&apos;t change.
         </Alert.Description>
       ) : null}
     </>

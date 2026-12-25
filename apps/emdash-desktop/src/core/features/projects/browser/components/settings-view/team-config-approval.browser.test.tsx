@@ -109,7 +109,7 @@ describe('team config review', () => {
     'run skipped scripts from its Scripts tab, or click a skipped step in Activity',
   ];
   const shellSetupGuidance = [
-    'Shell setup runs in new terminals and agent sessions',
+    'Shell setup runs in new terminals, including those in open tasks',
     "Terminals that are already open don't change",
   ];
 
