@@ -35,7 +35,6 @@ function node(relative: string, type: FileTreeNode['type'] = 'file'): FileTreeNo
     type,
     parentId: parent || null,
     parentPath: `/repo${parent ? `/${parent}` : ''}`,
-    depth: segments.length - 1,
   };
 }
 
@@ -62,7 +61,6 @@ function SelectionHost({
       expandedPaths={expandedPaths}
       selectedPath={anchorPath}
       selectedPaths={selectedPaths}
-      renderHeader={() => null}
       onSelectionChange={(paths, anchor) => {
         setSelectedPaths(new Set(paths));
         setAnchorPath(anchor);

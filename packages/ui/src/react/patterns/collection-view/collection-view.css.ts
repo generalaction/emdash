@@ -116,7 +116,6 @@ const bodyCellBase = style({
   '@layer': {
     recipes: {
       minWidth: 0,
-      selectors: {},
     },
   },
 });

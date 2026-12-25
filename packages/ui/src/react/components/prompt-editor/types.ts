@@ -105,8 +105,6 @@ export interface PromptEditorRef {
   prependMention(item: MentionItem): void;
   /** Remove all mention nodes with the given id. */
   removeMention(id: string): void;
-  /** Update the pending state for mention nodes with the given id. */
-  setMentionPending(id: string, pending: boolean): void;
 }
 
 export type PromptSubmitShortcut = 'enter' | 'mod-enter' | 'none';

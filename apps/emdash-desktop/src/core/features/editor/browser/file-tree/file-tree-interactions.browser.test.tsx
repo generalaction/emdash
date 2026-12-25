@@ -26,7 +26,6 @@ function node(relative: string, type: FileTreeNode['type'] = 'file'): FileTreeNo
     type,
     parentId: parent || null,
     parentPath: `/repo${parent ? `/${parent}` : ''}`,
-    depth: relative.split('/').length - 1,
   };
 }
 
@@ -45,7 +44,6 @@ describe('file tree browser interactions', () => {
       rootPath: '/repo',
       rootNodes: [node('src', 'directory'), node('README.md')],
       childrenById: new Map([['src', [node('src/app.ts'), node('src/test.ts')]]]),
-      renderHeader: () => null,
     };
   });
   afterEach(async () => {
