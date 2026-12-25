@@ -262,6 +262,30 @@ export class EditorViewStore {
     this.retargetExpandedPaths(normalizedOld, normalizedNew);
   }
 
+  /**
+   * Closes the tabs of the files and folders deleted from the tree, discarding their unsaved
+   * edits first. This close skips the unsaved-changes prompt, and OpenFileStore keeps an unsaved
+   * buffer after its tab is gone: left there it could no longer be saved, and quit would still
+   * ask about it.
+   */
+  closeDeletedFiles(deleted: readonly { path: string; closesDescendants: boolean }[]): void {
+    for (const { pane } of this.paneLayout.groups) {
+      for (const tab of pane.resolvedTabs) {
+        if (tab.kind !== 'file') continue;
+        const resource = tab.resource as FileTabResource;
+        if (
+          deleted.some(({ path, closesDescendants }) =>
+            isPathWithin(resource.path, path, closesDescendants)
+          )
+        ) {
+          const entry = resource.entry;
+          if (entry?.dirty) openFileStore.reloadFromDisk(entry);
+          pane.closeTab(tab.tabId);
+        }
+      }
+    }
+  }
+
   async saveFile(filePath: string): Promise<void> {
     if (this.hostAccess?.liveAction.kind === 'disabled') return;
     const entry = this.openEntryForPath(filePath);
@@ -406,6 +430,12 @@ function rewriteAffectedPath(candidate: string, oldPath: string, newPath: string
   const normalized = normalizeTreePath(candidate);
   if (normalized === oldPath) return newPath;
   return `${newPath}${normalized.slice(oldPath.length)}`;
+}
+
+function isPathWithin(path: string, deletedPath: string, closesDescendants: boolean): boolean {
+  return closesDescendants
+    ? path === deletedPath || path.startsWith(`${deletedPath}/`)
+    : path === deletedPath;
 }
 
 export type ConflictPrompt = (

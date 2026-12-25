@@ -447,23 +447,12 @@ export const EditorFileTree = observer(function EditorFileTree() {
   };
 
   const closeDeletedFileTabs = (nodes: readonly FileTreeNode[]) => {
-    for (const { pane } of taskView.paneLayout.groups) {
-      for (const tab of pane.resolvedTabs) {
-        if (tab.kind !== 'file') continue;
-        const resource = tab.resource as FileTabResource;
-        if (
-          nodes.some((node) =>
-            isPathWithin(
-              resource.path,
-              node.path,
-              node.type === 'directory' || isExpandableFileTreeNode(node)
-            )
-          )
-        ) {
-          void pane.closeTab(tab.tabId);
-        }
-      }
-    }
+    editorView.closeDeletedFiles(
+      nodes.map((node) => ({
+        path: node.path,
+        closesDescendants: node.type === 'directory' || isExpandableFileTreeNode(node),
+      }))
+    );
   };
 
   const confirmDelete = (nodes: readonly FileTreeNode[]) => {
@@ -1208,12 +1197,6 @@ function fileTreeGitStatusColor(status: GitChangeStatus): string {
     case 'renamed':
       return 'var(--em-foreground-diff-modified)';
   }
-}
-
-function isPathWithin(path: string, deletedPath: string, closesDescendants: boolean) {
-  return closesDescendants
-    ? path === deletedPath || path.startsWith(`${deletedPath}/`)
-    : path === deletedPath;
 }
 
 function basenameFromPath(path: string): string {
