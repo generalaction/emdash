@@ -167,7 +167,12 @@ export class AgentSkillsManager {
   ): Promise<void> {
     const run = this.skillShInstallsQueue.then(async () => {
       const installs = await readSkillShInstalls(this.deps.agentHost.fs);
-      if (!installs) return;
+      if (!installs) {
+        this.deps.logger.warn('AgentSkillsManager: ignoring damaged skills.sh provenance', {
+          path: SKILLSH_INSTALLS_PATH,
+        });
+        return;
+      }
       if (update(installs)) await writeSkillShInstalls(this.deps.agentHost.fs, installs);
     });
     this.skillShInstallsQueue = run.then(

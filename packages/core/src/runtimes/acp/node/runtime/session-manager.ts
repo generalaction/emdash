@@ -320,8 +320,13 @@ export class SessionManager {
     const { record, unstarted } = materialized.data;
     const configuredRevision = entry.desiredRevision;
     let appliedRevision = configuredRevision;
+    let initialQueueCommitted = false;
     const committed = await entry.commitMaterialization(record, unstarted);
     if (!committed.success) return committed;
+    const returnPreparedPrompts = (): void => {
+      if (!initialQueueCommitted) return;
+      entry.returnPrompts(record.cell.takeUnsentPrompts(() => {}));
+    };
     try {
       if (entry.desiredRevision !== configuredRevision) {
         await this.materializer.applyDesiredConfiguration(record, entry);
@@ -338,8 +343,12 @@ export class SessionManager {
       if (record.input.initialQueue?.length) {
         const committedQueue = await entry.commitInitialQueue(record);
         if (!committedQueue.success) return committedQueue;
+        initialQueueCommitted = true;
       }
-      if (entry.pendingEviction()) return acpErr.invalidState('Session startup was stopped.');
+      if (entry.pendingEviction()) {
+        returnPreparedPrompts();
+        return acpErr.invalidState('Session startup was stopped.');
+      }
       while (entry.desiredRevision !== appliedRevision) {
         await this.materializer.applyDesiredConfiguration(record, entry);
         if (!entry.isCurrentRecord(record))
@@ -348,6 +357,7 @@ export class SessionManager {
       }
       prepared.data();
     } catch (error) {
+      returnPreparedPrompts();
       return acpErr.initializeFailed(toSerializedError(error));
     }
     for (const [id, value] of Object.entries(record.clearedOptions ?? {})) {
@@ -867,7 +877,7 @@ export class SessionManager {
   }
 
   private waitForInitialReconcile(): Promise<void> {
-    return this.initialReconcilePromise ?? Promise.resolve();
+    return this.initialReconcilePromise?.catch(() => {}) ?? Promise.resolve();
   }
 
   /** Deterministic lifecycle sweep seam used by runtime tests. */

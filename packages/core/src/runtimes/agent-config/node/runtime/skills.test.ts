@@ -151,13 +151,18 @@ describe('AgentSkillsManager skill reads', () => {
     const damaged = '{not-json';
     await writeFile(path.join(home, '.agentskills/.emdash/skillssh-installs.json'), damaged);
     const fs = createLocalPluginFs(home);
+    const logger = { ...noopLogger, warn: vi.fn() };
     const deps = {
       agentHost: { fs, homeDir: home },
-      logger: noopLogger,
+      logger,
     } as unknown as AgentConfigRuntimeDeps;
     const manager = new AgentSkillsManager(deps, createAgentConfigSkillsModel());
 
     await expect(manager.removeSkill('local')).resolves.toMatchObject({ success: true });
+    expect(logger.warn).toHaveBeenCalledWith(
+      'AgentSkillsManager: ignoring damaged skills.sh provenance',
+      expect.objectContaining({ path: expect.any(String) })
+    );
     await expect(
       readFile(path.join(home, '.agentskills/.emdash/skillssh-installs.json'), 'utf8')
     ).resolves.toBe(damaged);

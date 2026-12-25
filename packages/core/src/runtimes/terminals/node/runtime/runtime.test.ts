@@ -99,6 +99,37 @@ describe('TerminalsRuntime', () => {
     expect(spawner.processes).toHaveLength(0);
   });
 
+  it('kills a terminal whose start is still waiting for the user environment', async () => {
+    const spawner = new FakePtySpawner();
+    const scope = createScope({ label: 'test-terminals-kill-during-start' });
+    const entered = deferred<void>();
+    const release = deferred<void>();
+    const runtime = new TerminalsRuntime({
+      spawner,
+      scope,
+      userEnv: async () => {
+        entered.resolve();
+        await release.promise;
+        return testUserEnv();
+      },
+    });
+    const key = { workspace: testWorkspace(), id: 'terminal-1' };
+
+    const starting = runtime.start({ key, spec: { cwd: '/repo', env: {} } });
+    await entered.promise;
+    const killing = runtime.kill(key);
+    release.resolve();
+
+    await expect(starting).resolves.toMatchObject({ success: true });
+    await expect(killing).resolves.toMatchObject({ success: true });
+    expect(spawner.processes).toHaveLength(1);
+    expect(spawner.processes[0]!.killCount).toBe(1);
+    expect(runtime.sendInput(key, 'still alive?')).toMatchObject({
+      success: false,
+      error: { type: 'not-found' },
+    });
+  });
+
   it('builds PTY env from the injected user env, not the worker process env', async () => {
     const previousElectronRunAsNode = process.env.ELECTRON_RUN_AS_NODE;
     const previousNodeEnv = process.env.NODE_ENV;

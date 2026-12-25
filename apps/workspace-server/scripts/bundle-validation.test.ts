@@ -14,7 +14,7 @@ async function inspect(source: string, chunks: Record<string, string> = {}) {
 }
 
 describe('workspace-server bundle validation', () => {
-  it('defines production NODE_ENV only for release bundles', async () => {
+  it('configures release bundles for ACP transcript invariant mode', async () => {
     const config = await readFile(new URL('../tsdown.config.ts', import.meta.url), 'utf8');
     expect(config).toMatch(/process\.env\.EMDASH_WS_RELEASE\s*===\s*'1'/u);
     expect(config).toContain("'process.env.NODE_ENV': '\"production\"'");
