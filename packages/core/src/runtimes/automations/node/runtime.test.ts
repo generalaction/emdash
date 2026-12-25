@@ -73,11 +73,11 @@ describe('AutomationsRuntime', () => {
     const stopGlobal = runtime.runEventsHost.resolve({}).subscribe((update) => {
       globalEvents.push(update);
     });
-    const stopAutomation = runtime.runEventsHost.resolve({ automationId: 'auto-1' }).subscribe(
-      (update) => {
+    const stopAutomation = runtime.runEventsHost
+      .resolve({ automationId: 'auto-1' })
+      .subscribe((update) => {
         automationEvents.push(update);
-      }
-    );
+      });
     try {
       const result = await runtime.startRun({ automationId: 'auto-1' });
       expect(result.success).toBe(true);
