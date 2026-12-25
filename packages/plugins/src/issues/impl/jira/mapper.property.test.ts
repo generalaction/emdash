@@ -2,9 +2,9 @@
  * Property test for Jira issue descriptions handed to agents.
  *
  * Law: for every Atlassian document (paragraphs, headings, bullet and ordered lists with nested
- * items, any text), the issue description is exactly the document's text in document order:
- * the texts of one block joined directly, top-level blocks and list items separated by one
- * newline. No text is dropped, reordered or altered.
+ * lists, any text, mentions and line breaks), the issue description is exactly the document's
+ * text in document order: the inline nodes of one block joined directly, blocks separated by one
+ * newline at every level. No text is dropped, reordered or altered.
  *
  * Guards:
  * - 484974dd66 fix(jira): include issue description in linked Jira context (#822).
@@ -14,34 +14,41 @@ import { describe, expect, it } from 'vitest';
 import type { JiraIssue } from '../../../integrations/impl/jira/types';
 import { toIssueData } from './mapper';
 
-type Adf = { type: string; text?: string; content?: Adf[] };
+type Adf = { type: string; text?: string; attrs?: { text: string }; content?: Adf[] };
 
 const text = fc
   .string({ unit: 'grapheme', minLength: 1, maxLength: 8 })
   .map((t): Adf => ({ type: 'text', text: t }));
-const inline = fc.array(text, { minLength: 1, maxLength: 3 });
+const mention = fc
+  .constantFrom('@Alice', '@Bob')
+  .map((t): Adf => ({ type: 'mention', attrs: { text: t } }));
+const hardBreak = fc.constant<Adf>({ type: 'hardBreak' });
+const inline = fc.array(fc.oneof(text, mention, hardBreak), { minLength: 1, maxLength: 3 });
 const paragraph = inline.map((content): Adf => ({ type: 'paragraph', content }));
 const heading = inline.map((content): Adf => ({ type: 'heading', content }));
 const list = fc
   .tuple(
     fc.constantFrom('bulletList', 'orderedList'),
-    fc.array(paragraph, { minLength: 1, maxLength: 3 })
+    fc.array(fc.tuple(paragraph, fc.option(paragraph)), { minLength: 1, maxLength: 3 })
   )
   .map(([type, items]): Adf => ({
     type,
-    content: items.map((p) => ({ type: 'listItem', content: [p] })),
+    content: items.map(([p, nested]) => ({
+      type: 'listItem',
+      content: nested ? [p, { type, content: [{ type: 'listItem', content: [nested] }] }] : [p],
+    })),
   }));
 const doc = fc
   .array(fc.oneof(paragraph, heading, list), { minLength: 1, maxLength: 4 })
   .map((content): Adf => ({ type: 'doc', content }));
 
-/** The expected plain text: inline texts joined, blocks and list items on their own lines. */
+/** The expected plain text: inline nodes joined, blocks and list items on their own lines. */
 function plain(node: Adf): string {
   if (node.type === 'text') return node.text ?? '';
+  if (node.type === 'mention') return node.attrs?.text ?? '';
+  if (node.type === 'hardBreak') return '\n';
   const parts = (node.content ?? []).map(plain);
-  return ['doc', 'bulletList', 'orderedList'].includes(node.type)
-    ? parts.join('\n')
-    : parts.join('');
+  return ['paragraph', 'heading'].includes(node.type) ? parts.join('') : parts.join('\n');
 }
 
 function issue(description: Adf): JiraIssue {

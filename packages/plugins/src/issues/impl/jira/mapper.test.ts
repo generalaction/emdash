@@ -51,3 +51,63 @@ describe('toIssueData assignees', () => {
     }
   });
 });
+
+describe('toIssueData description', () => {
+  const describeDoc = (...content: unknown[]) =>
+    toIssueData(
+      {
+        key: 'PROJ-1',
+        fields: { summary: 's', description: { type: 'doc', version: 1, content } },
+      } as unknown as JiraIssue,
+      'https://x.atlassian.net'
+    ).description;
+  const text = (value: string) => ({ type: 'text', text: value });
+  const paragraph = (...content: unknown[]) => ({ type: 'paragraph', content });
+
+  it('keeps line breaks inside a paragraph', () => {
+    expect(describeDoc(paragraph(text('Steps:'), { type: 'hardBreak' }, text('Log in')))).toBe(
+      'Steps:\nLog in'
+    );
+  });
+
+  it('keeps mentions, statuses, emoji and pasted links', () => {
+    expect(
+      describeDoc(
+        paragraph(
+          { type: 'mention', attrs: { id: '1', text: '@Alice' } },
+          text(' see '),
+          { type: 'inlineCard', attrs: { url: 'https://example.com/spec' } },
+          text(' '),
+          { type: 'status', attrs: { text: 'BLOCKED', color: 'red' } },
+          text(' '),
+          { type: 'emoji', attrs: { shortName: ':warning:' } }
+        )
+      )
+    ).toBe('@Alice see https://example.com/spec BLOCKED :warning:');
+  });
+
+  it('keeps an image caption with formatted text on one line', () => {
+    const caption = { type: 'caption', content: [text('The '), text('login'), text(' page')] };
+    expect(
+      describeDoc({ type: 'mediaSingle', content: [{ type: 'media', attrs: {} }, caption] })
+    ).toBe('\nThe login page');
+  });
+
+  it('puts a nested list, table cells and quoted paragraphs on their own lines', () => {
+    const list = (...content: unknown[]) => ({
+      type: 'bulletList',
+      content: [{ type: 'listItem', content }],
+    });
+    const cell = (value: string) => ({ type: 'tableCell', content: [paragraph(text(value))] });
+    expect(
+      describeDoc(
+        list(paragraph(text('Parent')), list(paragraph(text('Child')))),
+        {
+          type: 'table',
+          content: [{ type: 'tableRow', content: [cell('Browser'), cell('Safari')] }],
+        },
+        { type: 'blockquote', content: [paragraph(text('First')), paragraph(text('Second'))] }
+      )
+    ).toBe('Parent\nChild\nBrowser\nSafari\nFirst\nSecond');
+  });
+});
