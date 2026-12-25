@@ -65,6 +65,27 @@ describe('ExistingWorkspacePicker', () => {
     await act(async () => unlinked?.click());
     expect(onSelect).toHaveBeenCalledWith('workspace-unlinked');
   });
+
+  it.each([
+    ['a Windows path', 'C:\\repo\\worktrees\\feature-a'],
+    ['a path with a trailing slash', '/repo/worktrees/feature-a/'],
+  ])('labels a workspace with its folder name for %s', async (_name, path) => {
+    await act(async () => {
+      root.render(
+        <ExistingWorkspacePicker
+          workspaces={[workspaceOption({ path, branchName: 'some-branch' })]}
+          isLoading={false}
+          selectedWorkspaceId="workspace-1"
+          onSelect={vi.fn()}
+        />
+      );
+    });
+
+    const trigger = host.querySelector<HTMLElement>('[data-slot="combobox-trigger"]');
+    const labels = [...(trigger?.querySelectorAll('span') ?? [])].map((span) => span.textContent);
+    expect(labels).toContain('feature-a');
+    expect(labels).not.toContain('some-branch');
+  });
 });
 
 function workspaceOption(overrides: Partial<ProjectWorkspaceOption>): ProjectWorkspaceOption {
