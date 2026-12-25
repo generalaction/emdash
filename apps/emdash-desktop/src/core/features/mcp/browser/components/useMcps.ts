@@ -15,7 +15,12 @@ const MCP_CATALOG_QUERY_KEY = ['mcp', 'catalog'] as const;
 export function useMcps(host: HostRef) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const { data: installed, isLoading: isLoadingInstalled } = useInstalledMcpServersLiveModel(host);
+  const {
+    data: installed,
+    isLoading: isLoadingInstalled,
+    error: installedError,
+    refresh: reloadInstalled,
+  } = useInstalledMcpServersLiveModel(host);
   const { data: agents } = useAgents(host);
   const {
     data: agentStatuses,
@@ -110,6 +115,9 @@ export function useMcps(host: HostRef) {
 
   return {
     installed,
+    installedError,
+    // A failure shows up as `installedError` again.
+    reloadInstalled: () => void reloadInstalled().catch(() => {}),
     catalog,
     providers,
     isLoading,
