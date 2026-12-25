@@ -478,7 +478,12 @@ class World {
         continue;
       }
       const latestCronScheduledAt = runs.reduce<number | null>((latest, run) => {
-        if (run.automationId !== id || run.triggerKind !== 'cron' || run.scheduledAt === null) {
+        if (
+          run.automationId !== id ||
+          run.status === 'scheduled' ||
+          run.triggerKind !== 'cron' ||
+          run.scheduledAt === null
+        ) {
           return latest;
         }
         return latest === null ? run.scheduledAt : Math.max(latest, run.scheduledAt);
