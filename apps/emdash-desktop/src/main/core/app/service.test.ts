@@ -40,6 +40,9 @@ const mocks = vi.hoisted(() => ({
   })),
   eventEmit: vi.fn(),
   clipboardWriteText: vi.fn(),
+  appDb: {
+    select: vi.fn(),
+  },
 }));
 
 vi.mock('node:child_process', () => ({
@@ -85,6 +88,9 @@ vi.mock('electron', () => ({
     buildFromTemplate: mocks.menuBuildFromTemplate,
   },
 }));
+
+vi.mock('drizzle-orm', () => ({ eq: vi.fn() }));
+vi.mock('@main/db/instance', () => ({ getAppDb: () => mocks.appDb }));
 
 vi.mock('@main/host/window', () => ({
   getMainWindow: vi.fn(),
@@ -348,6 +354,45 @@ describe('AppService.openIn', () => {
     expect(mocks.openPath).toHaveBeenCalledWith(target);
     expect(mocks.exec).not.toHaveBeenCalled();
   });
+
+  it.each(['kitty', 'alacritty'] as const)(
+    'launches the remote %s terminal with a detached process',
+    async (app) => {
+      setPlatform('linux');
+      mocks.appDb.select.mockReturnValue({
+        from: () => ({
+          where: () => ({
+            limit: async () => [{ host: 'example.test', username: 'dev', port: 22 }],
+          }),
+        }),
+      });
+
+      await appService.openIn({
+        app,
+        path: '/workspace/task',
+        isRemote: true,
+        sshConnectionId: 'ssh-1',
+      });
+
+      expect(mocks.spawn).toHaveBeenCalledWith(
+        app,
+        [
+          'ssh',
+          'dev@example.test',
+          '-o',
+          'ControlMaster=no',
+          '-o',
+          'ControlPath=none',
+          '-p',
+          '22',
+          '-t',
+          expect.stringContaining('cd /workspace/task'),
+        ],
+        expect.objectContaining({ detached: true, stdio: 'ignore' })
+      );
+      expect(mocks.execFile).not.toHaveBeenCalled();
+    }
+  );
 
   it('throws when Electron shell.openPath returns an error message', async () => {
     const target = 'C:/Users/Qwenzy/Desktop/missing';

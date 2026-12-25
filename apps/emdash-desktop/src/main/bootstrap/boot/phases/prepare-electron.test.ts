@@ -74,4 +74,11 @@ describe('prepareElectron single-instance lock', () => {
     mocks.app.emit('second-instance');
     await vi.waitFor(() => expect(mocks.showMainWindow).toHaveBeenCalledOnce());
   });
+
+  it('focuses recovery when a second instance launches before boot is ready', async () => {
+    await prepareElectron(packaged, { windowPhaseReady: false });
+    mocks.app.emit('second-instance');
+    await vi.waitFor(() => expect(mocks.focusRecoveryWindow).toHaveBeenCalledOnce());
+    expect(mocks.showMainWindow).not.toHaveBeenCalled();
+  });
 });

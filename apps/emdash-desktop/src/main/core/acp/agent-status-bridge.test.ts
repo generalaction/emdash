@@ -168,6 +168,32 @@ describe('AcpAgentStatusBridge', () => {
       await fixture.dispose();
     }
   });
+
+  it('keeps bootstrap semantics when the first snapshot fails', async () => {
+    const host = hostRef('remote', 'ssh-1');
+    const runtime = createRuntime({ remote: summary('remote', 'working') });
+    runtime.host.model.states.list.set(
+      {},
+      { status: 'error', error: new Error('worker unavailable before first load') }
+    );
+    const fixture = createBridge(new Map([[formatHostRef(host), runtime]]));
+    try {
+      await fixture.bridge.attachHost(host);
+      expect(mocks.cacheSignal).not.toHaveBeenCalled();
+      expect(mocks.applySignal).not.toHaveBeenCalled();
+      expect(mocks.resetToIdle).not.toHaveBeenCalled();
+
+      runtime.host.model.states.list.set({ remote: summary('remote', 'working') });
+      await vi.waitFor(() =>
+        expect(mocks.cacheSignal).toHaveBeenCalledWith(
+          expect.objectContaining({ conversationId: 'remote', type: 'start' })
+        )
+      );
+      expect(mocks.applySignal).not.toHaveBeenCalled();
+    } finally {
+      await fixture.dispose();
+    }
+  });
 });
 
 function createBridge(runtimes: Map<string, ReturnType<typeof createRuntime>>) {

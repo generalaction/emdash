@@ -31,7 +31,7 @@ export function registerExternalLinkHandlers(win: BrowserWindow, rendererUrl: st
 
   // Handle window.open and target="_blank"
   wc.setWindowOpenHandler(({ url }) => {
-    if (!isInternalAppUrl(url, rendererUrl) && /^(?:https?:\/\/|mailto:)/i.test(url)) {
+    if (!isInternalAppUrl(url, rendererUrl) && /^https?:\/\//i.test(url)) {
       requestExternalLinkOpen(url);
       return { action: 'deny' };
     }
@@ -40,7 +40,7 @@ export function registerExternalLinkHandlers(win: BrowserWindow, rendererUrl: st
 
   // Intercept navigations that would leave the app
   wc.on('will-navigate', (event, url) => {
-    if (!isInternalAppUrl(url, rendererUrl) && /^(?:https?:\/\/|mailto:)/i.test(url)) {
+    if (!isInternalAppUrl(url, rendererUrl) && /^https?:\/\//i.test(url)) {
       event.preventDefault();
       requestExternalLinkOpen(url);
     }
