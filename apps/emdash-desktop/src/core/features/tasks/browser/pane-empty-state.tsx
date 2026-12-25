@@ -39,7 +39,7 @@ export function PaneEmptyState() {
   );
 
   return (
-    <div className="text-muted-foreground flex h-full flex-col items-center justify-center gap-3">
+    <div className="flex h-full flex-col items-center justify-center gap-3 text-muted-foreground">
       <EmdashLogo height={32} className="text-background-2" />
       <div className="mx-auto mt-10 flex w-full max-w-xs flex-col gap-0.5">
         <PaneEmptyStateAction

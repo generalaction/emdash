@@ -47,7 +47,73 @@ export async function writeTomlConfig(
   path: string,
   config: Record<string, unknown>
 ): Promise<void> {
+  await backupTomlConfig(fs, path);
   await fs.write(path, toml.stringify(config));
+}
+
+/** Keep one recovery copy before smol-toml rewrites a user config and drops comments. */
+export async function backupTomlConfig(fs: PluginFs, path: string): Promise<void> {
+  const content = await fs.read(path);
+  if (content === null || !hasTomlComment(content)) return;
+  let backupPath = `${path}.bak`;
+  for (let index = 0; await fs.exists(backupPath); index += 1) {
+    backupPath = `${path}.bak.${index + 1}`;
+  }
+  const copy = (fs as PluginFs & { copy?: (source: string, destination: string) => Promise<void> })
+    .copy;
+  if (copy) await copy(path, backupPath);
+  else await fs.write(backupPath, content);
+}
+
+function hasTomlComment(content: string): boolean {
+  let mode: 'none' | 'basic' | 'literal' | 'multiline-basic' | 'multiline-literal' = 'none';
+  for (let index = 0; index < content.length; index += 1) {
+    if (mode === 'multiline-basic') {
+      if (content[index] === '\\') {
+        index += 1;
+      } else if (content.startsWith('"""', index)) {
+        mode = 'none';
+        index += 2;
+        for (let extraQuotes = 0; extraQuotes < 2 && content[index + 1] === '"'; extraQuotes += 1) {
+          index += 1;
+        }
+      }
+      continue;
+    }
+    if (mode === 'multiline-literal') {
+      if (content.startsWith("'''", index)) {
+        mode = 'none';
+        index += 2;
+        for (let extraQuotes = 0; extraQuotes < 2 && content[index + 1] === "'"; extraQuotes += 1) {
+          index += 1;
+        }
+      }
+      continue;
+    }
+    if (mode === 'basic') {
+      if (content[index] === '\\') index += 1;
+      else if (content[index] === '"') mode = 'none';
+      continue;
+    }
+    if (mode === 'literal') {
+      if (content[index] === "'") mode = 'none';
+      continue;
+    }
+    if (content.startsWith('"""', index)) {
+      mode = 'multiline-basic';
+      index += 2;
+    } else if (content.startsWith("'''", index)) {
+      mode = 'multiline-literal';
+      index += 2;
+    } else if (content[index] === '"') {
+      mode = 'basic';
+    } else if (content[index] === "'") {
+      mode = 'literal';
+    } else if (content[index] === '#') {
+      return true;
+    }
+  }
+  return false;
 }
 
 function isConfigObject(value: unknown): value is Record<string, unknown> {

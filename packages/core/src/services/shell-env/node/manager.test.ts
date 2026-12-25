@@ -1,11 +1,12 @@
+import { EventEmitter } from 'node:events';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const spawnSyncMock = vi.fn();
+const spawnMock = vi.fn();
 const existsSyncMock = vi.fn();
 const userInfoMock = vi.fn();
 
 vi.mock('node:child_process', () => ({
-  spawnSync: spawnSyncMock,
+  spawn: spawnMock,
 }));
 
 vi.mock('node:fs', () => ({
@@ -23,21 +24,48 @@ vi.mock('node:os', () => ({
 const { createShellEnvManager } = await import('./manager');
 
 beforeEach(() => {
-  spawnSyncMock.mockReset();
+  spawnMock.mockReset();
   existsSyncMock.mockReset();
   userInfoMock.mockReset();
   userInfoMock.mockReturnValue({ shell: '/bin/bash' });
   existsSyncMock.mockReturnValue(true);
 });
 
+function mockShellCapture(stdout: string, error?: Error): void {
+  spawnMock.mockImplementationOnce(() => {
+    const child = new EventEmitter() as EventEmitter & {
+      stdout: EventEmitter & {
+        setEncoding: ReturnType<typeof vi.fn>;
+        destroy: ReturnType<typeof vi.fn>;
+      };
+      stderr: EventEmitter & {
+        setEncoding: ReturnType<typeof vi.fn>;
+        destroy: ReturnType<typeof vi.fn>;
+      };
+      pid: number;
+      exitCode: number | null;
+      signalCode: null;
+      kill: ReturnType<typeof vi.fn>;
+    };
+    child.stdout = Object.assign(new EventEmitter(), { setEncoding: vi.fn(), destroy: vi.fn() });
+    child.stderr = Object.assign(new EventEmitter(), { setEncoding: vi.fn(), destroy: vi.fn() });
+    child.pid = 999_999;
+    child.exitCode = null;
+    child.signalCode = null;
+    child.kill = vi.fn();
+    queueMicrotask(() => {
+      if (stdout) child.stdout.emit('data', stdout);
+      if (error) child.emit('error', error);
+      child.exitCode = error ? null : 0;
+      child.emit('close', error ? null : 0, error ? 'SIGTERM' : null);
+    });
+    return child;
+  });
+}
+
 describe('createShellEnvManager', () => {
   it('starts and awaits the initial capture from current()', async () => {
-    spawnSyncMock.mockReturnValue({
-      error: undefined,
-      status: 0,
-      stderr: '',
-      stdout: 'PATH=/shell/bin\nFOO=initial\n',
-    });
+    mockShellCapture('PATH=/shell/bin\nFOO=initial\n');
     const manager = createShellEnvManager({
       target: { PATH: '/worker/bin' },
       baseEnvForProbe: () => ({ SHELL: '/bin/bash', PATH: '/worker/bin' }),
@@ -47,16 +75,11 @@ describe('createShellEnvManager', () => {
       FOO: 'initial',
       PATH: '/shell/bin:/worker/bin',
     });
-    expect(spawnSyncMock).toHaveBeenCalledOnce();
+    expect(spawnMock).toHaveBeenCalledOnce();
   });
 
   it('coalesces concurrent refreshes', async () => {
-    spawnSyncMock.mockReturnValue({
-      error: undefined,
-      status: 0,
-      stderr: '',
-      stdout: 'PATH=/usr/local/bin\nFOO=bar\n',
-    });
+    mockShellCapture('PATH=/usr/local/bin\nFOO=bar\n');
     const target: NodeJS.ProcessEnv = { PATH: '/usr/bin' };
     const manager = createShellEnvManager({
       target,
@@ -65,7 +88,7 @@ describe('createShellEnvManager', () => {
 
     await Promise.all([manager.refresh(), manager.refresh()]);
 
-    expect(spawnSyncMock).toHaveBeenCalledTimes(1);
+    expect(spawnMock).toHaveBeenCalledTimes(1);
     expect(target.FOO).toBe('bar');
     expect(target.PATH).toBe('/usr/local/bin:/usr/bin');
     expect(manager.getUserShellEnv()).toMatchObject({
@@ -75,12 +98,7 @@ describe('createShellEnvManager', () => {
   });
 
   it('keeps runtime controls in the host env but excludes them from the user snapshot', async () => {
-    spawnSyncMock.mockReturnValue({
-      error: undefined,
-      status: 0,
-      stderr: '',
-      stdout: 'PATH=/shell/bin\nUSER_VALUE=kept\n',
-    });
+    mockShellCapture('PATH=/shell/bin\nUSER_VALUE=kept\n');
     const target: NodeJS.ProcessEnv = {
       PATH: '/worker/bin',
       NODE_ENV: 'production',
@@ -99,12 +117,7 @@ describe('createShellEnvManager', () => {
   });
 
   it('preserves a runtime-named variable when the login shell explicitly exports it', async () => {
-    spawnSyncMock.mockReturnValue({
-      error: undefined,
-      status: 0,
-      stderr: '',
-      stdout: 'PATH=/shell/bin\nNODE_ENV=development\n',
-    });
+    mockShellCapture('PATH=/shell/bin\nNODE_ENV=development\n');
     const target: NodeJS.ProcessEnv = { PATH: '/worker/bin', NODE_ENV: 'production' };
     const manager = createShellEnvManager({ target });
 
@@ -115,24 +128,14 @@ describe('createShellEnvManager', () => {
   });
 
   it('retains the last snapshot until an in-flight refresh publishes atomically', async () => {
-    spawnSyncMock.mockReturnValue({
-      error: undefined,
-      status: 0,
-      stderr: '',
-      stdout: 'PATH=/tools/old\nUSER_VALUE=before-refresh\n',
-    });
+    mockShellCapture('PATH=/tools/old\nUSER_VALUE=before-refresh\n');
     const manager = createShellEnvManager({
       target: { PATH: '/worker/bin' },
       baseEnvForProbe: () => ({ SHELL: '/bin/bash', PATH: '/worker/bin' }),
     });
     await manager.refresh();
 
-    spawnSyncMock.mockReturnValue({
-      error: undefined,
-      status: 0,
-      stderr: '',
-      stdout: 'PATH=/tools/new\nUSER_VALUE=after-refresh\n',
-    });
+    mockShellCapture('PATH=/tools/new\nUSER_VALUE=after-refresh\n');
     const refresh = manager.refresh();
 
     expect(manager.getUserShellEnv()).toMatchObject({
@@ -148,12 +151,7 @@ describe('createShellEnvManager', () => {
 
   it('logs and keeps the existing env when capture fails', async () => {
     const warn = vi.fn();
-    spawnSyncMock.mockReturnValue({
-      error: new Error('spawn failed'),
-      status: null,
-      stderr: '',
-      stdout: '',
-    });
+    mockShellCapture('', new Error('spawn failed'));
     const target: NodeJS.ProcessEnv = { PATH: '/usr/bin' };
     const manager = createShellEnvManager({
       target,
@@ -175,24 +173,14 @@ describe('createShellEnvManager', () => {
   });
 
   it('retains the last known-good snapshot when a later refresh fails', async () => {
-    spawnSyncMock.mockReturnValue({
-      error: undefined,
-      status: 0,
-      stderr: '',
-      stdout: 'PATH=/tools/good\nUSER_VALUE=known-good\n',
-    });
+    mockShellCapture('PATH=/tools/good\nUSER_VALUE=known-good\n');
     const manager = createShellEnvManager({
       target: { PATH: '/worker/bin' },
       baseEnvForProbe: () => ({ SHELL: '/bin/bash', PATH: '/worker/bin' }),
     });
     await manager.refresh();
 
-    spawnSyncMock.mockReturnValue({
-      error: new Error('refresh failed'),
-      status: null,
-      stderr: '',
-      stdout: '',
-    });
+    mockShellCapture('', new Error('refresh failed'));
     await manager.refresh();
 
     await expect(manager.current()).resolves.toMatchObject({

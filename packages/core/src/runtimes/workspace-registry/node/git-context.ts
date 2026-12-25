@@ -1,5 +1,6 @@
 import type { EnvSource } from '#primitives/exec/api';
 import { createBoundExec, type BoundExec, type ExecOptions } from '#services/exec/api';
+import { nonInteractiveGitEnv } from '#services/exec/node/git-exec';
 import {
   GitSchedule,
   WorktreeWriteLocks,
@@ -86,12 +87,7 @@ function createRegistryGitExec(
 
 function registryGitEnv(base: NodeJS.ProcessEnv, probe: boolean): NodeJS.ProcessEnv {
   return {
-    ...base,
-    LC_ALL: 'C',
-    LANG: 'C',
-    LANGUAGE: 'C',
-    GIT_TERMINAL_PROMPT: '0',
-    GIT_ASKPASS: '',
+    ...nonInteractiveGitEnv(base),
     ...(probe ? { GIT_OPTIONAL_LOCKS: '0' } : {}),
   };
 }

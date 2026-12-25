@@ -194,14 +194,17 @@ describe('trello issues plugin', () => {
       }
     });
 
-    it('surfaces the underlying error message when an API request fails', async () => {
-      fetchMock.mockRejectedValue(new Error('Rate limit exceeded'));
+    it('maps a 401 from a list request to auth failure', async () => {
+      fetchMock.mockRejectedValue(new Error('Request failed: 401 - invalid token'));
 
       const result = await issues.listIssues(host(CREDENTIALS), { limit: 50 });
 
       expect(result).toEqual({
         success: false,
-        error: { type: 'generic', message: 'Rate limit exceeded' },
+        error: {
+          type: 'auth_failed',
+          message: 'Trello authentication failed. Check your credentials.',
+        },
       });
     });
 
@@ -257,6 +260,23 @@ describe('trello issues plugin', () => {
       expect(searchUrl!.searchParams.get('query')).toBe('login');
       expect(searchUrl!.searchParams.get('modelTypes')).toBe('cards');
       expect(searchUrl!.searchParams.get('idBoards')).toBe('member-board,org-board');
+    });
+
+    it('maps a 401 from a search request to auth failure', async () => {
+      fetchMock.mockRejectedValue(new Error('Request failed: 401 - invalid token'));
+
+      const result = await issues.searchIssues(host(CREDENTIALS), {
+        searchTerm: 'login',
+        limit: 20,
+      });
+
+      expect(result).toEqual({
+        success: false,
+        error: {
+          type: 'auth_failed',
+          message: 'Trello authentication failed. Check your credentials.',
+        },
+      });
     });
 
     it('returns no search results when no boards are discovered', async () => {
@@ -323,6 +343,31 @@ describe('trello issues plugin', () => {
       const cardUrl = requestedUrls()[0];
       expect(cardUrl.searchParams.get('actions')).toBe('commentCard');
       expect(cardUrl.searchParams.get('checklists')).toBe('all');
+    });
+
+    it('maps a 401 from a context request to auth failure', async () => {
+      fetchMock.mockRejectedValue(new Error('Request failed: 401 - invalid token'));
+
+      const result = await getIssue(host(CREDENTIALS), { identifier: CARD.shortLink });
+
+      expect(result).toEqual({
+        success: false,
+        error: {
+          type: 'auth_failed',
+          message: 'Trello authentication failed. Check your credentials.',
+        },
+      });
+    });
+
+    it('keeps an unrecognized Trello error message', async () => {
+      fetchMock.mockRejectedValue(new Error('Trello returned an unexpected response'));
+
+      const result = await getIssue(host(CREDENTIALS), { identifier: CARD.shortLink });
+
+      expect(result).toEqual({
+        success: false,
+        error: { type: 'generic', message: 'Trello returned an unexpected response' },
+      });
     });
   });
 });

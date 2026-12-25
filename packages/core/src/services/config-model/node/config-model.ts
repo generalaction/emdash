@@ -59,6 +59,7 @@ export type ConfigModelOptions<T> = {
 export class ConfigModel<T> {
   private readonly entries = new Map<string, T>();
   private readonly reads = new Map<string, Promise<T>>();
+  private readonly queuedReads = new Map<string, Promise<T>>();
   private readonly revisions = new Map<string, number>();
   private readonly options: ConfigModelOptions<T>;
   private disposed = false;
@@ -79,8 +80,23 @@ export class ConfigModel<T> {
   /** Coalesced: concurrent refreshes of one key share a single read. */
   refresh(key: string, source: string): Promise<T> {
     const inFlight = this.reads.get(key);
-    if (inFlight) return inFlight;
-    const revision = this.revisions.get(key) ?? 0;
+    const queued = this.queuedReads.get(key);
+    if (queued) return queued;
+    if (inFlight) {
+      const revision = this.revisions.get(key) ?? 0;
+      const followUp = inFlight
+        .catch(() => undefined)
+        .then(() => {
+          if (this.queuedReads.get(key) === followUp) this.queuedReads.delete(key);
+          return this.startRead(key, source, revision);
+        });
+      this.queuedReads.set(key, followUp);
+      return followUp;
+    }
+    return this.startRead(key, source, this.revisions.get(key) ?? 0);
+  }
+
+  private startRead(key: string, source: string, revision: number): Promise<T> {
     const read = (async () => {
       let entry: T;
       try {
@@ -112,11 +128,13 @@ export class ConfigModel<T> {
     this.entries.delete(key);
     this.revisions.set(key, (this.revisions.get(key) ?? 0) + 1);
     this.reads.delete(key);
+    this.queuedReads.delete(key);
   }
 
   dispose(): void {
     this.disposed = true;
     this.entries.clear();
+    this.queuedReads.clear();
   }
 }
 

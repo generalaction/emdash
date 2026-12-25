@@ -1,6 +1,6 @@
 import { and, desc, eq, gt, inArray, isNotNull, lt, lte, ne, sql } from 'drizzle-orm';
 import type { StoreHandle } from '#primitives/sqlite-store/api';
-import type { AutomationId } from '../../api/deployment';
+import type { AutomationId, AutomationSchedule } from '../../api/deployment';
 import {
   automationRunSchema,
   automationRunStatusSchema,
@@ -260,6 +260,29 @@ export class AutomationRunStore {
       .limit(1)
       .get();
     return row ? parseRunPayload(row.payload) : null;
+  }
+
+  getLatestCronScheduledAt(
+    automationId: AutomationId,
+    schedule: AutomationSchedule
+  ): number | null {
+    const row = this.handle.db
+      .select({ scheduledAt: automationRuns.scheduledAt })
+      .from(automationRuns)
+      .where(
+        and(
+          eq(automationRuns.automationId, automationId),
+          isNotNull(automationRuns.scheduledAt),
+          sql`json_extract(${automationRuns.payload}, '$.triggerKind') = 'cron'`,
+          sql`json_extract(${automationRuns.payload}, '$.error.code') = 'cancelled'`,
+          sql`json_extract(${automationRuns.payload}, '$.configSnapshot.schedule.expr') = ${schedule.expr}`,
+          sql`json_extract(${automationRuns.payload}, '$.configSnapshot.schedule.tz') = ${schedule.tz}`
+        )
+      )
+      .orderBy(desc(automationRuns.scheduledAt))
+      .limit(1)
+      .get();
+    return row?.scheduledAt ?? null;
   }
 
   getNextScheduledRun(automationId: AutomationId): AutomationRun | null {
