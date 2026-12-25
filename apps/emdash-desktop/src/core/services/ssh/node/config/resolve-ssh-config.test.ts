@@ -297,20 +297,35 @@ Host corp-dev
       proxyJump: 'bastion',
       forwardAgent: true,
     });
-    await expect(resolveAgentSocketFromResolved(await resolveSshConfig('corp-dev', { runner }), process.env)).resolves.toEqual({
+    await expect(
+      resolveAgentSocketFromResolved(await resolveSshConfig('corp-dev', { runner }), process.env)
+    ).resolves.toEqual({
       kind: 'disabled',
     });
   });
 
   it('expands IdentityAgent environment variable values when resolving agent sockets', async () => {
     const cases = [
-      { env: { WORK_AGENT: '/tmp/work-agent.sock' }, setting: 'identityagent $WORK_AGENT', expected: { kind: 'socket', path: '/tmp/work-agent.sock' } },
-      { env: { SSH_AUTH_SOCK: '/tmp/default-agent.sock' }, setting: 'identityagent SSH_AUTH_SOCK', expected: { kind: 'socket', path: '/tmp/default-agent.sock' } },
+      {
+        env: { WORK_AGENT: '/tmp/work-agent.sock' },
+        setting: 'identityagent $WORK_AGENT',
+        expected: { kind: 'socket', path: '/tmp/work-agent.sock' },
+      },
+      {
+        env: { SSH_AUTH_SOCK: '/tmp/default-agent.sock' },
+        setting: 'identityagent SSH_AUTH_SOCK',
+        expected: { kind: 'socket', path: '/tmp/default-agent.sock' },
+      },
       { env: {}, setting: 'identityagent ${MISSING_AGENT}', expected: { kind: 'unset' } },
     ] as const;
     for (const { env, setting, expected } of cases) {
-      const runner = async () => ({ stdout: `hostname dev.internal\nuser alice\nport 22\n${setting}\n`, stderr: '' });
-      await expect(resolveAgentSocketFromResolved(await resolveSshConfig('corp-dev', { runner }), env)).resolves.toEqual(expected);
+      const runner = async () => ({
+        stdout: `hostname dev.internal\nuser alice\nport 22\n${setting}\n`,
+        stderr: '',
+      });
+      await expect(
+        resolveAgentSocketFromResolved(await resolveSshConfig('corp-dev', { runner }), env)
+      ).resolves.toEqual(expected);
     }
   });
 
