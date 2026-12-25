@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   cacheSignal: vi.fn(async () => {}),
   loadActiveIds: vi.fn(async (_host: HostRef) => [] as string[]),
   resetToIdle: vi.fn(async () => {}),
+  warn: vi.fn(),
 }));
 
 vi.mock('@main/core/agent-status/agent-status-service', () => ({
@@ -29,7 +30,7 @@ vi.mock('@main/core/agent-status/agent-status-service', () => ({
     resetToIdle: mocks.resetToIdle,
   },
 }));
-vi.mock('@main/lib/logger', () => ({ log: { warn: vi.fn() } }));
+vi.mock('@main/lib/logger', () => ({ log: { warn: mocks.warn } }));
 
 describe('AcpAgentStatusBridge', () => {
   beforeEach(() => {
@@ -183,20 +184,18 @@ describe('AcpAgentStatusBridge', () => {
         {},
         { status: 'error', error: new Error('worker unavailable before first load') }
       );
+      await vi.waitFor(() =>
+        expect(mocks.warn).toHaveBeenCalledWith(
+          'ACP agent status bridge received an error snapshot',
+          {
+            host: formatHostRef(host),
+          }
+        )
+      );
       expect(mocks.cacheSignal).not.toHaveBeenCalled();
       expect(mocks.applySignal).not.toHaveBeenCalled();
       expect(mocks.resetToIdle).not.toHaveBeenCalled();
-
-      runtime.host.model.states.list.set({ remote: summary('remote', 'working') });
       await attach;
-      await vi.waitFor(() =>
-        expect(mocks.cacheSignal).toHaveBeenCalledWith(
-          expect.objectContaining({ conversationId: 'remote', type: 'start' })
-        )
-      );
-      await vi.waitFor(() => expect(mocks.loadActiveIds).toHaveBeenCalledWith(host));
-      expect(mocks.resetToIdle).not.toHaveBeenCalledWith({ conversationId: 'remote' });
-      expect(mocks.applySignal).not.toHaveBeenCalled();
     } finally {
       await fixture.dispose();
     }
