@@ -2,6 +2,9 @@
 export const KILOCODE_PLUGIN_CONTENT = `\
 /* global fetch, process */
 
+const settledSessions = new Set();
+const childSessions = new Set();
+
 export const EmdashNotifications = async () => ({
   event: async ({ event }) => {
     const port = process.env.EMDASH_HOOK_PORT;
@@ -10,11 +13,16 @@ export const EmdashNotifications = async () => ({
     if (!port || !token || !ptyId) return;
 
     const sessionId = getKiloSessionId(event);
+    recordChildSession(event);
+    if (sessionId && childSessions.has(sessionId)) {
+      if (event.type === 'session.deleted') childSessions.delete(sessionId);
+      return;
+    }
     if (sessionId) {
       await postToEmdash({ port, token, ptyId, type: 'session', body: { sessionId } });
     }
 
-    const payload = toEmdashPayload(event);
+    const payload = toEmdashPayload(event, sessionId);
     if (!payload) return;
 
     await postToEmdash({ port, token, ptyId, type: payload.type, body: payload.body });
@@ -48,15 +56,48 @@ function getKiloSessionId(event) {
   const sessionId = event.properties?.sessionID;
   if (isKiloSessionId(sessionId)) return sessionId.trim();
 
+  const dataInfoId = event.data?.info?.id;
+  if (isKiloSessionId(dataInfoId)) return dataInfoId.trim();
+
+  const dataSessionId = event.data?.sessionID;
+  if (isKiloSessionId(dataSessionId)) return dataSessionId.trim();
+
   return undefined;
+}
+
+function recordChildSession(event) {
+  if (event.type !== 'session.created' && event.type !== 'session.updated') return;
+
+  const info = event.properties?.info ?? event.data?.info;
+  if (isKiloSessionId(info?.id) && info?.parentID) childSessions.add(info.id.trim());
 }
 
 function isKiloSessionId(value) {
   return typeof value === 'string' && value.trim().startsWith('ses');
 }
 
-function toEmdashPayload(event) {
+function toEmdashPayload(event, sessionId) {
+  const key = sessionId ?? '__unknown__';
+
+  if (event.type === 'session.deleted') {
+    settledSessions.delete(key);
+    return undefined;
+  }
+
+  const status = event.properties?.status?.type ?? event.data?.status?.type;
+  if (
+    status === 'busy' ||
+    event.type === 'session.busy' ||
+    event.type === 'session.start' ||
+    event.type === 'session.started'
+  ) {
+    settledSessions.delete(key);
+    return undefined;
+  }
+
   if (event.type === 'session.idle') {
+    if (settledSessions.has(key)) return undefined;
+    settledSessions.add(key);
     return {
       type: 'notification',
       body: {
@@ -68,6 +109,7 @@ function toEmdashPayload(event) {
   }
 
   if (event.type === 'session.error') {
+    settledSessions.add(key);
     return {
       type: 'error',
       body: {
