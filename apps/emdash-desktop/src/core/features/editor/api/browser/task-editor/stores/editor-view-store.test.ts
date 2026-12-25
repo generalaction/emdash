@@ -232,7 +232,7 @@ describe('save-conflict prompts', () => {
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
   it('asks about each file in turn and applies each answer to its own file', async () => {
-    save.mockClear();
+    save.mockReset().mockResolvedValue(ok(undefined));
     reloadFromDisk.mockClear();
     const { store, entries, answers, prompt } = setup();
     const detach = store.attachConflictPrompt(prompt);
@@ -248,6 +248,38 @@ describe('save-conflict prompts', () => {
     await settle();
     expect(save).toHaveBeenCalledExactlyOnceWith(entries['/repo/b.ts'], { overwrite: true });
     expect(reloadFromDisk).not.toHaveBeenCalled();
+    detach();
+  });
+
+  const unsaved = 'Your changes to this file are still unsaved.';
+  it.each([
+    [
+      'write',
+      () => save.mockResolvedValueOnce(err({ type: 'write-failed', message: '{}' })),
+      unsaved,
+    ],
+    [
+      'size check',
+      () => save.mockResolvedValueOnce(err({ type: 'too-large', message: 'Too large.' })),
+      'Too large.',
+    ],
+    ['call', () => save.mockRejectedValueOnce(new Error('connection lost')), unsaved],
+  ])('Keep Mine reports a failed overwrite and asks again: failed %s', async (_, fail, reason) => {
+    save.mockReset();
+    toastError.mockClear();
+    const { store, answers, prompt } = setup();
+    const detach = store.attachConflictPrompt(prompt);
+    await store.saveFile('/repo/a.ts');
+
+    fail();
+    answers[0].answer.resolve(ok(false));
+    await settle();
+
+    expect(toastError).toHaveBeenCalledExactlyOnceWith('Save failed', {
+      description: reason,
+    });
+    expect(store.isSaving).toBe(false);
+    expect(answers.map((a) => a.path)).toEqual(['/repo/a.ts', '/repo/a.ts']);
     detach();
   });
 

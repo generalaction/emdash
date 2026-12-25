@@ -302,7 +302,8 @@ export class EditorViewStore {
 
   /**
    * Resolves the pending conflict on `path`: either reloads the buffer from disk ("Accept
-   * Incoming") or writes the user's buffer to disk ("Keep Mine").
+   * Incoming") or writes the user's buffer to disk ("Keep Mine"). A write that fails is
+   * reported and the question stays, since the file is still unsaved.
    */
   async resolveConflict(path: string, accept: boolean): Promise<void> {
     if (!this.pendingConflictPaths.includes(path)) return;
@@ -318,13 +319,31 @@ export class EditorViewStore {
         this.isSaving = true;
       });
       try {
-        await openFileStore.save(entry, { overwrite: true });
+        const result = await openFileStore.save(entry, { overwrite: true });
+        if (!result.success) {
+          log.error('[EditorViewStore] Failed to overwrite file:', path, result.error);
+          this.keepUnresolvedConflict(
+            path,
+            result.error.type === 'too-large' ? result.error.message : undefined
+          );
+        }
+      } catch (error) {
+        log.error('[EditorViewStore] Error overwriting file:', error);
+        this.keepUnresolvedConflict(path);
       } finally {
         runInAction(() => {
           this.isSaving = false;
         });
       }
     }
+  }
+
+  private keepUnresolvedConflict(
+    path: string,
+    description = 'Your changes to this file are still unsaved.'
+  ): void {
+    toast.error('Save failed', { description });
+    this.queueConflict(path);
   }
 
   /** Closes the question for `path` without a choice; the file stays conflicted. */
