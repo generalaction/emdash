@@ -395,7 +395,6 @@ describe('listTmuxSessionActivity', () => {
 
 function stubExecContext(exec: IExecutionContext['exec']): IExecutionContext {
   return {
-    root: undefined,
     exec,
     async execStreaming() {
       return { exitCode: 0 };

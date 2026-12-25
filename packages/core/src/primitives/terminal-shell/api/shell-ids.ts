@@ -25,6 +25,7 @@ export const RUNTIME_TERMINAL_SHELL_IDS = [
 ] as const;
 
 export type TerminalShellId = (typeof TERMINAL_SHELL_IDS)[number];
+export type ExplicitTerminalShellId = Exclude<TerminalShellId, 'system'>;
 export type RuntimeTerminalShellId = (typeof RUNTIME_TERMINAL_SHELL_IDS)[number];
 export type TerminalShellFamily = 'posix' | 'csh' | 'windows-cmd' | 'powershell' | 'wsl';
 

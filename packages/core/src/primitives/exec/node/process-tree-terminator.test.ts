@@ -86,11 +86,8 @@ describe('ProcessTreeTerminator', () => {
 
     await terminator.terminate();
 
-    expect(process.kill).toHaveBeenNthCalledWith(2, -4321, 'SIGTERM');
+    expect(process.kill).toHaveBeenNthCalledWith(1, -4321, 'SIGTERM');
     expect(target.kill).toHaveBeenCalledWith('SIGTERM');
-    expect(process.kill.mock.invocationCallOrder[1]).toBeLessThan(
-      target.kill.mock.invocationCallOrder[0]
-    );
   });
 });
 

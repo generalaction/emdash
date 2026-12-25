@@ -22,9 +22,9 @@ import type {
   IAgentAuthBehavior,
 } from '#services/agent-plugins/api/plugins/capabilities/auth';
 import type {
-  IMcpBehavior,
   McpServerRegistration,
 } from '#primitives/mcp/api';
+import type { IMcpBehavior } from './capabilities/mcp';
 import type {
   AgentCommand,
   CommandContext,

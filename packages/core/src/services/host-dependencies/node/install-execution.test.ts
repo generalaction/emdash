@@ -99,7 +99,6 @@ describe('resolveElevationDecision', () => {
 
 function createFakeExec(hostElevation: 'root' | 'passwordless-sudo' | 'unavailable') {
   return {
-    root: '',
     exec: vi.fn(async (command: string, args: string[] = []) => {
       if (command === 'id' && args[0] === '-u') {
         return { stdout: hostElevation === 'root' ? '0\n' : '1000\n', stderr: '' };

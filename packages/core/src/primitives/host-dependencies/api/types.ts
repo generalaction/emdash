@@ -32,6 +32,7 @@ export const hostDependencySelectionSchema = z
   ])
   .nullable();
 export type HostDependencySelection = z.output<typeof hostDependencySelectionSchema>;
+export type InstallOverride = NonNullable<HostDependencySelection>;
 
 export const pathCandidateSchema = z.object({
   command: z.string(),

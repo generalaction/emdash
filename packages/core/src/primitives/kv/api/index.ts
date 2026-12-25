@@ -1,5 +1,4 @@
 import { ok, type Result, type Serializable, toSerializedError } from '@emdash/shared';
-import { z } from 'zod';
 
 export type KeyValueStoreError =
   | { type: 'io'; key?: string; message: string; cause?: ReturnType<typeof toSerializedError> }

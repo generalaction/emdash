@@ -1,5 +1,5 @@
-import { z } from 'zod';
-import { catalogIndexSchema, catalogSkillSchema, skillFrontmatterSchema } from './schemas';
+import type { z } from 'zod';
+import type { catalogIndexSchema, catalogSkillSchema, skillFrontmatterSchema } from './schemas';
 
 export type SkillFrontmatter = z.infer<typeof skillFrontmatterSchema>;
 export type CatalogSkill = z.infer<typeof catalogSkillSchema>;

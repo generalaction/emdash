@@ -53,8 +53,7 @@ describe('PR #3496 round-2 review checks', () => {
       agentHost,
       env: async () => ({ PATH: '/bin', SHELL: '/bin/bash' }),
       exec: {
-        root: '',
-        exec: async () => ({ stdout: '', stderr: '' }),
+            exec: async () => ({ stdout: '', stderr: '' }),
         execStreaming: async () => ({ exitCode: 0 }),
         dispose: () => undefined,
       },
@@ -130,8 +129,7 @@ describe('PR #3496 round-2 review checks', () => {
       agentHost,
       env: async () => ({ PATH: '/bin', SHELL: '/bin/bash' }),
       exec: {
-        root: '',
-        exec: async (_cmd, args) => {
+            exec: async (_cmd, args) => {
           if (args?.[0] === 'list-sessions') {
             listCalls += 1;
             if (listCalls === 2) {
@@ -268,8 +266,7 @@ describe('PR #3496 round-2 randomized variation (shared nonces, exitOnKill, gate
           ),
       } as unknown as AgentPluginHost;
       const exec = {
-        root: '',
-        exec: () => gate('exec', false, () => ({ stdout: '', stderr: '' })),
+            exec: () => gate('exec', false, () => ({ stdout: '', stderr: '' })),
         execStreaming: () => Promise.resolve({ exitCode: 0 }),
         dispose: () => undefined,
       } as unknown as IExecutionContext;
