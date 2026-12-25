@@ -153,33 +153,32 @@ export const InstalledAgentContent = observer(function InstalledAgentContent({
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-2">
       <Collapsible.Root open={open} onOpenChange={setOpen}>
-        <Collapsible.Trigger
-          hideChevron
-          type="button"
-          className="flex w-full items-center justify-between rounded-md py-2 text-sm font-medium text-foreground-muted hover:text-foreground"
-        >
-          <span className="flex h-6 items-center gap-1.5">
-            <Label>Advanced settings</Label>
-            <ChevronRight
-              className={cn('size-3.5', 'transition-transform', open ? 'rotate-90' : '')}
-            />
-          </span>
+        <div className="flex items-center">
+          <Collapsible.Trigger
+            hideChevron
+            type="button"
+            className="flex min-w-0 flex-1 items-center rounded-md py-2 text-sm font-medium text-foreground-muted hover:text-foreground"
+          >
+            <span className="flex h-6 items-center gap-1.5">
+              <Label>Advanced settings</Label>
+              <ChevronRight
+                className={cn('size-3.5', 'transition-transform', open ? 'rotate-90' : '')}
+              />
+            </span>
+          </Collapsible.Trigger>
           {isOverridden && (
             <Button
               type="button"
               variant="ghost"
               size="sm"
               className="h-6 gap-1.5 px-2 text-xs"
-              onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
-                e.stopPropagation();
-                handleResetToDefaults();
-              }}
+              onClick={handleResetToDefaults}
             >
               <RotateCcw className="size-3.5" />
               Reset to defaults
             </Button>
           )}
-        </Collapsible.Trigger>
+        </div>
 
         <Collapsible.Panel className="space-y-4 rounded-lg border p-3">
           {/* Additional parameters */}

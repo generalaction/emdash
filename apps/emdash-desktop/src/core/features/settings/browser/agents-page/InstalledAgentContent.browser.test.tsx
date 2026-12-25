@@ -172,6 +172,16 @@ describe('InstalledAgentContent', () => {
     await expect.element(extraArgs).toHaveValue('--new');
   });
 
+  it('resets from a button of its own', async () => {
+    const { reset, store, container } = await renderForm({});
+    await store({ extraArgs: '--old' });
+
+    expect(container.querySelector('button button')).toBeNull();
+    await page.getByRole('button', { name: 'Reset to defaults' }).click();
+    expect(reset).toHaveBeenCalledTimes(1);
+    await expect.element(page.getByLabelText('Additional parameters')).toBeVisible();
+  });
+
   it('does not nest the help buttons', async () => {
     const { container } = await renderForm({});
     expect(container.querySelectorAll('[aria-label="More information"]')).toHaveLength(2);
