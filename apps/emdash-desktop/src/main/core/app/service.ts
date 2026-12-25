@@ -61,6 +61,16 @@ type RemoteTerminalLaunchAttempt = {
   args: string[];
 };
 
+/** Terminals whose CLI, named like the app id, takes the ssh command after `prefix`. */
+const REMOTE_TERMINALS: Partial<
+  Record<OpenInAppId, { macBundleId?: string; macAppName: string; prefix: string[] }>
+> = {
+  ghostty: { macBundleId: 'com.mitchellh.ghostty', macAppName: 'Ghostty', prefix: ['-e'] },
+  kitty: { macBundleId: 'net.kovidgoyal.kitty', macAppName: 'kitty', prefix: [] },
+  alacritty: { macBundleId: 'org.alacritty', macAppName: 'Alacritty', prefix: ['-e'] },
+  kaku: { macAppName: 'Kaku', prefix: ['start', '--'] },
+};
+
 type TerminalContextMenuEvent = {
   type: 'terminal-context-menu-action';
   requestId: string;
@@ -412,91 +422,25 @@ class AppService implements Disposable {
       return;
     }
 
-    if (appId === 'ghostty') {
-      const remoteExecArgs = buildRemoteTerminalExecArgs({
-        host,
-        username,
-        port,
-        targetPath: target,
-      });
-      const attempts =
-        platform === 'darwin'
-          ? [
-              {
-                file: 'open',
-                args: ['-n', '-b', 'com.mitchellh.ghostty', '--args', '-e', ...remoteExecArgs],
-              },
-              { file: 'open', args: ['-na', 'Ghostty', '--args', '-e', ...remoteExecArgs] },
-              { file: 'ghostty', args: ['-e', ...remoteExecArgs] },
-            ]
-          : [{ file: 'ghostty', args: ['-e', ...remoteExecArgs] }];
+    const terminal = REMOTE_TERMINALS[appId];
+    if (terminal) {
+      const args = [
+        ...terminal.prefix,
+        ...buildRemoteTerminalExecArgs({ host, username, port, targetPath: target }),
+      ];
+      const attempts: RemoteTerminalLaunchAttempt[] = [];
+      if (platform === 'darwin') {
+        if (terminal.macBundleId) {
+          attempts.push({
+            file: 'open',
+            args: ['-n', '-b', terminal.macBundleId, '--args', ...args],
+          });
+        }
+        attempts.push({ file: 'open', args: ['-na', terminal.macAppName, '--args', ...args] });
+      }
+      attempts.push({ file: appId, args });
 
-      await this.launchRemoteTerminal('Ghostty', attempts);
-      return;
-    }
-
-    if (appId === 'kitty') {
-      const remoteExecArgs = buildRemoteTerminalExecArgs({
-        host,
-        username,
-        port,
-        targetPath: target,
-      });
-      const attempts =
-        platform === 'darwin'
-          ? [
-              {
-                file: 'open',
-                args: ['-n', '-b', 'net.kovidgoyal.kitty', '--args', ...remoteExecArgs],
-              },
-              { file: 'open', args: ['-na', 'kitty', '--args', ...remoteExecArgs] },
-              { file: 'kitty', args: remoteExecArgs },
-            ]
-          : [{ file: 'kitty', args: remoteExecArgs }];
-
-      await this.launchRemoteTerminal('Kitty', attempts);
-      return;
-    }
-
-    if (appId === 'alacritty') {
-      const remoteExecArgs = buildRemoteTerminalExecArgs({
-        host,
-        username,
-        port,
-        targetPath: target,
-      });
-      const attempts =
-        platform === 'darwin'
-          ? [
-              {
-                file: 'open',
-                args: ['-n', '-b', 'org.alacritty', '--args', '-e', ...remoteExecArgs],
-              },
-              { file: 'open', args: ['-na', 'Alacritty', '--args', '-e', ...remoteExecArgs] },
-              { file: 'alacritty', args: ['-e', ...remoteExecArgs] },
-            ]
-          : [{ file: 'alacritty', args: ['-e', ...remoteExecArgs] }];
-
-      await this.launchRemoteTerminal('Alacritty', attempts);
-      return;
-    }
-
-    if (appId === 'kaku') {
-      const remoteExecArgs = buildRemoteTerminalExecArgs({
-        host,
-        username,
-        port,
-        targetPath: target,
-      });
-      const attempts =
-        platform === 'darwin'
-          ? [
-              { file: 'open', args: ['-na', 'Kaku', '--args', 'start', '--', ...remoteExecArgs] },
-              { file: 'kaku', args: ['start', '--', ...remoteExecArgs] },
-            ]
-          : [{ file: 'kaku', args: ['start', '--', ...remoteExecArgs] }];
-
-      await this.launchRemoteTerminal('Kaku', attempts);
+      await this.launchRemoteTerminal(label, attempts);
       return;
     }
 
