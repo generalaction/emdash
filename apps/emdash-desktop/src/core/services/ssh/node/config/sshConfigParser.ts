@@ -191,7 +191,6 @@ export function parseSshConfigContent(content: string): SshConfigHost[] {
       currentConfig.user = stripQuotes(userMatch[1].trim());
       continue;
     }
-
   }
 
   // Don't forget the last host
