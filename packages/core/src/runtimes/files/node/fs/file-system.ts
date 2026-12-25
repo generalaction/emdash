@@ -59,10 +59,12 @@ import {
   type RootLocation,
 } from './mutation-ops';
 import { RootPathPolicy } from './path-policy';
+import { createFileWithContent, replaceFileContent } from './replace-file';
 import { writeFileContent } from './write-file';
 
 const STREAM_CHUNK_SIZE = 64 * 1024;
 const REPOSITORY_PROBE_CONCURRENCY = 8;
+const MAX_OVERWRITE_ATTEMPTS = 3;
 
 /**
  * The stateless fs plane, keyed by bare host-absolute paths (spec §3.4). Every
@@ -334,41 +336,54 @@ export class FileSystemRuntime {
       const written = await root.runFileMutation(
         destination.data.absolutePath,
         async (): Promise<Result<{ bytesWritten: number; change: RootChange }, FsError>> => {
+          const { absolutePath, path: entryPath } = destination.data;
           try {
-            const metadata = await lstat(destination.data.absolutePath).catch((error: unknown) => {
-              if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-              throw error;
-            });
-            const existed = metadata !== null;
-            if (metadata?.isDirectory()) {
-              return err({ type: 'is-a-directory', path: destination.data.path });
-            }
-            if (metadata?.isSymbolicLink()) {
-              return err({
-                type: 'invalid-path',
-                path: destination.data.path,
-                message: 'Upload destination must not be a symbolic link',
+            for (let attempt = 1; ; attempt += 1) {
+              const metadata = await lstat(absolutePath).catch((error: unknown) => {
+                if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+                throw error;
+              });
+              if (metadata?.isDirectory()) {
+                return err({ type: 'is-a-directory', path: entryPath });
+              }
+              if (metadata?.isSymbolicLink()) {
+                return err({
+                  type: 'invalid-path',
+                  path: entryPath,
+                  message: 'Upload destination must not be a symbolic link',
+                });
+              }
+              if (metadata && !input.overwrite) {
+                return err({ type: 'already-exists', path: entryPath });
+              }
+              if (metadata && !metadata.isFile()) return err(notRegularFile(entryPath));
+
+              try {
+                if (metadata) {
+                  // Replacing a file needs no write access to it, so check that separately.
+                  const handle = await open(
+                    absolutePath,
+                    constants.O_WRONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+                  );
+                  const current = await handle.stat().finally(() => handle.close());
+                  await replaceFileContent(absolutePath, current, bytes, { noFollow: true });
+                } else {
+                  await createFileWithContent(absolutePath, bytes);
+                }
+              } catch (error) {
+                // Another program created or removed the file since it was looked up: look again.
+                const raced =
+                  (error as NodeJS.ErrnoException).code === (metadata ? 'ENOENT' : 'EEXIST');
+                if (input.overwrite && raced && attempt < MAX_OVERWRITE_ATTEMPTS) continue;
+                throw error;
+              }
+              return ok({
+                bytesWritten: bytes.byteLength,
+                change: { kind: metadata ? 'update' : 'create', path: entryPath },
               });
             }
-            if (existed && !input.overwrite) {
-              return err({ type: 'already-exists', path: destination.data.path });
-            }
-
-            const flags = input.overwrite
-              ? constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW
-              : constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL;
-            const handle = await open(destination.data.absolutePath, flags, 0o666);
-            try {
-              await handle.writeFile(bytes);
-            } finally {
-              await handle.close();
-            }
-            return ok({
-              bytesWritten: bytes.byteLength,
-              change: { kind: existed ? 'update' : 'create', path: destination.data.path },
-            });
           } catch (error) {
-            return err(toFsError(error, destination.data.path));
+            return err(toFsError(error, entryPath));
           }
         }
       );
