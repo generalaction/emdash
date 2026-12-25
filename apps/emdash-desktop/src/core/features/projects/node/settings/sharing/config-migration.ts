@@ -8,14 +8,10 @@ import type {
   ShareableProjectSettingsWriteField,
 } from '@core/primitives/project-settings/api';
 import type { UpdateProjectSettingsError } from '@core/primitives/projects/api';
-import {
-  fileKey,
-  fsErrorMessage,
-  type FilesClientScope,
-} from '@core/services/runtime-broker/node/files';
+import { fileKey, fsErrorMessage } from '@core/services/runtime-broker/node/files';
 import { codexConfigMigrator } from './codex-config-migration';
 import { conductorConfigMigrator } from './conductor-config-migration';
-import { errorMessage, projectPath, writeConfigFailed } from './config-migration-utils';
+import { errorMessage, writeConfigFailed } from './config-migration-utils';
 import { paseoConfigMigrator } from './paseo-config-migration';
 import { supersetConfigMigrator } from './superset-config-migration';
 import { CONFIG_FILE } from './workspace-config-file';
@@ -31,10 +27,7 @@ export type ProjectConfigMigrationWriter = {
 
 export type ProjectConfigMigrator = {
   provider: ProjectConfigMigration['provider'];
-  inspect: (
-    project: ProjectProvider,
-    files: FilesClientScope
-  ) => Promise<ProjectConfigMigration | null>;
+  inspect: (project: ProjectProvider) => Promise<ProjectConfigMigration | null>;
   migrate: (
     project: ProjectProvider,
     request: MigrateProjectConfigRequest,
@@ -49,14 +42,10 @@ const PROJECT_CONFIG_MIGRATORS = [
   codexConfigMigrator,
 ] as const;
 
-function projectConfigPath(project: ProjectProvider): string {
-  return projectPath(project, CONFIG_FILE);
-}
-
 export async function inspectProjectConfigMigrations(
   project: ProjectProvider
 ): Promise<ProjectConfigMigration[]> {
-  const configPath = projectConfigPath(project);
+  const configPath = project.resolveProjectPath(CONFIG_FILE);
   const existingConfig = await project.files.client.fs.exists(fileKey(project.files, configPath));
   if (!existingConfig.success) {
     log.warn(`Failed to inspect ${CONFIG_FILE} before config migration`, existingConfig.error);
@@ -67,7 +56,7 @@ export async function inspectProjectConfigMigrations(
   const migrations = await Promise.all(
     PROJECT_CONFIG_MIGRATORS.map(async (migrator) => {
       try {
-        return await migrator.inspect(project, project.files);
+        return await migrator.inspect(project);
       } catch (error) {
         log.warn(`Failed to inspect ${migrator.provider} config for migration`, { error });
         return null;
@@ -84,7 +73,7 @@ export async function migrateProjectConfigFromProvider(
   writer: ProjectConfigMigrationWriter
 ): Promise<Result<ProjectConfigMigration, UpdateProjectSettingsError>> {
   try {
-    const configPath = projectConfigPath(project);
+    const configPath = project.resolveProjectPath(CONFIG_FILE);
     const existingConfig = await project.files.client.fs.exists(fileKey(project.files, configPath));
     if (!existingConfig.success) {
       return writeConfigFailed(
