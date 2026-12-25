@@ -36,8 +36,8 @@ export interface SshConnectionManager {
   resetConnection(id: string): void;
 
   /**
-   * Gracefully close a connection and permanently stop reconnection for it.
-   * This is an intentional teardown — auto-reconnect will NOT fire afterward.
+   * Retire physical transport and forget the stable proxy; a later connect creates a new one.
+   * Does not reconnect.
    */
   dropConnection(id: string): Promise<void>;
 

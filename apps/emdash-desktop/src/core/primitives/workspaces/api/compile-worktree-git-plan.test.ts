@@ -18,8 +18,6 @@ function prBranch(overrides: Partial<Extract<GitHalf, { kind: 'pr-branch' }>> = 
   };
 }
 
-// ─── Non-PR presets: outputs equivalent to the retired compileRegistryGitSpec ─
-
 describe('compileWorktreeGitPlan — non-PR git configs', () => {
   it('compiles create-branch from a local source branch', () => {
     const plan = compileWorktreeGitPlan(
@@ -64,8 +62,6 @@ describe('compileWorktreeGitPlan — non-PR git configs', () => {
   });
 });
 
-// ─── checkout-pr, same-repo (case A: real branch, commit-and-push preserved) ─
-
 describe('compileWorktreeGitPlan — checkout-pr, same-repo PR', () => {
   it('fetches the head branch into a local branch of the same name with upstream tracking', () => {
     const plan = compileWorktreeGitPlan(prBranch(), context);
@@ -90,8 +86,6 @@ describe('compileWorktreeGitPlan — checkout-pr, same-repo PR', () => {
     expect(plan.publish).toBeUndefined();
   });
 });
-
-// ─── checkout-pr, fork (case B: review-first, namespaced) ────────────────────
 
 describe('compileWorktreeGitPlan — checkout-pr, fork PR', () => {
   const fork = () =>
@@ -119,8 +113,6 @@ describe('compileWorktreeGitPlan — checkout-pr, fork PR', () => {
     expect(plan.publish).toBeUndefined();
   });
 });
-
-// ─── pr-new-branch (case C: uniform, no fork special-casing) ─────────────────
 
 describe('compileWorktreeGitPlan — pr-new-branch', () => {
   it('fetches refs/pull/<N>/head into the task branch with no gitSetup upstream (same-repo)', () => {
@@ -168,8 +160,6 @@ describe('compileWorktreeGitPlan — pr-new-branch', () => {
   });
 });
 
-// ─── prUrl: canonical when present, derived on read for old configs ──────────
-
 describe('compileWorktreeGitPlan — prUrl and breadcrumb', () => {
   it('uses the stored prUrl verbatim as the breadcrumb payload', () => {
     const plan = compileWorktreeGitPlan(
@@ -214,8 +204,6 @@ describe('compileWorktreeGitPlan — prUrl and breadcrumb', () => {
     expect(plan.gitSetup?.breadcrumb).toBeUndefined();
   });
 });
-
-// ─── Remote threading ────────────────────────────────────────────────────────
 
 describe('compileWorktreeGitPlan — remote name', () => {
   it('threads the provided base remote into fetchBranch and upstream', () => {

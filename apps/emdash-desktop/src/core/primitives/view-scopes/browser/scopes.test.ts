@@ -511,7 +511,7 @@ describe('ViewScopes', () => {
     const root = dom.window.document.querySelector<HTMLElement>('#root');
     const delegate = dom.window.document.querySelector<HTMLInputElement>('#delegate');
     terminal.attachRef(root);
-    terminal.setFocusDelegate(() => delegate.focus());
+    terminal.setFocusDelegate(() => delegate?.focus());
 
     expect(focusScopeInstance(terminal)).toBe(true);
     expect(dom.window.document.activeElement).toBe(delegate);

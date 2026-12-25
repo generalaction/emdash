@@ -1,10 +1,6 @@
 import { defineVersionedSchema } from '@emdash/core/primitives/versioned-schema/api';
 import z from 'zod';
 
-// ---------------------------------------------------------------------------
-// v1 schema — initial version
-// ---------------------------------------------------------------------------
-
 /**
  * Display and identity metadata for a provider account. Every field is
  * optional: providers without a real account identity (single-token
@@ -35,10 +31,6 @@ const v1Schema = z.object({
   credentialSource: z.string().optional(),
 });
 
-// ---------------------------------------------------------------------------
-// Versioned schema
-// ---------------------------------------------------------------------------
-
 /**
  * Versioned schema for provider account metadata stored in
  * `provider_accounts.meta`. Stable identity/constraint facts (providerId,
@@ -47,9 +39,4 @@ const v1Schema = z.object({
  */
 export const providerAccountMeta = defineVersionedSchema().initial('1', v1Schema).build();
 
-// ---------------------------------------------------------------------------
-// Exports
-// ---------------------------------------------------------------------------
-
-/** The TypeScript type for provider account metadata. */
 export type ProviderAccountMeta = typeof providerAccountMeta.Type;

@@ -5,8 +5,6 @@ import { buildWorkspaceConfigFromPreset } from './build-workspace-config-from-pr
 import { compileWorktreeGitPlan } from './compile-worktree-git-plan';
 import type { PresetContext, WorkspacePresetId } from './workspace-presets';
 
-// ─── Fixtures ────────────────────────────────────────────────────────────────
-
 const mainBranch: GitBranchRef = { type: 'local', branch: 'main' };
 
 function makePR(
@@ -48,8 +46,6 @@ const baseCtx: PresetContext = {
   defaultBranch: mainBranch,
   repositoryWorkspaceId: 'ws-repo',
 };
-
-// ─── new-worktree ─────────────────────────────────────────────────────────────
 
 describe('new-worktree preset', () => {
   it('produces create-branch git setup with defaultBranch as fromBranch', () => {
@@ -95,8 +91,6 @@ describe('new-worktree preset', () => {
   });
 });
 
-// ─── repo-root ────────────────────────────────────────────────────────────────
-
 describe('repo-root preset', () => {
   it('produces repository-instance workspace when repositoryWorkspaceId is set', () => {
     const cfg = buildWorkspaceConfigFromPreset('repo-root', baseCtx);
@@ -110,8 +104,6 @@ describe('repo-root preset', () => {
     expect(cfg.workspace).toEqual({ kind: 'new-worktree' });
   });
 });
-
-// ─── use-existing ─────────────────────────────────────────────────────────────
 
 describe('use-existing preset', () => {
   it('uses existingWorkspaceId when provided', () => {
@@ -131,8 +123,6 @@ describe('use-existing preset', () => {
     expect(() => buildWorkspaceConfigFromPreset('use-existing', {})).toThrow('existingWorkspaceId');
   });
 });
-
-// ─── checkout-pr ─────────────────────────────────────────────────────────────
 
 describe('checkout-pr preset', () => {
   it.each(['checkout-pr', 'pr-new-branch'] as const)('retains the MR provider for %s', (preset) => {
@@ -185,8 +175,6 @@ describe('checkout-pr preset', () => {
   });
 });
 
-// ─── pr-new-branch ───────────────────────────────────────────────────────────
-
 describe('pr-new-branch preset', () => {
   it('includes taskBranch from overrides.taskBranch', () => {
     const pr = makePR();
@@ -221,8 +209,7 @@ describe('pr-new-branch preset', () => {
   });
 });
 
-// ─── deleted fork: the provider reports no head repository ───────────────────
-
+// Deleted fork: the provider reports no head repository.
 describe('PR whose head repository is gone', () => {
   const plan = (preset: WorkspacePresetId) => {
     const pr = makePR({ headRepositoryUrl: '' });

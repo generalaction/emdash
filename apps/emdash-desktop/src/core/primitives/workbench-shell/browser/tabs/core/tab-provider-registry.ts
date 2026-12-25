@@ -1,7 +1,5 @@
 import type { OpenTarget, TabProvider, TabResource } from './tab-provider';
 
-// ── Type aliases ──────────────────────────────────────────────────────────────
-
 // oxlint-disable-next-line typescript/no-explicit-any
 export type AnyTabProvider = TabProvider<any, any, any, any>;
 
@@ -39,8 +37,6 @@ export interface TabOpenOptions {
   target?: OpenTarget;
 }
 
-// ── Registry interface ────────────────────────────────────────────────────────
-
 /**
  * Immutable registry of tab providers, constructed via createTabRegistry.
  * Each PaneStore holds a reference; React chrome reads it off the store
@@ -57,8 +53,6 @@ export interface TypedTabRegistry<P extends readonly AnyTabProvider[]> extends T
   /** @internal Used for type-level inference only; do not call at runtime. */
   readonly _providers: P;
 }
-
-// ── Factories ─────────────────────────────────────────────────────────────────
 
 /**
  * Identity helper that captures the generic parameters so providers
