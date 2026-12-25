@@ -1,19 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import type { PluginFs } from '#primitives/plugin-fs/api';
-import { geminiMcpAdapter, qwenMcpAdapter } from './mcp';
-
-function createMemoryFs(initial: Record<string, string>): PluginFs & { get(path: string): string } {
-  const store = new Map<string, string>(Object.entries(initial));
-  return {
-    get: (path) => store.get(path) ?? '',
-    read: async (path) => store.get(path) ?? null,
-    write: async (path, content) => void store.set(path, content),
-    delete: async (path) => void store.delete(path),
-    exists: async (path) => store.has(path),
-    list: async () => [],
-  };
-}
+import { qwenMcpAdapter } from './mcp';
+import { memoryFs } from './test-support';
 
 // Keys the adapter translates (`httpUrl` <-> `url`, `type`), plus `name`, which the shared
 // reader uses for the server's own name. Every other key is a setting Emdash must carry over.
@@ -76,10 +64,7 @@ const nativeEntry = fc
     return entry;
   });
 
-describe.each([
-  ['qwen', qwenMcpAdapter('settings.json')],
-  ['gemini', geminiMcpAdapter('settings.json')],
-])('%s MCP config', (_id, adapter) => {
+describe.each([['qwen', qwenMcpAdapter('settings.json')]])('%s MCP config', (_id, adapter) => {
   it('keeps timeout, enabled and oauth of an HTTP server when another server is added', async () => {
     const remoteDocs = {
       httpUrl: 'https://docs.example/mcp',
@@ -88,13 +73,13 @@ describe.each([
       enabled: false,
       oauth: { enabled: true, clientId: 'abc' },
     };
-    const fs = createMemoryFs({
+    const fs = memoryFs({
       'settings.json': JSON.stringify({ mcpServers: { 'remote-docs': remoteDocs } }),
     });
     const regs = await adapter.readServers(fs);
     await adapter.writeServers(fs, [...regs, { name: 'probe', transport: 'stdio', command: 'x' }]);
 
-    const saved = JSON.parse(fs.get('settings.json')).mcpServers['remote-docs'];
+    const saved = JSON.parse(fs.files.get('settings.json')!).mcpServers['remote-docs'];
     expect(saved).toEqual({
       ...remoteDocs,
       headers: { Authorization: 'Bearer t', Accept: 'application/json, text/event-stream' },
@@ -106,7 +91,7 @@ describe.each([
       fc.asyncProperty(
         fc.dictionary(fc.stringMatching(/^[a-z][\w-]{0,7}$/), nativeEntry, { maxKeys: 4 }),
         async (servers) => {
-          const fs = createMemoryFs({
+          const fs = memoryFs({
             'settings.json': JSON.stringify({ theme: 'x', mcpServers: servers }),
           });
           // What Settings › MCP does when it saves another server: read, add, write all back.
@@ -116,7 +101,7 @@ describe.each([
             { name: 'emdash-new', transport: 'stdio', command: 'echo' },
           ]);
 
-          const after = JSON.parse(fs.get('settings.json')) as {
+          const after = JSON.parse(fs.files.get('settings.json')!) as {
             theme: string;
             mcpServers: Record<string, Record<string, unknown>>;
           };

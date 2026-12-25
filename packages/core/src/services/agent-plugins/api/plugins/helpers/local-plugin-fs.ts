@@ -38,14 +38,11 @@ async function readWithWindowsRetry(abs: string): Promise<string> {
   try {
     return await retryWindowsTransient(() => fs.readFile(abs, 'utf-8'), true);
   } catch (error) {
-    if (!isWindowsTransient(error) || !error || typeof error !== 'object' || !('code' in error)) {
-      throw error;
-    }
+    if (!isWindowsTransient(error)) throw error;
     try {
       const stat = await fs.lstat(abs);
       if (stat.isDirectory()) throw error;
-    } catch (statError) {
-      if (statError === error) throw error;
+    } catch {
       throw error;
     }
     return retryWindowsTransient(() => fs.readFile(abs, 'utf-8'));

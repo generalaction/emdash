@@ -8,7 +8,7 @@ import {
   runtimeResolveErrorAsError,
   runtimeResolveErrorSchema,
   type RuntimeUnavailableReason,
-} from './errors';
+} from '../../../primitives/runtime-resolution/api';
 
 describe('RuntimeResolveError helpers', () => {
   it('constructs and recognizes both resolver error variants', () => {

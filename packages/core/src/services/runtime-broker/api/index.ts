@@ -9,7 +9,7 @@ export {
   runtimeUnavailableReasonSchema,
   type RuntimeResolveError,
   type RuntimeUnavailableReason,
-} from './errors';
+} from '../../../primitives/runtime-resolution/api';
 export {
   RuntimeBroker,
   type HostRuntimesClient,
