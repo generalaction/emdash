@@ -97,6 +97,7 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
     | ((kind: string, args: Record<string, unknown>, config?: TabOpenOptions) => void)
     | null;
   private readonly _paneForTab: (id: string) => PaneStore<R> | undefined;
+  private readonly _paneForSingleMount: (kind: string, key: string) => PaneStore<R> | undefined;
   /**
    * Returns true when a single-mount tab with this kind + resourceKey is open.
    * Injected by PaneLayoutStore to scan every pane; defaults to this pane only.
@@ -122,6 +123,7 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
     opts?: {
       layoutOpener?: (kind: string, args: Record<string, unknown>, config?: TabOpenOptions) => void;
       paneForTab?: (id: string) => PaneStore<R> | undefined;
+      paneForSingleMount?: (kind: string, key: string) => PaneStore<R> | undefined;
       isSingleMountOpen?: (kind: string, key: string) => boolean;
       isViewActive?: () => boolean;
     }
@@ -130,6 +132,9 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
     this._ctx = ctx;
     this._layoutOpener = opts?.layoutOpener ?? null;
     this._paneForTab = opts?.paneForTab ?? (() => this);
+    this._paneForSingleMount =
+      opts?.paneForSingleMount ??
+      ((kind, key) => (this.findSingleMountEntry(kind, key) ? this : undefined));
     this._isSingleMountOpen =
       opts?.isSingleMountOpen ?? ((kind, key) => !!this.findSingleMountEntry(kind, key));
     this._isViewActive = opts?.isViewActive ?? (() => false);
@@ -713,6 +718,21 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
         runInAction(remove);
         return Promise.resolve(true);
       },
+      updateState: action((state: unknown) => {
+        const pane = this._paneForTab(entry.tabId);
+        if (pane?.entries.get(entry.tabId) !== entry) return;
+        const key = pane.registry.get(entry.kind).resourceKey(state as never);
+        const otherPane = this._paneForSingleMount(entry.kind, key);
+        const other = otherPane?.findSingleMountEntry(entry.kind, key);
+        if (!otherPane || !other || other === entry) {
+          entry.state = state;
+          return;
+        }
+        const wasActive = pane.resolvedActiveTabId === entry.tabId;
+        if (!entry.isPreview) other.isPreview = false;
+        pane._removeTab(entry.tabId);
+        if (wasActive) otherPane.setActiveTab(other.tabId);
+      }),
       open: (
         kind: string,
         args: Record<string, unknown>,
