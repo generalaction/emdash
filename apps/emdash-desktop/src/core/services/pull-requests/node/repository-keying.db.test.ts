@@ -16,6 +16,7 @@ import { ok } from '@emdash/shared';
 import { createScope, type Scope } from '@emdash/shared/concurrency';
 import { createStubLogger } from '@emdash/shared/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { derivePrAssociation } from '@core/features/source-control/browser/stores/derive-pr-association';
 import { PullRequestEngine } from './engine';
 import { PullRequestService } from './pull-request-service';
 import { PullRequestStore, pullRequestSqliteStore } from './store';
@@ -283,7 +284,105 @@ describe('repositories opened under a URL GitHub spells differently', () => {
   });
 });
 
+describe('a task breadcrumb that holds the provider page of a PR', () => {
+  it.each([
+    [
+      'the current name of a renamed repository',
+      'https://github.com/old-org/old-repo',
+      'https://github.com',
+      'https://github.com/NewOrg/New-Repo/pull/2',
+    ],
+    [
+      'another letter case and a trailing slash',
+      'https://github.com/old-org/old-repo',
+      'https://github.com',
+      'https://github.com/neworg/new-repo/pull/2/',
+    ],
+    [
+      'the web port an SSH remote omits',
+      'git@ghe.test:NewOrg/New-Repo.git',
+      'https://ghe.test:8443',
+      'https://ghe.test:8443/NewOrg/New-Repo/pull/2',
+    ],
+    [
+      'an http-only page of a renamed repository',
+      'https://ghe.test/old-org/old-repo',
+      'http://ghe.test',
+      'http://ghe.test/NewOrg/New-Repo/pull/2',
+    ],
+  ])('associates the task through %s', async (_case, url, origin, breadcrumb) => {
+    const app = await start({ origin });
+    await app.open(url);
+    // A new branch on top of a PR: only the breadcrumb links the task to the PR.
+    const prs = await derivePrAssociation({
+      observed: {
+        branch: 'my-task-branch',
+        prBreadcrumb: breadcrumb,
+        upstream: null,
+        headOid: null,
+        ahead: null,
+        behind: null,
+      },
+      checkoutBranch: 'my-task-branch',
+      fallbackHeadRepositoryUrl: url,
+      lookups: {
+        byUrl: async (prUrl) => {
+          const result = app.service.getPullRequestByUrl(url, prUrl);
+          if (!result.success) throw new Error(result.error.type);
+          return result.data.pr;
+        },
+        byHead: async (head) => {
+          const result = app.service.getPullRequestsForHead(url, head.repositoryUrl, head.refName);
+          if (!result.success) throw new Error(result.error.type);
+          return result.data.prs;
+        },
+      },
+    });
+    expect(prs.map((pr) => pr.identifier)).toEqual(['#2']);
+  });
+
+  it('gives each clone of a renamed repository its own row, and other repositories none', async () => {
+    const app = await start();
+    const breadcrumb = 'https://github.com/NewOrg/New-Repo/pull/2';
+    const [renamed, current] = [
+      'https://github.com/old-org/old-repo',
+      'https://github.com/neworg/new-repo',
+    ];
+    await app.open(renamed, current);
+    // The fork is the head repository of this very PR, which still is not a PR of the fork.
+    for (const other of ['https://github.com/forkuser/new-repo', 'https://github.com/acme/other'])
+      app.store.registerRepository(other);
+    const lookup = (repositoryUrl: string) => {
+      const result = app.service.getPullRequestByUrl(repositoryUrl, breadcrumb);
+      if (!result.success) throw new Error(result.error.type);
+      return result.data.pr?.repositoryUrl ?? null;
+    };
+    expect(lookup(renamed)).toBe(renamed);
+    expect(lookup(current)).toBe(current);
+    expect(lookup('https://github.com/forkuser/new-repo')).toBeNull();
+    expect(lookup('https://github.com/acme/other')).toBeNull();
+  });
+});
+
 describe('several clones of one repository', () => {
+  it('lists an upstream PR once for its fork, and once for each upstream clone', async () => {
+    const app = await start();
+    const upstreams = ['https://github.com/old-org/old-repo', 'https://github.com/neworg/new-repo'];
+    const fork = 'https://github.com/forkuser/new-repo';
+    await app.open(...upstreams);
+    app.store.registerRepository(fork);
+
+    expect(numbers(app.service, fork)).toEqual([2]);
+    expect(app.service.getPullRequestsForBranch(fork, 'fork-feature')).toMatchObject({
+      data: { prs: [{ identifier: '#2' }] },
+    });
+    for (const url of upstreams) {
+      expect(numbers(app.service, url)).toEqual([1, 2, 3]);
+      expect(list(app.service, url).map((pr) => pr.repositoryUrl)).toEqual([url, url, url]);
+    }
+    expect(count(app.handle, 'pull_requests')).toBe(6);
+  });
+
   it('loads checks and comments for a renamed and a current clone side by side', async () => {
     const app = await start();
     const urls = ['https://github.com/old-org/old-repo', 'https://github.com/NewOrg/New-Repo'];

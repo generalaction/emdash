@@ -497,9 +497,10 @@ export class PullRequestService {
   }
 
   /**
-   * Breadcrumb validation read: the synced PR with that canonical URL belonging to
-   * this repository, or null — an unknown URL is an ordinary miss, never an error,
-   * so stale breadcrumbs self-correct at the association layer.
+   * Breadcrumb validation read: the synced PR with that URL belonging to this
+   * repository, or null — an unknown URL is an ordinary miss, never an error,
+   * so stale breadcrumbs self-correct at the association layer. The URL is a PR's
+   * key or its provider page, whose repository name or port can differ from the key.
    */
   getPullRequestByUrl(
     repositoryUrl: string,
@@ -511,7 +512,8 @@ export class PullRequestService {
       const registered = this.options.store.getRegisteredRepository(normalized);
       if (!registered) return ok({ pr: null });
       const pr = this.options.store.getPullRequestByUrl(normalizePullRequestUrl(url));
-      return ok({ pr: pr && pr.repositoryUrl === normalized ? pr : null });
+      if (pr?.repositoryUrl === normalized) return ok({ pr });
+      return ok({ pr: this.options.store.getPullRequestByWebUrl(normalized, url) });
     } catch (error) {
       return err({
         type: 'task_pull_requests_failed',

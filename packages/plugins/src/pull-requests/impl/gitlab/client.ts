@@ -795,12 +795,24 @@ export class GitLabPullRequestClient implements PullRequestClient {
   }
 }
 
-/** GitLab redirects the old path of a renamed or transferred project to its numeric ID. */
+const REDIRECT_STATUSES: readonly unknown[] = [301, 302, 307, 308];
+
+/**
+ * GitLab redirects the old path of a renamed or transferred project to its numeric ID. The next
+ * request carries credentials, so accept only that target, on the same API.
+ */
 function movedProjectPath(repo: Repository, error: unknown): string | null {
-  if (typeof error !== 'object' || error === null || !('location' in error) || !error.location)
-    return null;
+  if (typeof error !== 'object' || error === null) return null;
+  if (!('status' in error) || !REDIRECT_STATUSES.includes(error.status)) return null;
+  if (!('location' in error) || typeof error.location !== 'string') return null;
   const base = new URL(`${repo.instanceUrl.replace(/\/$/, '')}/api/v4/`);
-  const target = new URL(String(error.location), base);
+  let target: URL;
+  try {
+    target = new URL(error.location, base);
+  } catch {
+    return null;
+  }
+  if (target.origin !== base.origin || !target.pathname.startsWith(base.pathname)) return null;
   const path = target.pathname.slice(base.pathname.length);
   return target.href === new URL(path, base).href && /^projects\/\d+$/.test(path) ? path : null;
 }

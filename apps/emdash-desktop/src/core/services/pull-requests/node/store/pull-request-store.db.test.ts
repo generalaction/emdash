@@ -53,6 +53,82 @@ describe('pull request schema', () => {
   });
 });
 
+describe('copies of one provider PR under two repository names', () => {
+  const fork = 'https://github.com/forkuser/repo';
+  const [renamed, current] = ['https://github.com/old-org/old', 'https://github.com/new-org/new'];
+
+  async function openStore() {
+    const handle = await pullRequestSqliteStore.openTemp();
+    cleanups.push(() => handle.close());
+    const store = new PullRequestStore(handle);
+    for (const url of [fork, renamed, current]) store.registerRepository(url);
+    const save = (repositoryUrl: string, number: number, overrides: Partial<PullRequest> = {}) =>
+      store.savePullRequest(
+        pullRequestFixture({
+          url: `${repositoryUrl}/pull/${number}`,
+          // The provider may spell its own page differently between responses.
+          webUrl: `https://github.com/${repositoryUrl === current ? 'New-Org/New' : 'new-org/new'}/pull/${number}`,
+          repositoryUrl,
+          headRepositoryUrl: fork,
+          identifier: `#${number}`,
+          createdAt: `2026-01-0${number}T00:00:00.000Z`,
+          ...overrides,
+        })
+      );
+    const list = (repositoryUrls: string[], status: 'all' | 'open' | 'not-open' = 'all') =>
+      store
+        .listPullRequests({ repositoryUrls, cursor: null, limit: 50, filters: { status } })
+        .prs.map((pr) => pr.url);
+    return { store, save, list };
+  }
+
+  it.each([1, 2, 3])('pages through each PR once, %i at a time', async (limit) => {
+    const { store, save } = await openStore();
+    for (const number of [1, 2, 3, 4, 5]) for (const url of [renamed, current]) save(url, number);
+    const seen: (string | null)[] = [];
+    let cursor: string | null = null;
+    do {
+      const page = store.listPullRequests({ repositoryUrls: [fork], cursor, limit });
+      expect(page.prs.length).toBeGreaterThan(0);
+      seen.push(...page.prs.map((pr) => pr.identifier));
+      cursor = page.nextCursor;
+    } while (cursor);
+    expect(seen).toEqual(['#5', '#4', '#3', '#2', '#1']);
+  });
+
+  it('keeps the row of the repository that was asked for', async () => {
+    const { store, save, list } = await openStore();
+    save(renamed, 1);
+    save(current, 1, { updatedAt: '2026-02-01T00:00:00.000Z' });
+    expect(list([renamed])).toEqual([`${renamed}/pull/1`]);
+    expect(list([fork, renamed])).toEqual([`${renamed}/pull/1`]);
+    expect(list([current])).toEqual([`${current}/pull/1`]);
+    expect(store.getPullRequestsForBranch(renamed, 'feature')).toMatchObject([
+      { url: `${renamed}/pull/1` },
+    ]);
+  });
+
+  it('shows the newest copy only, so a stale one is not listed under its old status', async () => {
+    const { store, save, list } = await openStore();
+    // The stale copy was read in detail; the newer one comes from an inventory without details.
+    save(renamed, 1, { status: 'open', metadataFetchedAt: 100 });
+    save(current, 1, { status: 'merged', updatedAt: '2026-02-01T00:00:00.000Z' });
+    expect(list([fork], 'open')).toEqual([]);
+    expect(list([fork], 'not-open')).toEqual([`${current}/pull/1`]);
+    expect(store.getPullRequestsForBranch(fork, 'feature')).toMatchObject([
+      { url: `${current}/pull/1`, status: 'merged' },
+    ]);
+  });
+
+  it('never merges PRs whose provider page is unknown', async () => {
+    const { store, save, list } = await openStore();
+    save(renamed, 1, { webUrl: undefined });
+    save(current, 1, { webUrl: undefined });
+    expect(list([fork])).toHaveLength(2);
+    expect(store.getPullRequestsForBranch(fork, 'feature')).toHaveLength(2);
+  });
+});
+
 describe('PullRequestStore', () => {
   it('finds GitLab merge requests by IID while keeping their web URL as the cache key', async () => {
     const handle = await pullRequestSqliteStore.openTemp();

@@ -194,10 +194,14 @@ export class PullRequestStore {
     const offset = decodeListCursor(input.cursor);
     const params: unknown[] = [];
     const repositoryPlaceholders = placeholders(input.repositoryUrls.length);
-    params.push(...input.repositoryUrls, ...input.repositoryUrls, ...input.repositoryUrls);
+    params.push(
+      ...input.repositoryUrls,
+      ...input.repositoryUrls,
+      ...input.repositoryUrls,
+      ...input.repositoryUrls
+    );
     const conditions = [
-      `(repository_url IN (${repositoryPlaceholders})
-        OR head_repository_url IN (${repositoryPlaceholders}))`,
+      oneCopyPerPullRequestSql(input.repositoryUrls.length),
       `EXISTS (
         SELECT 1 FROM registered_repositories registered
         WHERE registered.repository_url IN (${repositoryPlaceholders})
@@ -276,13 +280,13 @@ export class PullRequestStore {
     const rows = this.handle.connection.all<PullRequestDbRow>(
       `${pullRequestSelectSql}
       WHERE head_ref_name = ?
-        AND (repository_url = ? OR head_repository_url = ?)
+        AND ${oneCopyPerPullRequestSql(1)}
         AND EXISTS (
           SELECT 1 FROM registered_repositories
           WHERE repository_url = ?
         )
       ORDER BY pull_request_created_at DESC`,
-      [branch, repositoryUrl, repositoryUrl, repositoryUrl]
+      [branch, repositoryUrl, repositoryUrl, repositoryUrl, repositoryUrl]
     );
     return this.assembleRows(rows);
   }
@@ -435,6 +439,17 @@ export class PullRequestStore {
     const row = this.handle.connection.get<PullRequestDbRow>(
       `${pullRequestSelectSql} WHERE url = ?`,
       [url]
+    );
+    return row ? this.assembleRows([row])[0] : null;
+  }
+
+  /** The repository's PR with that provider page. The page can name the repository differently. */
+  getPullRequestByWebUrl(repositoryUrl: string, webUrl: string): PullRequest | null {
+    const row = this.handle.connection.get<PullRequestDbRow>(
+      `${pullRequestSelectSql}
+      WHERE repository_url = ? AND lower(web_url) = lower(rtrim(?, '/'))
+      LIMIT 1`,
+      [repositoryUrl, webUrl]
     );
     return row ? this.assembleRows([row])[0] : null;
   }
@@ -861,6 +876,31 @@ const pullRequestUserSelectSql = `SELECT
   user.url,
   user.user_updated_at AS userUpdatedAt,
   user.user_created_at AS userCreatedAt`;
+
+/**
+ * Matches PRs based on or headed in any of the repositories, one row per provider PR. Clones that
+ * know one upstream by its old and new name each cache a copy; a fork sees both. Prefers a copy
+ * based in a requested repository, then the newest. Choosing before any filter applies keeps a
+ * stale copy from being listed under its old status. Binds the repository URLs three times.
+ */
+function oneCopyPerPullRequestSql(repositoryCount: number): string {
+  const repositories = placeholders(repositoryCount);
+  return `url IN (
+    SELECT url FROM (
+      SELECT url, ROW_NUMBER() OVER (
+        PARTITION BY COALESCE(lower(web_url), url)
+        ORDER BY
+          repository_url IN (${repositories}) DESC,
+          pull_request_updated_at DESC,
+          COALESCE(metadata_fetched_at, 0) DESC,
+          url
+      ) AS copy
+      FROM pull_requests
+      WHERE repository_url IN (${repositories}) OR head_repository_url IN (${repositories})
+    )
+    WHERE copy = 1
+  )`;
+}
 
 function placeholders(count: number): string {
   return Array.from({ length: count }, () => '?').join(', ');

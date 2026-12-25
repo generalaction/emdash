@@ -84,6 +84,12 @@ async function open(client: GitLabPullRequestClient) {
 
 const project = { '/api/v4/projects/acme%2Fplatform%2Fapp': { data: { id: 99 } } };
 
+function movedProject(location: string, status = 301) {
+  return {
+    '/api/v4/projects/acme%2Fplatform%2Fapp': { data: 'moved', status, headers: { location } },
+  };
+}
+
 describe('GitLab pull request client', () => {
   it.each([
     [
@@ -292,16 +298,66 @@ describe('GitLab pull request client', () => {
     'https://gitlab.com/api/v4/user',
     'https://gitlab.com/api/v4/projects/99/access_tokens',
     'https://gitlab.com/users/sign_in',
+    'https://gitlab.com/projects/99',
+    'https://gitlab.com:8443/api/v4/projects/99',
+    'http://gitlab.com/api/v4/projects/99',
+    '//other.example/api/v4/projects/99',
     'https://user@gitlab.com/api/v4/projects/99',
   ])('does not follow a project redirect to %s', async (location) => {
+    const { client, requests } = setup(movedProject(location));
+    expect(await client.openRepository(url, new AbortController().signal)).toMatchObject({
+      success: false,
+      error: { type: 'refresh_failed', message: 'GitLab request failed (301)' },
+    });
+    // Every request carries credentials, so the target must never be requested.
+    expect(requests.map((request) => request.href)).toEqual([
+      'https://gitlab.com/api/v4/projects/acme%2Fplatform%2Fapp',
+    ]);
+  });
+
+  it.each([
+    [401, 'auth_required'],
+    [403, 'forbidden'],
+    [404, 'not_found_or_no_access'],
+    [500, 'refresh_failed'],
+    [300, 'refresh_failed'],
+  ])('ignores a Location header on a %i response', async (status, type) => {
     const { client, fetcher } = setup({
-      '/api/v4/projects/acme%2Fplatform%2Fapp': { data: {}, status: 301, headers: { location } },
+      ...movedProject('https://gitlab.com/api/v4/projects/99', status),
+      '/api/v4/projects/99': { data: { id: 99 } },
     });
     expect(await client.openRepository(url, new AbortController().signal)).toMatchObject({
       success: false,
+      error: { type },
     });
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
+
+  it.each([301, 302, 307, 308])('follows a moved project on a %i response', async (status) => {
+    const { client, requests } = setup({
+      ...movedProject('/api/v4/projects/99', status),
+      '/api/v4/projects/99': { data: { id: 99 } },
+    });
+    expect(await client.openRepository(url, new AbortController().signal)).toMatchObject({
+      success: true,
+    });
+    expect(requests.map((request) => request.href)).toEqual([
+      'https://gitlab.com/api/v4/projects/acme%2Fplatform%2Fapp',
+      'https://gitlab.com/api/v4/projects/99',
+    ]);
+  });
+
+  it.each(['https://', 'http://[bad', 'https://gitlab.com:port/api/v4/projects/99'])(
+    'reports the HTTP error when the redirect target %s is malformed',
+    async (location) => {
+      const { client, fetcher } = setup(movedProject(location));
+      expect(await client.openRepository(url, new AbortController().signal)).toMatchObject({
+        success: false,
+        error: { type: 'refresh_failed', message: 'GitLab request failed (301)' },
+      });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    }
+  );
 
   it('keys a renamed project by the opened URL and keeps the GitLab page for links', async () => {
     const webUrl = 'https://gitlab.test:8443/New-Group/App';
