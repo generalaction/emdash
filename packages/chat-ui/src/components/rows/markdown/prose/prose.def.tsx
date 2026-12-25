@@ -1,11 +1,10 @@
-import { defineBlock } from '@components/rows/markdown/block-def';
+import type { BlockDef } from '@components/rows/markdown/block-def';
 import type { Measured, MeasureCtx } from '@core/define';
 import type { ProseLeafLayout } from '@core/layout/layout-types';
 import type { ProseBlock } from '@core/markdown/document';
 import { layoutProse } from './layout';
-import { Prose } from './Prose';
 
-export const proseBlockDef = defineBlock<ProseBlock, ProseLeafLayout>({
+export const proseBlockDef: Omit<BlockDef<ProseBlock, ProseLeafLayout>, 'Render'> = {
   kind: 'prose',
   margin(block) {
     switch (block.variant) {
@@ -38,14 +37,4 @@ export const proseBlockDef = defineBlock<ProseBlock, ProseLeafLayout>({
     const layout: ProseLeafLayout = { ...laid, raw: block };
     return { height: laid.height, width: laid.contentWidth, layout };
   },
-
-  Render(props: { node: Measured<ProseLeafLayout> }) {
-    return (
-      <Prose
-        block={props.node.layout}
-        runs={props.node.layout.raw.runs}
-        variant={props.node.layout.raw.variant}
-      />
-    );
-  },
-});
+};

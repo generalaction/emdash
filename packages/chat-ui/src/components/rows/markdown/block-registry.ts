@@ -7,7 +7,12 @@ import { ruleBlockDef } from './rule/rule.def';
 import { tableBlockDef } from './table/table.def';
 
 // oxlint-disable-next-line typescript/no-explicit-any -- registry boundary
-export const BLOCK_REGISTRY: Record<Block['kind'], BlockDef<any, any>> = {
+type AnyBlockDef = BlockDef<any, any>;
+
+/** BlockStackView renders prose itself, so only the prose def has no `Render`. */
+export const BLOCK_REGISTRY: Record<Exclude<Block['kind'], 'prose'>, AnyBlockDef> & {
+  prose: Omit<AnyBlockDef, 'Render'>;
+} = {
   prose: proseBlockDef,
   code: codeBlockDef,
   table: tableBlockDef,
