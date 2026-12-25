@@ -38,7 +38,7 @@ export const TabBar = observer(function TabBar({ trailingSlot }: { trailingSlot?
         {resolvedTabs.map((tab) => {
           const def = pane.registry.get(tab.kind);
           const TabItemComponent = def.TabBarItem;
-          return <TabItemComponent key={tab.tabId} tab={tab} host={pane} ctx={pane.ctx} />;
+          return <TabItemComponent key={tab.tabId} tab={tab} host={pane} />;
         })}
         {trailingSlot && (
           <div className="sticky right-0 z-20 flex h-full shrink-0 items-center bg-(--em-surface) px-1">

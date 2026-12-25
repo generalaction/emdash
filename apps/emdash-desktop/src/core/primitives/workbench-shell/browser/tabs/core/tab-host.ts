@@ -35,7 +35,6 @@ export interface TabHost {
 export interface TabBarItemProps<T extends TabResource> {
   tab: ResolvedTab<T>;
   host: TabHost;
-  ctx: TabViewContext;
 }
 
 /**
