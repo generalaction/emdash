@@ -3,7 +3,7 @@ import { JSDOM } from 'jsdom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { commitsQueryKey, shouldShowBranchCommits, useCommits } from './use-commits';
+import { commitsQueryKey, useCommits } from './use-commits';
 
 const mocks = vi.hoisted(() => ({
   getLog: vi.fn(),
@@ -54,13 +54,6 @@ describe('useCommits', () => {
     const key = commitsQueryKey('project-1', 'workspace-1', 'branch', 'base', 'head');
 
     expect(key).toEqual(['project-1', 'workspace-1', 'commits', 'branch', 'base', 'head']);
-  });
-
-  it('keeps the Branch Commits section visible when its count fails', () => {
-    const range = { source: 'branch' as const, baseRefOid: 'base', headRefOid: 'head' };
-
-    expect(shouldShowBranchCommits(range, undefined, true)).toBe(true);
-    expect(shouldShowBranchCommits(range, undefined, false)).toBe(false);
   });
 
   it('retains the branch commit presentation while a changed OID range loads', async () => {

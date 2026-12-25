@@ -14,10 +14,6 @@ import type { GitBranchRef, GitRemote } from '@core/primitives/git/api';
 import { cn } from '@core/primitives/styling/browser/cn';
 
 type BranchSelectorTab = 'local' | 'remote';
-export {
-  getBranchLabel,
-  type BranchLabelRemoteMode,
-} from '@core/features/source-control/api/browser/components/branch-selector-utils';
 
 const VIRTUALIZE_THRESHOLD = 100;
 const DEFAULT_VIEWPORT_RECT = { width: 320, height: 288 };
@@ -446,7 +442,7 @@ export function BranchSelector({
 
   const pickerBranches = useMemo(
     () => filterBranchesForPicker(branches, tab, activeRemoteName),
-    [activeRemoteName, branches, showRemoteFooter, tab]
+    [activeRemoteName, branches, tab]
   );
   const shouldVirtualize = pickerBranches.length > VIRTUALIZE_THRESHOLD;
 

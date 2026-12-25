@@ -9,7 +9,6 @@ import { PullRequestsSectionBody, PullRequestsSectionHeader } from './pr-section
 const mocks = vi.hoisted(() => ({
   getLog: vi.fn(),
   refreshPullRequests: vi.fn(),
-  repositoryUrl: null as string | null,
 }));
 
 vi.mock('@core/features/source-control/api/browser/client', () => ({
@@ -44,9 +43,7 @@ vi.mock('@core/features/projects/api/browser/stores/project-selectors', () => ({
 vi.mock('@core/features/source-control/api/browser/stores/source-control-selectors', () => ({
   getGitRepositoryStore: () => ({
     defaultBranch: { oid: 'base' },
-    get pullRequestRepositoryUrl() {
-      return mocks.repositoryUrl;
-    },
+    pullRequestRepositoryUrl: null,
     refreshPullRequests: mocks.refreshPullRequests,
     providerRepository: { provider: 'github' },
     providerRepositoryObservation: { kind: 'available' },
@@ -120,7 +117,6 @@ describe('Pull requests section', () => {
     host = dom.window.document.getElementById('root') as HTMLDivElement;
     root = createRoot(host);
     queryClient = new QueryClient();
-    mocks.repositoryUrl = null;
     mocks.getLog.mockResolvedValue({
       success: false,
       error: { type: 'git_error', message: 'Invalid git log output: malformed record' },

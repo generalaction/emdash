@@ -20,6 +20,28 @@ function makeExec(stdout: string): CommandRunner {
   return vi.fn().mockResolvedValue({ stdout, stderr: '' });
 }
 
+function makeCliStatus(
+  host: string,
+  entries: Array<{
+    login: string;
+    token: string;
+    active?: boolean;
+    entryHost?: string;
+  }>
+): string {
+  return JSON.stringify({
+    hosts: {
+      [host]: entries.map(({ login, token, active = true, entryHost = host }) => ({
+        state: 'success',
+        active,
+        host: entryHost,
+        login,
+        token,
+      })),
+    },
+  });
+}
+
 function unwrap<T, E>(result: Result<T, E>): T {
   if (!result.success) throw new Error(`Expected ok result, got ${JSON.stringify(result.error)}`);
   return result.data;
@@ -120,19 +142,7 @@ describe('GitHubCliAccountImportService', () => {
     });
 
     const service = makeService(
-      JSON.stringify({
-        hosts: {
-          'github.com': [
-            {
-              state: 'success',
-              active: true,
-              host: 'github.com',
-              login: 'monalisa',
-              token: 'gho_monalisa',
-            },
-          ],
-        },
-      })
+      makeCliStatus('github.com', [{ login: 'monalisa', token: 'gho_monalisa' }])
     );
 
     await service.importAccounts();
@@ -146,26 +156,10 @@ describe('GitHubCliAccountImportService', () => {
   it('imports the accounts GitHub confirms and counts the others', async () => {
     usersByToken.delete('gho_octocat');
     const service = makeService(
-      JSON.stringify({
-        hosts: {
-          'github.com': [
-            {
-              state: 'success',
-              active: true,
-              host: 'github.com',
-              login: 'monalisa',
-              token: 'gho_monalisa',
-            },
-            {
-              state: 'success',
-              active: false,
-              host: 'github.com',
-              login: 'octocat',
-              token: 'gho_octocat',
-            },
-          ],
-        },
-      })
+      makeCliStatus('github.com', [
+        { login: 'monalisa', token: 'gho_monalisa' },
+        { login: 'octocat', token: 'gho_octocat', active: false },
+      ])
     );
 
     const { accounts, unverifiedCount } = unwrap(await service.importAccounts());
@@ -204,19 +198,7 @@ describe('GitHubCliAccountImportService', () => {
 
   it('imports GitHub Enterprise accounts reported by GitHub CLI', async () => {
     const service = makeService(
-      JSON.stringify({
-        hosts: {
-          'ghe.example.com': [
-            {
-              state: 'success',
-              active: true,
-              host: 'ghe.example.com',
-              login: 'enterprise',
-              token: 'ghes_enterprise',
-            },
-          ],
-        },
-      })
+      makeCliStatus('ghe.example.com', [{ login: 'enterprise', token: 'ghes_enterprise' }])
     );
 
     const imported = unwrap(await service.importAccounts()).accounts;
@@ -233,19 +215,9 @@ describe('GitHubCliAccountImportService', () => {
 
   it('uses the CLI hosts map key as the authoritative account host', async () => {
     const service = makeService(
-      JSON.stringify({
-        hosts: {
-          'ghe.example.com': [
-            {
-              state: 'success',
-              active: true,
-              host: 'github.com',
-              login: 'enterprise',
-              token: 'ghes_enterprise',
-            },
-          ],
-        },
-      })
+      makeCliStatus('ghe.example.com', [
+        { login: 'enterprise', token: 'ghes_enterprise', entryHost: 'github.com' },
+      ])
     );
 
     const imported = unwrap(await service.importAccounts()).accounts;
@@ -268,19 +240,7 @@ describe('GitHubCliAccountImportService', () => {
     });
     await fixture.registry.removeAccount('github', account.accountId);
     const service = makeService(
-      JSON.stringify({
-        hosts: {
-          'github.com': [
-            {
-              state: 'success',
-              active: true,
-              host: 'github.com',
-              login: 'monalisa',
-              token: 'gho_monalisa',
-            },
-          ],
-        },
-      })
+      makeCliStatus('github.com', [{ login: 'monalisa', token: 'gho_monalisa' }])
     );
 
     expect(unwrap(await service.importAccounts()).accounts).toMatchObject([
@@ -328,9 +288,7 @@ describe('GitHubCliAccountImportService', () => {
   it('reports identity-lookup-failed when GitHub confirms none of the accounts', async () => {
     getAuthenticatedUser.mockResolvedValue(null);
     const service = makeService(
-      JSON.stringify({
-        hosts: { 'github.com': [{ state: 'success', login: 'monalisa', token: 'gho_monalisa' }] },
-      })
+      makeCliStatus('github.com', [{ login: 'monalisa', token: 'gho_monalisa' }])
     );
 
     await expect(service.importAccounts()).resolves.toEqual({

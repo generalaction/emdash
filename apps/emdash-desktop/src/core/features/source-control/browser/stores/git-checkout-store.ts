@@ -133,14 +133,6 @@ export class GitCheckoutStore {
     void this.ensureStarted();
   }
 
-  async resync(): Promise<void> {
-    await this.ensureStarted();
-    const model = this.model;
-    if (!model) return;
-    await Promise.all([model.states.status.refresh(), model.states.head.refresh()]);
-    await this.refreshDiffMetadata();
-  }
-
   async retry(): Promise<void> {
     this.changesRequest += 1;
     this.resetRefreshes();

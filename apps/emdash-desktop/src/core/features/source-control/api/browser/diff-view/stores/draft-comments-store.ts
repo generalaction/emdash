@@ -1,7 +1,6 @@
 import { makeAutoObservable } from 'mobx';
 import {
   getDraftCommentTargetKey,
-  getDraftCommentTargetPath,
   type DraftCommentTarget,
 } from '@core/primitives/line-comments/api';
 
@@ -60,7 +59,7 @@ export class DraftCommentsStore {
 
     const now = new Date().toISOString();
     const id = crypto.randomUUID();
-    const filePath = getDraftCommentTargetPath(input.target);
+    const filePath = input.target.path;
     const targetKey = getDraftCommentTargetKey(input.target);
 
     this.commentsById.set(id, {

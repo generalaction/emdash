@@ -4,7 +4,6 @@ import { DirectoryRow, FileRow, useChangesTreeRows } from './virtualized-changes
 
 interface NestedChangesTreeProps {
   changes: GitChange[];
-  rootPath?: string;
   onSelectChange?: (change: GitChange) => void;
   onDoubleClickChange?: (change: GitChange) => void;
   onPrefetch?: (change: GitChange) => void;
@@ -14,13 +13,12 @@ interface NestedChangesTreeProps {
 /** Non-virtualized tree for short change lists rendered inside another scroll container. */
 export function NestedChangesTree({
   changes,
-  rootPath,
   onSelectChange,
   onDoubleClickChange,
   onPrefetch,
   activePath,
 }: NestedChangesTreeProps) {
-  const { tree, expandedPaths, visibleRows, toggleChain } = useChangesTreeRows(changes, rootPath);
+  const { tree, expandedPaths, visibleRows, toggleChain } = useChangesTreeRows(changes);
 
   return (
     <div className="flex flex-col gap-0.5">

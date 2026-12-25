@@ -22,8 +22,6 @@ export interface DiffFacetsArgs {
   group: 'disk' | 'staged' | 'git' | 'pr';
   originalRef: GitRef;
   modifiedRef?: GitRef;
-  /** False skips acquisition entirely (binary files, collapsed slots). */
-  enabled?: boolean;
 }
 
 export interface DiffFacetSides {
@@ -51,7 +49,6 @@ export function useDiffFacets({
   group,
   originalRef,
   modifiedRef,
-  enabled = true,
 }: DiffFacetsArgs): DiffFacetSides {
   const [sides, setSides] = useState<DiffFacetSides>(EMPTY_SIDES);
 
@@ -72,7 +69,7 @@ export function useDiffFacets({
   const modifiedKey = diffFacetSpecKey(specs.modified);
 
   useEffect(() => {
-    if (!enabled || !fileRef) {
+    if (!fileRef) {
       setSides(EMPTY_SIDES);
       return;
     }
@@ -90,7 +87,7 @@ export function useDiffFacets({
     };
     // Keyed by stable identity strings; fileRef/specs are memoized from them.
     // oxlint-disable-next-line react/exhaustive-deps
-  }, [enabled, refKey, originalKey, modifiedKey]);
+  }, [refKey, originalKey, modifiedKey]);
 
   return sides;
 }

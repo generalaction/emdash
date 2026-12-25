@@ -36,4 +36,14 @@ describe('resolveInitialBaseBranch', () => {
 
     expect(resolveInitialBaseBranch(branches, undefined, 'origin')).toBeUndefined();
   });
+
+  it('keeps a local repository default branch without requiring a remote branch', () => {
+    const localDefault: GitBranchRef = { type: 'local', branch: 'main' };
+    const branches: GitBranchRef[] = [
+      localDefault,
+      { type: 'remote', remote: upstreamRemote, branch: 'develop' },
+    ];
+
+    expect(resolveInitialBaseBranch(branches, localDefault, 'origin')).toEqual(localDefault);
+  });
 });

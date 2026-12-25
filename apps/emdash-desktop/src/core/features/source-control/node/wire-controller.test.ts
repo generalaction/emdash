@@ -392,11 +392,7 @@ describe('pinned push remote decision', () => {
     };
   }
 
-  function controllerHarness(options: {
-    pin?: string | Promise<string | undefined>;
-    remoteNames?: string[] | Error;
-    attached?: boolean;
-  }) {
+  function controllerHarness(options: { pin?: string; remoteNames?: string[] | Error }) {
     const upstreamInputs: Array<{ endpoint: string; input: unknown }> = [];
     const listRemoteNames = vi.fn(async () => {
       if (options.remoteNames instanceof Error) throw options.remoteNames;
@@ -418,11 +414,7 @@ describe('pinned push remote decision', () => {
         resolveProject: vi.fn(async () => projectIdentity),
       },
       projects: {
-        requireAttached: vi.fn(() =>
-          options.attached === false
-            ? err({ type: 'attachment-unavailable' } as never)
-            : ok({ gitRepository: { listRemoteNames } } as never)
-        ),
+        requireAttached: vi.fn(() => ok({ gitRepository: { listRemoteNames } } as never)),
       },
       mintOperationCredentials: mintOperationCredentials as never,
       loadStoredPushRemote,

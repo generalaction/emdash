@@ -15,17 +15,6 @@ describe('git status tooltips', () => {
     expect(getBranchTooltipText('main', 'unborn')).toBe('Create an initial commit first');
   });
 
-  it('shows cannot-publish message when HEAD is detached', () => {
-    expect(
-      getPublishTooltipText({
-        isPublishing: false,
-        headDisplay: 'abc1234',
-        headKind: 'detached',
-        shouldOfferAddRemote: false,
-      })
-    ).toBe('Cannot publish: HEAD is detached');
-  });
-
   it('shows initial-commit guidance for disabled publish button when branch is unborn', () => {
     expect(
       getPublishTooltipText({

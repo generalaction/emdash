@@ -304,15 +304,7 @@ describe('PrStore missing review commits', () => {
 
   it('fetches the PR head into a hidden ref at most once per PR head', async () => {
     const h = harness();
-    const pr = {
-      ...h.pr,
-      provider: 'github',
-      headRepositoryUrl: h.pr.repositoryUrl,
-      baseRefOid: 'base',
-      headRefOid: 'head',
-      headRefName: 'master',
-      changedFiles: 1,
-    } as PullRequest;
+    const pr = missingHeadPr(h);
     const getChangedFiles = vi
       .fn()
       .mockResolvedValue({ success: false, error: { type: 'missing-commit' } });
@@ -332,15 +324,7 @@ describe('PrStore missing review commits', () => {
 
   it('deletes the hidden ref when a fetch completes after the PR turned merged, and catches rejections', async () => {
     const h = harness();
-    const pr = {
-      ...h.pr,
-      provider: 'github',
-      headRepositoryUrl: h.pr.repositoryUrl,
-      baseRefOid: 'base',
-      headRefOid: 'head',
-      headRefName: 'master',
-      changedFiles: 1,
-    } as PullRequest;
+    const pr = missingHeadPr(h);
     let resolveRefFetch!: (value: { success: true; data: undefined }) => void;
     h.gitRepository.fetchRemote
       .mockResolvedValueOnce({ success: true, data: undefined })
@@ -371,15 +355,7 @@ describe('PrStore missing review commits', () => {
 
   it('forgets fallback state when a PR closes and reopens so it refetches missing commits', async () => {
     const h = harness();
-    const pr = {
-      ...h.pr,
-      provider: 'github',
-      headRepositoryUrl: h.pr.repositoryUrl,
-      baseRefOid: 'base',
-      headRefOid: 'head',
-      headRefName: 'master',
-      changedFiles: 1,
-    } as PullRequest;
+    const pr = missingHeadPr(h);
     const getChangedFiles = vi
       .fn()
       .mockResolvedValue({ success: false, error: { type: 'missing-commit' } });
@@ -398,15 +374,7 @@ describe('PrStore missing review commits', () => {
 
   it('does not delete hidden refs when PrStore is disposed', async () => {
     const h = harness();
-    const pr = {
-      ...h.pr,
-      provider: 'github',
-      headRepositoryUrl: h.pr.repositoryUrl,
-      baseRefOid: 'base',
-      headRefOid: 'head',
-      headRefName: 'master',
-      changedFiles: 1,
-    } as PullRequest;
+    const pr = missingHeadPr(h);
     const getChangedFiles = vi
       .fn()
       .mockResolvedValue({ success: false, error: { type: 'missing-commit' } });

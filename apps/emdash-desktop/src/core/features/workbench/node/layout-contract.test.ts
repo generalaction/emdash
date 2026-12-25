@@ -6,8 +6,8 @@ import { describe, expect, it } from 'vitest';
 /**
  * Workbench layout-contract conformance checks.
  *
- * Durable encoding of the workbench state architecture end state
- * (`.scratch/workbench-state-architecture/spec.md` §End state, §Laws):
+ * Durable encoding of the workbench layout ownership model
+ * (`agents/conventions/renderer-patterns.md`, Workbench Layout State):
  * panel visibility is store-driven conditional rendering, pixel sizes belong
  * to the panel library alone, persistence goes through mementos, and nothing
  * programs the panels imperatively. These are content assertions with a
@@ -17,8 +17,8 @@ import { describe, expect, it } from 'vitest';
  *
  * Scope: `apps/emdash-desktop/src` app code (test and story files excluded —
  * tests may simulate panel behavior). "Surface dirs" below are the workbench
- * chrome surfaces named by the spec: the workbench, tasks, and source-control
- * features plus the renderer layout shell.
+ * chrome surfaces: the workbench, tasks, and source-control features plus the
+ * renderer layout shell.
  */
 
 const SRC_ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '../../../..');
@@ -94,15 +94,7 @@ const checks: ContractCheck[] = [
     name: 'no ShowHide on workbench surfaces',
     pattern: /\bShowHide\b/,
     scope: surfaceDirs,
-    allowlist: [
-      {
-        path: 'core/features/source-control/browser/diff-view/main-panel/stacked-diff-view.tsx',
-        reason:
-          'Diff-view per-file content collapse keeps heavy rendered diffs mounted while ' +
-          'collapsed. Content-level state, not workbench chrome; no panel defaultLayout below ' +
-          'it (ticket 12 finding).',
-      },
-    ],
+    allowlist: [],
     rationale:
       'ShowHide is display:none-based. Workbench chrome (sidebars, drawer, changes sections) ' +
       'must unmount when closed so panel layouts mount fresh from persisted defaults.',

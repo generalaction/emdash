@@ -240,8 +240,6 @@ const parentShaForCommit = (commit: Commit): string | null => commit.parents[0] 
 const parentRefForCommit = (commit: Commit): GitObjectRef =>
   commitRef(parentShaForCommit(commit) ?? `${commit.hash}^`);
 
-const commitRefForCommit = (commit: Commit): GitObjectRef => commitRef(commit.hash);
-
 const refsMatch = (left: GitObjectRef | undefined, right: GitObjectRef): boolean =>
   left !== undefined && refsEqual(left, right);
 
@@ -256,8 +254,8 @@ const CommitFilesList = observer(function CommitFilesList({
   const workspaceId = useWorkspaceId();
   const taskView = useTaskComposition();
   const originalRef = useMemo(() => parentRefForCommit(commit), [commit]);
-  const modifiedRef = useMemo(() => commitRefForCommit(commit), [commit]);
-  const originalSha = useMemo(() => parentShaForCommit(commit), [commit]);
+  const modifiedRef = useMemo(() => commitRef(commit.hash), [commit]);
+  const originalSha = parentShaForCommit(commit);
   const filesQuery = useCommitFiles(projectId, workspaceId, commit.hash);
   const prefetchDiff = usePrefetchDiffModels('git', originalRef, modifiedRef);
 

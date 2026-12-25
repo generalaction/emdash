@@ -15,7 +15,6 @@ export interface RemoteSelectorProps {
   renderTrigger?: (selected: RemoteSelectorItem | null) => ReactNode;
   appearance?: 'control' | 'input';
   className?: string;
-
   onOpenChange?: (open: boolean) => void;
 }
 

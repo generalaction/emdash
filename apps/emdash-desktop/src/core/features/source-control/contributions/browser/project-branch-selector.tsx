@@ -41,8 +41,7 @@ export const ProjectBranchSelector = observer(function ProjectBranchSelector({
   const selectedRemoteName =
     remoteName ??
     (value?.type === 'remote' ? value.remote.name : undefined) ??
-    repo?.baseRemote?.name ??
-    undefined;
+    repo?.baseRemote?.name;
 
   const branches: GitBranchRef[] = repo?.branchRefs ?? [];
   const canSelectRemote = showRemoteSelectorFooter && remoteName === undefined;
