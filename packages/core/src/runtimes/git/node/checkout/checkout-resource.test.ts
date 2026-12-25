@@ -41,7 +41,7 @@ describe('CheckoutResource mutation settlement', () => {
       const context = {
         input: { paths: ['selected.txt'] },
         mutationId: 'mutation-id',
-        observed: vi.fn(),
+        observed: vi.fn((_name: string, revision: Promise<unknown>) => revision),
       } as unknown as Parameters<CheckoutResource[typeof operation]>[0];
 
       const result =
