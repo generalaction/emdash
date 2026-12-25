@@ -1,0 +1,28 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MIMOCODE_PLUGIN_CONTENT } from './plugin-file';
+
+describe('MiMo Code plugin hooks', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it('idle after error posts nothing', async () => {
+    vi.stubEnv('EMDASH_HOOK_PORT', '9876');
+    vi.stubEnv('EMDASH_HOOK_NONCE', 'nonce');
+    vi.stubEnv('EMDASH_PTY_ID', 'pty-mimo');
+    const fetchMock = vi.fn().mockResolvedValue(new Response());
+    vi.stubGlobal('fetch', fetchMock);
+    const source = Buffer.from(MIMOCODE_PLUGIN_CONTENT).toString('base64');
+    const plugin = await import(`data:text/javascript;base64,${source}#${crypto.randomUUID()}`);
+    const hooks = await plugin.EmdashNotifications();
+
+    await hooks.event({ event: { type: 'session.error', properties: { sessionID: 'ses_mimo' } } });
+    await hooks.event({ event: { type: 'session.idle', properties: { sessionID: 'ses_mimo' } } });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(
+      fetchMock.mock.calls.map(([, init]) => new Headers((init as RequestInit).headers).get('X-Emdash-Event-Type'))
+    ).toEqual(['session', 'error']);
+  });
+});

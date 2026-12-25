@@ -5,6 +5,7 @@ export const OPENCODE_PLUGIN_CONTENT = `\
 // Keep terminal outcomes until the next start: OpenCode can emit both idle
 // events after an error, interruption, or successful execution.
 const settledSessions = new Set();
+const childSessions = new Set();
 
 export const EmdashNotifications = async () => ({ event: handleOpenCodeEvent });
 
@@ -36,6 +37,11 @@ async function handleOpenCodeEvent({ event }) {
   if (!port || !token || !ptyId) return;
 
   const sessionId = getOpenCodeSessionId(event);
+  recordChildSession(event);
+  if (sessionId && childSessions.has(sessionId)) {
+    if (event.type === 'session.deleted') childSessions.delete(sessionId);
+    return;
+  }
   const payload = toEmdashPayload(event, sessionId ?? ptyId);
   if (sessionId) {
     await postToEmdash({ port, token, ptyId, type: 'session', body: { sessionId } });
@@ -44,6 +50,15 @@ async function handleOpenCodeEvent({ event }) {
   if (!payload) return;
 
   await postToEmdash({ port, token, ptyId, type: payload.type, body: payload.body });
+}
+
+function recordChildSession(event) {
+  if (event.type !== 'session.created' && event.type !== 'session.updated') return;
+
+  const info = event.properties?.info;
+  if (isOpenCodeSessionId(info?.id) && info?.parentID) {
+    childSessions.add(info.id.trim());
+  }
 }
 
 async function postToEmdash({ port, token, ptyId, type, body }) {

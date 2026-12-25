@@ -3,6 +3,8 @@
 export const MIMOCODE_PLUGIN_CONTENT = `\
 /* global fetch, process */
 
+const settledSessions = new Set();
+
 export const EmdashNotifications = async () => ({
   event: async ({ event }) => {
     const port = process.env.EMDASH_HOOK_PORT;
@@ -15,7 +17,7 @@ export const EmdashNotifications = async () => ({
       await postToEmdash({ port, token, ptyId, type: 'session', body: { sessionId } });
     }
 
-    const payload = toEmdashPayload(event);
+    const payload = toEmdashPayload(event, sessionId);
     if (!payload) return;
 
     await postToEmdash({ port, token, ptyId, type: payload.type, body: payload.body });
@@ -55,8 +57,28 @@ function isMimoSessionId(value) {
   return typeof value === 'string' && value.trim().startsWith('ses');
 }
 
-function toEmdashPayload(event) {
+function toEmdashPayload(event, sessionId) {
+  const key = sessionId ?? '__unknown__';
+
+  if (event.type === 'session.deleted') {
+    settledSessions.delete(key);
+    return undefined;
+  }
+
+  const status = event.properties?.status?.type;
+  if (
+    status === 'busy' ||
+    event.type === 'session.busy' ||
+    event.type === 'session.start' ||
+    event.type === 'session.started'
+  ) {
+    settledSessions.delete(key);
+    return undefined;
+  }
+
   if (event.type === 'session.idle') {
+    if (settledSessions.has(key)) return undefined;
+    settledSessions.add(key);
     return {
       type: 'notification',
       body: {
@@ -68,6 +90,7 @@ function toEmdashPayload(event) {
   }
 
   if (event.type === 'session.error') {
+    settledSessions.add(key);
     return {
       type: 'error',
       body: {

@@ -60,6 +60,8 @@ describe('oh-my-pi plugin hooks', () => {
     expect(written).toEqual(['extensions/emdash-hook.ts']);
     const content = await fs.read('extensions/emdash-hook.ts');
     expect(content).toContain("pi.on('session_stop'");
+    expect(content).toContain("pi.on('agent_start'");
+    expect(content).toContain('stopNotified = false');
     expect(content).toContain('event.session_file');
     expect(content).toContain("notifyEmdash('stop'");
     expect(content).toContain("pi.on('session_shutdown', async ()");

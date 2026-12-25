@@ -79,6 +79,21 @@ describe('resolveInstanceRemote', () => {
       data: { owner: 'owner', repo: 'repo', slug: 'owner/repo' },
     });
   });
+
+  it('strips the instance path prefix from HTTP remotes', () => {
+    expect(
+      resolveInstanceRemote('https://h/gitlab/g/s/p.git', 'https://h/gitlab', 'GitLab')
+    ).toEqual({
+      success: true,
+      data: { host: 'h', slug: 'g/s/p' },
+    });
+    expect(
+      resolveInstanceRemote('git@h:g/s/p.git', 'https://h/gitlab', 'GitLab')
+    ).toEqual({
+      success: true,
+      data: { host: 'h', slug: 'g/s/p' },
+    });
+  });
 });
 
 describe('resolveRemoteRepository', () => {

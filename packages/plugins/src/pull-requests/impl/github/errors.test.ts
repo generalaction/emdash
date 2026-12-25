@@ -29,9 +29,13 @@ describe('mapApiError', () => {
     });
   });
 
-  it('maps 403 with a rate-limit reset to rate_limited', () => {
+  it('maps 403 with an exhausted quota to rate_limited', () => {
     expect(
-      mapApiError(httpError(403, { 'x-ratelimit-reset': '100' }), 'fallback', 'github.com')
+      mapApiError(
+        httpError(403, { 'x-ratelimit-reset': '100', 'x-ratelimit-remaining': '0' }),
+        'fallback',
+        'github.com'
+      )
     ).toEqual({
       type: 'rate_limited',
       host: 'github.com',
@@ -56,6 +60,16 @@ describe('mapApiError', () => {
     });
   });
 
+  it('maps a 403 with a reset header but quota left to forbidden', () => {
+    expect(
+      mapApiError(
+        httpError(403, { 'x-ratelimit-reset': '100', 'x-ratelimit-remaining': '4999' }),
+        'fallback',
+        'github.com'
+      )
+    ).toEqual({ type: 'forbidden', host: 'github.com', message: 'HTTP 403' });
+  });
+
   it('maps an exhausted rate limit to rate_limited for HTTP 429 and typed GraphQL errors', () => {
     const graphQlError = Object.assign(new Error('API rate limit exceeded'), {
       errors: [{ type: 'RATE_LIMITED', message: 'API rate limit exceeded' }],
@@ -75,6 +89,16 @@ describe('mapApiError', () => {
       host: 'github.com',
       message: 'HTTP 403',
     });
+  });
+
+  it('maps cause-wrapped ECONNRESET to host_unreachable', () => {
+    expect(
+      mapApiError(
+        new Error('fetch failed', { cause: { code: 'ECONNRESET' } }),
+        'fallback',
+        'github.com'
+      )
+    ).toEqual({ type: 'host_unreachable', host: 'github.com', reason: 'fetch failed' });
   });
 });
 

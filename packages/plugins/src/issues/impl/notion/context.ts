@@ -1,16 +1,84 @@
 import type { BlockObjectResponse, PartialBlockObjectResponse } from '@notionhq/client';
 import { richTextPlainText } from './mapper';
 
-export function formatNotionContext(
-  blocks: Array<BlockObjectResponse | PartialBlockObjectResponse>
-): string | undefined {
-  const lines = blocks.map(blockToMarkdown).filter((line): line is string => !!line?.trim());
+type NotionBlock = BlockObjectResponse | PartialBlockObjectResponse;
+
+type ContextOptions = {
+  fetchChildren?: (blockId: string) => Promise<NotionBlock[]>;
+  maxDepth?: number;
+  maxBlocks?: number;
+};
+
+type RenderState = {
+  count: number;
+  omitted: boolean;
+  seen: Set<string>;
+};
+
+const DEFAULT_MAX_DEPTH = 4;
+const DEFAULT_MAX_BLOCKS = 200;
+const OMISSION_NOTE = '[Some Notion content was omitted because the context limit was reached.]';
+
+export async function formatNotionContext(
+  blocks: NotionBlock[],
+  options: ContextOptions = {}
+): Promise<string | undefined> {
+  const state: RenderState = { count: 0, omitted: false, seen: new Set() };
+  const lines = await renderBlocks(blocks, 0, state, {
+    fetchChildren: options.fetchChildren,
+    maxDepth: options.maxDepth ?? DEFAULT_MAX_DEPTH,
+    maxBlocks: options.maxBlocks ?? DEFAULT_MAX_BLOCKS,
+  });
+
+  if (state.omitted) lines.push(OMISSION_NOTE);
   return lines.length ? lines.join('\n') : undefined;
 }
 
-function blockToMarkdown(
-  block: BlockObjectResponse | PartialBlockObjectResponse
-): string | undefined {
+async function renderBlocks(
+  blocks: NotionBlock[],
+  depth: number,
+  state: RenderState,
+  options: Required<Pick<ContextOptions, 'maxDepth' | 'maxBlocks'>> &
+    Pick<ContextOptions, 'fetchChildren'>
+): Promise<string[]> {
+  const lines: string[] = [];
+
+  for (const block of blocks) {
+    if (state.count >= options.maxBlocks) {
+      state.omitted = true;
+      break;
+    }
+    state.count += 1;
+
+    const id = 'id' in block && typeof block.id === 'string' ? block.id : undefined;
+    if (id) {
+      if (state.seen.has(id)) continue;
+      state.seen.add(id);
+    }
+
+    const line = blockToMarkdown(block);
+    if (line?.trim()) lines.push(...line.split('\n'));
+
+    if (!hasChildren(block) || !options.fetchChildren) continue;
+    if (depth >= options.maxDepth) {
+      state.omitted = true;
+      continue;
+    }
+
+    if (!id) {
+      state.omitted = true;
+      continue;
+    }
+
+    const children = await options.fetchChildren(id);
+    const childLines = await renderBlocks(children, depth + 1, state, options);
+    lines.push(...childLines.map((childLine) => `  ${childLine}`));
+  }
+
+  return lines;
+}
+
+function blockToMarkdown(block: NotionBlock): string | undefined {
   if (!('type' in block)) return undefined;
 
   switch (block.type) {
@@ -58,9 +126,16 @@ function blockToMarkdown(
       );
     case 'quote':
       return quote(richTextPlainText('quote' in block ? block.quote?.rich_text : undefined));
+    case 'callout':
+      return quote(richTextPlainText('callout' in block ? block.callout?.rich_text : undefined));
+    case 'toggle':
+      return toggle(richTextPlainText('toggle' in block ? block.toggle?.rich_text : undefined));
     case 'code':
       if (!('code' in block)) return undefined;
       return codeBlock(block.code?.language ?? '', richTextPlainText(block.code?.rich_text));
+    case 'table_row':
+      if (!('table_row' in block)) return undefined;
+      return tableRow(block.table_row?.cells);
     case 'child_page':
       return 'child_page' in block && block.child_page?.title
         ? `Child page: ${block.child_page.title}`
@@ -74,6 +149,10 @@ function blockToMarkdown(
   }
 }
 
+function hasChildren(block: NotionBlock): boolean {
+  return 'has_children' in block && block.has_children === true;
+}
+
 function heading(prefix: string, text: string): string | undefined {
   return text ? `${prefix} ${text}` : undefined;
 }
@@ -84,6 +163,16 @@ function listItem(prefix: string, text: string): string | undefined {
 
 function quote(text: string): string | undefined {
   return text ? `> ${text}` : undefined;
+}
+
+function toggle(text: string): string | undefined {
+  return text ? `> ${text}` : undefined;
+}
+
+function tableRow(cells: unknown): string | undefined {
+  if (!Array.isArray(cells)) return undefined;
+  const values = cells.map((cell) => (Array.isArray(cell) ? richTextPlainText(cell) : ''));
+  return `| ${values.join(' | ')} |`;
 }
 
 function codeBlock(language: string, text: string): string | undefined {

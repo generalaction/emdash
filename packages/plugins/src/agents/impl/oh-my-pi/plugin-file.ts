@@ -50,6 +50,10 @@ export default function (pi: ExtensionAPI) {
     await notifyEmdash('session', { providerSessionId: sessionFile });
   });
 
+  pi.on('agent_start', async () => {
+    stopNotified = false;
+  });
+
   pi.on('session_stop', async (event) => {
     if (typeof event.session_file === 'string' && event.session_file.trim()) {
       await notifyEmdash('session', { providerSessionId: event.session_file });

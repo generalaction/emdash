@@ -1,6 +1,7 @@
 import type { PluginFs } from '@emdash/core/services/agent-plugins/api/plugins';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { provider } from './index';
+import { KILOCODE_PLUGIN_CONTENT } from './plugin-file';
 
 function createMemoryFs(): PluginFs & { files: Map<string, string> } {
   const files = new Map<string, string>();
@@ -26,6 +27,11 @@ function createMemoryFs(): PluginFs & { files: Map<string, string> } {
 }
 
 describe('kilocode plugin hooks', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
   it('installs the emdash notifications plugin relative to the global Kilo root', async () => {
     const fs = createMemoryFs();
 
@@ -38,5 +44,24 @@ describe('kilocode plugin hooks', () => {
     expect(content).toContain("event.type === 'session.idle'");
     expect(content).toContain("event.type === 'session.error'");
     expect(content).toContain('getKiloSessionId');
+  });
+
+  it('idle after error posts nothing', async () => {
+    vi.stubEnv('EMDASH_HOOK_PORT', '9876');
+    vi.stubEnv('EMDASH_HOOK_NONCE', 'nonce');
+    vi.stubEnv('EMDASH_PTY_ID', 'pty-kilo');
+    const fetchMock = vi.fn().mockResolvedValue(new Response());
+    vi.stubGlobal('fetch', fetchMock);
+    const source = Buffer.from(KILOCODE_PLUGIN_CONTENT).toString('base64');
+    const plugin = await import(`data:text/javascript;base64,${source}#${crypto.randomUUID()}`);
+    const hooks = await plugin.EmdashNotifications();
+
+    await hooks.event({ event: { type: 'session.error', properties: { sessionID: 'ses_kilo' } } });
+    await hooks.event({ event: { type: 'session.idle', properties: { sessionID: 'ses_kilo' } } });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(
+      fetchMock.mock.calls.map(([, init]) => new Headers((init as RequestInit).headers).get('X-Emdash-Event-Type'))
+    ).toEqual(['session', 'error']);
   });
 });

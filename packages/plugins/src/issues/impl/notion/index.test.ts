@@ -3,6 +3,7 @@ import type { PageObjectResponse } from '@notionhq/client';
 import type * as NotionSdk from '@notionhq/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { provider } from './index';
+import { formatNotionContext } from './context';
 
 const notionSdk = vi.hoisted(() => ({
   blocksChildrenList: vi.fn(),
@@ -262,5 +263,87 @@ describe('notion issues plugin', () => {
       success: true,
       data: expect.objectContaining({ context: 'Accessible requirement' }),
     });
+  });
+
+  it('context includes callout, toggle children and table cells', async () => {
+    notionSdk.pagesRetrieve.mockResolvedValueOnce(notionPage('task-page', 'Nested content'));
+    notionSdk.blocksChildrenList
+      .mockResolvedValueOnce({
+        object: 'list',
+        results: [
+          {
+            object: 'block',
+            id: 'callout-1',
+            type: 'callout',
+            has_children: false,
+            callout: { rich_text: richText('Important note') },
+          },
+          {
+            object: 'block',
+            id: 'toggle-1',
+            type: 'toggle',
+            has_children: true,
+            toggle: { rich_text: richText('More details') },
+          },
+          {
+            object: 'block',
+            id: 'table-1',
+            type: 'table',
+            has_children: true,
+            table: { table_width: 2, has_column_header: true, has_row_header: false },
+          },
+        ],
+        next_cursor: null,
+        has_more: false,
+        type: 'block',
+        block: {},
+      })
+      .mockResolvedValueOnce({
+        object: 'list',
+        results: [
+          paragraphBlock('toggle-child', 'Nested toggle text'),
+        ],
+        next_cursor: null,
+        has_more: false,
+        type: 'block',
+        block: {},
+      })
+      .mockResolvedValueOnce({
+        object: 'list',
+        results: [
+          {
+            object: 'block',
+            id: 'row-1',
+            type: 'table_row',
+            has_children: false,
+            table_row: { cells: [richText('Cell A'), richText('Cell B')] },
+          },
+        ],
+        next_cursor: null,
+        has_more: false,
+        type: 'block',
+        block: {},
+      });
+
+    const result = await getIssue(host, { identifier: 'task-page' });
+
+    expect(result).toEqual({
+      success: true,
+      data: expect.objectContaining({
+        context: expect.stringContaining('Important note'),
+      }),
+    });
+    expect(result.success && result.data.context).toContain('More details');
+    expect(result.success && result.data.context).toContain('Nested toggle text');
+    expect(result.success && result.data.context).toContain('Cell A');
+  });
+
+  it('notes omitted nested content after the context cap', async () => {
+    await expect(
+      formatNotionContext(
+        [paragraphBlock('one', 'First'), paragraphBlock('two', 'Second')],
+        { maxBlocks: 1 }
+      )
+    ).resolves.toContain('Some Notion content was omitted');
   });
 });

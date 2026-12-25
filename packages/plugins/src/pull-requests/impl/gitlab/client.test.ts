@@ -91,6 +91,24 @@ function movedProject(location: string, status = 301) {
 }
 
 describe('GitLab pull request client', () => {
+  it('maps fetch errors with a cause code to host_unreachable', async () => {
+    const { client, fetcher } = setup(project);
+    fetcher.mockRejectedValueOnce(
+      new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } })
+    );
+
+    const result = await client.openRepository(url, new AbortController().signal);
+
+    expect(result).toEqual({
+      success: false,
+      error: {
+        type: 'host_unreachable',
+        host: 'gitlab.com',
+        reason: 'fetch failed',
+      },
+    });
+  });
+
   it.each([
     [
       'an access token',
