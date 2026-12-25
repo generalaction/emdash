@@ -20,7 +20,7 @@ export type BrowserProfileSelection = string;
 
 export const BROWSER_PROFILE_PARTITION = `${BROWSER_PARTITION_PREFIX}-profile`;
 
-export type BrowserNavigationProtocol = 'about:' | 'file:' | 'http:' | 'https:';
+export type BrowserNavigationProtocol = 'about:' | 'http:' | 'https:';
 
 export type BrowserUrlNormalizeResult =
   | { ok: true; url: string; protocol: BrowserNavigationProtocol }
@@ -33,7 +33,6 @@ export type BrowserUrlRejectionReason =
   | 'unsupported-file-url';
 
 export type BrowserUrlNormalizeOptions = {
-  allowFileUrls?: boolean;
   allowSearchQueries?: boolean;
 };
 
@@ -169,10 +168,7 @@ export function normalizeBrowserUrl(
   }
 
   if (parsed.protocol === 'file:') {
-    if (!options.allowFileUrls) {
-      return { ok: false, reason: 'unsupported-file-url' };
-    }
-    return { ok: true, url: parsed.toString(), protocol: 'file:' };
+    return { ok: false, reason: 'unsupported-file-url' };
   }
 
   return { ok: false, reason: 'unsupported-protocol' };

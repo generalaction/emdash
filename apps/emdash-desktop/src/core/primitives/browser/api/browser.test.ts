@@ -85,15 +85,10 @@ describe('normalizeBrowserUrl', () => {
     });
   });
 
-  it('blocks file URLs unless explicitly allowed', () => {
+  it('blocks file URLs', () => {
     expect(normalizeBrowserUrl('file:///tmp/index.html')).toEqual({
       ok: false,
       reason: 'unsupported-file-url',
-    });
-    expect(normalizeBrowserUrl('file:///tmp/index.html', { allowFileUrls: true })).toEqual({
-      ok: true,
-      url: 'file:///tmp/index.html',
-      protocol: 'file:',
     });
   });
 });
