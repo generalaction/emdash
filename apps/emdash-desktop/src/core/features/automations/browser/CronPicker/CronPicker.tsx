@@ -1,6 +1,5 @@
 import { Input, Select } from '@emdash/ui/react/primitives';
 import { type ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { cn } from '@core/primitives/styling/browser/cn';
 import {
   changePeriod,
   clampMonthDay,
@@ -19,7 +18,6 @@ import type { CronPeriod, CronState } from './types';
 interface CronPickerProps {
   value: string;
   onChange: (cron: string) => void;
-  className?: string;
 }
 
 function useCronState(value: string): { state: CronState; parseError: boolean } {
@@ -52,13 +50,11 @@ function InlineSelect({
   value,
   onValueChange,
   children,
-  className,
   renderValue,
 }: {
   value: string;
   onValueChange: (v: string) => void;
   children: React.ReactNode;
-  className?: string;
   /** Map the raw value to a display label. Required when value !== display text. */
   renderValue?: (v: string) => string;
 }) {
@@ -71,10 +67,7 @@ function InlineSelect({
     >
       <Select.Trigger
         size="sm"
-        className={cn(
-          'h-7 border-border/60 bg-muted/20 px-2 text-sm font-medium hover:bg-muted/40',
-          className
-        )}
+        className="h-7 border-border/60 bg-muted/20 px-2 text-sm font-medium hover:bg-muted/40"
       >
         {renderValue ? <Select.Value>{renderValue}</Select.Value> : <Select.Value />}
       </Select.Trigger>
@@ -198,7 +191,7 @@ function Label({ children }: { children: React.ReactNode }) {
   return <span className="text-sm text-foreground-passive">{children}</span>;
 }
 
-export function CronPicker({ value, onChange, className }: CronPickerProps) {
+export function CronPicker({ value, onChange }: CronPickerProps) {
   const { state, parseError } = useCronState(value);
 
   function emit(next: CronState) {
@@ -245,7 +238,7 @@ export function CronPicker({ value, onChange, className }: CronPickerProps) {
     period === 'year' && month === 2 && d === 29 ? '29th (leap years only)' : ordinal(d);
 
   return (
-    <div className={cn('flex flex-col gap-1.5 border p-2 rounded-md', className)}>
+    <div className="flex flex-col gap-1.5 rounded-md border p-2">
       <div className="flex flex-wrap items-center gap-1.5">
         <Label>Every</Label>
 
