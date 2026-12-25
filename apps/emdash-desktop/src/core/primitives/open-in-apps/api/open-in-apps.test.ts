@@ -62,8 +62,8 @@ describe('OPEN_IN_APPS', () => {
       id: 'hyper',
       iconPath: 'hyper.svg',
       label: 'Hyper',
-      supportsRemote: true,
     });
+    expect(OPEN_IN_APPS.hyper.supportsRemote).toBeUndefined();
   });
 
   it('configures Hyper launch commands for supported desktop platforms', () => {
@@ -81,8 +81,8 @@ describe('OPEN_IN_APPS', () => {
       id: 'athas',
       iconPath: 'athas.svg',
       label: 'Athas',
-      supportsRemote: true,
     });
+    expect(OPEN_IN_APPS.athas.supportsRemote).toBeUndefined();
   });
 
   it('configures Athas launch commands for supported desktop platforms', () => {

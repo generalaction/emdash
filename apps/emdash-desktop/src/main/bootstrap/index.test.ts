@@ -16,6 +16,11 @@ const mocks = vi.hoisted(() => ({
   >(() => ({ booting: false, failures: 0 })),
   recordBootFailure: vi.fn(),
   takeNormalStartRequest: vi.fn(() => false),
+  mainWindow: {
+    isDestroyed: vi.fn(() => false),
+    destroy: vi.fn(),
+    webContents: { isDestroyed: vi.fn(() => true) },
+  },
 }));
 
 vi.mock('electron', () => ({
@@ -29,7 +34,7 @@ vi.mock('electron', () => ({
 vi.mock('@main/lib/logger', async () => ({
   log: (await import('@emdash/shared/logger')).noopLogger,
 }));
-vi.mock('@main/host/window', () => ({ getMainWindow: () => undefined }));
+vi.mock('@main/host/window', () => ({ getMainWindow: () => mocks.mainWindow }));
 vi.mock('./core/config', () => ({
   getAppConfig: () => mocks.config,
   loadAppConfig: () => mocks.config,
@@ -62,6 +67,8 @@ describe('bootstrap main', () => {
     mocks.ipcHandlers.clear();
     mocks.observePreviousBoot.mockReturnValue({ booting: false, failures: 0 });
     mocks.finishBoot.mockResolvedValue(undefined);
+    mocks.mainWindow.isDestroyed.mockReturnValue(false);
+    mocks.mainWindow.destroy.mockReset();
   });
 
   it('records a worker timeout and hands the same error to the recovery path', async () => {
@@ -74,8 +81,24 @@ describe('bootstrap main', () => {
 
     expect(mocks.recordBootFailure).toHaveBeenCalledWith(mocks.config, timeout);
     expect(mocks.appScopeDispose).toHaveBeenCalledWith(timeout);
+    expect(mocks.mainWindow.destroy).toHaveBeenCalledOnce();
     expect(exit).not.toHaveBeenCalled();
     exit.mockRestore();
+  });
+
+  it('clears the ready signal after a failed start before opening recovery', async () => {
+    let bootSignals: { windowPhaseReady: boolean } | undefined;
+    mocks.bootWindow.mockImplementation(async (signals: { windowPhaseReady: boolean }) => {
+      bootSignals = signals;
+      signals.windowPhaseReady = true;
+    });
+    const bootError = new Error('backend failed to start');
+    mocks.finishBoot.mockRejectedValue(bootError);
+
+    await expect(main()).rejects.toBe(bootError);
+
+    expect(bootSignals?.windowPhaseReady).toBe(false);
+    expect(mocks.mainWindow.destroy).toHaveBeenCalledOnce();
   });
 
   it('opens crash-loop Recovery and tells it the last failure was a timeout', async () => {
@@ -135,5 +158,28 @@ describe('bootstrap main', () => {
 
     expect(order).toEqual(['clear', 'relaunch']);
     expect(mocks.appExit).toHaveBeenCalledWith(0);
+  });
+
+  it('clears the ready signal and destroys the main window before opening recovery', async () => {
+    let bootSignals: { windowPhaseReady: boolean } | undefined;
+    mocks.bootWindow.mockImplementation(async (signals: { windowPhaseReady: boolean }) => {
+      bootSignals = signals;
+      signals.windowPhaseReady = true;
+    });
+    let resolveFinish!: () => void;
+    mocks.finishBoot.mockReturnValue(new Promise<void>((resolve) => (resolveFinish = resolve)));
+
+    const pendingMain = main();
+    await vi.waitFor(() => expect(mocks.ipcHandlers.has('emdash:boot-escape')).toBe(true));
+    await mocks.ipcHandlers.get('emdash:boot-escape')?.({}, 'open-recovery');
+
+    expect(bootSignals?.windowPhaseReady).toBe(false);
+    expect(mocks.mainWindow.destroy).toHaveBeenCalledOnce();
+    expect(mocks.enterSafeMode).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Recovery was requested from the boot escape hatch' })
+    );
+
+    resolveFinish();
+    await pendingMain;
   });
 });

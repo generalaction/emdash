@@ -54,3 +54,31 @@ describe('IP redaction against main', () => {
     expect(leaks).toEqual([]);
   });
 });
+
+describe('PII redaction against main', () => {
+  it('does not make main-masked home names or MAC addresses readable', () => {
+    const cases = [
+      [String.raw`/home/\u0438\u0432...`, String.raw`\u0438\u0432`],
+      [String.raw`"/home/\303\251lodie/repo"`, String.raw`\303\251lodie`],
+      ['/home/CORP\\alice', 'CORP\\alice'],
+      ['/home/"kim"/repo', '"kim"'],
+      ['/Users/"kim"/repo', '"kim"'],
+      [String.raw`C:\Users\"kim"\repo`, '"kim"'],
+      ['mac:aa:bb:cc:dd:ee:ff', 'aa:bb:cc:dd:ee:ff'],
+      ['node:aa:bb:cc:dd:ee:ff', 'aa:bb:cc:dd:ee:ff'],
+      ['device:aa:bb:cc:dd:ee:ff', 'aa:bb:cc:dd:ee:ff'],
+      ['interface:aa:bb:cc:dd:ee:ff', 'aa:bb:cc:dd:ee:ff'],
+      ['source:aa:bb:cc:dd:ee:ff', 'aa:bb:cc:dd:ee:ff'],
+    ] as const;
+
+    const regressions = cases.flatMap(([input, secret]) => {
+      const main = mainRedactAll(input);
+      const branch = redactAll(input);
+      return !main.includes(secret) && branch.includes(secret)
+        ? [`${JSON.stringify(input)}: ${JSON.stringify(branch)} exposes ${secret}`]
+        : [];
+    });
+
+    expect(regressions).toEqual([]);
+  });
+});
