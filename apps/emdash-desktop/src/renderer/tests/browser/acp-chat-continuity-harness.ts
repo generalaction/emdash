@@ -24,7 +24,7 @@ import { conversationsContract } from '@core/features/conversations/api';
 import { installChatUiRuntime } from '@core/features/conversations/api/browser/chat/chat-ui-runtime';
 import { AcpChatStore } from '@core/features/conversations/browser/acp/acp-chat-store';
 import type { ProjectHostAccessState } from '@core/features/projects/api/browser/stores/project-context';
-import { availableHistory } from './acp-transcript-fixtures';
+import { availableHistory, idleSession } from './acp-transcript-fixtures';
 
 export function makeTurn(seq: number, text = `Prompt ${seq}`): TranscriptTurn {
   return {
@@ -37,21 +37,6 @@ export function makeTurn(seq: number, text = `Prompt ${seq}`): TranscriptTurn {
     ],
   };
 }
-
-export const idleSession: SessionState = {
-  lifecycle: 'ready',
-  activeTurnId: null,
-  transcript: null,
-  pendingPermissions: [],
-  lastStopReason: null,
-  lastTurnErrored: false,
-  queuedPrompts: [],
-  agentTurnActive: false,
-  backgroundAgentCount: 0,
-  isGenerating: false,
-  canSubmit: true,
-  canCancel: false,
-};
 
 /** Real renderer, store and Wire client, with a controlled remote ACP session and history. */
 export function createContinuityHarness(

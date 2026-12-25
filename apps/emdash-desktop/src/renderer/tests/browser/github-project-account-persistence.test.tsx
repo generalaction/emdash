@@ -159,7 +159,6 @@ describe('project account persistence in GitHub actions', () => {
       complete: vi.fn(),
       dismiss: vi.fn(),
       setCloseGuard: vi.fn(),
-      hasActiveCloseGuard: false,
       isClosing: () => false,
     };
     host = document.createElement('div');

@@ -1,7 +1,6 @@
 import {
   initialSessionConfigState,
   planStateSchema,
-  sessionUsageSchema,
   sessionConfigStateSchema,
   sessionMcpServerSchema,
   sessionStateSchema,
@@ -88,7 +87,6 @@ export class AcpPromptDeliveryUnknownError extends Error {
 export class AcpLiveSession {
   readonly sessionState: RemoteValueState<SessionState>;
   readonly config: RemoteValueState<z.infer<typeof sessionConfigStateSchema>>;
-  readonly usage: RemoteValueState<z.infer<typeof sessionUsageSchema> | null>;
   readonly plan: RemoteValueState<z.infer<typeof planStateSchema> | null>;
   readonly terminals: RemoteValueState<TerminalState[]>;
   readonly mcpServers: RemoteValueState<Array<z.infer<typeof sessionMcpServerSchema>>>;
@@ -126,12 +124,6 @@ export class AcpLiveSession {
       this.scope,
       initialSessionConfigState
     );
-    const usage = replicaValueState(
-      client.session.state(key, 'usage'),
-      sessionUsageSchema.nullable(),
-      this.scope,
-      null
-    );
     const plan = replicaValueState(
       client.session.state(key, 'plan'),
       planStateSchema.nullable(),
@@ -152,13 +144,12 @@ export class AcpLiveSession {
     );
     this.sessionState = state;
     this.config = config;
-    this.usage = usage;
     this.plan = plan;
     this.terminals = terminals;
     this.mcpServers = mcpServers;
     this.refreshSessionState = () => state.refresh();
     this.refreshStates = async () => {
-      for (const ancillary of [config, usage, plan, terminals, mcpServers]) {
+      for (const ancillary of [config, plan, terminals, mcpServers]) {
         void ancillary.refresh().catch(() => {});
       }
       await state.refresh();

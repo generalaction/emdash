@@ -203,7 +203,6 @@ export class AcpChatStore {
       queuedPromptEdit: observable.ref,
       queuedPromptEditFailed: observable,
       savingQueuedPromptEdit: observable,
-      usage: computed,
       affordances: computed,
       isEmpty: computed,
       submitPrompt: action,
@@ -358,14 +357,6 @@ export class AcpChatStore {
       text: prompt.text,
       hasAttachments: !!prompt.attachments?.length,
     }));
-  }
-
-  get usage(): {
-    contextUsed: number;
-    contextSize: number;
-    cost?: { amount: number; currency: string } | null;
-  } | null {
-    return this.session?.usage.current() ?? null;
   }
 
   get affordances(): AgentAffordances {

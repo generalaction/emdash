@@ -28,7 +28,7 @@ import {
   AcpStartError,
 } from '@core/features/conversations/browser/acp/acp-live-session';
 import type { ProjectHostAccessState } from '@core/features/projects/api/browser/stores/project-context';
-import { availableHistory, transcriptSnapshot } from './acp-transcript-fixtures';
+import { availableHistory, idleSession, transcriptSnapshot } from './acp-transcript-fixtures';
 
 type DraftState = {
   version: '1';
@@ -1665,20 +1665,8 @@ function promptAttachment(id: string, previewUrl?: string): AcpPromptAttachment 
 }
 
 function idleState(): SessionState {
-  return {
-    lifecycle: 'ready',
-    activeTurnId: null,
-    transcript: transcriptSnapshot(),
-    pendingPermissions: [],
-    lastStopReason: null,
-    lastTurnErrored: false,
-    queuedPrompts: [],
-    agentTurnActive: false,
-    backgroundAgentCount: 0,
-    isGenerating: false,
-    canSubmit: true,
-    canCancel: false,
-  };
+  // A new queue each time: a test pushes to it.
+  return { ...idleSession, transcript: transcriptSnapshot(), queuedPrompts: [] };
 }
 
 function suspendedState(): SessionState {

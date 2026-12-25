@@ -38,7 +38,6 @@ import { composerThemeScope } from './composer-contract.css';
 
 export type { MentionItem, CommandItem };
 export type {
-  MentionKind,
   CommandBehavior,
   ContextMentionProvider,
   PromptEditorRef,

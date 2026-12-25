@@ -192,7 +192,7 @@ from `src/main/gateway/entries/acp.ts` (`src/main/core/acp/` bridges agent statu
 `src/core/features/conversations/browser/acp/` maps updates into `@emdash/chat-ui`.
 
 Main-process adapter domains live under `src/main/core/`: ACP, agent status, app,
-dependencies, file search, files, Git, preview servers, provider accounts, runtime,
+dependencies, file search, Git, preview servers, provider accounts, runtime,
 shared, terminal shell, and utils. Portable domain logic lives in vertical slices
 under `src/core/` and in `packages/core/` (for example PTY services under
 `packages/core/src/services/pty/` and resource monitoring under
