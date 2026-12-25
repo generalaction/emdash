@@ -8,7 +8,7 @@ import pinoLib from 'pino';
 import { setRootLogger } from '../context';
 import { installAsyncLogContext } from '../context-node';
 import { createPinoLogger } from '../pino';
-import type { LogFields, Logger } from '../types';
+import type { Logger } from '../types';
 
 export { installAsyncLogContext } from '../context-node';
 export { createPinoLogger, type PinoLoggerOptions } from '../pino';
@@ -22,7 +22,6 @@ export {
 export type InitProcessLoggingOptions = {
   name: string;
   env?: NodeJS.ProcessEnv;
-  bindings?: LogFields;
   destination?: pinoLib.DestinationStream;
   debugFlag?: boolean;
   /**
@@ -41,7 +40,6 @@ export function initProcessLogging(options: InitProcessLoggingOptions): Logger {
     bindings: {
       proc: options.name,
       pid: process.pid,
-      ...options.bindings,
     },
     destination: withRedaction(options.destination ?? pinoLib.destination(2), options.redact),
   });

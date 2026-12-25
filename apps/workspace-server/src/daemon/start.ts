@@ -35,10 +35,8 @@ export type StartDaemonOptions = {
   socketPath?: string;
   entrypoint?: string;
   execPath?: string;
-  env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
   retryMs?: number;
-  lockTimeoutMs?: number;
   spawn?: SpawnDaemon;
   probe?: (
     socketPath: string,
@@ -92,7 +90,7 @@ export async function startDaemon(
           });
         }
       },
-      { timeoutMs: options.lockTimeoutMs ?? timeoutMs, retryMs }
+      { timeoutMs, retryMs }
     );
     if (boot && !result.success) {
       if (result.error.type === 'timeout') {
@@ -142,7 +140,7 @@ function spawnServe(paths: DaemonPaths, options: StartDaemonOptions) {
       ],
       {
         detached: true,
-        env: options.env ?? process.env,
+        env: process.env,
         stdio: ['ignore', log, log],
       }
     );

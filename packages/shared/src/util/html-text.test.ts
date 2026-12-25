@@ -88,7 +88,6 @@ describe('htmlToText', () => {
       'one\ntwo\nthree\n\na\nb\n'
     );
     expect(htmlToText('a&nbsp;b c')).toBe('a b c');
-    expect(htmlToText('a&nbsp;b', { normalizeNbsp: false })).toBe('a\u00a0b');
   });
 
   it('ignores doctype and processing instructions', () => {

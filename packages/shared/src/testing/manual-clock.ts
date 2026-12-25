@@ -59,7 +59,6 @@ export class ManualClock implements Clock {
       if (!next) break;
       this.currentTime = next.deadline;
       this.timers.delete(next.id);
-      if (!next.active) continue;
       next.active = false;
       next.callback();
       await flushMicrotasks();
@@ -83,11 +82,6 @@ export class ManualClock implements Clock {
     }
   }
 
-  clear(): void {
-    for (const timer of this.timers.values()) timer.active = false;
-    this.timers.clear();
-  }
-
   private nextDueTimer(targetTime: number): ManualTimer | undefined {
     const timer = this.nextTimer();
     return timer && timer.deadline <= targetTime ? timer : undefined;
@@ -96,7 +90,6 @@ export class ManualClock implements Clock {
   private nextTimer(): ManualTimer | undefined {
     let next: ManualTimer | undefined;
     for (const timer of this.timers.values()) {
-      if (!timer.active) continue;
       if (
         !next ||
         timer.deadline < next.deadline ||

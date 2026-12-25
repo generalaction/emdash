@@ -80,7 +80,7 @@ type Attachment = {
   establishedSettled: boolean;
   attempt: object | null;
   attemptAbort: AbortController | null;
-  attachId: string | undefined;
+  attachId: string;
 };
 
 export type Connection = {
@@ -243,13 +243,7 @@ export function connect(transport: WireTransport, options: ConnectOptions = {}):
       // the new peer; re-establishing it here would double-attach the topic.
       // Any other unsettled attach was addressed to the old peer, so a fresh
       // attempt supersedes it.
-      if (
-        !entry.establishedSettled &&
-        entry.attachId !== undefined &&
-        flushed.has(entry.attachId)
-      ) {
-        continue;
-      }
+      if (!entry.establishedSettled && flushed.has(entry.attachId)) continue;
       entry.established = establishAttachment(topic, entry, true);
     }
   });
@@ -573,11 +567,7 @@ export function connect(transport: WireTransport, options: ConnectOptions = {}):
         current.attemptAbort?.abort(new WireError('CANCELLED', 'Wire attach cancelled'));
         current.attemptAbort = null;
         try {
-          transport.post({
-            kind: 'detach',
-            topic,
-            ...(current.attachId === undefined ? {} : { attachId: current.attachId }),
-          });
+          transport.post({ kind: 'detach', topic, attachId: current.attachId });
         } catch {
           // The peer may already be disconnected; local teardown is complete.
         }
@@ -611,11 +601,7 @@ export function connect(transport: WireTransport, options: ConnectOptions = {}):
       for (const [topic, entry] of attachments) {
         entry.attemptAbort?.abort(new WireError('DISCONNECTED', 'Wire connection disposed'));
         try {
-          transport.post({
-            kind: 'detach',
-            topic,
-            ...(entry.attachId === undefined ? {} : { attachId: entry.attachId }),
-          });
+          transport.post({ kind: 'detach', topic, attachId: entry.attachId });
         } catch {
           // The underlying transport may already be disconnected.
         }
@@ -678,7 +664,7 @@ export function connect(transport: WireTransport, options: ConnectOptions = {}):
       establishedSettled: true,
       attempt: null,
       attemptAbort: null,
-      attachId: undefined,
+      attachId: '',
     };
     attachments.set(topic, created);
     created.established = establishAttachment(topic, created, false);
@@ -700,13 +686,11 @@ export function connect(transport: WireTransport, options: ConnectOptions = {}):
     entry.attachId = id;
     // A superseded in-flight attach was addressed to a previous peer; drop it
     // so a stale late result can never win over this attempt.
-    if (staleAttachId !== undefined) {
-      const stale = pending.get(staleAttachId);
-      if (stale) {
-        pending.delete(staleAttachId);
-        stale.cleanup();
-        stale.reject(new WireError('DISCONNECTED', 'Wire attach superseded by reconnect'));
-      }
+    const stale = pending.get(staleAttachId);
+    if (stale) {
+      pending.delete(staleAttachId);
+      stale.cleanup();
+      stale.reject(new WireError('DISCONNECTED', 'Wire attach superseded by reconnect'));
     }
     const established = request(
       { kind: 'attach', id, topic },

@@ -18,7 +18,6 @@ export type StopDaemonError = {
 export type StopDaemonOptions = {
   socketPath?: string;
   timeoutMs?: number;
-  retryMs?: number;
   signaler?: ProcessSignaler;
   readCommand?: ReadDaemonCommand;
   probe?: (
@@ -82,7 +81,6 @@ async function waitForStopped(
   options: StopDaemonOptions,
   deadline: number
 ): Promise<Result<void, StopDaemonError>> {
-  const retryMs = options.retryMs ?? 50;
   const sleep = options.sleep ?? defaultSleep;
 
   while (Date.now() <= deadline) {
@@ -92,7 +90,7 @@ async function waitForStopped(
     if (!isProcessAlive(pid, signaler) && !health.success) {
       return ok();
     }
-    await sleep(Math.min(retryMs, Math.max(0, deadline - Date.now())));
+    await sleep(Math.min(50, Math.max(0, deadline - Date.now())));
   }
 
   return err({ type: 'timeout', message: `Timed out stopping workspace daemon pid ${pid}` });

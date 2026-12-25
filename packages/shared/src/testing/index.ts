@@ -1,7 +1,7 @@
 export { deferred, type Deferred } from './deferred';
 export { createManualClock, ManualClock } from './manual-clock';
 export { createStubLogger, type StubLogCall } from './stub-logger';
-export { waitFor, type WaitForOptions } from './wait-for';
+export { waitFor } from './wait-for';
 export {
   GROWTH_TEST_TIMEOUT_MS,
   LINEAR_GROWTH_LIMIT,

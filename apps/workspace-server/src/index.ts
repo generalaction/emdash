@@ -78,12 +78,7 @@ async function serve(config: WorkspaceServerConfig, logger: Logger): Promise<Dis
     const handle = await serveSocket(controller, { socketPath: config.serve.path });
     scope.add(() => handle.dispose());
     const paths = daemonPaths(handle.socketPath);
-    try {
-      await writePidFile(paths.pidPath);
-    } catch (error) {
-      await scope.dispose();
-      throw error;
-    }
+    await writePidFile(paths.pidPath);
     writeStderrLine(`workspace-server wire socket listening at ${handle.socketPath}`);
     return {
       async dispose() {

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { releaseMetadataOutput, type ReleaseChannel } from './package-helpers.ts';
+import { isRecord, releaseMetadataOutput, type ReleaseChannel } from './package-helpers.ts';
 
 const appDirectory = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -26,10 +26,6 @@ async function main(): Promise<void> {
 function parseReleaseChannel(value: string): ReleaseChannel {
   if (value === 'stable' || value === 'canary') return value;
   throw new Error(`Invalid workspace-server release channel '${value}'`);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
 }
 
 void main().catch((error: unknown) => {

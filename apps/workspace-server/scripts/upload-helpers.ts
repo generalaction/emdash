@@ -2,7 +2,6 @@ import {
   channelPointerPath,
   releaseChannelSchema,
   releaseVersionSchema,
-  type ChannelPointer,
   type ReleaseChannel,
 } from '@emdash/core/workspace-server';
 import {
@@ -159,17 +158,6 @@ export function cacheControlForObjectKey(key: string): string {
   }
   validateReleaseVersion(relativeKey.slice(0, separatorIndex));
   return immutableCacheControl;
-}
-
-export function assertPointerVersionPublishedInRun(
-  pointer: ChannelPointer,
-  publishedVersions: ReadonlySet<string>
-): void {
-  if (!publishedVersions.has(pointer.artifactVersion)) {
-    throw new Error(
-      `Refusing to publish channel pointer for workspace-server ${pointer.artifactVersion}: version was not published in this run`
-    );
-  }
 }
 
 export function parseArtifactChecksum(contents: string, expectedArchiveName: string): string {

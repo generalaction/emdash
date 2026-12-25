@@ -533,6 +533,11 @@ describe('IP and MAC addresses', () => {
       JSON.stringify({ mac: 'x\naa:bb:cc:dd:ee:ff', ip: '\u000b10.0.0.1' }),
       '{"mac":"x\\n[REDACTED_MAC]","ip":"\\u000b[REDACTED_IP]"}',
     ],
+    [
+      'IPv4 after an escaped form feed or backspace',
+      JSON.stringify({ a: '\f10.0.0.1', b: '\b10.0.0.2' }),
+      '{"a":"\\f[REDACTED_IP]","b":"\\b[REDACTED_IP]"}',
+    ],
     // Unbracketed ports, as Node's net.connect errors print them.
     [
       'full form with a port',

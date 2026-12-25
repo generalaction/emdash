@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { parsePackageTarget } from './package-helpers';
 import {
   artifactVersionFromArchiveName,
-  assertPointerVersionPublishedInRun,
   cacheControlForObjectKey,
   channelPointerObjectKey,
   channelPointerUrl,
@@ -119,14 +118,6 @@ describe('workspace-server R2 upload helpers', () => {
       channelPointerObjectKey('canary', 2),
       channelPointerObjectKey('stable', 2),
     ]);
-  });
-
-  it('only permits pointers to versions published in the current run', () => {
-    const pointer = { artifactVersion: '1.2.3', protocolVersion: '2.0.0' };
-    expect(() => assertPointerVersionPublishedInRun(pointer, new Set(['1.2.3']))).not.toThrow();
-    expect(() => assertPointerVersionPublishedInRun(pointer, new Set(['1.2.2']))).toThrow(
-      /version was not published in this run/
-    );
   });
 
   it('parses checksum sidecars and verifies their filename', () => {

@@ -47,11 +47,9 @@ export function abortableWait<T>(
   return new Promise<T>((resolve, reject) => {
     let settled = false;
     let cleanup: (() => void) | void;
-    let cleanupRan = false;
 
     const runCleanup = (): void => {
-      if (cleanupRan || !cleanup) return;
-      cleanupRan = true;
+      if (!cleanup) return;
       cleanup();
     };
 

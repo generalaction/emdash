@@ -172,7 +172,7 @@ class ScopeImpl implements Scope {
       return cancelledRun(
         label,
         this.data.clock.now(),
-        this.abortReason() ?? new Error('Scope is closed')
+        this.signal.reason ?? new Error('Scope is closed')
       );
     }
 
@@ -195,7 +195,7 @@ class ScopeImpl implements Scope {
   dispose(reason?: unknown): Promise<void> {
     if (this.data.disposePromise) return this.data.disposePromise;
     this.data.state = 'closing';
-    this.abort(reason ?? new Error('Scope disposed'));
+    this.data.controller.abort(reason ?? new Error('Scope disposed'));
     this.data.disposePromise = this.disposeAll().finally(() => {
       this.data.state = 'closed';
     });
@@ -208,10 +208,10 @@ class ScopeImpl implements Scope {
     const runs = [...this.data.runs];
 
     for (const run of runs) {
-      run.cancel(this.abortReason());
+      run.cancel(this.signal.reason);
     }
 
-    const childDisposals = children.map((child) => child.dispose(this.abortReason()));
+    const childDisposals = children.map((child) => child.dispose(this.signal.reason));
     await Promise.all(childDisposals);
     await Promise.all(runs.map((run) => run.exit));
 
@@ -220,14 +220,6 @@ class ScopeImpl implements Scope {
       if (!cleanup) continue;
       await this.runCleanup(cleanup);
     }
-  }
-
-  private abort(reason: unknown): void {
-    if (!this.data.controller.signal.aborted) this.data.controller.abort(reason);
-  }
-
-  private abortReason(): unknown {
-    return this.data.controller.signal.reason;
   }
 
   private async runCleanup(cleanup: ScopeCleanup): Promise<void> {
@@ -245,7 +237,7 @@ class ScopeImpl implements Scope {
 
 class RunImpl<A> implements Run<A> {
   readonly controller = new AbortController();
-  private readonly exitPromise: Promise<RunExit<A>>;
+  readonly exit: Promise<RunExit<A>>;
   private resolveExit!: (exit: RunExit<A>) => void;
 
   constructor(
@@ -254,17 +246,13 @@ class RunImpl<A> implements Run<A> {
     private readonly logger: Logger,
     private readonly onFailure: 'report' | 'close-scope'
   ) {
-    this.exitPromise = new Promise<RunExit<A>>((resolve) => {
+    this.exit = new Promise<RunExit<A>>((resolve) => {
       this.resolveExit = resolve;
     });
   }
 
   get signal(): AbortSignal {
     return this.controller.signal;
-  }
-
-  get exit(): Promise<RunExit<A>> {
-    return this.exitPromise;
   }
 
   start(
@@ -275,14 +263,14 @@ class RunImpl<A> implements Run<A> {
       let exit: RunExit<A>;
       try {
         await Promise.resolve();
-        if (this.signal.aborted) throw cancellationError(this.cancelReason());
+        if (this.signal.aborted) throw cancellationError(this.signal.reason);
         const value = await operation(this.signal);
         exit = this.signal.aborted
-          ? { kind: 'cancelled', reason: this.cancelReason() }
+          ? { kind: 'cancelled', reason: this.signal.reason }
           : { kind: 'success', value };
       } catch (error) {
         exit = this.signal.aborted
-          ? { kind: 'cancelled', reason: this.cancelReason() }
+          ? { kind: 'cancelled', reason: this.signal.reason }
           : { kind: 'failure', error };
       }
 
@@ -293,7 +281,7 @@ class RunImpl<A> implements Run<A> {
   }
 
   cancel(reason: unknown = new Error('Run cancelled')): void {
-    if (!this.signal.aborted) this.controller.abort(reason);
+    this.controller.abort(reason);
   }
 
   async value(): Promise<A> {
@@ -306,10 +294,6 @@ class RunImpl<A> implements Run<A> {
       case 'cancelled':
         throw cancellationError(exit.reason);
     }
-  }
-
-  private cancelReason(): unknown {
-    return this.signal.reason;
   }
 
   private reportFailure(error: unknown): void {

@@ -107,21 +107,10 @@ class LifecycleCellImpl<
         ? (_key, value, context, signal) => options.interrupt!(value, context, signal)
         : undefined,
       stop: (_key, value, context, scope, signal) => options.stop(value, context, scope, signal),
-      onStateChanged: options.onStateChanged
-        ? (change) =>
-            options.onStateChanged!({ previous: change.previous, current: change.current })
-        : undefined,
-      onObserverError: options.onObserverError
-        ? ({ error, change }) =>
-            options.onObserverError!({
-              error,
-              change: { previous: change.previous, current: change.current },
-            })
-        : undefined,
+      onStateChanged: options.onStateChanged,
+      onObserverError: options.onObserverError,
       drainTimeoutMs: options.drainTimeoutMs,
-      onLeaseDrainTimeout: options.onLeaseDrainTimeout
-        ? ({ leaseCount, timeoutMs }) => options.onLeaseDrainTimeout!({ leaseCount, timeoutMs })
-        : undefined,
+      onLeaseDrainTimeout: options.onLeaseDrainTimeout,
     });
   }
 
@@ -169,9 +158,7 @@ class LifecycleCellImpl<
   }
 
   onStateChanged(observer: LifecycleCellObserver<Value, StartError, StopError>): Unsubscribe {
-    return this.registry.onStateChanged((change) =>
-      observer({ previous: change.previous, current: change.current })
-    );
+    return this.registry.onStateChanged(observer);
   }
 }
 
