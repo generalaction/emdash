@@ -432,10 +432,7 @@ export function CollectionView<T>(props: CollectionViewProps<T>) {
     className,
   } = props;
 
-  const template = React.useMemo(
-    () => (columns !== undefined ? columns.map((column) => column.width).join(' ') : ''),
-    [columns]
-  );
+  const template = columns?.map((column) => column.width).join(' ') ?? '';
   const listItems = React.useMemo(() => (items !== undefined ? Array.from(items) : []), [items]);
 
   if ((view === undefined) === (items === undefined)) {
@@ -452,13 +449,10 @@ export function CollectionView<T>(props: CollectionViewProps<T>) {
   }
 
   const estimate = estimateSize ?? DENSITY_ESTIMATE[density];
-  // ListViewRoot spreads onto its div; typed via Record because HTMLAttributes
-  // does not model data-* props on components.
-  const rootDataProps: Record<string, string> = { 'data-density': density };
 
   if (layout === 'grouped' && view !== undefined) {
     return (
-      <div className={cx(styles.wrapperGrouped, className)} {...rootDataProps}>
+      <div className={cx(styles.wrapperGrouped, className)} data-density={density}>
         {toolbar}
         <GroupedStateBody
           view={view}
@@ -479,7 +473,7 @@ export function CollectionView<T>(props: CollectionViewProps<T>) {
   }
 
   return (
-    <div className={cx(styles.wrapper, className)} {...rootDataProps}>
+    <div className={cx(styles.wrapper, className)} data-density={density}>
       {toolbar}
       <ListView className={styles.root}>
         <ListView.Body>

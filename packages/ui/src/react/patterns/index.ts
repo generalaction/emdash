@@ -94,10 +94,8 @@ export type {
 export { PageLayout } from './page-layout';
 export type {
   PageLayoutProps,
-  PageSidebarProps,
   PageContentProps,
   PageNavItem,
-  PageNavDivider,
   PageNavSection,
   PageSidebarMenuItem,
   PageSidebarMenuProps,
