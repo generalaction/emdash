@@ -163,7 +163,7 @@ export class SessionManager {
       onSubagentChanged: (record, sessionId) =>
         this.publishSubagent(record.input.conversationId, sessionId),
       onRecordClosed: (record) => {
-        if (!record.conversation.isCurrentRecord(record)) return;
+        if (record.disposed || !record.conversation.isCurrentRecord(record)) return;
         void this.stop(
           record.input.conversationId,
           record.cell.sessionGone ? 'session-gone' : 'process-exited'
