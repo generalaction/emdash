@@ -193,21 +193,6 @@ export type TelemetryEventProperties = {
     interval_ms: number;
   };
 
-  $exception: {
-    $exception_message: string;
-    $exception_type: string;
-    $exception_stack_trace_raw: string;
-    $exception_fingerprint?: string;
-    severity?: 'low' | 'medium' | 'high' | 'critical';
-    component?: string;
-    action?: string;
-    user_action?: string;
-    operation?: string;
-    endpoint?: string;
-    session_errors?: number;
-    error_timestamp?: string;
-    error_type?: string;
-  };
   error: { error_type: string; scope: string };
 };
 
@@ -235,7 +220,6 @@ export interface TelemetryService {
     event: E,
     properties?: TelemetryProperties<E> | Record<string, unknown>
   ): void;
-  captureException(error: Error | unknown, additionalProperties?: Record<string, unknown>): void;
   getTelemetryStatus(): TelemetryStatus;
   setTelemetryEnabledViaUser(enabled: boolean): void;
   getFeatureFlags(): Record<string, boolean>;

@@ -27,7 +27,7 @@ async function getSession(service: EmdashAccountService, logger: Logger) {
   const result = await service.getSession();
   if (!result.success) {
     logger.error('Failed to get account session', { error: result.error });
-    return { user: null, isSignedIn: false, hasAccount: false };
+    throw new Error(result.error.message);
   }
   return result.data;
 }
@@ -49,7 +49,13 @@ async function signIn(
   }
 
   dependencies.telemetry.capture('user_signed_in');
-  return { success: true, user: result.data.user };
+  const { user, providerTokenWarning } = result.data;
+  if (providerTokenWarning) {
+    dependencies.logger.warn('Signed in, but the provider account was not connected', {
+      reason: providerTokenWarning,
+    });
+  }
+  return { success: true, user, ...(providerTokenWarning ? { providerTokenWarning } : {}) };
 }
 
 async function linkProviderAccount(

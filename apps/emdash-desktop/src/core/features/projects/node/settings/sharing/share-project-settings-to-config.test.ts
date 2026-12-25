@@ -367,7 +367,7 @@ describe('shareProjectSettingsToConfig', () => {
     expect(fileSystem.writeText).not.toHaveBeenCalled();
   });
 
-  it('includes task worktrees from git branch discovery, not only active workspaces', async () => {
+  it('shares to a task worktree found through git', async () => {
     const findTaskWorktree = vi.fn().mockResolvedValue('/external/worktrees/task-one');
     const projectFs = createMemoryFileSystem();
     const project = projectFixture(projectFs, {
@@ -400,11 +400,13 @@ describe('shareProjectSettingsToConfig', () => {
           }),
         }),
       });
-    const targets = getProjectSettingsWriteTargets(
-      await resolveAllProjectSettingsTargets(db, workspaceIdentity, project as never)
+    const resolved = await resolveAllProjectSettingsTargets(
+      db,
+      workspaceIdentity,
+      project as never
     );
 
-    expect(targets).toEqual([
+    expect(getProjectSettingsWriteTargets(resolved)).toEqual([
       {
         type: 'project',
         label: 'Repo Name',
@@ -420,6 +422,16 @@ describe('shareProjectSettingsToConfig', () => {
       },
     ]);
     expect(findTaskWorktree).toHaveBeenCalledWith('refs/heads/emdash/task-one');
+
+    const target = resolved[1]!;
+    expect(nativePathFromHost(target.files.root)).toBe('/external/worktrees/task-one');
+    const shared = await shareProjectSettingsToConfig(target, ['scripts.run'], {
+      scripts: { run: 'pnpm dev' },
+    });
+    expect(shared.success).toBe(true);
+    expect(
+      JSON.parse(projectFs.content('/external/worktrees/task-one/.emdash.json') ?? '{}')
+    ).toMatchObject({ scripts: { run: 'pnpm dev' } });
   });
 
   it('excludes task targets that use the project root working directory', async () => {

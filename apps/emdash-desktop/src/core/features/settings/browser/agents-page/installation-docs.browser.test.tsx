@@ -23,6 +23,7 @@ vi.mock('@emdash/ui/react/primitives', async () => {
     createElement('div', null, children);
 
   return {
+    Button: Container,
     Field: { Root: Container },
     Label: Container,
     MicroLabel: Container,

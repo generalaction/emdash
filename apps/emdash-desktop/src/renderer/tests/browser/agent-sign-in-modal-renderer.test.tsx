@@ -17,6 +17,7 @@ import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { cleanup, render } from 'vitest-browser-react';
 import { userEvent } from 'vitest/browser';
 import { agentsContract } from '@core/features/agents/api';
+import { AcpAuthLoginBinding } from '@core/features/agents/api/browser/auth-login-binding';
 import { confirmOpenExternalLink } from '@core/features/workbench/api/browser/open-external-link';
 import { COMMAND_CATALOG } from '@core/manifests/shared/command-catalog';
 import { detectPlatformContext } from '@core/primitives/keybindings/api';
@@ -121,6 +122,8 @@ async function openSignIn(early: AuthStatusModelState[] = []) {
     await wire.dispose();
     await auth.dispose();
   });
+  const createBinding = vi.spyOn(AcpAuthLoginBinding, 'create');
+  onTestFinished(() => createBinding.mockRestore());
   const view = await renderModals();
   const settled = vi.fn();
   void modalStore
@@ -134,14 +137,30 @@ async function openSignIn(early: AuthStatusModelState[] = []) {
   if (early.length > 0) return { view, settled, publishLink: async () => {} };
   await expect.element(view.getByText('Sign in to Codex')).toBeInTheDocument();
   await expect.element(view.getByText('Starting sign-in terminal...')).not.toBeInTheDocument();
+  const binding = await createBinding.mock.results[0]!.value;
   return {
     view,
     settled,
+    /** Resolves once the link is in the login state the dialog reacts to. */
     async publishLink() {
       list.set(agents(signingIn(link)));
-      await new Promise(requestAnimationFrame);
+      await vi.waitFor(() => expect(binding.status.current().login?.pendingUrl).toEqual(link));
     },
   };
+}
+
+/**
+ * Pauses the close animation of dialogs until the returned function is called. It takes 100 ms,
+ * which a slow machine can use up before the test looks at the closing dialog.
+ */
+function holdCloseAnimation() {
+  const style = document.createElement('style');
+  style.textContent =
+    '[data-slot="dialog-content"][data-closed] { animation-play-state: paused !important; }';
+  document.head.append(style);
+  const release = () => style.remove();
+  onTestFinished(release);
+  return release;
 }
 
 /** After the animations settle: no entries, nothing visible, and clicks reach the app again. */
@@ -174,9 +193,14 @@ it.each(Object.keys(dismissals) as Array<keyof typeof dismissals>)(
   'sign-in closed by %s offers no link that arrives during the close animation',
   async (how) => {
     const { view, publishLink } = await openSignIn();
+    const finishClosing = holdCloseAnimation();
+    const closingSignIn = [expect.objectContaining({ id: 'agentSignInModal', closing: true })];
     await dismissals[how](view);
-    expect(modalStore.stack.map((entry) => entry.closing)).toEqual([true]);
+    expect(modalStore.stack).toEqual(closingSignIn);
     await publishLink();
+    expect(opened).not.toContain(CONFIRM);
+    expect(modalStore.stack).toEqual(closingSignIn);
+    finishClosing();
     await expectSettled();
     expect(opened).not.toContain(CONFIRM);
   }
