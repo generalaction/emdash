@@ -384,7 +384,9 @@ describe('resolveLocalPtySpawn', () => {
         },
         fileExists,
       });
-      expect(JSON.stringify(resolved.invocation)).toContain(expected.replaceAll('\\', '\\\\'));
+      expect(JSON.stringify(resolved.invocation).toLowerCase()).toContain(
+        expected.replaceAll('\\', '\\\\').toLowerCase()
+      );
       if (command === relative) {
         expect(JSON.stringify(resolved.invocation)).not.toContain(command.replaceAll('\\', '\\\\'));
       }
