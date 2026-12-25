@@ -1,5 +1,5 @@
 import { err, ok } from '@emdash/shared';
-import { noopLogger } from '@emdash/shared/logger';
+import { noopLogger, type Logger } from '@emdash/shared/logger';
 import { createManualClock, deferred, type ManualClock } from '@emdash/shared/testing';
 import { ReplicaLog } from '@emdash/wire/live';
 import { defineContract } from '@emdash/wire/rpc';
@@ -48,6 +48,7 @@ function createRuntime(
     command?: string;
     args?: string[];
     releaseGitCredentialChannel?: (nonce: string) => Promise<void>;
+    logger?: Logger;
   } = {}
 ) {
   const spawner = new FakePtySpawner();
@@ -97,7 +98,7 @@ function createRuntime(
     lifecycle: options.lifecycle,
     spillPrompt: options.spillPrompt,
     releaseGitCredentialChannel: options.releaseGitCredentialChannel,
-    logger: noopLogger,
+    logger: options.logger ?? noopLogger,
   });
   return { runtime, spawner, agentHost, exec };
 }
@@ -117,6 +118,26 @@ function startInput(overrides: Partial<TuiAgentStartInput> = {}): TuiAgentStartI
 }
 
 describe('TuiAgentsRuntime', () => {
+  it('logs a tmux listing failure while stopping a session', async () => {
+    const warn = vi.fn();
+    const exec = vi
+      .fn()
+      .mockResolvedValueOnce({ stdout: '', stderr: '' })
+      .mockRejectedValueOnce(Object.assign(new Error('permission denied'), { code: 'EACCES' }));
+    const { runtime } = createRuntime({
+      exec: { exec },
+      logger: { ...noopLogger, warn },
+    });
+    await runtime.startSession(startInput({ tmux: { identity: 'conversation-1' } }));
+
+    await expect(runtime.stopSession('conversation-1')).resolves.toMatchObject({ success: true });
+    expect(warn).toHaveBeenCalledWith(
+      'TuiAgentsRuntime: tmux kill failed',
+      expect.objectContaining({ conversationId: 'conversation-1' })
+    );
+    await runtime.dispose();
+  });
+
   it('cancels a queued start when disposed while the preceding launch is in flight', async () => {
     const spillStarted = deferred<void>();
     const finishSpill = deferred<PromptSpillResult>();
@@ -579,6 +600,19 @@ describe('TuiAgentsRuntime', () => {
       'source ~/.profile\ncase $? in 0) ;; *) exit $? ;; esac\nagent run'
     );
     expect(invocation.argv[1]).toContain('hello world');
+  });
+
+  it('publishes tmux-backed sessions with tmux state', async () => {
+    const { runtime } = createRuntime();
+    const input = startInput({ tmux: { identity: 'project:task:conversation-1' } });
+    try {
+      await expect(runtime.startSession(input)).resolves.toMatchObject({ success: true });
+      expect(peek(runtime.sessionsLiveModel.get(undefined)!.states.list)).toMatchObject({
+        'conversation-1': { tmux: true },
+      });
+    } finally {
+      await runtime.dispose();
+    }
   });
 
   it('resolves a readable metadata-backed tmux session from its stable identity', async () => {

@@ -1,6 +1,6 @@
 import { createScope } from '@emdash/shared/concurrency';
 import { noopLogger } from '@emdash/shared/logger';
-import { createManualClock } from '@emdash/shared/testing';
+import { createManualClock, deferred } from '@emdash/shared/testing';
 import { describe, expect, it, vi } from 'vitest';
 import type { IExecutionContext } from '#primitives/exec/api';
 import { LOCAL_HOST_REF } from '#primitives/host/api';
@@ -73,6 +73,63 @@ class FakeShellResolver implements TerminalShellResolver {
 }
 
 describe('TerminalsRuntime', () => {
+  it('does not create a shell after the runtime scope closes during startup', async () => {
+    const spawner = new FakePtySpawner();
+    const scope = createScope({ label: 'test-terminals-start-after-dispose' });
+    const entered = deferred<void>();
+    const release = deferred<void>();
+    const runtime = new TerminalsRuntime({
+      spawner,
+      scope,
+      userEnv: async () => {
+        entered.resolve();
+        await release.promise;
+        return testUserEnv();
+      },
+    });
+    const key = { workspace: testWorkspace(), id: 'terminal-1' };
+
+    const starting = runtime.start({ key, spec: { cwd: '/repo', env: {} } });
+    await entered.promise;
+    const disposing = scope.dispose();
+    release.resolve();
+    await disposing;
+
+    await expect(starting).resolves.toMatchObject({ success: false });
+    expect(spawner.processes).toHaveLength(0);
+  });
+
+  it('kills a terminal whose start is still waiting for the user environment', async () => {
+    const spawner = new FakePtySpawner();
+    const scope = createScope({ label: 'test-terminals-kill-during-start' });
+    const entered = deferred<void>();
+    const release = deferred<void>();
+    const runtime = new TerminalsRuntime({
+      spawner,
+      scope,
+      userEnv: async () => {
+        entered.resolve();
+        await release.promise;
+        return testUserEnv();
+      },
+    });
+    const key = { workspace: testWorkspace(), id: 'terminal-1' };
+
+    const starting = runtime.start({ key, spec: { cwd: '/repo', env: {} } });
+    await entered.promise;
+    const killing = runtime.kill(key);
+    release.resolve();
+
+    await expect(starting).resolves.toMatchObject({ success: true });
+    await expect(killing).resolves.toMatchObject({ success: true });
+    expect(spawner.processes).toHaveLength(1);
+    expect(spawner.processes[0]!.killCount).toBe(1);
+    expect(runtime.sendInput(key, 'still alive?')).toMatchObject({
+      success: false,
+      error: { type: 'not-found' },
+    });
+  });
+
   it('builds PTY env from the injected user env, not the worker process env', async () => {
     const previousElectronRunAsNode = process.env.ELECTRON_RUN_AS_NODE;
     const previousNodeEnv = process.env.NODE_ENV;

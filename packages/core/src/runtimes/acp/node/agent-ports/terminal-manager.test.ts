@@ -18,13 +18,15 @@ async function createTerminal(
   host: FakeAcpProcessHost,
   conversationId: string,
   command = 'echo',
-  proc?: FakeAcpTerminalProcess
+  proc?: FakeAcpTerminalProcess,
+  outputByteLimit?: number
 ): Promise<string> {
   if (proc) host.nextTerminal = proc;
   return manager.create(conversationId, {
     command: { kind: 'argv', command, args: [] },
     env: {},
     cwd: '/tmp',
+    ...(outputByteLimit === undefined ? {} : { outputByteLimit }),
   });
 }
 
@@ -87,6 +89,34 @@ describe('AgentTerminalManager.create()', () => {
       chunk: 'hello',
       truncated: false,
     });
+  });
+
+  it('interleaved stderr does not corrupt split multibyte stdout', async () => {
+    const { host, manager } = makeManager();
+    const proc = new FakeAcpTerminalProcess();
+    const terminalId = await createTerminal(manager, host, 'conv-1', 'cat', proc);
+
+    proc.stdout.push(Buffer.from('e282', 'hex'));
+    proc.stderr.push(Buffer.from('e'));
+    proc.stdout.push(Buffer.from('ac', 'hex'));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    proc.triggerExit({ exitCode: 0, signal: null });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    expect(manager.get(terminalId)!.outputSnapshot().output).toContain('€');
+    expect(manager.get(terminalId)!.outputSnapshot().output).not.toContain('\ufffd');
+  });
+
+  it('truncates a single chunk larger than the output limit', async () => {
+    const { host, manager } = makeManager();
+    const proc = new FakeAcpTerminalProcess();
+    const terminalId = await createTerminal(manager, host, 'conv-1', 'cat', proc, 10);
+
+    proc.pushOutput('1234567890123456789012345');
+
+    const output = manager.get(terminalId)!.outputSnapshot();
+    expect(Buffer.byteLength(output.output)).toBeLessThanOrEqual(10);
+    expect(output.truncated).toBe(true);
   });
 
   it('emits onTerminalExit when process exits', async () => {
@@ -198,6 +228,19 @@ describe('AgentTerminalManager.release()', () => {
     expect(recording.terminalReleased[0]).toMatchObject({ conversationId: 'conv-1', terminalId });
     expect(manager.get(terminalId)).toBeUndefined();
     expect(manager.listByConversation('conv-1')).toHaveLength(0);
+  });
+
+  it('settles a pending waitForExit when the released process exits', async () => {
+    const { host, manager } = makeManager();
+    const proc = new FakeAcpTerminalProcess();
+    const terminalId = await createTerminal(manager, host, 'conv-1', 'echo', proc);
+    const terminal = manager.get(terminalId)!;
+    const waiting = terminal.waitForExit();
+
+    await manager.release(terminalId);
+    proc.triggerExit({ exitCode: 0, signal: null });
+
+    await expect(waiting).resolves.toEqual({ exitCode: 0, signal: null });
   });
 
   it('is a no-op for unknown id', async () => {

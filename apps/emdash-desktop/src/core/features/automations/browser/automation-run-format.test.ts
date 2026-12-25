@@ -30,6 +30,18 @@ describe('formatAutomationError', () => {
     ).toBe('Host disconnected');
   });
 
+  it('workspace-not-supported keeps the specific reason', () => {
+    const message = 'The project repository has no git remotes; worktree automations need one.';
+    expect(formatAutomationError({ type: 'workspace-not-supported', message })).toBe(message);
+  });
+
+  it('workspace-not-found keeps the specific reason', () => {
+    const message = 'The selected workspace has no path.';
+    expect(
+      formatAutomationError({ type: 'workspace-not-found', workspaceId: 'workspace-1', message })
+    ).toBe(message);
+  });
+
   it('keeps the legacy local cron validation mapping', () => {
     expect(formatAutomationError(new Error('cron_invalid'))).toBe('Enter a valid schedule');
   });

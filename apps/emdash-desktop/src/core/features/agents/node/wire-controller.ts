@@ -94,10 +94,6 @@ export function createAgentsWireController(options: CreateAgentsWireControllerOp
       },
       toError: toAgentOperationError,
     },
-    uninstall: ({ host, id, method }) =>
-      withHostRuntime(options.runtimes, host, () =>
-        agentOperations.uninstall(id as AgentProviderId, sshConnectionIdOf(host), method)
-      ),
     getSettings: ({ host, id }) =>
       withHostRuntime(options.runtimes, host, () => agentOperations.getSettings(id)),
     updateSettings: ({ host, id, config }) =>
@@ -131,10 +127,6 @@ export function createAgentsWireController(options: CreateAgentsWireControllerOp
           sshConnectionIdOf(host),
           runtime.hostDependencies
         )
-      ),
-    refreshLatestVersion: ({ host, id }) =>
-      withHostRuntime(options.runtimes, host, () =>
-        agentOperations.refreshLatestVersion(id as DependencyId, sshConnectionIdOf(host))
       ),
     probeAll: ({ host }) =>
       withHostRuntime(options.runtimes, host, (runtime) =>

@@ -42,6 +42,8 @@ describe('WorkspaceRegistrySyncService identity invariant', () => {
   let recordsHost: ReturnType<typeof expose<typeof workspaceRegistryContract.records>>;
   let projectConfigHost: ReturnType<typeof expose<typeof workspaceRegistryContract.projectConfig>>;
   let wire: TestWire<typeof workspaceRegistryContract>;
+  let hostWire: (records: typeof recordsHost) => TestWire<typeof workspaceRegistryContract>;
+  let workspaceRegistryClient: unknown;
   let service: WorkspaceRegistrySyncService;
   let onError: ReturnType<typeof vi.fn<(context: string, error: unknown) => void>>;
 
@@ -55,31 +57,34 @@ describe('WorkspaceRegistrySyncService identity invariant', () => {
     const unused = () => {
       throw new Error('not exercised by the sync service');
     };
-    wire = createTestWire(
-      workspaceRegistryContract,
-      createController(workspaceRegistryContract, {
-        records: recordsHost,
-        projectConfig: projectConfigHost,
-        getProjectConfig: unused,
-        refreshProjectConfig: unused,
-        patchPersonalProjectConfig: unused,
-        importLegacyLifecycleSettings: unused,
-        createWorkspace: unused,
-        createWorktree: unused,
-        retryStep: unused,
-        runScript: unused,
-        activateWorkspace: unused,
-        deactivateWorkspace: unused,
-        deleteWorkspace: unused,
-        deleteWorktree: unused,
-        updateWorktree: unused,
-        measureUsage: unused,
-        refresh: unused,
-      } as never)
-    );
+    hostWire = (records) =>
+      createTestWire(
+        workspaceRegistryContract,
+        createController(workspaceRegistryContract, {
+          records,
+          projectConfig: projectConfigHost,
+          getProjectConfig: unused,
+          refreshProjectConfig: unused,
+          patchPersonalProjectConfig: unused,
+          importLegacyLifecycleSettings: unused,
+          createWorkspace: unused,
+          createWorktree: unused,
+          retryStep: unused,
+          runScript: unused,
+          activateWorkspace: unused,
+          deactivateWorkspace: unused,
+          deleteWorkspace: unused,
+          deleteWorktree: unused,
+          updateWorktree: unused,
+          measureUsage: unused,
+          refresh: unused,
+        } as never)
+      );
+    wire = hostWire(recordsHost);
+    workspaceRegistryClient = wire.client;
     onError = vi.fn();
     const broker = {
-      client: async () => ({ success: true, data: { workspaceRegistry: wire.client } }),
+      client: async () => ({ success: true, data: { workspaceRegistry: workspaceRegistryClient } }),
     } as unknown as RuntimeBroker;
     service = new WorkspaceRegistrySyncService({ db: fixture.db, runtimes: broker, onError });
   });
@@ -90,6 +95,32 @@ describe('WorkspaceRegistrySyncService identity invariant', () => {
     await projectConfigHost.dispose();
     await wire.dispose();
     fixture.close();
+  });
+
+  it('ignores an error snapshot and keeps the mirrored workspaces', async () => {
+    const registry = createWorkspaceRegistry(fixture.db);
+    hostRecords.set({ 'host-id': hostRecord('host-id', '/repo') });
+    await service.attachHost(LOCAL_HOST_REF);
+    const before = registry.getLive('host-id');
+    expect(before).toBeDefined();
+    service.detachHost(LOCAL_HOST_REF);
+
+    const failing = expose(workspaceRegistryContract.records, {
+      list: () => {
+        throw new Error('Connection lost');
+      },
+    });
+    const failingWire = hostWire(failing);
+    workspaceRegistryClient = failingWire.client;
+    try {
+      await service.attachHost(LOCAL_HOST_REF);
+      expect(onError).toHaveBeenCalledWith('workspace registry snapshot sync', expect.anything());
+      expect(registry.getLive('host-id')).toEqual(before);
+    } finally {
+      service.detachHost(LOCAL_HOST_REF);
+      await failing.dispose();
+      await failingWire.dispose();
+    }
   });
 
   it('reports one diagnostic and stops a conflicting attachment without partial sync', async () => {

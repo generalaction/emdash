@@ -12,6 +12,7 @@ import {
 import { DIFF_EDITOR_BASE_OPTIONS } from '@core/features/editor/browser/monaco/editorConfig';
 import { installMonacoFacetBinder } from '@core/features/editor/browser/monaco/install-monaco-facet-binder';
 import { monacoBootstrap } from '@core/features/editor/browser/monaco/monaco-bootstrap';
+import { mountWhenMonacoReady } from '@core/features/editor/browser/monaco/mount-when-monaco-ready';
 import { openModal } from '@core/manifests/browser/modal-api';
 import { useTheme } from '@core/primitives/theme/browser';
 
@@ -199,11 +200,9 @@ export function StickyDiffEditor({
 
   const { effectiveTheme } = useTheme();
 
-  // Create editor once on mount, dispose on unmount.
-  // Monaco is guaranteed ready because monacoBootstrap.init() is awaited in main.tsx.
-  useEffect(() => {
-    const m = monacoBootstrap.getMonaco();
-    if (!m || !mountRef.current) return;
+  // Create the editor once per mount, as soon as Monaco has loaded; dispose on unmount.
+  const createEditor = (m: typeof monaco) => {
+    if (!mountRef.current) return;
 
     const editor = m.editor.createDiffEditor(mountRef.current, {
       ...DIFF_EDITOR_BASE_OPTIONS,
@@ -247,18 +246,20 @@ export function StickyDiffEditor({
       emptyModels.original = null;
       emptyModels.modified = null;
     };
-    // oxlint-disable-next-line react/exhaustive-deps
-  }, []);
+  };
+  // oxlint-disable-next-line react/exhaustive-deps
+  useEffect(() => mountWhenMonacoReady(createEditor), []);
 
-  // Sync diffStyle changes to the mounted editor.
+  // Sync diffStyle to the editor, including a change made while Monaco was still loading.
   useEffect(() => {
-    editorBox.get()?.updateOptions({ renderSideBySide: diffStyle === 'split' });
-  }, [diffStyle, editorBox]);
+    editor?.updateOptions({ renderSideBySide: diffStyle === 'split' });
+  }, [diffStyle, editor]);
 
-  // Sync global Monaco theme (affects all editor instances simultaneously).
+  // Sync global Monaco theme (affects all editor instances simultaneously). setTheme does
+  // nothing before Monaco has loaded, so this waits for the editor.
   useEffect(() => {
-    monacoBootstrap.setTheme(effectiveTheme);
-  }, [effectiveTheme]);
+    if (editor) monacoBootstrap.setTheme(effectiveTheme);
+  }, [effectiveTheme, editor]);
 
   const originalKey = original ? sideUri(original) : null;
   const modifiedKey = modified ? sideUri(modified) : null;

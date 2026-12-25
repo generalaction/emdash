@@ -24,7 +24,7 @@ export const builtinAutomationCatalog: BuiltinAutomationTemplate[] = [
     description:
       'Post a daily digest summarizing notable repository changes and risks from the previous day',
     icon: Mail,
-    defaultTrigger: { expr: '0 9 * * 1', tz: 'UTC' },
+    defaultTrigger: { expr: '0 9 * * *', tz: 'UTC' },
     defaultConversationConfig: {
       initialPrompt:
         'Create a concise daily digest of notable repository changes from the previous day. Highlight shipped work, risky changes, migrations, open blockers, and recommended follow-ups.',
