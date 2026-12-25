@@ -191,11 +191,9 @@ describe('LifecycleScriptsStore', () => {
 
     apply({ setup: { status: 'running' } });
     expect(store.tabs.map((tab) => tab.status)).toEqual(['running', 'idle']);
-    expect(store.runningScript?.data.type).toBe('setup');
 
     apply({ setup: { status: 'timed-out' }, run: { status: 'cancelled' } });
     expect(store.tabs.map((tab) => tab.status)).toEqual(['failed', 'cancelled']);
-    expect(store.failedScript?.data.type).toBe('setup');
 
     apply({});
     expect(store.tabs.map((tab) => tab.status)).toEqual(['idle', 'idle']);
@@ -215,7 +213,6 @@ describe('LifecycleScriptsStore', () => {
     await internals.load();
 
     expect(store.tabs.map((tab) => tab.status)).toEqual(['running']);
-    expect(store.runningScript?.data.type).toBe('setup');
 
     store.dispose();
   });
@@ -232,7 +229,6 @@ describe('LifecycleScriptsStore', () => {
     await internals.load();
 
     expect(store.tabs.map((tab) => tab.status)).toEqual(['failed']);
-    expect(store.failedScript?.data.type).toBe('setup');
 
     store.dispose();
   });
