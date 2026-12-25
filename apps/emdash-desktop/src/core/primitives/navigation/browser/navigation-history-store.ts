@@ -28,6 +28,15 @@ function flattenWithCursor(
   const survivingCursor = sourceIndices.findIndex((sourceIndex) => sourceIndex === oldIndex);
   if (survivingCursor !== -1) return { entries: flattened, index: survivingCursor };
 
+  let previous = -1;
+  for (let index = sourceIndices.length - 1; index >= 0; index--) {
+    if (sourceIndices[index]! < oldIndex) {
+      previous = index;
+      break;
+    }
+  }
+  if (previous !== -1) return { entries: flattened, index: previous };
+
   const next = sourceIndices.findIndex((sourceIndex) => sourceIndex > oldIndex);
   return {
     entries: flattened,

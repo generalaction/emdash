@@ -24,7 +24,12 @@ export function useOpenExternalLink(): OpenExternalLink | undefined {
 
 export function openInPageFragment(href: string): boolean {
   if (!href.startsWith('#') || typeof window === 'undefined') return false;
-  window.location.hash = href;
+  window.history.replaceState(window.history.state, '', href);
+  if (typeof document !== 'undefined') {
+    const targetId = decodeURIComponent(href.slice(1));
+    const target = document.getElementById(targetId) ?? document.getElementsByName(targetId)[0];
+    target?.scrollIntoView({ block: 'nearest' });
+  }
   return true;
 }
 

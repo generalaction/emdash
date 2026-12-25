@@ -97,12 +97,11 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
     | ((kind: string, args: Record<string, unknown>, config?: TabOpenOptions) => void)
     | null;
   private readonly _paneForTab: (id: string) => PaneStore<R> | undefined;
-  private readonly _paneForSingleMount: (kind: string, key: string) => PaneStore<R> | undefined;
   /**
-   * Returns true when a single-mount tab with this kind + resourceKey is open.
+   * Returns the pane where a single-mount tab with this kind + resourceKey is open.
    * Injected by PaneLayoutStore to scan every pane; defaults to this pane only.
    */
-  private readonly _isSingleMountOpen: (kind: string, key: string) => boolean;
+  private readonly _paneForSingleMount: (kind: string, key: string) => PaneStore<R> | undefined;
   private readonly _closedTabHistory: Array<{
     desc: TabDescriptor;
     index: number;
@@ -124,7 +123,6 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
       layoutOpener?: (kind: string, args: Record<string, unknown>, config?: TabOpenOptions) => void;
       paneForTab?: (id: string) => PaneStore<R> | undefined;
       paneForSingleMount?: (kind: string, key: string) => PaneStore<R> | undefined;
-      isSingleMountOpen?: (kind: string, key: string) => boolean;
       isViewActive?: () => boolean;
     }
   ) {
@@ -135,8 +133,6 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
     this._paneForSingleMount =
       opts?.paneForSingleMount ??
       ((kind, key) => (this.findSingleMountEntry(kind, key) ? this : undefined));
-    this._isSingleMountOpen =
-      opts?.isSingleMountOpen ?? ((kind, key) => !!this.findSingleMountEntry(kind, key));
     this._isViewActive = opts?.isViewActive ?? (() => false);
 
     makeObservable(this, {
@@ -616,7 +612,7 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
       const def = this.registry.get(kind);
       if (
         (def.mount ?? 'multi') === 'single' &&
-        this._isSingleMountOpen(kind, def.resourceKey(state as never))
+        this._paneForSingleMount(kind, def.resourceKey(state as never))
       ) {
         continue;
       }

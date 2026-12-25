@@ -395,13 +395,9 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
    * ordering a store guarantee: a hydrate() racing a slow memento hydration
    * waits for the stored value instead of silently skipping the restore.
    */
-  prepareHydration(): void {
-    this._hydrating = true;
-  }
-
   async hydrate(): Promise<boolean> {
     if (this._hydrationPromise) return this._hydrationPromise;
-    this.prepareHydration();
+    this._hydrating = true;
     this._hydrationPromise = (async () => {
       try {
         const memento = this._snapshotMemento;
@@ -415,7 +411,13 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
       } finally {
         this._hydrating = false;
         const pending = this._pendingOpens.splice(0);
-        for (const request of pending) this.open(request.kind, request.args, request.config);
+        for (const request of pending) {
+          try {
+            this.open(request.kind, request.args, request.config);
+          } catch (error) {
+            console.warn('[PaneLayoutStore] Failed to replay a tab open after hydration', error);
+          }
+        }
       }
     })();
     return this._hydrationPromise;
@@ -499,8 +501,6 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
       paneForTab: (id) => this.groups.find((group) => group.pane.entries.has(id))?.pane,
       paneForSingleMount: (kind, key) =>
         this.groups.find((group) => group.pane.findSingleMountEntry(kind, key))?.pane,
-      isSingleMountOpen: (kind, key) =>
-        this.groups.some((group) => !!group.pane.findSingleMountEntry(kind, key)),
       isViewActive: () => this._isViewActiveBox.get(),
     });
   }

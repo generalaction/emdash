@@ -69,8 +69,10 @@ export interface TabHandle {
    */
   close(opts?: { force?: boolean; recordHistory?: boolean }): Promise<boolean>;
   /**
-   * Replace this tab's serializable state after its resource changes what it shows, so dedup,
-   * list selection, and restore follow the resource.
+   * Replace this tab's serializable state after its resource changed what it shows, so that
+   * dedup, list selection and restore follow. When a single-mount kind already has another tab
+   * open for the new state's resourceKey, this tab closes and, if it was active, that one
+   * becomes active in its pane.
    */
   updateState(state: unknown): void;
   /**

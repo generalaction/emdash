@@ -31,7 +31,7 @@ export function registerExternalLinkHandlers(win: BrowserWindow, rendererUrl: st
 
   // Handle window.open and target="_blank"
   wc.setWindowOpenHandler(({ url }) => {
-    if (!isInternalAppUrl(url, rendererUrl) && /^(?:https?:\/\/|mailto:|file:)/i.test(url)) {
+    if (!isInternalAppUrl(url, rendererUrl) && /^(?:https?:\/\/|mailto:)/i.test(url)) {
       requestExternalLinkOpen(url);
     }
     // Emdash owns the only browser window. Renderer links use the event fallback above,
@@ -41,7 +41,11 @@ export function registerExternalLinkHandlers(win: BrowserWindow, rendererUrl: st
 
   // Intercept navigations that would leave the app
   wc.on('will-navigate', (event, url) => {
-    if (!isInternalAppUrl(url, rendererUrl) && /^(?:https?:\/\/|mailto:|file:)/i.test(url)) {
+    if (/^file:/i.test(url)) {
+      event.preventDefault();
+      return;
+    }
+    if (!isInternalAppUrl(url, rendererUrl) && /^(?:https?:\/\/|mailto:)/i.test(url)) {
       event.preventDefault();
       requestExternalLinkOpen(url);
     }

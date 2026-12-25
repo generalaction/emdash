@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Law: for every URL a page in the main window tries to open (window.open / target=_blank) or
 // navigate to, and for every main-window state (open, destroyed, absent), no new Electron window
-// is ever allowed. External http(s), mailto, and file URLs are handed on exactly once to the
+// is ever allowed. External http(s) and mailto URLs are handed on exactly once to the
 // renderer fallback while the main window is alive, otherwise straight to the system browser.
 // Every other URL reaches neither the prompt nor the system browser.
 //
@@ -78,8 +78,8 @@ describe('external link handlers', () => {
         mocks.emit.mockClear();
         mocks.mainWindow = state === 'absent' ? null : { isDestroyed: () => state === 'destroyed' };
         const handlers = registerOnFakeWindow(renderer);
-        const external =
-          /^(?:https?:\/\/|mailto:|file:)/i.test(target) && !sameOrigin(target, renderer);
+        const external = /^(?:https?:\/\/|mailto:)/i.test(target) && !sameOrigin(target, renderer);
+        const fileNavigation = /^file:/i.test(target);
 
         if (via === 'window-open') {
           expect(handlers.windowOpen({ url: target })).toEqual({
@@ -88,7 +88,7 @@ describe('external link handlers', () => {
         } else {
           const preventDefault = vi.fn();
           handlers.navigate({ preventDefault }, target);
-          expect(preventDefault).toHaveBeenCalledTimes(external ? 1 : 0);
+          expect(preventDefault).toHaveBeenCalledTimes(external || fileNavigation ? 1 : 0);
         }
 
         const prompted = mocks.emit.mock.calls.map(([, event]) => (event as { url: string }).url);

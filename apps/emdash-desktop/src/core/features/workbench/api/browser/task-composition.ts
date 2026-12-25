@@ -175,7 +175,6 @@ export class TaskComposition {
         );
       },
     });
-    this.paneLayout.prepareHydration();
     this._disposers.push(
       getNavigation().attachParticipant(taskRef, new TaskNavigationParticipant(this.paneLayout))
     );

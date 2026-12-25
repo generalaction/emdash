@@ -147,10 +147,12 @@ class FakeSnapshotMemento implements PaneLayoutSnapshotMemento {
   hasStoredValue = false;
   value: PaneLayoutSnapshotDocument = emptyDocument;
   private _resolveReady!: () => void;
+  private _rejectReady!: (error: unknown) => void;
 
   constructor() {
-    this.ready = new Promise((resolve) => {
+    this.ready = new Promise((resolve, reject) => {
       this._resolveReady = resolve;
+      this._rejectReady = reject;
     });
   }
 
@@ -161,6 +163,10 @@ class FakeSnapshotMemento implements PaneLayoutSnapshotMemento {
       this.hasStoredValue = true;
     }
     this._resolveReady();
+  }
+
+  failHydration(error: unknown): void {
+    this._rejectReady(error);
   }
 
   read(): PaneLayoutSnapshotDocument {
@@ -479,13 +485,51 @@ describe('PaneLayoutStore: memento-backed snapshot hydration', () => {
     const stored = storedDocumentWithTabs(1);
     const memento = new FakeSnapshotMemento();
     const layout = new PaneLayoutStore(taskTabView.registry, testCtx, memento);
-    layout.prepareHydration();
-    layout.open('browser', {});
     const pending = layout.hydrate();
+    layout.open('browser', {});
+    expect(layout.focusedPane.tabOrder).toHaveLength(0);
     memento.finishHydration(stored);
 
     await expect(pending).resolves.toBe(true);
     expect(layout.focusedPane.tabOrder).toHaveLength(2);
+    layout.dispose();
+  });
+
+  it('opens tabs before saved-layout hydration starts without waiting for the memento', () => {
+    const memento = new FakeSnapshotMemento();
+    const layout = new PaneLayoutStore(taskTabView.registry, testCtx, memento);
+
+    layout.open('browser', {});
+
+    expect(layout.focusedPane.tabOrder).toHaveLength(1);
+    layout.dispose();
+  });
+
+  it('continues replaying queued tabs when one open fails', async () => {
+    const registry = createTabRegistry([
+      {
+        kind: 'test',
+        resourceKey: (state: { name: string }) => state.name,
+        onBeforeOpen: (args: { name: string }) => {
+          if (args.name === 'bad') throw new Error('bad tab');
+          return args;
+        },
+        initialize: () => ({ dispose() {} }),
+        dispose() {},
+        TabBarItem: () => null,
+        TabBarItemDragPreview: () => null,
+        TabContent: () => null,
+      },
+    ]);
+    const memento = new FakeSnapshotMemento();
+    const layout = new PaneLayoutStore(registry, testCtx, memento);
+    const pending = layout.hydrate();
+    layout.open('test', { name: 'bad' });
+    layout.open('test', { name: 'good' });
+    memento.failHydration(new Error('memento failed'));
+
+    await expect(pending).rejects.toThrow('memento failed');
+    expect(layout.focusedPane.tabOrder).toHaveLength(1);
     layout.dispose();
   });
 

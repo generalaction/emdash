@@ -135,18 +135,20 @@ describe('NavigationHistoryStore', () => {
     expect(history.index).toBe(0);
   });
 
-  it('keeps the current survivor selected and clamps when it is pruned', () => {
+  it('moves back to the nearest earlier page when the current page is pruned', () => {
     const history = new NavigationHistoryStore();
-    history.record(entry(homeViewDef()));
-    history.record(entry(projectViewDef({ projectId: 'project-1' })));
-    history.record(entry(settingsViewDef()));
+    const a = entry(homeViewDef(), undefined, 'A');
+    const b = entry(projectViewDef({ projectId: 'project-1' }), undefined, 'B');
+    const c = entry(settingsViewDef(), undefined, 'C');
+    const d = entry(taskViewDef({ projectId: 'project-1', taskId: 'd' }), undefined, 'D');
+    for (const item of [a, b, c, d]) history.record(item);
     history.back(() => true);
 
-    history.prune((candidate) => candidate.ref.viewId === 'home');
-    expect(history.current?.ref.viewId).toBe('project');
+    history.prune((candidate) => candidate.key === 'A' || candidate.key === 'C');
 
-    history.prune((candidate) => candidate.ref.viewId === 'project');
-    expect(history.current?.ref.viewId).toBe('settings');
+    expect(history.entries).toEqual([b, d]);
+    expect(history.current).toBe(b);
+    expect(history.canGoForward).toBe(true);
   });
 
   it('keeps the current page when pruning an earlier duplicate sequence', () => {
