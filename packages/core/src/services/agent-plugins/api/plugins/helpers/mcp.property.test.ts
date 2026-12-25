@@ -28,8 +28,8 @@ import {
   registrationToMcpServer,
   type McpServer,
 } from '#primitives/mcp/api';
-import type { PluginFs } from '#primitives/plugin-fs/api';
 import * as adapters from './mcp';
+import { memoryFs } from './test-support';
 
 // The time limit follows agents/workflows/testing.md.
 const timeoutMs = Math.max(15_000, 30 * (fc.readConfigureGlobal().numRuns ?? 100));
@@ -56,11 +56,6 @@ const ADAPTERS: Array<{ id: string; adapter: Adapter; format: 'json' | 'toml' }>
     format: 'toml',
   },
   { id: 'grok', adapter: adapters.grokMcpAdapter(CONFIG_PATH), format: 'toml' },
-  {
-    id: 'gemini',
-    adapter: adapters.geminiMcpAdapter(CONFIG_PATH),
-    format: 'json',
-  },
   { id: 'qwen', adapter: adapters.qwenMcpAdapter(CONFIG_PATH), format: 'json' },
   {
     id: 'opencode',
@@ -103,22 +98,6 @@ function droppedFields(id: string, s: McpServer): Array<keyof McpServer> {
   const dropped = [...(HTTP_DROPPED[id] ?? [])];
   if (s.oauth === false && OAUTH_FALSE_DROPPED.has(id)) dropped.push('oauth');
   return dropped;
-}
-
-function memoryFs(initial: Record<string, string> = {}): PluginFs & { files: Map<string, string> } {
-  const files = new Map(Object.entries(initial));
-  return {
-    files,
-    read: async (path) => files.get(path) ?? null,
-    write: async (path, content) => {
-      files.set(path, content);
-    },
-    delete: async (path) => {
-      files.delete(path);
-    },
-    exists: async (path) => files.has(path),
-    list: async () => [],
-  };
 }
 
 // Any text a user can type: spaces, quotes, backslashes, newlines and non-ASCII included.

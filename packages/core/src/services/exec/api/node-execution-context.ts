@@ -1,6 +1,11 @@
 import { spawn } from 'node:child_process';
 import { classifySpawnPurpose, recordSpawn } from '@emdash/shared/perf';
-import type { EnvSource } from '#primitives/exec/api';
+import type {
+  EnvSource,
+  ExecContextOptions,
+  ExecStreamingResult,
+  IExecutionContext,
+} from '#primitives/exec/api';
 import {
   createChildProcessTreeTerminator,
   planExecutableLaunch,
@@ -9,11 +14,6 @@ import {
   type FileExists,
 } from '#primitives/exec/node';
 import { createBoundExec } from './bound-exec';
-import type {
-  ExecContextOptions,
-  ExecStreamingResult,
-  IExecutionContext,
-} from './execution-context';
 import type { ExecResult } from './types';
 
 export type NodeExecutionContextOptions = {

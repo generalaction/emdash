@@ -20,7 +20,7 @@ export {
   portableRelativePathParts,
   ROOT_RELATIVE_PATH,
 } from './relative';
-export { nativePathIdentityKey, stableNativePathDisplay } from './identity';
+export { nativePathIdentityKey, pathIdentityKey, stableNativePathDisplay } from './identity';
 export {
   comparisonKeyForAbsolutePath,
   createPathProfile,

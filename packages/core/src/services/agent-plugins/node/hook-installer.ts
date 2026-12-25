@@ -1,5 +1,5 @@
 import type { Logger } from '@emdash/shared/logger';
-import { nativePathIdentityKey } from '#primitives/path/api';
+import { pathIdentityKey } from '#primitives/path/api';
 import type { AgentPluginHost } from '#services/agent-plugins/api/plugins';
 import type { PluginScope } from '#services/agent-plugins/api/plugins/capabilities/plugins';
 import { createLocalPluginFs } from '#services/agent-plugins/api/plugins/helpers';
@@ -178,14 +178,6 @@ export class AgentHookInstaller {
       release();
       if (this.rootLocks.get(identity) === tail) this.rootLocks.delete(identity);
     }
-  }
-}
-
-function pathIdentityKey(path: string): string {
-  try {
-    return nativePathIdentityKey(path);
-  } catch {
-    return `raw:${path}`;
   }
 }
 

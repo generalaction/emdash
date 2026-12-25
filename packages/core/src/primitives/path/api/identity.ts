@@ -13,6 +13,14 @@ export function nativePathIdentityKey(input: string, profile?: Partial<PathProfi
   return comparisonKeyForAbsolutePath(parsed.data, profile);
 }
 
+export function pathIdentityKey(input: string, profile?: Partial<PathProfile>): string {
+  try {
+    return nativePathIdentityKey(input, profile);
+  } catch {
+    return `raw:${input}`;
+  }
+}
+
 /**
  * Keeps the first canonical display spelling for an unchanged identity. A legacy
  * non-canonical spelling (for example `/repo/../repo`) is replaced by the incoming
