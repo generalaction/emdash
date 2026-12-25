@@ -60,7 +60,6 @@ export interface FileTreeRootMenuItem extends FileTreeMenuItemBase {
 }
 
 export interface FileTreeDndSpec {
-  canDrag?: (node: FileTreeNode) => boolean;
   canDrop?: (sources: readonly FileTreeNode[], targetDir: FileTreeNode | null) => boolean;
   onDragStart?: (
     node: FileTreeNode,
@@ -102,14 +101,12 @@ export interface FileTreeProps {
   isLoading?: boolean;
   error?: React.ReactNode;
   compactChains?: boolean;
-  defaultExpanded?: 'all' | 'none';
   dnd?: FileTreeDndSpec;
   className?: string;
   renamePath?: string | null;
   onCollapseAll?: () => void;
   onExpandAll?: (directoryPaths: ReadonlySet<string>) => void;
   onToggleExpand?: (node: FileTreeNode, expanded: boolean) => void;
-  onSelect?: (node: FileTreeNode | null) => void;
   onSelectionChange?: (paths: ReadonlySet<string>, anchorPath: string | null) => void;
   onOpenFile?: (node: FileTreeNode, options: FileTreeOpenOptions) => void;
   onCreateFile?: (parentPath: string, name: string) => void | Promise<void>;
@@ -117,7 +114,6 @@ export interface FileTreeProps {
   onRenameSubmit?: (node: FileTreeNode, name: string) => void | Promise<void>;
   onRenameCancel?: () => void;
   onRequestExpand?: (path: string) => void;
-  onRowHover?: (node: FileTreeNode) => void;
   getContextMenuItems?: (
     node: FileTreeNode,
     selection: readonly FileTreeNode[]
@@ -155,14 +151,12 @@ function FileTreeInner(
     isLoading = false,
     error,
     compactChains = false,
-    defaultExpanded = 'none',
     dnd,
     className,
     renamePath,
     onCollapseAll,
     onExpandAll,
     onToggleExpand,
-    onSelect,
     onSelectionChange,
     onOpenFile,
     onCreateFile,
@@ -170,7 +164,6 @@ function FileTreeInner(
     onRenameSubmit,
     onRenameCancel,
     onRequestExpand,
-    onRowHover,
     getContextMenuItems,
     getRootContextMenuItems,
     renderIcon,
@@ -186,7 +179,7 @@ function FileTreeInner(
     [childrenById, rootNodes]
   );
   const [internalExpandedPaths, setInternalExpandedPaths] = React.useState<ReadonlySet<string>>(
-    () => (defaultExpanded === 'all' ? directoryPaths : new Set())
+    () => new Set()
   );
   const [draft, setDraft] = React.useState<DraftState | null>(null);
   const [dragSourcePaths, setDragSourcePaths] = React.useState<readonly string[]>([]);
@@ -196,11 +189,6 @@ function FileTreeInner(
   const hoverExpandPathRef = React.useRef<string | null>(null);
   const treeViewRef = React.useRef<TreeViewHandle>(null);
   const rowButtons = React.useRef(new Map<string, HTMLButtonElement>());
-
-  React.useEffect(() => {
-    if (expandedPaths || defaultExpanded !== 'all') return;
-    setInternalExpandedPaths(directoryPaths);
-  }, [defaultExpanded, directoryPaths, expandedPaths]);
 
   React.useEffect(() => () => clearHoverExpandTimer(hoverExpandTimerRef), []);
 
@@ -305,7 +293,6 @@ function FileTreeInner(
           nodes={treeNodes}
           rows={visibleRows}
           expandedIds={effectiveExpandedPaths}
-          compactChains={compactChains}
           estimateSize={ROW_HEIGHT}
           gap={ROW_GAP}
           overscan={8}
@@ -398,7 +385,7 @@ function FileTreeInner(
         type="button"
         className={styles.row}
         style={rowIndentStyle(row.depth)}
-        draggable={dnd ? (dnd.canDrag?.(node) ?? true) : undefined}
+        draggable={dnd ? true : undefined}
         data-selected={isSelected || undefined}
         data-opened={!isSelected && isOpened ? true : undefined}
         data-drop-target={dropTargetPath === normalizedPath || undefined}
@@ -421,7 +408,6 @@ function FileTreeInner(
         }}
         onContextMenu={() => handleNodeContextMenu(node, isSelected)}
         onDoubleClick={() => handleNodeDoubleClick(node)}
-        onMouseEnter={() => onRowHover?.(node)}
         onDragStart={(event) => handleDragStart(node, event)}
         onDragOver={(event) => handleDragOver(node, event)}
         onDragLeave={(event) => {
@@ -537,7 +523,6 @@ function FileTreeInner(
     if (isSelected) return;
     const path = normalizeFileTreePath(node.path);
     onSelectionChange?.(new Set([path]), path);
-    onSelect?.(node);
   }
 
   function updateSelection(node: FileTreeNode, event: React.MouseEvent<HTMLButtonElement>) {
@@ -559,7 +544,6 @@ function FileTreeInner(
       next = new Set([path]);
     }
     onSelectionChange?.(next, anchorPath);
-    onSelect?.(node);
   }
 
   function handleNodeDoubleClick(node: FileTreeNode) {
@@ -633,7 +617,7 @@ function FileTreeInner(
   }
 
   function handleDragStart(node: FileTreeNode, event: React.DragEvent<HTMLButtonElement>) {
-    if (!dnd || !(dnd.canDrag?.(node) ?? true)) {
+    if (!dnd) {
       event.preventDefault();
       return;
     }
@@ -641,9 +625,7 @@ function FileTreeInner(
     const selectedSourcePaths = normalizedSelectedPaths.has(path)
       ? [...normalizedSelectedPaths]
       : [path];
-    const sources = selectedSourcePaths
-      .flatMap((sourcePath) => nodesByPath.get(sourcePath) ?? [])
-      .filter((source) => dnd.canDrag?.(source) ?? true);
+    const sources = selectedSourcePaths.flatMap((sourcePath) => nodesByPath.get(sourcePath) ?? []);
     if (sources.length === 0) {
       event.preventDefault();
       return;

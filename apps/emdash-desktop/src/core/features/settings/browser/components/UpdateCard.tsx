@@ -62,7 +62,6 @@ export const UpdateCard = observer(function UpdateCard(): React.JSX.Element {
     return {
       type: 'update-download-available',
       version,
-      size: 0,
       onDownload: () => update.download(),
     };
   }
