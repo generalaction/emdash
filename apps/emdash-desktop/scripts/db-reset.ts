@@ -228,10 +228,7 @@ function isProductionTarget(
       for (const name of ['emdash3.db', 'emdash4.db']) {
         const productionFile = pathApi(options.platform).join(candidate, name);
         const inspected = inspectPath(productionFile, options.platform, 'file', true);
-        if (
-          inspected.canonical === database.canonical ||
-          sameIdentity(inspected, database)
-        ) {
+        if (inspected.canonical === database.canonical || sameIdentity(inspected, database)) {
           return true;
         }
       }
@@ -246,7 +243,9 @@ function hasProductionDirectoryName(filePath: string, platform: NodeJS.Platform)
 }
 
 function isMissingPathError(error: unknown): boolean {
-  return error instanceof Error && 'code' in error && (error as NodeJS.ErrnoException).code === 'ENOENT';
+  return (
+    error instanceof Error && 'code' in error && (error as NodeJS.ErrnoException).code === 'ENOENT'
+  );
 }
 
 function main(): void {

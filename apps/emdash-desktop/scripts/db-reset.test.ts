@@ -194,9 +194,9 @@ describe('resolveDbResetTargets', () => {
     writeFileSync(productionDb, 'production');
     linkSync(productionDb, overrideDb);
     try {
-      expect(() =>
-        runDbReset({ dbFile: overrideDb, platform: 'linux', home })
-      ).toThrow('production profile');
+      expect(() => runDbReset({ dbFile: overrideDb, platform: 'linux', home })).toThrow(
+        'production profile'
+      );
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
