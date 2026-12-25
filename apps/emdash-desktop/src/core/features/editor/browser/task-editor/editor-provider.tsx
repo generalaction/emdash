@@ -1,7 +1,15 @@
-import { autorun } from 'mobx';
+import { autorun, observable, runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import type * as monacoNS from 'monaco-editor';
-import { createContext, useCallback, useContext, useEffect, useRef, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { encodeFacetUri } from '@core/features/editor/api/browser/facet-binder/facet-uri';
 import { useIsActiveTask } from '@core/features/tasks/api/browser/hooks/use-is-active-task';
 import { useTaskViewContext } from '@core/features/tasks/contributions/browser/task-view-context';
@@ -17,6 +25,7 @@ import { getLanguageServices } from '../lsp/language-services';
 import { installMonacoFacetBinder } from '../monaco/install-monaco-facet-binder';
 import { monacoBootstrap } from '../monaco/monaco-bootstrap';
 import { addMonacoKeyboardShortcuts, configureMonacoEditor } from '../monaco/monaco-config';
+import { mountWhenMonacoReady } from '../monaco/mount-when-monaco-ready';
 import { registerActiveCodeEditor } from '../renderers/activeCodeEditor';
 import { DEFAULT_EDITOR_OPTIONS } from '../renderers/utils';
 import { activeFileResource as getActiveFileResource } from './pane-selectors';
@@ -79,8 +88,12 @@ export const EditorProvider = observer(function EditorProvider({
   // Conflict dialog — shown for each path in editorView.pendingConflictPaths.
   const openConflictModal = useOpenModal('conflictDialog');
 
-  // The directly-created Monaco editor for this pane.
-  const editorRef = useRef<monacoNS.editor.IStandaloneCodeEditor | null>(null);
+  // The directly-created Monaco editor for this pane. Observable, because a pane can mount
+  // before Monaco has loaded and the model attachment has to run once the editor exists.
+  const [editorBox] = useState(() =>
+    observable.box<monacoNS.editor.IStandaloneCodeEditor | null>(null, { deep: false })
+  );
+  const editor = editorBox.get();
   // The container <div> appended to the pane's host element.
   const containerRef = useRef<HTMLDivElement | null>(null);
   const focusPendingRef = useRef(false);
@@ -93,21 +106,17 @@ export const EditorProvider = observer(function EditorProvider({
   const prevBufUriRef = useRef<string | undefined>(undefined);
 
   // ---------------------------------------------------------------------------
-  // Theme sync — update editor theme when app theme changes.
-  // When this pane's editor is created it will inherit the current theme.
+  // Theme sync — update editor theme when app theme changes, and once Monaco has loaded:
+  // setTheme does nothing before that.
   // ---------------------------------------------------------------------------
   useEffect(() => {
-    monacoBootstrap.setTheme(effectiveTheme);
-  }, [effectiveTheme]);
+    if (editor) monacoBootstrap.setTheme(effectiveTheme);
+  }, [effectiveTheme, editor]);
 
   // ---------------------------------------------------------------------------
-  // Editor creation — fires once on mount. Creates a Monaco editor directly
-  // using the globally-loaded Monaco instance. Monaco is guaranteed to be loaded
-  // before any pane renders (bootstrap awaits init in main.tsx).
+  // Editor creation — once per mount, as soon as Monaco has loaded.
   // ---------------------------------------------------------------------------
-  useEffect(() => {
-    const m = monacoBootstrap.getMonaco();
-    if (!m) return;
+  const createEditor = (m: typeof monacoNS) => {
     const binder = installMonacoFacetBinder();
 
     const container = document.createElement('div');
@@ -116,7 +125,6 @@ export const EditorProvider = observer(function EditorProvider({
     containerRef.current = container;
 
     const editor = m.editor.create(container, { ...DEFAULT_EDITOR_OPTIONS, glyphMargin: true });
-    editorRef.current = editor;
 
     configureMonacoEditor(editor);
 
@@ -142,6 +150,7 @@ export const EditorProvider = observer(function EditorProvider({
       hostRef.current.appendChild(container);
       editor.layout();
     }
+    runInAction(() => editorBox.set(editor));
 
     return () => {
       focusDisposable.dispose();
@@ -150,17 +159,17 @@ export const EditorProvider = observer(function EditorProvider({
       // Save the active file's view state before disposal. Must run here, not in
       // the attachment autorun's cleanup — that fires after the editor is disposed.
       binder.detach(editor, prevBufUriRef.current);
+      runInAction(() => editorBox.set(null));
       editor.dispose();
       container.remove();
-      editorRef.current = null;
       containerRef.current = null;
     };
-    // oxlint-disable-next-line react/exhaustive-deps
-  }, []);
+  };
+  // oxlint-disable-next-line react/exhaustive-deps
+  useEffect(() => mountWhenMonacoReady(createEditor), []);
 
   useEffect(() => {
     const container = containerRef.current;
-    const editor = editorRef.current;
     if (!editorScopeInstance || !container || !editor) return;
     editorScopeInstance.attachRef(container);
     editorScopeInstance.setFocusDelegate(() => editor.focus());
@@ -168,16 +177,16 @@ export const EditorProvider = observer(function EditorProvider({
       editorScopeInstance.setFocusDelegate(undefined);
       editorScopeInstance.attachRef(null);
     };
-  }, [editorScopeInstance]);
+  }, [editorScopeInstance, editor]);
 
   // ---------------------------------------------------------------------------
   // Model attachment — autorun that re-evaluates whenever the pane-local active
-  // file or its OpenFileStore buffer handle changes.
+  // file, its OpenFileStore buffer handle, or the editor itself changes.
   // ---------------------------------------------------------------------------
   useEffect(
     () =>
       autorun(() => {
-        const editor = editorRef.current;
+        const editor = editorBox.get(); // reactive
         if (!editor) return;
         const binder = installMonacoFacetBinder();
 
@@ -245,26 +254,29 @@ export const EditorProvider = observer(function EditorProvider({
     if (!isActive || focusedRegion !== 'main') return;
     // Only the focused pane should attempt to focus.
     if (paneLayout.activePaneId !== paneId) return;
-    const editor = editorRef.current;
+    const editor = editorBox.get();
     if (editor?.getModel()) {
       editor.focus();
     } else {
       focusPendingRef.current = true;
     }
-  }, [isActive, focusedRegion, paneId, paneLayout.activePaneId]);
+  }, [isActive, focusedRegion, paneId, paneLayout.activePaneId, editorBox]);
 
   // ---------------------------------------------------------------------------
   // setEditorHost — called by PaneContent to give the editor a stable DOM node.
   // ---------------------------------------------------------------------------
-  const setEditorHost = useCallback((el: HTMLElement | null) => {
-    hostRef.current = el;
-    const container = containerRef.current;
-    const editor = editorRef.current;
-    if (el && container && editor) {
-      el.appendChild(container);
-      editor.layout();
-    }
-  }, []);
+  const setEditorHost = useCallback(
+    (el: HTMLElement | null) => {
+      hostRef.current = el;
+      const container = containerRef.current;
+      const editor = editorBox.get();
+      if (el && container && editor) {
+        el.appendChild(container);
+        editor.layout();
+      }
+    },
+    [editorBox]
+  );
 
   return (
     <ViewScopeInstanceProvider instance={editorScopeInstance}>
