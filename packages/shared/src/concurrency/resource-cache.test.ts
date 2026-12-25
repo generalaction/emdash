@@ -113,16 +113,20 @@ describe('createResourceCache', () => {
 
   it('refuses new and unfinished leases once disposal starts and cleans up each entry once', async () => {
     const cleanup = vi.fn();
+    const started = deferred<void>();
     const slow = deferred<string>();
     const cache = createResourceCache({
       key: (key: string) => key,
       create: (key: string, scope: Scope) => {
         scope.add(cleanup);
-        return key === 'slow' ? slow.promise : key;
+        if (key !== 'slow') return key;
+        started.resolve();
+        return slow.promise;
       },
     });
     await cache.acquire('held').ready();
     const unfinished = cache.acquire('slow').ready();
+    await started.promise;
 
     const disposal = cache.dispose();
     await expect(cache.acquire('late').ready()).rejects.toThrow('ResourceCache is disposed');
