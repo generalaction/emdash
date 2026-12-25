@@ -21,9 +21,7 @@ import { applyTurnEvent } from '@/stories/_harness/turn-reducer';
  * Apply one ActiveTurnEvent to a transcript's activeTurn via applyTurnEvent.
  *
  * Reads the current desired snapshot from `api.activeTurn.get()`, folds in the
- * event immutably, and pushes the result via `api.activeTurn.set`.  Used by all
- * scenario step functions so they work with both the raw transcript and any
- * wrapTranscript adapter.
+ * event immutably, and pushes the result via `api.activeTurn.set`.
  */
 function driveEvent(api: TranscriptApi, event: ActiveTurnEvent): void {
   const current = api.activeTurn.get();
@@ -142,16 +140,9 @@ export function streamThinking(opts: {
   text: string;
   /** Delay between chunks in ms (default: 60). */
   chunkMs?: number;
-  /**
-   * If provided, `thinking_done` is emitted with this exact duration.
-   * Otherwise the duration is derived from `startedAt` at emit time.
-   */
-  durationMs?: number;
-  /** Chunking options (default: word, size 2 — word+space pairs). */
-  chunk?: { mode?: ChunkMode; size?: number };
 }): ScriptStep[] {
-  const { id, text, chunkMs = 60, durationMs, chunk = { mode: 'word', size: 2 } } = opts;
-  const chunks = chunkText(text, chunk);
+  const { id, text, chunkMs = 60 } = opts;
+  const chunks = chunkText(text, { mode: 'word', size: 2 }); // word+space pairs
 
   const steps: ScriptStep[] = [];
 
@@ -173,12 +164,7 @@ export function streamThinking(opts: {
   steps.push({ kind: 'wait', ms: chunkMs });
   steps.push({
     kind: 'call',
-    fn: (api: TranscriptApi) =>
-      driveEvent(api, {
-        type: 'thinking_done',
-        id,
-        ...(durationMs !== undefined ? { durationMs } : {}),
-      }),
+    fn: (api: TranscriptApi) => driveEvent(api, { type: 'thinking_done', id }),
   });
 
   return steps;
@@ -191,7 +177,7 @@ export function streamThinking(opts: {
  *
  * Each `file_op_update` sends the *full* accumulated list so far (matching
  * ACP's "replaces locations collection" semantics). Ends with a
- * `file_op_update` that sets status to `finalStatus` (default: 'done').
+ * `file_op_update` that sets status to 'done'.
  */
 export function streamFileOp(opts: {
   id: string;
@@ -200,10 +186,8 @@ export function streamFileOp(opts: {
   paths: string[];
   /** Delay between revealing each new path in ms (default: 300). */
   pathMs?: number;
-  /** Final status dispatched after the last path (default: 'done'). */
-  finalStatus?: ToolStatus;
 }): ScriptStep[] {
-  const { id, op, paths, pathMs = 300, finalStatus = 'done' } = opts;
+  const { id, op, paths, pathMs = 300 } = opts;
 
   if (paths.length === 0) return [];
 
@@ -237,8 +221,7 @@ export function streamFileOp(opts: {
   result.push({ kind: 'wait', ms: pathMs });
   result.push({
     kind: 'call',
-    fn: (api: TranscriptApi) =>
-      driveEvent(api, { type: 'file_op_update', id, status: finalStatus }),
+    fn: (api: TranscriptApi) => driveEvent(api, { type: 'file_op_update', id, status: 'done' }),
   });
 
   return result;
@@ -251,7 +234,7 @@ export function streamFileOp(opts: {
  *      header-only card with the file name shimmering (Stage A).
  *   2. After `headerMs`, content is revealed line-by-line via `diff_update`,
  *      each update sending the full accumulated text (Stage B — streaming body).
- *   3. A final `diff_update` flips status to `finalStatus`, dropping the shimmer
+ *   3. A final `diff_update` flips status to 'done', dropping the shimmer
  *      (Stage C — settled).
  *
  * Each update sends the whole snapshot so far (mirrors ACP's replace semantics).
@@ -265,10 +248,8 @@ export function streamDiff(opts: {
   headerMs?: number;
   /** Delay between subsequent content line chunks in ms (default: 140). */
   chunkMs?: number;
-  /** Final status dispatched after the full content (default: 'done'). */
-  finalStatus?: ToolStatus;
 }): ScriptStep[] {
-  const { id, path, oldText, newText, headerMs = 700, chunkMs = 140, finalStatus = 'done' } = opts;
+  const { id, path, oldText, newText, headerMs = 700, chunkMs = 140 } = opts;
 
   const result: ScriptStep[] = [];
 
@@ -302,7 +283,7 @@ export function streamDiff(opts: {
   result.push({ kind: 'wait', ms: chunkMs });
   result.push({
     kind: 'call',
-    fn: (api: TranscriptApi) => driveEvent(api, { type: 'diff_update', id, status: finalStatus }),
+    fn: (api: TranscriptApi) => driveEvent(api, { type: 'diff_update', id, status: 'done' }),
   });
 
   return result;
@@ -369,10 +350,8 @@ export function streamExecute(opts: {
   command: string;
   /** Delay before the final status update in ms (default: 800). */
   durationMs?: number;
-  /** Final status (default: 'done'). */
-  finalStatus?: ToolStatus;
 }): ScriptStep[] {
-  const { id, command, durationMs = 800, finalStatus = 'done' } = opts;
+  const { id, command, durationMs = 800 } = opts;
 
   return [
     {
@@ -382,8 +361,7 @@ export function streamExecute(opts: {
     { kind: 'wait', ms: durationMs },
     {
       kind: 'call',
-      fn: (api: TranscriptApi) =>
-        driveEvent(api, { type: 'execute_update', id, status: finalStatus }),
+      fn: (api: TranscriptApi) => driveEvent(api, { type: 'execute_update', id, status: 'done' }),
     },
   ];
 }

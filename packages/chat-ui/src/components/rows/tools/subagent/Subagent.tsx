@@ -1,4 +1,4 @@
-import { IconShieldAlert } from '@components/primitives/icons';
+import { IconShieldAlert } from '@components/primitives/icons/IconShieldAlert';
 import { clsx } from 'clsx';
 import { createSignal, onCleanup, onMount, Show } from 'solid-js';
 import type { ChatSubagentToolCall, SubagentPhase } from '@/model';

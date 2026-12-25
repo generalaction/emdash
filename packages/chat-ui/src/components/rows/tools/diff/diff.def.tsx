@@ -111,13 +111,7 @@ function DiffUnitRender(props: { data: ChatDiff; ctx: RenderCtx; vars: DiffVars 
       <Show when={layout()}>
         {(l) => (
           <>
-            <DiffHeader
-              item={props.data}
-              adds={l().adds}
-              dels={l().dels}
-              headerH={props.vars.headerH}
-              hasBody={!headerOnly()}
-            />
+            <DiffHeader item={props.data} adds={l().adds} dels={l().dels} hasBody={!headerOnly()} />
             <Show when={!headerOnly()}>
               <DiffLines item={props.data} layout={l()} codeLineHeight={codeLineH} />
             </Show>

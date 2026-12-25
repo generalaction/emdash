@@ -1,9 +1,9 @@
 import { StreamContext, type StreamAnimation } from '@components/contexts/StreamContext';
 import { BlockStackView } from '@components/primitives/BlockStackView';
 import { CopyButton } from '@components/primitives/CopyButton';
+import { layoutBlockStack } from '@components/rows/markdown/block-stack';
 import type { StackLayout } from '@core/compose';
 import type { MeasureCtx, Measured, RenderCtx } from '@core/define';
-import { layoutBlockStack } from '@core/layout/block-stack';
 import type { Block } from '@core/markdown/document';
 import { blockPlainText } from '@core/markdown/plain-text';
 import type { SegmentCtx } from '@core/units';

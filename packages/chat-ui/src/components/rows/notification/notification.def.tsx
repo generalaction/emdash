@@ -1,5 +1,5 @@
 import { BlockStackView } from '@components/primitives/BlockStackView';
-import { layoutBlockStack } from '@core/layout/block-stack';
+import { layoutBlockStack } from '@components/rows/markdown/block-stack';
 import type { Block, InlineRun } from '@core/markdown/document';
 import { defineUnit } from '@core/units';
 import { Show, createMemo } from 'solid-js';

@@ -3,7 +3,7 @@
  */
 
 import type { Meta, StoryObj } from 'storybook-solidjs-vite';
-import { ChatHost, ChatHostExpanded, ScriptedChat } from '@/stories/_harness/chat-host';
+import { ChatHost, ScriptedChat } from '@/stories/_harness/chat-host';
 import { ToolStateMatrix } from '@/stories/_harness/state-matrix';
 import { scenario, seedStep, streamExecute } from '@/stories/_harness/streaming/scenario';
 
@@ -113,7 +113,7 @@ export const DoneCompactWithDescription: Story = {
 /** Same row expanded: the header keeps the description, the body shows command and output. */
 export const DoneExpandedWithDescription: Story = {
   render: () => (
-    <ChatHostExpanded
+    <ChatHost
       expandId="ex-expanded-desc"
       items={[
         {

@@ -44,11 +44,8 @@ export type ToolStateMatrixProps = {
    * independent in the virtualizer.
    */
   build: (status: MatrixStatus, row: MatrixRow) => ChatItem;
-  rows?: MatrixRow[];
   /** Height of each individual row viewport in px (default: 80). */
   rowHeight?: number;
-  /** Width of the viewport in px (default: 880). */
-  width?: number;
 };
 
 export type ToolNodeStateMatrixProps = {
@@ -61,7 +58,6 @@ export type ToolNodeStateMatrixProps = {
   /** Optional plan snapshot used by create-plan-tool-call rows. */
   plan?: (row: MatrixRow) => PlanState | null;
   rowHeight?: number;
-  width?: number;
 };
 
 export type PlanMatrixRow = {
@@ -72,7 +68,6 @@ export type PlanMatrixRow = {
 export type PlanStateMatrixProps = {
   rows: PlanMatrixRow[];
   rowHeight?: number;
-  width?: number;
 };
 
 function matrixTurnId(label: string): string {
@@ -82,7 +77,6 @@ function matrixTurnId(label: string): string {
 function MatrixRows(props: {
   rows: readonly { label: string }[];
   rowHeight: number;
-  width: number;
   renderRow: (row: { label: string }) => JSX.Element;
 }) {
   return (
@@ -101,10 +95,7 @@ function MatrixRows(props: {
             >
               {row.label}
             </div>
-            <div
-              class={storyViewport}
-              style={{ width: `${props.width}px`, height: `${props.rowHeight}px` }}
-            >
+            <div class={storyViewport} style={{ width: '880px', height: `${props.rowHeight}px` }}>
               {props.renderRow(row)}
             </div>
           </div>
@@ -143,15 +134,12 @@ function permissionFor(node: ToolNode): AcpPermissionRequest | null {
  * visible side-by-side in the Storybook canvas.
  */
 export function ToolStateMatrix(props: ToolStateMatrixProps) {
-  const rows = props.rows ?? DEFAULT_MATRIX_ROWS;
   const rowHeight = props.rowHeight ?? 80;
-  const width = props.width ?? 880;
 
   return (
     <MatrixRows
-      rows={rows}
+      rows={DEFAULT_MATRIX_ROWS}
       rowHeight={rowHeight}
-      width={width}
       renderRow={(row) => {
         const matrixRow = row as MatrixRow;
         const ctx = createChatContext({ theme: DEFAULT_THEME });
@@ -185,13 +173,11 @@ export function ToolStateMatrix(props: ToolStateMatrixProps) {
 export function ToolNodeStateMatrix(props: ToolNodeStateMatrixProps) {
   const rows = props.rows ?? DEFAULT_MATRIX_ROWS;
   const rowHeight = props.rowHeight ?? 80;
-  const width = props.width ?? 880;
 
   return (
     <MatrixRows
       rows={rows}
       rowHeight={rowHeight}
-      width={width}
       renderRow={(row) => {
         const matrixRow = row as MatrixRow;
         const ctx = createChatContext({ theme: DEFAULT_THEME });
@@ -226,13 +212,11 @@ export function ToolNodeStateMatrix(props: ToolNodeStateMatrixProps) {
 
 export function PlanStateMatrix(props: PlanStateMatrixProps) {
   const rowHeight = props.rowHeight ?? 120;
-  const width = props.width ?? 880;
 
   return (
     <MatrixRows
       rows={props.rows}
       rowHeight={rowHeight}
-      width={width}
       renderRow={(row) => {
         const planRow = row as PlanMatrixRow;
         const ctx = createChatContext({ theme: DEFAULT_THEME });

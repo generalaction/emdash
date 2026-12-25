@@ -1,4 +1,4 @@
-import { Show, createEffect, onCleanup } from 'solid-js';
+import { Show, createEffect } from 'solid-js';
 import type { JSX } from 'solid-js';
 import { overlay } from './preview-window.css';
 import { fadeOverlayBottom, fadeOverlayTop } from '@styles/effects.css';
@@ -31,10 +31,6 @@ export function PreviewWindow(props: PreviewWindowProps): JSX.Element {
     // Track contentHeight to retrigger on every content-growth tick.
     props.contentHeight?.();
     if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
-  });
-
-  onCleanup(() => {
-    scrollEl = undefined;
   });
 
   return (

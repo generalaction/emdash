@@ -1,10 +1,10 @@
 import { ROW_H } from '@components/engine/row-metrics';
 import { CollapsibleCard } from '@components/primitives/CollapsibleCard';
-import { IconPlanList } from '@components/primitives/icons';
+import { IconPlanList } from '@components/primitives/icons/IconPlanList';
 import { PreviewWindow } from '@components/primitives/PreviewWindow';
+import { layoutBlockStack } from '@components/rows/markdown/block-stack';
 import type { StackLayout } from '@core/compose';
 import { type Measured, type MeasureCtx, type RenderCtx } from '@core/define';
-import { layoutBlockStack } from '@core/layout/block-stack';
 import type { SegmentCtx } from '@core/units';
 import { defineUnit } from '@core/units';
 import { pxTokens } from '@styles/px-tokens';

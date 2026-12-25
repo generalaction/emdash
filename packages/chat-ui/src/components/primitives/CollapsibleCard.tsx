@@ -41,8 +41,6 @@ export type CollapsibleCardProps = {
   icon: JSX.Element;
   /** Header label content (left side of the header). */
   header: JSX.Element;
-  /** Optional right-aligned content beside the error icon. */
-  headerRight?: JSX.Element;
   /** Card body — rendered below the header inside the clipped shell. */
   children: JSX.Element;
 };
@@ -66,7 +64,6 @@ export function CollapsibleCard(props: CollapsibleCardProps) {
         error={props.error}
         errorTitle={props.errorTitle}
         awaitingPermission={props.awaitingPermission}
-        right={props.headerRight}
       />
       {props.children}
     </div>

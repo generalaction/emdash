@@ -10,7 +10,7 @@
  *   top(i)                 — pixel offset of row i from the top (prefix sum [0,i))
  *   total()                — total canvas height
  *   findIndex(offset)      — binary lift: row index at a given pixel offset
- *   range(scrollTop, viewH, before?, after?) — { start, end } of visible rows (inclusive); omit after to use symmetric overscan
+ *   range(scrollTop, viewH, before, after) — { start, end } of visible rows (inclusive), with overscan on each side
  */
 
 export class Virtualizer {
@@ -201,24 +201,18 @@ export class Virtualizer {
   /**
    * Returns inclusive { start, end } row indices visible at [scrollTop, scrollTop+viewH].
    *
-   * Two call signatures:
-   *   range(scrollTop, viewH, overscan)            — symmetric overscan on both sides
-   *   range(scrollTop, viewH, overscanBefore, overscanAfter) — asymmetric (direction-aware)
-   *
    * Pass a larger `overscanAfter` when scrolling down (velocity > 0) and a larger
    * `overscanBefore` when scrolling up to pre-buffer in the direction of travel.
    */
   range(
     scrollTop: number,
     viewH: number,
-    overscanBefore?: number,
-    overscanAfter?: number
+    overscanBefore: number,
+    overscanAfter: number
   ): { start: number; end: number } {
     if (this.n === 0) return { start: 0, end: -1 };
-    const before = overscanBefore ?? 4;
-    const after = overscanAfter ?? before; // symmetric when only one arg given
-    const start = Math.max(0, this.findIndex(scrollTop) - before);
-    const end = Math.min(this.n - 1, this.findIndex(scrollTop + viewH) + after);
+    const start = Math.max(0, this.findIndex(scrollTop) - overscanBefore);
+    const end = Math.min(this.n - 1, this.findIndex(scrollTop + viewH) + overscanAfter);
     return { start, end };
   }
 }

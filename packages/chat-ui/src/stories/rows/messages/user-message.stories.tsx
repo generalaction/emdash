@@ -4,8 +4,7 @@
 
 import type { Meta, StoryObj } from 'storybook-solidjs-vite';
 import { ChatHost, ScriptedChat } from '@/stories/_harness/chat-host';
-import { scenario, seedStep } from '@/stories/_harness/streaming/scenario';
-import { applyTurnEvent } from '@/stories/_harness/turn-reducer';
+import { scenario, seedStep, streamMessage } from '@/stories/_harness/streaming/scenario';
 
 const meta: Meta = {
   title: 'Rows/Messages/User',
@@ -88,35 +87,12 @@ export const Generating: Story = {
             },
           ]),
         ],
-        [
-          // Start an assistant turn so turnStatus becomes 'generating'
-          {
-            kind: 'call',
-            fn: (api) => {
-              const ev = {
-                type: 'message_chunk' as const,
-                id: 'a1',
-                role: 'assistant' as const,
-                text: 'Sure! ',
-              };
-              api.activeTurn.set(applyTurnEvent(api.activeTurn.get(), ev), 'generating');
-            },
-          },
-          { kind: 'wait', ms: 600 },
-          {
-            kind: 'call',
-            fn: (api) => {
-              const ev = {
-                type: 'message_chunk' as const,
-                id: 'a1',
-                role: 'assistant' as const,
-                text: 'I will start by replacing the session store with a JWT signing key…',
-              };
-              api.activeTurn.set(applyTurnEvent(api.activeTurn.get(), ev), 'generating');
-            },
-          },
-          // No commit — leaves the turn open so turnStatus stays 'generating'
-        ]
+        // finalize: false leaves the turn open on purpose, so turnStatus stays 'generating'.
+        streamMessage({
+          id: 'a1',
+          text: 'Sure! I will start by replacing the session store with a JWT signing key…',
+          finalize: false,
+        })
       )}
     />
   ),
