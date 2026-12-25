@@ -1,5 +1,6 @@
 import type { HostRef } from '@emdash/core/primitives/host/api';
-import { CardGridSection } from '@emdash/ui/react/components';
+import { CardGridSection, EmptyState } from '@emdash/ui/react/components';
+import { Button } from '@emdash/ui/react/primitives';
 import { Loader2 } from 'lucide-react';
 import React from 'react';
 import { McpCard } from '@core/features/mcp/browser/components/McpCard';
@@ -60,6 +61,23 @@ export const McpServersList: React.FC<McpServersListProps> = ({
       <div className="flex min-h-64 items-center justify-center text-foreground">
         <Loader2 className="text-muted-foreground h-6 w-6 animate-spin" />
       </div>
+    );
+  }
+
+  // Without the installed list, servers the user already has would be offered as new ones.
+  if (mcp.installedError !== undefined) {
+    return (
+      <EmptyState
+        bare
+        className="min-h-64"
+        label="Could not load MCP servers."
+        description={mcp.installedError instanceof Error ? mcp.installedError.message : undefined}
+        action={
+          <Button variant="secondary" size="sm" onClick={mcp.reloadInstalled}>
+            Retry
+          </Button>
+        }
+      />
     );
   }
 

@@ -58,7 +58,15 @@ describe('EmdashAccountService', () => {
     service = new EmdashAccountService(
       new AccountSessionStore(
         {
-          get: (...args) => mockKvGet(...args),
+          // Like the app database store, `get` hides read failures as a missing value.
+          get: async (...args) => {
+            try {
+              return await mockKvGet(...args);
+            } catch {
+              return null;
+            }
+          },
+          getOrThrow: (...args) => mockKvGet(...args),
           setOrThrow: (...args) => mockKvSet(...args),
         },
         {
@@ -120,6 +128,41 @@ describe('EmdashAccountService', () => {
         avatarUrl: '',
         email: 'test@test.com',
       });
+    });
+  });
+
+  describe('profile read failures', () => {
+    const profile = {
+      hasAccount: true,
+      userId: 'u1',
+      username: 'test',
+      avatarUrl: '',
+      email: '',
+      lastValidated: '2026-01-01',
+    };
+
+    it('profile read failure is an error, not signed out', async () => {
+      mockCredGet.mockResolvedValue(ok('token-123'));
+      mockKvGet.mockResolvedValue(profile);
+      unwrapResult(await service.initialize());
+      mockKvGet.mockRejectedValueOnce(new Error('database locked'));
+
+      expect(unwrapError(await service.getSession())).toMatchObject({
+        type: 'session_persistence_failed',
+        message: 'database locked',
+      });
+
+      expect(unwrapResult(await service.getSession()).isSignedIn).toBe(true);
+    });
+
+    it('keeps the session signed in when the profile cannot be read at startup', async () => {
+      mockCredGet.mockResolvedValue(ok('token-123'));
+      mockKvGet.mockRejectedValueOnce(new Error('database locked'));
+      mockKvGet.mockResolvedValue(profile);
+
+      expect((await service.initialize()).success).toBe(false);
+
+      expect(unwrapResult(await service.getSession()).isSignedIn).toBe(true);
     });
   });
 
@@ -234,22 +277,22 @@ describe('EmdashAccountService', () => {
       );
     });
 
-    it('returns a typed error when provider token persistence fails', async () => {
-      const oauthResponse = {
+    it('provider token failure still signs in', async () => {
+      const accountChanged = vi.fn();
+      service.on('accountChanged', accountChanged);
+      const user = { userId: 'u1', username: 'test', avatarUrl: '', email: 'a@b.com' };
+      mockExecuteOAuthFlow.mockResolvedValue({
         sessionToken: 'session-abc',
         accessToken: 'ghp_123',
         providerId: 'github',
-        user: { userId: 'u1', username: 'test', avatarUrl: '', email: '' },
-      };
-      mockExecuteOAuthFlow.mockResolvedValue(oauthResponse);
+        user,
+      });
       mockDispatch.mockRejectedValueOnce(new Error('secure storage failed'));
 
-      const error = unwrapError(await service.signIn());
-      expect(error).toMatchObject({
-        type: 'provider_token_persistence_failed',
-        provider: 'github',
-        message: 'secure storage failed',
-      });
+      const result = unwrapResult(await service.signIn());
+
+      expect(result).toEqual({ user, providerTokenWarning: 'secure storage failed' });
+      expect(accountChanged).toHaveBeenCalledExactlyOnceWith('test', 'u1', 'a@b.com');
     });
 
     it('signs in only with GitHub: other providers can only be linked', async () => {

@@ -175,9 +175,6 @@ export function dependencyMessage(source, target, specifier) {
   } via '${specifier}'. Allowed Core module dependencies are: any module -> named shared-infra services (app-db/operations), runtime-broker -> runtime/host-dependency APIs and primitives, session-lifecycle -> session-intents/conversation-reports and primitives, runtimes -> services/primitives, services -> primitives, features -> other feature api/contributions surfaces, runtime APIs, and primitives, feature node surfaces -> service APIs/node surfaces, primitives -> primitives.`;
 }
 
-function getFilename(context) {
-  return context.filename ?? context.getFilename?.() ?? context.physicalFilename ?? '';
-}
 
 function getOptions(context) {
   const [options] = context.options ?? [];
@@ -195,7 +192,7 @@ function importExpressionSource(node) {
 
 function checkImport(context, node, specifier, sourceModule, coreSrcRoot) {
   if (!specifier) return;
-  const filename = getFilename(context);
+  const filename = context.filename;
   if (!filename) return;
   const targetModule = classifyImportSpecifier(specifier, filename, coreSrcRoot);
   if (!targetModule || isAllowedCoreModuleDependency(sourceModule, targetModule)) return;
@@ -235,7 +232,7 @@ export const coreModuleBoundariesRule = {
   },
   create(context) {
     const options = getOptions(context);
-    const filename = getFilename(context);
+    const filename = context.filename;
     const roots = options.coreSrcRoot
       ? [path.resolve(options.coreSrcRoot)]
       : [DEFAULT_CORE_SRC_ROOT, DEFAULT_DESKTOP_CORE_SRC_ROOT];

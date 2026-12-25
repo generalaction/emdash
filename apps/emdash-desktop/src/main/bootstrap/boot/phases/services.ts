@@ -290,6 +290,10 @@ export async function bootServices(
       return stored.worktreeRoot;
     },
   });
+  // An edited machine may have another login, and so another home directory.
+  appScope.add(
+    infrastructure.hosts.onInvalidate((event) => workspacePlacement.handleHostInvalidation(event))
+  );
   const lifecycleParticipants = createWorkspaceLifecycleParticipants({
     acquireFileSearchRoot: fileSearchRuntime.acquireRoot,
     releaseFileSearchRoot: fileSearchRuntime.releaseRoot,
@@ -408,10 +412,6 @@ export async function bootServices(
   };
   const sessionCleanupDependencies: SessionCleanupDependencies = {
     getAcpRuntimeClient: async (host) => (await getHostRuntimeClient(host)).acp,
-    getProjectTerminals: (projectId: string) => {
-      const attached = projectManager.requireAttached(projectId);
-      return attached.success ? attached.data.terminals : undefined;
-    },
     getTerminalsRuntimeClient: async (host) => (await getHostRuntimeClient(host)).terminals,
     getTuiAgentsRuntimeClient: async (host) => (await getHostRuntimeClient(host)).tuiAgents,
   };
@@ -798,6 +798,7 @@ export async function bootServices(
     runtimes,
     automations: automationsService,
     getMementosRuntimeClient,
+    hosts: desktopRuntimes.hostAvailability,
     logger: log,
     projects: projectManager,
     pullRequests: pullRequestsRegistration,

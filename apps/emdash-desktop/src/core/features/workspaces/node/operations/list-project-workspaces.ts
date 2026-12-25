@@ -88,7 +88,6 @@ export async function listProjectWorkspaces(
   projectId: string
 ): Promise<ProjectWorkspacesResult> {
   const project = await getProjectWorkspaceProject(dependencies.db, projectId);
-  const projectHost = projectWorkspaceHost(project);
   const taskRows = await getTaskRows(dependencies.db, projectId);
   const workspaceRows = await getWorkspaceRows(
     dependencies.db,
@@ -135,7 +134,7 @@ export async function listProjectWorkspaces(
   }
 
   const rows = candidates.map((candidate) =>
-    buildCandidateRow({ taskSessions: dependencies.taskSessions }, project, projectHost, candidate)
+    buildCandidateRow({ taskSessions: dependencies.taskSessions }, project, candidate)
   );
 
   rows.sort((left, right) => {
@@ -183,10 +182,8 @@ export async function mapWithConcurrency<T, U>(
 function buildCandidateRow(
   dependencies: Pick<ListProjectWorkspacesDependencies, 'taskSessions'>,
   project: ProjectWorkspaceProjectRow,
-  projectHost: HostRef,
   candidate: RowCandidate
 ): ProjectWorkspaceRow {
-  const remote = candidate.workspace?.location === 'remote' || projectHost.type === 'remote';
   const hasActiveSessions = candidate.tasks.some(
     (task) => !!dependencies.taskSessions.getTask(task.taskId)
   );
@@ -209,7 +206,7 @@ function buildCandidateRow(
     gitStats: mirrorGitStats(candidate.workspace?.observedGit ?? null),
     pathState: 'no-path',
     canCleanArtifacts: false,
-    canDelete: candidate.kind !== 'root' && !remote && !pendingRemoval,
+    canDelete: candidate.kind !== 'root' && !pendingRemoval,
     hasActiveSessions,
     lastActivityAt,
     observedStatus: candidate.workspace?.observedStatus ?? undefined,
@@ -240,7 +237,7 @@ function buildCandidateRow(
     ...base,
     pathState: 'measured',
     // Cleaning is a registry verb keyed by workspace id, like measuring.
-    canCleanArtifacts: !remote && !pendingRemoval && base.workspaceId !== null,
+    canCleanArtifacts: !pendingRemoval && base.workspaceId !== null,
   };
 }
 

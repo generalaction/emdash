@@ -23,7 +23,10 @@ function generateFromInput(title: string, description?: string): string {
     separator: '-',
     maxLength: MAX_TASK_NAME_LENGTH,
   });
-  return sanitize(raw);
+  const name = sanitize(raw);
+  // nbranch names a title without usable keywords (for example one without Latin letters)
+  // "<type>-unknown", which would give every such task the same name.
+  return name === '' || /^(?:[a-z]+-)?unknown$/.test(name) ? generateRandom() : name;
 }
 
 export function generateTaskName(params: { title?: string; description?: string }): string {

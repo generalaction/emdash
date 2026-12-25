@@ -1,4 +1,5 @@
 import type { ILink } from '@xterm/xterm';
+import { columnMapForLine, lineFillsWidth } from './terminal-cell-columns';
 
 // Lookbehind on `:` keeps URLs (`https://...`) with WebLinksAddon.
 const FILE_PATH_PATTERN =
@@ -24,7 +25,8 @@ export type FileLinkMatch = {
 type LogicalLine = {
   startBufferIndex: number;
   lineTexts: string[];
-  lineStartColumns: number[];
+  /** Per row, the 1-based cell column of an offset in that row's `lineTexts` entry. */
+  columnForOffsetOnLine: Array<(offset: number) => number>;
   text: string;
 };
 
@@ -76,7 +78,7 @@ function getWrappedLogicalLine(buffer: BufferLike, bufferIndex: number): Logical
   }
 
   const lineTexts: string[] = [];
-  const lineStartColumns: number[] = [];
+  const columnForOffsetOnLine: Array<(offset: number) => number> = [];
   let currentIndex = startBufferIndex;
   let totalLength = 0;
   while (true) {
@@ -85,7 +87,7 @@ function getWrappedLogicalLine(buffer: BufferLike, bufferIndex: number): Logical
 
     const text = currentLine.translateToString(true);
     lineTexts.push(text);
-    lineStartColumns.push(0);
+    columnForOffsetOnLine.push(columnMapForLine(currentLine));
     totalLength += text.length;
     if (totalLength > MAX_WRAPPED_LINE_LENGTH) return null;
 
@@ -97,7 +99,7 @@ function getWrappedLogicalLine(buffer: BufferLike, bufferIndex: number): Logical
   return expandHardLineBreakPathContinuations(buffer, {
     startBufferIndex,
     lineTexts,
-    lineStartColumns,
+    columnForOffsetOnLine,
     text: lineTexts.join(''),
   });
 }
@@ -112,9 +114,13 @@ function expandHardLineBreakPathContinuations(
   const previousLine = previousBufferLine?.isWrapped
     ? undefined
     : previousBufferLine?.translateToString(true);
+  // A program that breaks a path at the terminal's edge fills the row. A shorter row, such as one
+  // of a list of paths, ends where its own text ends.
   if (
     firstLine !== undefined &&
+    previousBufferLine !== undefined &&
     previousLine !== undefined &&
+    lineFillsWidth(previousBufferLine) &&
     endsWithPathContinuation(previousLine) &&
     startsWithPathContinuation(firstLine)
   ) {
@@ -125,10 +131,10 @@ function expandHardLineBreakPathContinuations(
         trimPathContinuationStart(firstLine),
         ...expanded.lineTexts.slice(1),
       ],
-      lineStartColumns: [
-        0,
-        countLeadingWhitespace(firstLine),
-        ...expanded.lineStartColumns.slice(1),
+      columnForOffsetOnLine: [
+        columnMapForLine(previousBufferLine),
+        skipOffsets(expanded.columnForOffsetOnLine[0], countLeadingWhitespace(firstLine)),
+        ...expanded.columnForOffsetOnLine.slice(1),
       ],
       text: '',
     };
@@ -136,9 +142,14 @@ function expandHardLineBreakPathContinuations(
   }
 
   const lastLineIndex = expanded.startBufferIndex + expanded.lineTexts.length - 1;
-  const nextLine = buffer.getLine(lastLineIndex + 1)?.translateToString(true);
+  const lastBufferLine = buffer.getLine(lastLineIndex);
+  const nextBufferLine = buffer.getLine(lastLineIndex + 1);
+  const nextLine = nextBufferLine?.translateToString(true);
   if (
+    lastBufferLine !== undefined &&
+    nextBufferLine !== undefined &&
     nextLine !== undefined &&
+    lineFillsWidth(lastBufferLine) &&
     endsWithPathContinuation(expanded.text) &&
     startsWithPathContinuation(nextLine)
   ) {
@@ -146,12 +157,22 @@ function expandHardLineBreakPathContinuations(
     expanded = {
       startBufferIndex: expanded.startBufferIndex,
       lineTexts: [...expanded.lineTexts, trimmedNextLine],
-      lineStartColumns: [...expanded.lineStartColumns, countLeadingWhitespace(nextLine)],
+      columnForOffsetOnLine: [
+        ...expanded.columnForOffsetOnLine,
+        skipOffsets(columnMapForLine(nextBufferLine), countLeadingWhitespace(nextLine)),
+      ],
       text: expanded.text + trimmedNextLine,
     };
   }
 
   return expanded.text.length > MAX_WRAPPED_LINE_LENGTH ? logicalLine : expanded;
+}
+
+function skipOffsets(
+  columnForOffset: ((offset: number) => number) | undefined,
+  skipped: number
+): (offset: number) => number {
+  return (offset) => columnForOffset?.(offset + skipped) ?? offset + skipped + 1;
 }
 
 function endsWithPathContinuation(text: string): boolean {
@@ -201,15 +222,15 @@ function mapOffsetRangeToVisibleBufferRanges(
     const segmentStartOffset = Math.max(startOffset, lineStartOffset);
     const segmentEndOffset = Math.min(endOffset, lineEndOffset);
     if (segmentStartOffset < segmentEndOffset) {
-      const xOffset = logicalLine.lineStartColumns[lineIndex] ?? 0;
+      const columnFor = skipOffsets(logicalLine.columnForOffsetOnLine[lineIndex], 0);
       const y = logicalLine.startBufferIndex + lineIndex + 1;
       ranges.push({
         start: {
-          x: xOffset + segmentStartOffset - lineStartOffset + 1,
+          x: columnFor(segmentStartOffset - lineStartOffset),
           y,
         },
         end: {
-          x: xOffset + segmentEndOffset - lineStartOffset,
+          x: columnFor(segmentEndOffset - lineStartOffset - 1),
           y,
         },
       });
@@ -236,7 +257,7 @@ function mapOffsetToBufferPosition(
     const lineLength = logicalLine.lineTexts[lineIndex]?.length ?? 0;
     if (remaining < lineLength) {
       return {
-        x: (logicalLine.lineStartColumns[lineIndex] ?? 0) + remaining + 1,
+        x: logicalLine.columnForOffsetOnLine[lineIndex]?.(remaining) ?? remaining + 1,
         y: logicalLine.startBufferIndex + lineIndex + 1,
       };
     }
