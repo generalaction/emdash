@@ -25,6 +25,7 @@ export function createPreviewTracker<K, R>(
 ): {
   list: Cell<Record<string, R>>;
   sourceFor(key: K): PreviewTrackerSource;
+  has(id: string): boolean;
   close(id: string): void;
   dispose(): void;
 } {
@@ -86,6 +87,7 @@ export function createPreviewTracker<K, R>(
   return {
     list,
     sourceFor,
+    has: (id) => sources.has(id),
     close,
     dispose: () => {
       for (const source of sources.values()) source.dispose();

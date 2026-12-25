@@ -1061,7 +1061,7 @@ type RuntimeInternals = {
   sessionKeys: Map<string, unknown>;
   interactiveConfigs: Map<string, unknown>;
   startCounts: Map<string, unknown>;
-  previewSources: Map<string, unknown>;
+  previewTracker: { has(key: string): boolean };
   registry: { get(key: string): unknown };
 };
 
@@ -1074,7 +1074,7 @@ function leakContainers(runtime: TerminalsRuntime): LeakCheckContainer[] {
     mapContainer('sessionKeys', internals.sessionKeys),
     mapContainer('interactiveConfigs', internals.interactiveConfigs),
     mapContainer('startCounts', internals.startCounts),
-    mapContainer('previewSources', internals.previewSources),
+    { name: 'previewTracker', has: (key) => internals.previewTracker.has(key) },
     { name: 'ptyRegistry', has: (key) => internals.registry.get(key) !== undefined },
   ];
 }
