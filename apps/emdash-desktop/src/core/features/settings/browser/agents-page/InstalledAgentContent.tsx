@@ -141,10 +141,14 @@ export const InstalledAgentContent = observer(function InstalledAgentContent({
   const handleResetToDefaults = useCallback(() => {
     form.setFieldValue('extraArgs', '');
     form.setFieldValue('envEntries', []);
+    const forgetSave = trackSave(undefined);
     reset(undefined, {
-      onError: (err) => log.error('Failed to reset agent config:', err),
+      onError: (err) => {
+        forgetSave();
+        log.error('Failed to reset agent config:', err);
+      },
     });
-  }, [form, reset]);
+  }, [form, reset, trackSave]);
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-2">

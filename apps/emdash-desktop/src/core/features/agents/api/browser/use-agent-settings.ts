@@ -26,10 +26,15 @@ export function useAgentSettings(id: string, host: HostRef) {
     staleTime: 60_000,
   });
 
+  // Each save replaces the whole config, so saves of one agent run one at a time, in order.
+  // Otherwise a slow older save could overwrite a newer one.
+  const scope = { id: queryKey.join(':') };
+
   const updateMutation = useMutation<void, RuntimeResolveError, Partial<ProviderCustomConfig>>({
     mutationFn: async (config) =>
       unwrapAgentsResult((await getAgentsClient()).updateSettings({ host, id, config })),
     onSuccess: invalidate,
+    scope,
   });
 
   const resetMutation = useMutation<void, RuntimeResolveError, void>({
@@ -41,6 +46,7 @@ export function useAgentSettings(id: string, host: HostRef) {
       }
     },
     onSuccess: invalidate,
+    scope,
   });
 
   const { data } = query;
