@@ -74,7 +74,7 @@ describe('resolveLoginShell', () => {
 describe('captureShellEnv', () => {
   // 73f2dc73b3, call-options half: the login-shell probe runs detached with stdin ignored, so
   // an interactive shell cannot take the terminal's job control (Ctrl+C stopped reaching the
-  // dev server). The options' runtime effect on job control is not tested (spawnSync is mocked).
+  // dev server). The options' runtime effect on job control is not tested (spawn is mocked).
   it('captures login-shell env with guard variables', async () => {
     userInfoMock.mockReturnValueOnce({ shell: '/bin/bash' });
     existsSyncMock.mockReturnValue(true);

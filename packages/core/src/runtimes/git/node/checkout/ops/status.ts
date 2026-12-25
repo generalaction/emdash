@@ -27,7 +27,8 @@ export async function computeStatusState(
   exec: BoundExec,
   gitDir: string,
   untracked?: { checkoutRoot: string; stats: UntrackedStatsCache },
-  logger?: Logger
+  logger?: Logger,
+  loggedUnrepresentablePaths?: Set<string>
 ): Promise<CheckoutStatusState> {
   try {
     const parser = new StatusParser();
@@ -42,7 +43,7 @@ export async function computeStatusState(
       return { kind: 'too-many-files' };
     }
     const operation = await detectOperation(gitDir);
-    const state = buildStatusState(parser.status, operation, logger);
+    const state = buildStatusState(parser.status, operation, logger, loggedUnrepresentablePaths);
     if (untracked && state.kind === 'ok') await attachUntrackedStats(state, untracked);
     return state;
   } catch (error) {
@@ -53,7 +54,8 @@ export async function computeStatusState(
 export function buildStatusState(
   entries: FileStatus[],
   operation: CheckoutOperation,
-  logger?: Logger
+  logger?: Logger,
+  loggedUnrepresentablePaths = new Set<string>()
 ): CheckoutStatusState {
   // Keyed by file paths from the repository, which may be `__proto__`, `constructor` or
   // `toString`. A null-prototype dictionary makes every assignment an own data property.
@@ -62,8 +64,9 @@ export function buildStatusState(
 
   let warnedUnrepresentablePath = false;
   const warnUnrepresentablePath = (filePath: string, error: unknown): void => {
-    if (warnedUnrepresentablePath) return;
+    if (warnedUnrepresentablePath || loggedUnrepresentablePaths.has(filePath)) return;
     warnedUnrepresentablePath = true;
+    loggedUnrepresentablePaths.add(filePath);
     logger?.warn('Git status skipped an unrepresentable path', {
       path: filePath,
       error: error instanceof Error ? error.message : String(error),

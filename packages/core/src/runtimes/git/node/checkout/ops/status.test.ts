@@ -113,6 +113,18 @@ describe('computeStatusState with unrepresentable paths', () => {
       expect.objectContaining({ path: 'C:\\Users\\me\\old.txt' })
     );
   });
+
+  it('does not log the same skipped path on every refresh', () => {
+    const warn = vi.fn();
+    const logger = { warn } as unknown as Logger;
+    const loggedPaths = new Set<string>();
+    const entries = [{ x: '?', y: '?', path: 'C:\\Users\\me\\file.txt' }];
+
+    buildStatusState(entries, 'none', logger, loggedPaths);
+    buildStatusState(entries, 'none', logger, loggedPaths);
+
+    expect(warn).toHaveBeenCalledOnce();
+  });
 });
 
 describe('computeStatusState untracked stats', () => {
