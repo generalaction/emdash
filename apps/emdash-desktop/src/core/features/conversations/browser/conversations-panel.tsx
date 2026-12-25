@@ -60,7 +60,6 @@ export const ConversationsPanel = observer(function ConversationsPanel() {
   );
 
   const containerRef = useRef<HTMLDivElement>(null);
-  const terminalContainerRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<{ focus: () => void }>(null);
   const focusPendingRef = useRef(false);
 
@@ -151,18 +150,13 @@ export const ConversationsPanel = observer(function ConversationsPanel() {
           onFocus={() => {
             if (isActive) taskView.setFocusedRegion('main');
           }}
-          onBlur={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-              // focus left the panel — no region change needed
-            }
-          }}
         >
           <PaneSizingContextProvider sessionIds={allSessionIds} bottomPadding={contextBarHeight}>
             <div className="flex min-h-0 flex-1 flex-col">
               {disabledReason && activeSession?.status !== 'ready' ? (
                 <EmptyState label="Conversation unavailable" description={disabledReason} />
               ) : activeSessionId && attachments && terminalShown && activeSession?.pty ? (
-                <div ref={terminalContainerRef} className="relative flex h-full min-h-0 flex-1">
+                <div className="relative flex h-full min-h-0 flex-1">
                   <RetainTerminalFocus container={containerRef} focusPending={focusPendingRef} />
                   <div className="flex h-full min-h-0 flex-1">
                     <TerminalSearchOverlay

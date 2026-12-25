@@ -162,14 +162,7 @@ describe('executeConversationRemoval', () => {
     expect(host.deleteRecord).not.toHaveBeenCalled();
   });
 
-  it('classifies a mid-call unreachability error as unreachable, others as failed', async () => {
-    const dropped = fakeBroker({
-      deleteRecord: vi.fn(async () => err({ type: 'host-unreachable', message: 'gone' })),
-    });
-    await expect(
-      executeConversationRemoval(dropped.broker, LOCAL_HOST_REF, 'conv-1')
-    ).resolves.toBe('unreachable');
-
+  it('reports an index delete error as a transient failure', async () => {
     const failed = fakeBroker({
       deleteRecord: vi.fn(async () => err({ type: 'index-io-error', message: 'disk' })),
     });

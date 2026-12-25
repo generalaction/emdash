@@ -132,10 +132,6 @@ export class TuiConversationProvider implements ConversationProvider {
     await this.tuiAgents.stop({ conversationId });
   }
 
-  async deleteSession(conversationId: string): Promise<void> {
-    await this.tuiAgents.delete({ conversationId });
-  }
-
   async destroyAll(): Promise<void> {
     const rows = await this.dependencies.db
       .select({ id: conversations.id })

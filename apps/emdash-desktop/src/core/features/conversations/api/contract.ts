@@ -160,13 +160,6 @@ const conversationsAcpContract = defineContract({
 });
 
 const conversationsTuiContract = defineContract({
-  startSession: runtimeFallibleProcedure(
-    tuiAgentsContract.startSession.input,
-    tuiAgentsContract.startSession.output
-  ),
-  resume: runtimeFallibleProcedure(tuiAgentsContract.resume.input, tuiAgentsContract.resume.output),
-  stop: runtimeFallibleProcedure(tuiAgentsContract.stop.input, tuiAgentsContract.stop.output),
-  delete: runtimeFallibleProcedure(tuiAgentsContract.delete.input, tuiAgentsContract.delete.output),
   kill: runtimeFallibleProcedure(tuiAgentsContract.kill.input, tuiAgentsContract.kill.output),
   sendInput: runtimeFallibleProcedure(
     tuiAgentsContract.sendInput.input,
@@ -205,10 +198,6 @@ export const conversationsContract = defineContract({
       conversationAttachmentsContract.attachments.delete.output
     ),
   }),
-  getConversations: procedure({
-    input: z.void(),
-    output: z.custom<Conversation[]>(),
-  }),
   createConversation: fallible({
     input: z.custom<CreateConversationParams>(),
     data: z.custom<Conversation>(),
@@ -236,10 +225,6 @@ export const conversationsContract = defineContract({
   }),
   getConversationsForTask: procedure({
     input: z.object({ projectId: z.string(), taskId: z.string() }),
-    output: z.custom<Conversation[]>(),
-  }),
-  getConversationsForProject: procedure({
-    input: z.object({ projectId: z.string() }),
     output: z.custom<Conversation[]>(),
   }),
   markConversationSeen: procedure({

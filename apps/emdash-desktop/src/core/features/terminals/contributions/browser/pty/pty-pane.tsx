@@ -69,7 +69,6 @@ type Props = {
 type TerminalInputHelpers = Parameters<PasteFromClipboardHandler>[0];
 
 type AttachmentTarget = TerminalInputHelpers & {
-  workspaceId: string;
   attachments: TerminalAttachmentTarget;
   signal: AbortSignal;
   isCurrent: () => boolean;
@@ -229,13 +228,12 @@ const PtyPaneInner = forwardRef<{ focus: () => void }, Props>(
         if (readOnly || !signal || signal.aborted) return null;
         return {
           ...helpers,
-          workspaceId,
           attachments,
           signal,
           isCurrent: () => !signal.aborted && FrontendPty.all.has(pty),
         };
       },
-      [pty, readOnly, attachments, workspaceId]
+      [pty, readOnly, attachments]
     );
 
     const theme: SessionTheme = { override: themeOverride, paddingBottom };
@@ -386,7 +384,7 @@ const PtyPaneInner = forwardRef<{ focus: () => void }, Props>(
 
     return (
       <div
-        className={cn('terminal-pane flex h-full w-full min-w-0 bg', className)}
+        className={cn('flex h-full w-full min-w-0', className)}
         style={{
           width: '100%',
           height: '100%',
@@ -427,7 +425,7 @@ PtyPaneInner.displayName = 'TerminalPane';
  * a provider scoped to its own single session ID so there is always exactly one
  * measurement path through the controller.
  */
-const PtyPaneComponent = forwardRef<{ focus: () => void }, Props>((props, ref) => {
+export const PtyPane = forwardRef<{ focus: () => void }, Props>((props, ref) => {
   const existing = usePaneSizingContext();
   const sink = useMemo(() => createPaneDimensionSink(), []);
   const sessionIds = useMemo(() => [props.sessionId], [props.sessionId]);
@@ -441,6 +439,4 @@ const PtyPaneComponent = forwardRef<{ focus: () => void }, Props>((props, ref) =
     </PaneDimensionProvider>
   );
 });
-PtyPaneComponent.displayName = 'PtyPane';
-
-export const PtyPane = React.memo(PtyPaneComponent);
+PtyPane.displayName = 'PtyPane';

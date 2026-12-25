@@ -13,7 +13,6 @@ type Entry = {
 /**
  * Per-task ref-counted manager for AcpChatStore instances.
  *
- * Replaces acpChatRegistry for tab-lifecycle purposes.
  * Each distinct conversationId is ref-counted; the store is disposed
  * after GRACE_MS once the last retain is released.
  */

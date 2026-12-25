@@ -28,7 +28,7 @@ describe('launchTuiConversation', () => {
       },
     });
 
-    const result = await launchTuiConversation({
+    await launchTuiConversation({
       projectId: 'project-1',
       taskId: 'task-1',
       conversationId: 'conversation-1',
@@ -45,9 +45,7 @@ describe('launchTuiConversation', () => {
     );
     // The resume handle is host truth: the runtime reports it into the index and
     // convergence caches it — no client write, no client-emitted sessionId event.
-    expect(row.providerSessionId).toBe(null);
     expect(emit).not.toHaveBeenCalled();
-    expect(result.outcome).toBe('started');
   });
 
   it('resumes when the observation cache holds a provider session id', async () => {
@@ -61,7 +59,7 @@ describe('launchTuiConversation', () => {
       },
     });
 
-    const result = await launchTuiConversation({
+    const conversation = await launchTuiConversation({
       projectId: 'project-1',
       taskId: 'task-1',
       conversationId: 'conversation-1',
@@ -73,7 +71,7 @@ describe('launchTuiConversation', () => {
     expect(ensureSession).toHaveBeenCalledWith(
       expect.objectContaining({ mode: 'resume', initialPrompt: undefined })
     );
-    expect(result.conversation.sessionId).toBe('native-session');
+    expect(conversation.sessionId).toBe('native-session');
     expect(emit).not.toHaveBeenCalled();
   });
 });

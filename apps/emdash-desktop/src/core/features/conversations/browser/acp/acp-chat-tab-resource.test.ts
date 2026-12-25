@@ -80,7 +80,7 @@ describe('ACP tab notification acknowledgement', () => {
       const first = manager.conversations.get('conversation-1');
       if (!firstTabId || !first) throw new Error('Missing conversation fixture');
       pane.open('acp-chat', { conversationId: 'conversation-2' });
-      first.setAwaitingInput('permission_prompt');
+      first.setStatus('awaiting-input');
       expect(manager.taskStatus).toBe('awaiting-input');
 
       pane.requestCloseTab(firstTabId);
@@ -102,7 +102,7 @@ describe('ACP tab notification acknowledgement', () => {
         })
       );
 
-      first.setAwaitingInput('permission_prompt');
+      first.setStatus('awaiting-input');
       expect(manager.taskStatus).toBe('awaiting-input');
     } finally {
       pane.dispose();

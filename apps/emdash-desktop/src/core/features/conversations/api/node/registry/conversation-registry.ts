@@ -258,15 +258,6 @@ export class ConversationRegistry {
       .run().changes;
   }
 
-  revertUntrack(ids: readonly string[], tx?: DrizzleTx): number {
-    if (ids.length === 0) return 0;
-    return this.source(tx)
-      .update(conversations)
-      .set({ untrackedAt: null })
-      .where(inArray(conversations.id, [...ids]))
-      .run().changes;
-  }
-
   purge(ids: readonly string[], tx?: DrizzleTx): number {
     if (ids.length === 0) return 0;
     const source = this.source(tx);

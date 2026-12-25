@@ -15,7 +15,7 @@ import { ConversationHydrationReconciler } from './conversation-hydration-reconc
  * (e.g. restored from a snapshot). The session stays hydrated until the last
  * tab closes.
  *
- * The reconciler handles grace timers and retry logic for dehydration.
+ * The reconciler handles retry logic for dehydration.
  */
 export class ConversationSessionManager {
   private readonly _reconciler: ConversationHydrationReconciler;
@@ -48,9 +48,8 @@ export class ConversationSessionManager {
   }
 
   /**
-   * Signal that this conversation's tab has been closed.
-   * The reconciler will dehydrate the PTY session after a grace period
-   * once the last reference is released.
+   * Signal that this conversation's tab has been closed. The reconciler dehydrates
+   * the PTY session once the last reference is released.
    */
   release(conversationId: string): void {
     const count = this._refCounts.get(conversationId) ?? 0;

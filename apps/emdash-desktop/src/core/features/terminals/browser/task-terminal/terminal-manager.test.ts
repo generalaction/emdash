@@ -1,4 +1,4 @@
-import { observable, runInAction } from 'mobx';
+import { observable, runInAction, type IObservableValue } from 'mobx';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   ProjectHostAccess,
@@ -60,17 +60,28 @@ vi.mock('@core/features/terminals/api/browser/pty/pty', () => ({
   },
 }));
 
-vi.mock('@core/features/conversations/browser/acp/acp-chat-store', () => ({
-  AcpChatStore: class {
-    conversationId = '';
-    dispose() {}
-    bootstrap() {}
-  },
-}));
+const terminalRecord = {
+  id: 'terminal-1',
+  projectId: 'project-1',
+  taskId: 'task-1',
+  shellId: 'system',
+  name: 'Terminal 1',
+} as const;
 
-vi.mock('@core/features/conversations/browser/acp/acp-chat-panel', () => ({
-  AcpChatPanel: () => null,
-}));
+/** Host access that follows `state`, enabled only while the Host is ready. */
+function hostAccessFor(state: IObservableValue<ProjectHostAccessState>): ProjectHostAccess {
+  return {
+    get state() {
+      return state.get();
+    },
+    get liveAction() {
+      const current = state.get();
+      return current.kind === 'ready'
+        ? ({ kind: 'enabled' } as const)
+        : ({ kind: 'disabled', state: current } as const);
+    },
+  } as ProjectHostAccess;
+}
 
 describe('TerminalManagerStore session hydration', () => {
   beforeEach(() => {
@@ -109,27 +120,11 @@ describe('TerminalManagerStore session hydration', () => {
   it('creates terminal sessions from records without hydrating until the session connects', async () => {
     listTerminals.mockResolvedValue({
       success: true,
-      data: [
-        {
-          id: 'terminal-1',
-          projectId: 'project-1',
-          taskId: 'task-1',
-          shellId: 'system',
-          name: 'Terminal 1',
-        },
-      ],
+      data: [terminalRecord],
     });
     const store = new TerminalManagerStore('project-1', 'task-1');
 
-    store.list.setValue([
-      {
-        id: 'terminal-1',
-        projectId: 'project-1',
-        taskId: 'task-1',
-        shellId: 'system',
-        name: 'Terminal 1',
-      },
-    ]);
+    store.list.setValue([terminalRecord]);
 
     expect(hydrateTerminal).not.toHaveBeenCalled();
 
@@ -281,42 +276,15 @@ describe('TerminalManagerStore session hydration', () => {
   it('keeps a requested session disconnected offline and reconnects it after recovery', async () => {
     listTerminals.mockResolvedValue({
       success: true,
-      data: [
-        {
-          id: 'terminal-1',
-          projectId: 'project-1',
-          taskId: 'task-1',
-          shellId: 'system',
-          name: 'Terminal 1',
-        },
-      ],
+      data: [terminalRecord],
     });
     const state = observable.box<ProjectHostAccessState>({
       kind: 'degraded',
       situation: 'offline',
       recovery: 'automatic',
     });
-    const hostAccess = {
-      get state() {
-        return state.get();
-      },
-      get liveAction() {
-        const current = state.get();
-        return current.kind === 'ready'
-          ? ({ kind: 'enabled' } as const)
-          : ({ kind: 'disabled', state: current } as const);
-      },
-    } as ProjectHostAccess;
-    const store = new TerminalManagerStore('project-1', 'task-1', hostAccess);
-    store.list.setValue([
-      {
-        id: 'terminal-1',
-        projectId: 'project-1',
-        taskId: 'task-1',
-        shellId: 'system',
-        name: 'Terminal 1',
-      },
-    ]);
+    const store = new TerminalManagerStore('project-1', 'task-1', hostAccessFor(state));
+    store.list.setValue([terminalRecord]);
     const session = store.sessions.get('terminal-1');
 
     await session?.connect();
@@ -356,35 +324,16 @@ describe('TerminalManagerStore session hydration', () => {
   });
 
   it('never splices held input across a Host outage that keeps its generation', async () => {
-    const record = {
-      id: 'terminal-1',
-      projectId: 'project-1',
-      taskId: 'task-1',
-      shellId: 'system',
-      name: 'Terminal 1',
-    } as const;
-    listTerminals.mockResolvedValue({ success: true, data: [record] });
+    listTerminals.mockResolvedValue({ success: true, data: [terminalRecord] });
     const state = observable.box<ProjectHostAccessState>({ kind: 'ready', hostGeneration: 1 });
-    const hostAccess = {
-      get state() {
-        return state.get();
-      },
-      get liveAction() {
-        const current = state.get();
-        return current.kind === 'ready'
-          ? ({ kind: 'enabled' } as const)
-          : ({ kind: 'disabled', state: current } as const);
-      },
-    } as ProjectHostAccess;
     let attach: () => void = () => {};
     frontendConnect.mockImplementation(() => new Promise<void>((resolve) => (attach = resolve)));
-    const store = new TerminalManagerStore('project-1', 'task-1', hostAccess);
-    store.list.setValue([record]);
+    const store = new TerminalManagerStore('project-1', 'task-1', hostAccessFor(state));
+    store.list.setValue([terminalRecord]);
     const session = store.sessions.get('terminal-1')!;
     const connecting = session.connect();
     await vi.waitFor(() => expect(frontendConnect).toHaveBeenCalled());
-    const type = (data: string) =>
-      (session.pty as unknown as { sendInput(data: string): void }).sendInput(data);
+    const type = (data: string) => session.pty!.sendInput(data);
 
     let now = 10_000;
     const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => now);

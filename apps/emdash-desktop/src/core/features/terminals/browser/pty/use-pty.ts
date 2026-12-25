@@ -62,7 +62,6 @@ export interface UsePtyOptions {
 
 export interface UseTerminalReturn {
   focus: () => void;
-  setTheme: (theme: SessionTheme) => void;
   sendInput: (data: string, options?: { track?: boolean }) => void;
 }
 
@@ -75,15 +74,10 @@ export type PasteFromClipboardHandler = (helpers: {
  * React hook that manages a full xterm.js terminal instance attached to
  * `containerRef`, wired to a PTY session via the deterministic `sessionId`.
  *
- * Each session owns a persistent FrontendPty (terminal + Canvas2D renderer)
+ * Each session owns a persistent FrontendPty (its xterm terminal)
  * for its full lifetime.  On unmount the terminal's ownedContainer is
  * reparented to the off-screen xterm host rather than disposed, so scrollback
  * is preserved across tab switches.
- *
- * For sessions pre-registered via PtySessionProvider the mount is effectively
- * synchronous (no await needed).  Standalone sessions (not pre-registered)
- * are auto-registered inside an async IIFE, awaiting the historical buffer
- * fetch before mounting.
  *
  * When inside a PaneSizingContextProvider the terminal is pre-resized to the pane's
  * current dimensions BEFORE being appended to the visible DOM, eliminating
@@ -184,10 +178,6 @@ export function usePty(
           return;
         }
 
-        // Calibrate the controller with exact cell metrics.
-        // The controller recomputes cols/rows, updates controllerDims, and
-        // broadcasts runtime resize calls to all sessions. The MobX reaction below
-        // applies term.resize() when controllerDims changes.
         pane.calibrateCell(cell.width, cell.height);
       } catch (e) {
         log.warn('useTerminal: measureAndResize failed', { sessionId, error: e });
@@ -206,13 +196,6 @@ export function usePty(
       pty.setTheme(t);
     },
     [pty]
-  );
-
-  const setTheme = useCallback(
-    (t: SessionTheme) => {
-      applyTheme(t);
-    },
-    [applyTheme]
   );
 
   const focus = useCallback(() => {
@@ -341,7 +324,6 @@ export function usePty(
       // resized while this session was off-screen.
       // Pane path: calibrate the controller cell metrics so it recomputes
       //   cols/rows and applies term.resize() via the controllerDims reaction.
-      // Standalone path: measure locally and queue PTY resize.
       measureAndResize();
 
       // ── Load settings ──────────────────────────────────────────────────────
@@ -370,11 +352,7 @@ export function usePty(
       // ── DECRQM xterm.js 6.0 bug workaround ────────────────────────────────
       const terminal = frontendPty.terminal;
       try {
-        const parser = (
-          terminal as unknown as {
-            parser?: { registerCsiHandler?: (...args: unknown[]) => { dispose(): void } };
-          }
-        ).parser;
+        const parser = terminal.parser;
         if (parser?.registerCsiHandler) {
           const ansiDisp = parser.registerCsiHandler(
             { intermediates: '$', final: 'p' },
@@ -683,5 +661,5 @@ export function usePty(
     applyTheme(theme);
   }, [theme, applyTheme]);
 
-  return { focus, setTheme, sendInput };
+  return { focus, sendInput };
 }

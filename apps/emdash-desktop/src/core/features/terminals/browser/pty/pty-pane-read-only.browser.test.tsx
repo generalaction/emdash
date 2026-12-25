@@ -33,6 +33,40 @@ afterEach(() => {
   pty = null;
 });
 
+/** Mounts the current `pty` in a read-only pane. */
+async function mountPane() {
+  const sink = createPaneDimensionSink();
+  const render = (readOnly: boolean) =>
+    act(() =>
+      root!.render(
+        <div style={{ width: 800, height: 400 }}>
+          <PaneDimensionProvider sink={sink}>
+            <PaneSizingContextProvider sessionIds={[pty!.sessionId]}>
+              <PtyPane
+                attachments={createWorkspaceTerminalAttachments('workspace-1')}
+                pty={pty!}
+                readOnly={readOnly}
+                sessionId={pty!.sessionId}
+                workspaceId="workspace-1"
+              />
+            </PaneSizingContextProvider>
+          </PaneDimensionProvider>
+        </div>
+      )
+    );
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  render(true);
+  const textarea = await expect
+    .poll(() => container!.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea'), {
+      timeout: 10_000,
+    })
+    .toBeTruthy()
+    .then(() => container!.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea')!);
+  return { render, textarea };
+}
+
 describe('PtyPane while read-only (#3452)', () => {
   // During a Host outage the pane is read-only: xterm discards keys before they reach the
   // session, so they never pass the session's send gate. They must still count as lost input.
@@ -44,35 +78,7 @@ describe('PtyPane while read-only (#3452)', () => {
       sendInput,
       dropped: (data) => dropped.push(data),
     });
-    const sink = createPaneDimensionSink();
-    const render = (readOnly: boolean) =>
-      act(() =>
-        root!.render(
-          <div style={{ width: 800, height: 400 }}>
-            <PaneDimensionProvider sink={sink}>
-              <PaneSizingContextProvider sessionIds={[pty!.sessionId]}>
-                <PtyPane
-                  attachments={createWorkspaceTerminalAttachments('workspace-1')}
-                  pty={pty!}
-                  readOnly={readOnly}
-                  sessionId={pty!.sessionId}
-                  workspaceId="workspace-1"
-                />
-              </PaneSizingContextProvider>
-            </PaneDimensionProvider>
-          </div>
-        )
-      );
-    container = document.createElement('div');
-    document.body.appendChild(container);
-    root = createRoot(container);
-    render(true);
-    const textarea = await expect
-      .poll(() => container!.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea'), {
-        timeout: 10_000,
-      })
-      .toBeTruthy()
-      .then(() => container!.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea')!);
+    const { render, textarea } = await mountPane();
     textarea.focus();
 
     await userEvent.keyboard('abc{Enter}');
@@ -117,36 +123,8 @@ describe('PtyPane while read-only (#3452)', () => {
       sendInput,
       dropped: (data) => dropped.push(data),
     });
-    const sink = createPaneDimensionSink();
-    const render = (readOnly: boolean) =>
-      act(() =>
-        root!.render(
-          <div style={{ width: 800, height: 400 }}>
-            <PaneDimensionProvider sink={sink}>
-              <PaneSizingContextProvider sessionIds={[pty!.sessionId]}>
-                <PtyPane
-                  attachments={createWorkspaceTerminalAttachments('workspace-1')}
-                  pty={pty!}
-                  readOnly={readOnly}
-                  sessionId={pty!.sessionId}
-                  workspaceId="workspace-1"
-                />
-              </PaneSizingContextProvider>
-            </PaneDimensionProvider>
-          </div>
-        )
-      );
     try {
-      container = document.createElement('div');
-      document.body.appendChild(container);
-      root = createRoot(container);
-      render(true);
-      const textarea = await expect
-        .poll(() => container!.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea'), {
-          timeout: 10_000,
-        })
-        .toBeTruthy()
-        .then(() => container!.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea')!);
+      const { render, textarea } = await mountPane();
       textarea.focus();
 
       await userEvent.keyboard('{Control>}{Shift>}v{/Shift}{/Control}');

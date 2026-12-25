@@ -4,10 +4,7 @@ import {
   type HostRef,
   type SerializedHostRef,
 } from '@emdash/core/primitives/host/api';
-import type {
-  ConversationType,
-  CreateConversationInput,
-} from '@emdash/core/runtimes/conversations/api';
+import type { CreateConversationInput } from '@emdash/core/runtimes/conversations/api';
 import { and, eq, isNull } from 'drizzle-orm';
 import { conversationIdRegimeFor } from '@core/features/conversations/api/node/host-index';
 import {
@@ -126,7 +123,7 @@ export function compileBackfillCreateInput(
     | 'config'
   >
 ): CreateConversationInput | undefined {
-  const type = row.type === 'acp' || row.type === 'pty' ? (row.type as ConversationType) : null;
+  const type = row.type === 'acp' || row.type === 'pty' ? row.type : null;
   const cwd = row.cwd ?? row.workspacePath;
   const createdAt = Date.parse(row.createdAt);
   if (!row.provider || type === null || !cwd || Number.isNaN(createdAt)) return undefined;
