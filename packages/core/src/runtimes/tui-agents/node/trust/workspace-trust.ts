@@ -38,9 +38,12 @@ export class TuiWorkspaceTrust {
     workspacePath: string
   ): Promise<void> {
     try {
-      await behavior.trustWorkspace(createLocalPluginFs(this.options.agentHost.homeDir), {
+      await behavior.trustWorkspace(
+        createLocalPluginFs(this.options.agentHost.homeDir, { followLinks: true }),
+        {
         workspacePath,
-      });
+        }
+      );
     } catch (error) {
       this.options.logger.warn('TuiWorkspaceTrust: failed to trust workspace', {
         providerId,

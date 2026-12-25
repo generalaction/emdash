@@ -36,6 +36,18 @@ describe.skipIf(process.platform === 'win32')('captureShellEnv with a real shell
     expect(env).not.toHaveProperty('TIP');
   });
 
+  it('does not block the event loop while the shell starts', async () => {
+    const started = captureShellEnv({
+      baseEnv: { HOME: home, PATH: process.env.PATH, SHELL: '/bin/sh' },
+    });
+    let timerFired = false;
+    setTimeout(() => {
+      timerFired = true;
+    }, 0);
+    await started;
+    expect(timerFired).toBe(true);
+  });
+
   it.skipIf(!envSupportsNul)('keeps values that contain newlines', async () => {
     const env = await capture('');
 

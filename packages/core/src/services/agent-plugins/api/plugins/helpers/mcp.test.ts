@@ -635,6 +635,17 @@ describe('ampMcpAdapter', () => {
 describe('codexMcpAdapter', () => {
   const adapter = codexMcpAdapter('.codex/config.toml');
 
+  it('backs up a commented TOML config once before rewrite', async () => {
+    const fs = createMemoryFs({
+      '.codex/config.toml': '# Keep this note\nmodel = "gpt-5"\n',
+    });
+    await adapter.writeServers(fs, [{ name: 'new', command: 'node' }]);
+    const backup = await fs.read('.codex/config.toml.bak');
+    expect(backup).toContain('# Keep this note');
+    await adapter.writeServers(fs, [{ name: 'new', command: 'node' }]);
+    expect(await fs.read('.codex/config.toml.bak')).toBe(backup);
+  });
+
   it('maps HTTP headers to Codex http_headers on write', async () => {
     const fs = createMemoryFs({
       '.codex/config.toml': 'model = "gpt-5"\n',

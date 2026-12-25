@@ -1,4 +1,5 @@
 import { mkdtempSync, promises, rmSync } from 'node:fs';
+import { chmod, lstat, readFile, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -27,6 +28,45 @@ describe('local plugin fs Windows retries', () => {
     } finally {
       platform.mockRestore();
       rename.mockRestore();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('local plugin fs config writes', () => {
+  it('keeps restrictive modes and writes through opted-in symlinks', async () => {
+    if (process.platform === 'win32') return;
+    const root = mkdtempSync(join(tmpdir(), 'plugin-fs-mode-'));
+    const outside = mkdtempSync(join(tmpdir(), 'plugin-fs-target-'));
+    try {
+      const fs = createLocalPluginFs(root);
+      await fs.write('new.json', 'new');
+      expect((await lstat(join(root, 'new.json'))).mode & 0o777).toBe(0o600);
+      await promises.writeFile(join(outside, 'settings.json'), 'initial');
+      await chmod(join(outside, 'settings.json'), 0o600);
+      await symlink(join(outside, 'settings.json'), join(root, 'settings.json'));
+      const linked = createLocalPluginFs(root, { followLinks: true });
+      await linked.write('settings.json', 'updated');
+      expect(await readFile(join(outside, 'settings.json'), 'utf8')).toBe('updated');
+      expect((await lstat(join(root, 'settings.json'))).isSymbolicLink()).toBe(true);
+      expect((await lstat(join(outside, 'settings.json'))).mode & 0o777).toBe(0o600);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('copies a backup atomically with the source mode', async () => {
+    if (process.platform === 'win32') return;
+    const root = mkdtempSync(join(tmpdir(), 'plugin-fs-copy-'));
+    try {
+      const fs = createLocalPluginFs(root);
+      await fs.write('config.toml', '# keep\nvalue = 1\n');
+      await chmod(join(root, 'config.toml'), 0o640);
+      await fs.copy?.('config.toml', 'config.toml.bak');
+      expect(await fs.read('config.toml.bak')).toContain('# keep');
+      expect((await lstat(join(root, 'config.toml.bak'))).mode & 0o777).toBe(0o640);
+    } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });

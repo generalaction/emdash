@@ -47,7 +47,18 @@ export async function writeTomlConfig(
   path: string,
   config: Record<string, unknown>
 ): Promise<void> {
+  await backupTomlConfig(fs, path);
   await fs.write(path, toml.stringify(config));
+}
+
+/** Keep one recovery copy before smol-toml rewrites a user config and drops comments. */
+export async function backupTomlConfig(fs: PluginFs, path: string): Promise<void> {
+  const content = await fs.read(path);
+  if (content === null || (await fs.exists(`${path}.bak`))) return;
+  const copy = (fs as PluginFs & { copy?: (source: string, destination: string) => Promise<void> })
+    .copy;
+  if (copy) await copy(path, `${path}.bak`);
+  else await fs.write(`${path}.bak`, content);
 }
 
 function isConfigObject(value: unknown): value is Record<string, unknown> {
