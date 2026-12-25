@@ -62,7 +62,6 @@ function SelectionHost({
       expandedPaths={expandedPaths}
       selectedPath={anchorPath}
       selectedPaths={selectedPaths}
-      renderHeader={() => null}
       onSelectionChange={(paths, anchor) => {
         setSelectedPaths(new Set(paths));
         setAnchorPath(anchor);

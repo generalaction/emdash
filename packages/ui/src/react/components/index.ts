@@ -46,7 +46,6 @@ export {
   type FileTreeRowState,
 } from './file-tree/file-tree';
 export {
-  FileTreeHeader,
   FileTreeToolbar,
   FileTreeToolbarSearch,
   type FileTreeDraftKind,

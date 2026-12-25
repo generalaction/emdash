@@ -45,7 +45,6 @@ describe('file tree browser interactions', () => {
       rootPath: '/repo',
       rootNodes: [node('src', 'directory'), node('README.md')],
       childrenById: new Map([['src', [node('src/app.ts'), node('src/test.ts')]]]),
-      renderHeader: () => null,
     };
   });
   afterEach(async () => {

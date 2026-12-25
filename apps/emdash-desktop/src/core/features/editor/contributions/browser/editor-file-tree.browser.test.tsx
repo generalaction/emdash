@@ -71,10 +71,8 @@ describe('FileTreeHeaderBar layout', () => {
 
   it('reserves enough inline space for the search icon', async () => {
     const context: FileTreeHeaderContext = {
-      targetPath: '',
       startDraft: vi.fn(),
       collapseAll: vi.fn(),
-      expandAll: vi.fn(),
     };
 
     await act(async () => {
@@ -108,10 +106,8 @@ describe('FileTreeHeaderBar layout', () => {
 
   it('aligns search content with root folder rows', async () => {
     const context: FileTreeHeaderContext = {
-      targetPath: '',
       startDraft: vi.fn(),
       collapseAll: vi.fn(),
-      expandAll: vi.fn(),
     };
     const folder: FileTreeNode = {
       id: 'src',
@@ -134,12 +130,7 @@ describe('FileTreeHeaderBar layout', () => {
             onRefresh={vi.fn()}
             isRefreshing={false}
           />
-          <FileTree
-            rootPath="/repo"
-            rootNodes={[folder]}
-            childrenById={new Map([['src', []]])}
-            renderHeader={() => null}
-          />
+          <FileTree rootPath="/repo" rootNodes={[folder]} childrenById={new Map([['src', []]])} />
         </div>
       );
     });
@@ -203,7 +194,6 @@ describe('FileTree Git decorations', () => {
           rootPath="/repo"
           rootNodes={[tooling]}
           childrenById={new Map([['tooling', []]])}
-          renderHeader={() => null}
           getRowState={() => ({ tone: fileTreeGitStatusTone('added') })}
           renderDecoration={() => <FileTreeGitChangeIndicator status="added" />}
         />

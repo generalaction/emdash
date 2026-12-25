@@ -12,12 +12,7 @@ import {
 } from 'lucide-react';
 import * as React from 'react';
 import { Button } from '../../primitives/button';
-import {
-  FileTree,
-  type FileTreeHandle,
-  type FileTreeProps,
-  type FileTreeRowState,
-} from './file-tree';
+import { FileTree, type FileTreeHandle, type FileTreeRowState } from './file-tree';
 import { FileTreeToolbar, FileTreeToolbarSearch } from './file-tree-header';
 import {
   canMoveNode,
@@ -107,28 +102,7 @@ export const RenameAndSymlinks: Story = {
 export const CustomHeader: Story = {
   render: () => (
     <StoryFrame>
-      <MockFileTree
-        initialNodes={baseNodes}
-        renderHeader={(context) => (
-          <FileTreeToolbar
-            search={<FileTreeToolbarSearch placeholder="Search files…" />}
-            actions={
-              <>
-                <Button size="xs" variant="secondary" onClick={() => context.startDraft('file')}>
-                  Add file
-                </Button>
-                <Button
-                  size="xs"
-                  variant="secondary"
-                  onClick={() => context.startDraft('directory')}
-                >
-                  Add folder
-                </Button>
-              </>
-            }
-          />
-        )}
-      />
+      <CustomHeaderStory />
     </StoryFrame>
   ),
 };
@@ -213,14 +187,14 @@ function MockFileTree({
   initialOpenedPaths,
   enableDnd = false,
   compactChains = false,
-  renderHeader,
+  treeRef,
 }: {
   initialNodes: readonly FileTreeNode[];
   initialSelectedPath?: string | null;
   initialOpenedPaths?: ReadonlySet<string>;
   enableDnd?: boolean;
   compactChains?: boolean;
-  renderHeader?: FileTreeProps['renderHeader'];
+  treeRef?: React.Ref<FileTreeHandle>;
 }) {
   const [nodes, setNodes] = React.useState(() => cloneNodes(initialNodes));
   const { rootNodes, childrenById } = React.useMemo(() => deriveTree(nodes), [nodes]);
@@ -235,7 +209,7 @@ function MockFileTree({
     () => initialOpenedPaths ?? new Set()
   );
   const [renamePath, setRenamePath] = React.useState<string | null>(null);
-  const [lastAction, setLastAction] = React.useState('Open, create, move, or use a context menu.');
+  const [lastAction, setLastAction] = React.useState('Open, move, or use a context menu.');
 
   return (
     <div
@@ -248,6 +222,7 @@ function MockFileTree({
       }}
     >
       <FileTree
+        ref={treeRef}
         rootNodes={rootNodes}
         childrenById={childrenById}
         expandedPaths={expandedPaths}
@@ -256,12 +231,9 @@ function MockFileTree({
         openedPaths={openedPaths}
         renamePath={renamePath}
         compactChains={compactChains}
-        renderHeader={renderHeader}
         onToggleExpand={(node, expanded) => {
           setExpandedPaths((current) => togglePath(current, node.path, expanded));
         }}
-        onCollapseAll={() => setExpandedPaths(new Set())}
-        onExpandAll={(paths) => setExpandedPaths(new Set(paths))}
         onSelectionChange={(paths, anchorPath) => {
           setSelectedPaths(new Set(paths));
           setSelectedPath(anchorPath);
@@ -335,6 +307,44 @@ function MockFileTree({
   );
 }
 
+function CustomHeaderStory() {
+  const treeRef = React.useRef<FileTreeHandle>(null);
+
+  return (
+    <div
+      style={{
+        display: 'grid',
+        height: '100%',
+        minHeight: 0,
+        gridTemplateRows: 'auto minmax(0, 1fr)',
+      }}
+    >
+      <FileTreeToolbar
+        search={<FileTreeToolbarSearch placeholder="Search files…" />}
+        actions={
+          <>
+            <Button
+              size="xs"
+              variant="secondary"
+              onClick={() => treeRef.current?.startDraft('file')}
+            >
+              Add file
+            </Button>
+            <Button
+              size="xs"
+              variant="secondary"
+              onClick={() => treeRef.current?.startDraft('directory')}
+            >
+              Add folder
+            </Button>
+          </>
+        }
+      />
+      <MockFileTree initialNodes={baseNodes} treeRef={treeRef} />
+    </div>
+  );
+}
+
 function RefDrivenHeaderStory() {
   const treeRef = React.useRef<FileTreeHandle>(null);
   const [nodes, setNodes] = React.useState(() => cloneNodes(baseNodes));
@@ -365,12 +375,6 @@ function RefDrivenHeaderStory() {
         >
           Add folder
         </Button>
-        <Button size="xs" variant="ghost" onClick={() => treeRef.current?.collapseAll()}>
-          Collapse all
-        </Button>
-        <Button size="xs" variant="ghost" onClick={() => treeRef.current?.expandAll()}>
-          Expand all
-        </Button>
         <Button
           size="xs"
           variant="ghost"
@@ -384,12 +388,9 @@ function RefDrivenHeaderStory() {
         rootNodes={rootNodes}
         childrenById={childrenById}
         expandedPaths={expandedPaths}
-        renderHeader={() => null}
         onToggleExpand={(node, expanded) => {
           setExpandedPaths((current) => togglePath(current, node.path, expanded));
         }}
-        onCollapseAll={() => setExpandedPaths(new Set())}
-        onExpandAll={(paths) => setExpandedPaths(new Set(paths))}
         onCreateFile={(parentPath, name) => {
           setNodes((current) => addNode(current, parentPath, name, 'file'));
         }}
@@ -488,7 +489,6 @@ function MockGitChanges() {
         selectedPath={activePath}
         openedPaths={new Set([activePath])}
         compactChains
-        renderHeader={() => null}
         onToggleExpand={(node, expanded) => {
           setExpandedPaths((current) => togglePath(current, node.path, expanded));
         }}

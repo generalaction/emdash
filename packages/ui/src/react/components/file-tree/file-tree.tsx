@@ -17,11 +17,7 @@ import {
   type TreeViewHandle,
 } from '../../patterns/tree-view';
 import { ContextMenu } from '../../primitives/context-menu';
-import {
-  FileTreeHeader,
-  type FileTreeDraftKind,
-  type FileTreeHeaderContext,
-} from './file-tree-header';
+import type { FileTreeDraftKind } from './file-tree-header';
 import {
   ancestorPathsFor,
   canMoveNode,
@@ -104,8 +100,6 @@ export interface FileTreeProps {
   dnd?: FileTreeDndSpec;
   className?: string;
   renamePath?: string | null;
-  onCollapseAll?: () => void;
-  onExpandAll?: (directoryPaths: ReadonlySet<string>) => void;
   onToggleExpand?: (node: FileTreeNode, expanded: boolean) => void;
   onSelectionChange?: (paths: ReadonlySet<string>, anchorPath: string | null) => void;
   onOpenFile?: (node: FileTreeNode, options: FileTreeOpenOptions) => void;
@@ -120,15 +114,12 @@ export interface FileTreeProps {
   ) => readonly FileTreeContextMenuItem[] | null;
   getRootContextMenuItems?: () => readonly FileTreeRootMenuItem[] | null;
   renderIcon?: (node: FileTreeNode, state: FileTreeIconState) => React.ReactNode;
-  renderHeader?: (context: FileTreeHeaderContext) => React.ReactNode;
   renderDecoration?: (node: FileTreeNode) => React.ReactNode;
   getRowState?: (node: FileTreeNode) => FileTreeRowState | undefined;
 }
 
 export interface FileTreeHandle {
   startDraft(kind: FileTreeDraftKind, overridePath?: string): void;
-  collapseAll(): void;
-  expandAll(): void;
   scrollToPath(path: string): void;
 }
 
@@ -154,8 +145,6 @@ function FileTreeInner(
     dnd,
     className,
     renamePath,
-    onCollapseAll,
-    onExpandAll,
     onToggleExpand,
     onSelectionChange,
     onOpenFile,
@@ -167,14 +156,13 @@ function FileTreeInner(
     getContextMenuItems,
     getRootContextMenuItems,
     renderIcon,
-    renderHeader,
     renderDecoration,
     getRowState,
   }: FileTreeProps,
   ref: React.ForwardedRef<FileTreeHandle>
 ) {
   const normalizedRootPath = normalizeFileTreePath(rootPath);
-  const { nodesByPath, directoryPaths } = React.useMemo(
+  const nodesByPath = React.useMemo(
     () => indexNodes(rootNodes, childrenById),
     [childrenById, rootNodes]
   );
@@ -239,31 +227,16 @@ function FileTreeInner(
     ref,
     () => ({
       startDraft,
-      collapseAll,
-      expandAll,
       scrollToPath(path) {
         treeViewRef.current?.scrollToId(normalizeFileTreePath(path), { align: 'center' });
       },
     }),
-    [startDraft, collapseAll, expandAll]
+    [startDraft]
   );
-
-  const header =
-    renderHeader === undefined ? (
-      <FileTreeHeader
-        targetPath={targetPath}
-        startDraft={startDraft}
-        collapseAll={collapseAll}
-        expandAll={expandAll}
-      />
-    ) : (
-      renderHeader({ targetPath, startDraft, collapseAll, expandAll })
-    );
 
   if (isLoading) {
     return (
       <section className={cx(styles.root, className)} aria-label="File tree">
-        {header}
         <FileTreeState>
           <Loader2Icon aria-hidden className={styles.spinner} />
           Loading files
@@ -275,7 +248,6 @@ function FileTreeInner(
   if (error) {
     return (
       <section className={cx(styles.root, className)} aria-label="File tree">
-        {header}
         <FileTreeState error>{error}</FileTreeState>
       </section>
     );
@@ -318,7 +290,6 @@ function FileTreeInner(
 
   return (
     <section className={cx(styles.root, className)} aria-label="File tree">
-      {header}
       {rootMenuItems?.length ? (
         <ContextMenu.Root>
           <ContextMenu.Trigger {...bodyProps}>{bodyInnerContent}</ContextMenu.Trigger>
@@ -492,16 +463,6 @@ function FileTreeInner(
       overridePath !== undefined ? normalizeFileTreePath(overridePath) : targetPath;
     setDraft({ kind, parentPath: resolvedPath });
     if (resolvedPath) requestExpandPath(resolvedPath);
-  }
-
-  function collapseAll() {
-    if (!expandedPaths) setInternalExpandedPaths(new Set());
-    onCollapseAll?.();
-  }
-
-  function expandAll() {
-    if (!expandedPaths) setInternalExpandedPaths(new Set(directoryPaths));
-    onExpandAll?.(directoryPaths);
   }
 
   function handleNodeClick(
@@ -955,17 +916,14 @@ function draftTreeNode(draft: DraftState): TreeNode<RenderableData> {
 function indexNodes(
   rootNodes: readonly FileTreeNode[],
   childrenById: ChildrenById
-): { nodesByPath: Map<string, FileTreeNode>; directoryPaths: ReadonlySet<string> } {
+): Map<string, FileTreeNode> {
   const nodesByPath = new Map<string, FileTreeNode>();
-  const directoryPaths = new Set<string>();
   const visit = (node: FileTreeNode) => {
-    const path = nodePath(node);
-    nodesByPath.set(path, node);
-    if (isExpandableFileTreeNode(node)) directoryPaths.add(path);
+    nodesByPath.set(nodePath(node), node);
     for (const child of childrenById.get(node.id) ?? NO_NODES) visit(child);
   };
   for (const node of rootNodes) visit(node);
-  return { nodesByPath, directoryPaths };
+  return nodesByPath;
 }
 
 function normalizePathSet(paths: ReadonlySet<string>): ReadonlySet<string> {
