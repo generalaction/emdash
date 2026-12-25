@@ -1,7 +1,7 @@
 import type { PluginFs } from '@emdash/core/services/agent-plugins/api/plugins';
 
 export function createMemoryFs(initial: Map<string, string> | Record<string, string> = {}) {
-  const files = initial instanceof Map ? new Map(initial) : new Map(Object.entries(initial));
+  const files = initial instanceof Map ? initial : new Map(Object.entries(initial));
   const writes: Array<{ path: string; content: string }> = [];
   const fs: PluginFs = {
     read: async (path) => files.get(path) ?? null,
