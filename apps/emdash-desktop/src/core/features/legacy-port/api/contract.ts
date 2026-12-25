@@ -12,11 +12,8 @@ export const legacyPortContract = defineContract({
   checkStatus: procedure({
     input: z.void(),
     output: z.custom<{
-      hasLegacyDb: boolean;
-      hasBetaDb: boolean;
       hasImportSources: boolean;
       portStatus: StartupDataGateStatus | null;
-      hasExistingData: boolean;
     }>(),
   }),
   getPreview: procedure({ input: z.void(), output: z.custom<LegacyPortPreview>() }),
