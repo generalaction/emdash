@@ -22,17 +22,13 @@ export type {
 } from './chat-composer';
 export { ComposerSurface } from './chat-composer/composer-surface';
 export { QueuedPromptsBand } from './chat-composer/queued-prompts-band';
-export type {
-  QueuedPromptsBandProps,
-  ComposerQueuedPrompt as QueuedPromptsBandItem,
-} from './chat-composer/queued-prompts-band';
+export type { QueuedPromptsBandProps } from './chat-composer/queued-prompts-band';
 export { PermissionBand } from './chat-composer/permission-band';
 export type {
   PermissionBandProps,
   ComposerPermissionRequest,
   ComposerPermissionOption,
 } from './chat-composer/permission-band';
-export { ConfirmationDialog, type ConfirmationDialogProps } from './confirmation-dialog';
 export {
   DirectorySelector,
   type DirectoryEntry,
@@ -67,8 +63,6 @@ export {
 } from './search-results-tree';
 export {
   ancestorPathsFor,
-  buildFileTreeNodes,
-  buildFlatFileRows,
   canMoveNode,
   creationTargetPath,
   dedupeDescendantPaths,
@@ -83,7 +77,6 @@ export {
   sortFileNodes,
   type ChildrenById,
   type FileTreeDropTarget,
-  type FileTreeFlatRow,
   type FileTreeNode,
   type FileTreeNodeType,
   type FileTreeSymlinkTargetKind,

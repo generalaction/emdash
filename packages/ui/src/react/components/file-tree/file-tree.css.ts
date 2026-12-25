@@ -1,17 +1,7 @@
 import { style } from '@vanilla-extract/css';
 import { vars } from '@theme/core/contract/contract.css';
 import { tokenVars } from '@theme/tokens.css';
-export {
-  chevron,
-  label,
-  name,
-  row,
-  secondary,
-  spinner,
-  state,
-  stateError,
-  treeViewport,
-} from '../tree-rows';
+export { chevron, label, name, row, spinner, state, stateError, treeViewport } from '../tree-rows';
 
 export const root = style({
   display: 'flex',
@@ -99,22 +89,6 @@ export const indentGuide = style({
       opacity: 1,
     },
   },
-});
-
-export const spacer = style({
-  width: '14px',
-  height: '14px',
-  flexShrink: 0,
-});
-
-export const icon = style({
-  display: 'inline-flex',
-  width: '14px',
-  height: '14px',
-  flexShrink: 0,
-  alignItems: 'center',
-  justifyContent: 'center',
-  color: vars.foregroundMuted,
 });
 
 export const fileIcon = style({
