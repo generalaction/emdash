@@ -23,7 +23,7 @@ const mocks = vi.hoisted(() => {
       tasks: new Map([[task.data.id, task]]),
       archiveTask: vi.fn().mockResolvedValue(undefined),
     },
-    taskView: { count: 1, selectedIds: new Set(['task-1']), tab: 'active', clear: vi.fn() },
+    taskView: { count: 1, visibleSelectedIds: ['task-1'], tab: 'active', clear: vi.fn() },
     menu: vi.fn((_props: { archiveDisabledReason?: string; onArchive(): void }) => null),
     button: vi.fn((_props: { 'aria-label'?: string; disabled?: boolean; onClick(): void }) => null),
     useViewScope: vi.fn((..._args: unknown[]) => ({ instance: undefined })),
