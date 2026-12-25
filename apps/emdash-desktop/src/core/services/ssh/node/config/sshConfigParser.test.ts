@@ -33,7 +33,7 @@ Host plain
       {
         host: 'corp-dev',
         hostname: 'dev.internal',
-        user: 'alice # me',
+        user: 'alice',
       },
       {
         host: 'corp-dev-alt',
