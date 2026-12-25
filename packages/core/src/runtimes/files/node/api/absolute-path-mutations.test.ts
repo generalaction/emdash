@@ -483,7 +483,10 @@ async function settlesWithin<T>(promise: Promise<T>, timeoutMs: number): Promise
     return await Promise.race([
       promise,
       new Promise<T>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`Operation did not settle within ${timeoutMs}ms`)), timeoutMs);
+        timer = setTimeout(
+          () => reject(new Error(`Operation did not settle within ${timeoutMs}ms`)),
+          timeoutMs
+        );
       }),
     ]);
   } finally {

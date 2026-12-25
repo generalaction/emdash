@@ -17,9 +17,9 @@ describe('checkout failures', () => {
     expect(checkoutFailures.isUnbornHead(execError('fatal: Not a valid object name HEAD'))).toBe(
       true
     );
-    expect(checkoutFailures.isUnbornHead(execError('fatal: Not a valid object name HEAD:a.txt'))).toBe(
-      false
-    );
+    expect(
+      checkoutFailures.isUnbornHead(execError('fatal: Not a valid object name HEAD:a.txt'))
+    ).toBe(false);
   });
 
   it('maps checkout operation failures to their declared variants', () => {
