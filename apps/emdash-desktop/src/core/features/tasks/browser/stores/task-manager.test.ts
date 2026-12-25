@@ -540,6 +540,8 @@ describe('TaskManagerStore lifecycle', () => {
     await open.loadTasks();
 
     disposed.dispose();
+    // Scope cleanup is asynchronous.
+    await new Promise((resolve) => setTimeout(resolve, 0));
     const { prs: _prs, ...taskRow } = makeTask();
     taskListState.set({ tasks: [taskRow] });
 
