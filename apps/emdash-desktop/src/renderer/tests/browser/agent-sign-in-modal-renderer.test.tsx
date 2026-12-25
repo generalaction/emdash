@@ -12,7 +12,7 @@ import { defineContract } from '@emdash/wire/rpc';
 import { cell, expose } from '@emdash/wire/state';
 import { createTestWire } from '@emdash/wire/testing';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { reaction } from 'mobx';
+import { reaction, when } from 'mobx';
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { cleanup, render } from 'vitest-browser-react';
 import { userEvent } from 'vitest/browser';
@@ -174,9 +174,15 @@ it.each(Object.keys(dismissals) as Array<keyof typeof dismissals>)(
   'sign-in closed by %s offers no link that arrives during the close animation',
   async (how) => {
     const { view, publishLink } = await openSignIn();
-    await dismissals[how](view);
-    expect(modalStore.stack.map((entry) => entry.closing)).toEqual([true]);
-    await publishLink();
+    // Publish as soon as the dialog starts to close: a simulated click or key press can take
+    // longer to return than the 100 ms close animation lasts.
+    const linkPublished = when(() => modalStore.stack.some((entry) => entry.closing), {
+      timeout: 2000,
+    }).then(async () => {
+      expect(modalStore.stack.map((entry) => entry.closing)).toEqual([true]);
+      await publishLink();
+    });
+    await Promise.all([linkPublished, dismissals[how](view)]);
     await expectSettled();
     expect(opened).not.toContain(CONFIRM);
   }
