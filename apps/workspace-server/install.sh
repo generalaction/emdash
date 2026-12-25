@@ -234,18 +234,12 @@ while :; do
   lock_candidate_name=.install-lock-$$.$attempt
   lock_candidate=$root/$lock_candidate_name
   if mkdir "$lock_candidate" 2>/dev/null && printf '%s\n' "$$" > "$lock_candidate/pid"; then
-    if {
-      if [ "$os" = darwin ]; then
-        [ ! -e "$lock" ] && mv -- "$lock_candidate" "$lock" 2>/dev/null
-      else
-        mv -Tf -- "$lock_candidate" "$lock" 2>/dev/null
-      fi
-    } &&
+    if mv -- "$lock_candidate" "$lock" 2>/dev/null &&
       [ "$(cat "$lock_pid_file" 2>/dev/null || true)" = "$$" ]; then
       break
     fi
-    # On systems where mv treats an existing directory as a target directory, the candidate
-    # lands inside the incumbent lock. Remove only that candidate and retry the atomic rename.
+    # When an incumbent lock exists, mv places the candidate inside it. Remove only that
+    # candidate and retry without disturbing the incumbent.
     rm -rf -- "$lock_candidate" "$lock/$lock_candidate_name"
   else
     rm -rf -- "$lock_candidate"
