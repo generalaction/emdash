@@ -41,8 +41,6 @@ export type BrowserWebviewElement = HTMLElement & {
 export type BrowserWebviewAdapter = {
   canGoBack(): boolean;
   canGoForward(): boolean;
-  currentUrl(): string;
-  title(): string;
   goBack(): void;
   goForward(): void;
   reload(): void;
@@ -50,15 +48,12 @@ export type BrowserWebviewAdapter = {
   stop(): void;
   loadUrl(url: string): Promise<void>;
   setZoomFactor(factor: number): void;
-  focus(): void;
 };
 
 export function createBrowserWebviewAdapter(webview: BrowserWebviewElement): BrowserWebviewAdapter {
   return {
     canGoBack: () => webview.canGoBack(),
     canGoForward: () => webview.canGoForward(),
-    currentUrl: () => webview.getURL(),
-    title: () => webview.getTitle(),
     goBack: () => webview.goBack(),
     goForward: () => webview.goForward(),
     reload: () => webview.reload(),
@@ -68,6 +63,5 @@ export function createBrowserWebviewAdapter(webview: BrowserWebviewElement): Bro
       await webview.loadURL(url);
     },
     setZoomFactor: (factor: number) => webview.setZoomFactor(factor),
-    focus: () => webview.focus(),
   };
 }

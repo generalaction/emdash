@@ -235,7 +235,7 @@ describe('bindBrowserWebviewEvents', () => {
     const webview = new FakeBrowserWebview();
     bindTrackedWebviewEvents(session.browserId, asWebview(webview));
     webview.emit('did-start-loading');
-    const beforeFailure = browserSessionStore.getSnapshot(session.browserId);
+    const beforeFailure = browserSessionStore.getSession(session.browserId);
 
     webview.emit('did-fail-load', {
       errorCode: -3,
@@ -244,7 +244,7 @@ describe('bindBrowserWebviewEvents', () => {
       isMainFrame,
     });
 
-    expect(browserSessionStore.getSnapshot(session.browserId)).toEqual(beforeFailure);
+    expect(browserSessionStore.getSession(session.browserId)).toEqual(beforeFailure);
     expect(browserDiagnosticsStore.entriesForBrowser(session.browserId)).toEqual([]);
   });
 

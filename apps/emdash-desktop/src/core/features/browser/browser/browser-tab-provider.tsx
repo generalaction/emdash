@@ -1,8 +1,6 @@
 import { observer } from 'mobx-react-lite';
-import { useEffect } from 'react';
 import { browserSessionStore } from '@core/features/browser/api/browser/browser-session-store';
 import { BrowserTabResource } from '@core/features/browser/api/browser/browser-tab-resource';
-import { getBrowserClient } from '@core/features/browser/api/browser/client';
 import { BrowserPane } from '@core/features/browser/browser/browser-pane';
 import { getAppSettingValueSnapshot } from '@core/features/settings/api/browser/app-settings-client';
 import type { TaskTabContext } from '@core/features/workbench/api/browser/tabs/task-tab-context';
@@ -32,8 +30,6 @@ export interface BrowserOpenArgs {
 /**
  * Mounts BrowserPane for every open browser tab; visibility is managed via
  * visibility:hidden + inert so browser sessions survive tab switches.
- * When no browser tab is active, calls setActiveBrowser(null) so the browser
- * process stops responding to commands.
  */
 const BrowserTabContent = observer(function BrowserTabContent({ host }: TabContentProps) {
   const browserTabs = host.resolvedTabs.filter(
@@ -42,11 +38,6 @@ const BrowserTabContent = observer(function BrowserTabContent({ host }: TabConte
   const activeTab = host.resolvedTabs.find((t) => t.isActive);
   const activeBrowserId =
     activeTab?.kind === 'browser' ? (activeTab.resource as BrowserTabResource).browserId : null;
-
-  useEffect(() => {
-    if (activeBrowserId !== null) return;
-    void getBrowserClient().then((client) => client.setActiveBrowser({ browserId: null }));
-  }, [activeBrowserId]);
 
   return (
     <>
@@ -81,7 +72,6 @@ export const browserTabProvider: TabProvider<
 
   /**
    * Creates a new browser session and returns it as the initial state.
-   * Returns null to abort if session creation fails (shouldn't happen).
    */
   onBeforeOpen(args: BrowserOpenArgs, ctx: TabViewContext): BrowserState | null {
     const taskCtx = ctx as TaskTabContext;

@@ -1,6 +1,6 @@
 import { Button } from '@emdash/ui/react/primitives';
 import { observer } from 'mobx-react-lite';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { browserControlsRegistry } from '@core/features/browser/api/browser/browser-controls-registry';
 import { browserSessionStore } from '@core/features/browser/api/browser/browser-session-store';
 import { getBrowserClient } from '@core/features/browser/api/browser/client';
@@ -56,14 +56,10 @@ export const BrowserPane = observer(function BrowserPane({
   const showStartPage = session?.currentUrl === 'about:blank' && !session.isLoading;
   const loadError = session && !session.isLoading ? session.loadError : undefined;
   const loadErrorUrl = loadError ? (loadError.url ?? session?.currentUrl ?? '') : '';
-  const loadErrorPresentation = useMemo<BrowserLoadErrorPresentation | undefined>(
-    () => (loadError ? describeBrowserLoadError(loadError, loadErrorUrl) : undefined),
-    [loadError, loadErrorUrl]
-  );
-  const canOpenLoadErrorExternal = useMemo(
-    () => (loadError ? canOpenBrowserUrlExternally(loadErrorUrl) : false),
-    [loadError, loadErrorUrl]
-  );
+  const loadErrorPresentation = loadError
+    ? describeBrowserLoadError(loadError, loadErrorUrl)
+    : undefined;
+  const canOpenLoadErrorExternal = loadError ? canOpenBrowserUrlExternally(loadErrorUrl) : false;
 
   useEffect(() => {
     if (!sessionBrowserId || !sessionPartition || !session) {
@@ -104,19 +100,6 @@ export const BrowserPane = observer(function BrowserPane({
   }, [sessionBrowserId, sessionPartition]);
 
   useEffect(() => {
-    return () => {
-      void getBrowserClient().then((client) => client.setActiveBrowser({ browserId: null }));
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!visible || !sessionBrowserId || adapter === null) return;
-    void getBrowserClient().then((client) =>
-      client.setActiveBrowser({ browserId: sessionBrowserId })
-    );
-  }, [adapter, sessionBrowserId, visible]);
-
-  useEffect(() => {
     if (!visible || !sessionBrowserId) return;
     let disposed = false;
     let unsubscribe: (() => void) | undefined;
@@ -144,62 +127,53 @@ export const BrowserPane = observer(function BrowserPane({
     };
   }, [sessionBrowserId, scopeInstance, visible]);
 
-  const webviewProps = useMemo(() => {
-    if (!webviewMount) return null;
-    return {
-      src: webviewMount.src,
-      partition: webviewMount.partition,
-      allowpopups: WEBVIEW_ALLOW_POPUPS_ATTRIBUTE,
-      'data-browser-id': webviewMount.browserId,
-    };
-  }, [webviewMount]);
+  const webviewProps = webviewMount && {
+    src: webviewMount.src,
+    partition: webviewMount.partition,
+    allowpopups: WEBVIEW_ALLOW_POPUPS_ATTRIBUTE,
+    'data-browser-id': webviewMount.browserId,
+  };
 
-  const loadUrl = useCallback(
-    (url: string) => {
-      if (!sessionBrowserId) return;
-      browserSessionStore.updateSession(sessionBrowserId, {
-        currentUrl: url,
-        faviconUrl: null,
-        isLoading: true,
-        loadError: null,
-      });
-      if (adapter) {
-        void adapter.loadUrl(url);
-        return;
-      }
-      setWebviewMount((current) => {
-        if (!current) return current;
-        return {
-          ...current,
-          src: url,
-          revision: current.revision + 1,
-        };
-      });
-    },
-    [adapter, sessionBrowserId]
-  );
+  const loadUrl = (url: string) => {
+    if (!sessionBrowserId) return;
+    browserSessionStore.updateSession(sessionBrowserId, {
+      currentUrl: url,
+      faviconUrl: null,
+      isLoading: true,
+      loadError: null,
+    });
+    if (adapter) {
+      void adapter.loadUrl(url);
+      return;
+    }
+    setWebviewMount((current) => {
+      if (!current) return current;
+      return {
+        ...current,
+        src: url,
+        revision: current.revision + 1,
+      };
+    });
+  };
 
-  const navigateTo = useCallback(
-    (url: string): boolean => {
-      const normalized = normalizeBrowserUrl(url);
-      if (!normalized.ok) return false;
-      loadUrl(normalized.url);
-      return true;
-    },
-    [loadUrl]
-  );
+  const navigateTo = (url: string): boolean => {
+    const normalized = normalizeBrowserUrl(url);
+    if (!normalized.ok) return false;
+    loadUrl(normalized.url);
+    return true;
+  };
 
-  const goBack = useCallback(() => {
+  const goBack = () => {
     if (!adapter?.canGoBack()) return;
     adapter.goBack();
-  }, [adapter]);
+  };
 
-  const goForward = useCallback(() => {
+  const goForward = () => {
     if (!adapter?.canGoForward()) return;
     adapter.goForward();
-  }, [adapter]);
+  };
 
-  const reload = useCallback(() => {
+  const reload = () => {
     if (!session) return;
     const decision = decideBrowserReload({
       currentUrl: session.currentUrl,
@@ -209,27 +183,24 @@ export const BrowserPane = observer(function BrowserPane({
     if (decision.kind === 'reload-adapter') adapter?.reload();
     if (decision.kind === 'stop-adapter') adapter?.stop();
     if (decision.kind === 'retry-url') loadUrl(decision.url);
-  }, [adapter, loadUrl, session]);
+  };
 
-  const forceReload = useCallback(() => {
+  const forceReload = () => {
     if (adapter) {
       adapter.reloadIgnoringCache();
       return;
     }
     reload();
-  }, [adapter, reload]);
+  };
 
-  const setZoomFactor = useCallback(
-    (factor: number) => {
-      if (!sessionBrowserId) return;
-      const zoomFactor = normalizeBrowserZoomFactor(factor);
-      browserSessionStore.updateSession(sessionBrowserId, {
-        zoomFactor,
-      });
-      adapter?.setZoomFactor(zoomFactor);
-    },
-    [adapter, sessionBrowserId]
-  );
+  const setZoomFactor = (factor: number) => {
+    if (!sessionBrowserId) return;
+    const zoomFactor = normalizeBrowserZoomFactor(factor);
+    browserSessionStore.updateSession(sessionBrowserId, {
+      zoomFactor,
+    });
+    adapter?.setZoomFactor(zoomFactor);
+  };
 
   // Must stay referentially stable: React re-invokes inline ref callbacks with
   // null + node on every render, which would wipe the adapter until the next

@@ -34,13 +34,6 @@ export const browserOperations = {
     return { success: browserWebContentsRegistry.bindWebContents(args.browserId, target) };
   },
 
-  setActiveBrowser: (browserId: string | null) => {
-    browserWebContentsRegistry.setActiveBrowser(browserId);
-    return { success: true as const };
-  },
-
-  getActiveBrowser: () => ({ browserId: browserWebContentsRegistry.getActiveBrowser() }),
-
   openDevTools: (browserId: string) => ({
     success: import.meta.env.DEV && browserWebContentsRegistry.openDevTools(browserId),
   }),

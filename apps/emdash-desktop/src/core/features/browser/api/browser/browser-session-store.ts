@@ -155,11 +155,6 @@ export class BrowserSessionStore {
     return this.sessions.get(browserId);
   }
 
-  getSnapshot(browserId: string): BrowserSessionSnapshot | undefined {
-    const snapshot = this.sessions.get(browserId);
-    return snapshot ? { ...snapshot } : undefined;
-  }
-
   removeSession(browserId: string): void {
     this.sessions.delete(browserId);
   }

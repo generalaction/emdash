@@ -42,11 +42,8 @@ export class BrowserTabResource implements TabResource {
       );
     }
 
-    // Subscribe to open-in-new-tab requests for this browser.
     void this._subscribeOpenInNewTab(handle);
 
-    // Keep entry.state.session in sync with the live session store so that
-    // snapshots captured from entry.state always reflect the current URL/title.
     this._disposeSessionSync = reaction(
       () => browserSessionStore.getSession(this.browserId),
       (liveSession) => {

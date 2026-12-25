@@ -8,7 +8,6 @@ import { BrowserPane } from './browser-pane';
 const browserRpc = vi.hoisted(() => ({
   bindWebContents: vi.fn(),
   registerSession: vi.fn(),
-  setActiveBrowser: vi.fn(),
 }));
 
 vi.mock('@core/features/workbench/api/browser/task-composition-context', () => ({
