@@ -27,10 +27,9 @@ function normalizeSeparator(line: string): string {
 /**
  * Drops a trailing comment the way ssh does: a `#` that starts a word
  * outside quotes ends the line, and a backslash keeps the next character in the
- * word. ProxyCommand lines are left intact for the resolved ssh -G path.
+ * word.
  */
 function stripTrailingComment(line: string): string {
-  if (/^ProxyCommand\s/i.test(line)) return line;
   let quote = '';
   let inWord = false;
   for (let i = 0; i < line.length; i++) {
@@ -102,7 +101,6 @@ async function readSshConfigWithIncludes(
       expandedLines.push(line);
       continue;
     }
-
     const includeFiles = await resolveIncludePaths(includeMatch[1], configDir);
     for (const includeFile of includeFiles) {
       expandedLines.push(await readSshConfigWithIncludes(includeFile, nextIncludeStack, configDir));
@@ -191,13 +189,6 @@ export function parseSshConfigContent(content: string): SshConfigHost[] {
     const userMatch = trimmed.match(/^User\s+(.+)$/i);
     if (userMatch && currentConfig && currentConfig.user === undefined) {
       currentConfig.user = stripQuotes(userMatch[1].trim());
-      continue;
-    }
-
-    // Match Port
-    const portMatch = trimmed.match(/^Port\s+(\d+)$/i);
-    if (portMatch && currentConfig && currentConfig.port === undefined) {
-      currentConfig.port = parseInt(portMatch[1], 10);
       continue;
     }
   }

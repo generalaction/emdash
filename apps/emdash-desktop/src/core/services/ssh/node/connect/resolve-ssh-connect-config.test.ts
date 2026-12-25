@@ -41,10 +41,6 @@ describe('testing edited credentials', () => {
                 hostname: config.host,
                 user: config.username,
                 port: config.port,
-                identityFile: [],
-                identityAgentDisabled: false,
-                identitiesOnly: false,
-                forwardAgent: false,
                 ...change,
               }),
           })
@@ -108,13 +104,7 @@ function deps(overrides: Partial<SshConnectDeps> = {}): SshConnectDeps {
         hostname: 'resolved.internal',
         user: 'resolved-user',
         port: 2201,
-        identityFile: [],
         identityAgent: '/tmp/resolved-agent.sock',
-        identityAgentDisabled: false,
-        identitiesOnly: false,
-        proxyCommand: undefined,
-        proxyJump: undefined,
-        forwardAgent: false,
       }),
     findSshConfigByHostName: async () => undefined,
     spawnProxyCommand: () => ({
@@ -208,12 +198,8 @@ describe('resolveSshConnectConfig', () => {
           resolveSshConfig: async () =>
             resolvedConfig({
               hostname: 'resolved.internal',
-              user: 'alice',
               port: 2222,
               identityFile: ['C:/Users/alice/.ssh/id_rsa'],
-              identityAgentDisabled: false,
-              identitiesOnly: false,
-              forwardAgent: false,
               proxyJump: 'bastion',
             }),
         })
@@ -241,13 +227,9 @@ describe('resolveSshConnectConfig', () => {
       deps({
         resolveSshConfig: async () =>
           resolvedConfig({
-            hostname: 'dev.internal',
             user: 'deploy',
             port: 2222,
-            identityFile: [],
             identityAgent: '/tmp/agent.sock',
-            identityAgentDisabled: false,
-            identitiesOnly: false,
             proxyCommand: 'cloudflared access ssh --hostname %h',
             proxyJump: 'ignored-because-command-wins',
             forwardAgent: true,
@@ -328,16 +310,8 @@ describe('resolveSshConnectConfig', () => {
         deps({
           resolveSshConfig: async () =>
             resolvedConfig({
-              hostname: 'dev.internal',
-              user: 'alice',
-              port: 22,
-              identityFile: [],
               identityAgent: undefined,
               identityAgentDisabled: true,
-              identitiesOnly: false,
-              proxyCommand: undefined,
-              proxyJump: undefined,
-              forwardAgent: false,
             }),
         })
       )
@@ -353,16 +327,7 @@ describe('resolveSshConnectConfig', () => {
           env: { SSH_AUTH_SOCK: '/tmp/default-agent.sock' },
           resolveSshConfig: async () =>
             resolvedConfig({
-              hostname: 'dev.internal',
-              user: 'alice',
-              port: 22,
-              identityFile: [],
               identityAgent: 'SSH_AUTH_SOCK',
-              identityAgentDisabled: false,
-              identitiesOnly: false,
-              proxyCommand: undefined,
-              proxyJump: undefined,
-              forwardAgent: false,
             }),
         })
       )
@@ -395,16 +360,9 @@ describe('resolveSshConnectConfig', () => {
           }) satisfies BaseAgent,
         resolveSshConfig: async () =>
           resolvedConfig({
-            hostname: 'dev.internal',
-            user: 'alice',
-            port: 22,
             identityFile: ['~/.ssh/corp_ed25519'],
             identityAgent: 'SSH_AUTH_SOCK',
-            identityAgentDisabled: false,
             identitiesOnly: true,
-            proxyCommand: undefined,
-            proxyJump: undefined,
-            forwardAgent: false,
           }),
       })
     );
@@ -452,16 +410,9 @@ describe('resolveSshConnectConfig', () => {
           'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILI4wa2zRZoB26D015dsafYmu3jDCI7rh26bFXZrUiAp test-key',
         resolveSshConfig: async () =>
           resolvedConfig({
-            hostname: 'dev.internal',
-            user: 'alice',
-            port: 22,
             identityFile: ['~/.ssh/corp_ed25519'],
             identityAgent: '/tmp/auth-agent.sock',
-            identityAgentDisabled: false,
             identitiesOnly: true,
-            proxyCommand: undefined,
-            proxyJump: undefined,
-            forwardAgent: false,
           }),
       })
     );
@@ -487,16 +438,9 @@ describe('resolveSshConnectConfig', () => {
           }) satisfies BaseAgent,
         resolveSshConfig: async () =>
           resolvedConfig({
-            hostname: 'dev.internal',
-            user: 'alice',
-            port: 22,
             identityFile: ['~/.ssh/corp_ed25519'],
             identityAgent: 'SSH_AUTH_SOCK',
-            identityAgentDisabled: false,
             identitiesOnly: true,
-            proxyCommand: undefined,
-            proxyJump: undefined,
-            forwardAgent: false,
           }),
       })
     );
@@ -519,16 +463,9 @@ describe('resolveSshConnectConfig', () => {
           },
           resolveSshConfig: async () =>
             resolvedConfig({
-              hostname: 'dev.internal',
-              user: 'alice',
-              port: 22,
               identityFile: ['~/.ssh/missing'],
               identityAgent: '/tmp/auth-agent.sock',
-              identityAgentDisabled: false,
               identitiesOnly: true,
-              proxyCommand: undefined,
-              proxyJump: undefined,
-              forwardAgent: false,
             }),
         })
       )
@@ -553,15 +490,8 @@ describe('resolveSshConnectConfig', () => {
           env: { SSH_AUTH_SOCK: '/tmp/default-agent.sock' },
           resolveSshConfig: async () =>
             resolvedConfig({
-              hostname: 'dev.internal',
-              user: 'alice',
-              port: 22,
-              identityFile: [],
               identityAgent: undefined,
               identityAgentDisabled: true,
-              identitiesOnly: false,
-              proxyCommand: undefined,
-              proxyJump: undefined,
               forwardAgent: true,
             }),
         })
@@ -593,7 +523,6 @@ describe('resolveSshConnectConfig', () => {
           resolveSshConfig: async () =>
             resolvedConfig({
               ...(await deps().resolveSshConfig('x')),
-              identityFile: [],
             }),
         })
       )
@@ -637,18 +566,14 @@ describe('resolveSshConnectConfig', () => {
         env: { SSH_AUTH_SOCK: '/tmp/default-agent.sock' },
         resolveSshConfig: async (alias) => {
           resolvedAliases.push(alias);
-          return {
+          return resolvedConfig({
             hostname: 'should-not-override.example.com',
             user: 'should-not-override',
             port: 2200,
-            identityFile: [],
             identityAgent: '/tmp/legacy-agent.sock',
-            identityAgentDisabled: false,
-            identitiesOnly: false,
             proxyCommand: 'should-not-run',
             proxyJump: 'should-not-run',
-            forwardAgent: false,
-          };
+          });
         },
         spawnProxyCommand: () => {
           throw new Error('manual host proxy command must not execute');
@@ -681,46 +606,19 @@ describe('resolveSshConnectConfig', () => {
         resolveSshConfig: async (alias) => {
           resolvedAliases.push(alias);
           if (alias === 'dev.internal') {
-            return {
-              hostname: 'dev.internal',
-              user: 'alice',
-              port: 22,
-              identityFile: [],
+            return resolvedConfig({
               identityAgent: undefined,
-              identityAgentDisabled: false,
-              identitiesOnly: false,
-              proxyCommand: undefined,
-              proxyJump: undefined,
-              forwardAgent: false,
-            };
+            });
           }
-          return {
-            hostname: 'dev.internal',
-            user: 'alice',
-            port: 22,
-            identityFile: [],
+          return resolvedConfig({
             identityAgent: '/tmp/legacy-hostname-agent.sock',
-            identityAgentDisabled: false,
-            identitiesOnly: false,
-            proxyCommand: undefined,
-            proxyJump: undefined,
-            forwardAgent: false,
-          };
+          });
         },
         findSshConfigByHostName: async (hostname) =>
           hostname === 'dev.internal'
-            ? {
-                hostname: 'dev.internal',
-                user: 'alice',
-                port: 22,
-                identityFile: [],
+            ? resolvedConfig({
                 identityAgent: '/tmp/legacy-hostname-agent.sock',
-                identityAgentDisabled: false,
-                identitiesOnly: false,
-                proxyCommand: undefined,
-                proxyJump: undefined,
-                forwardAgent: false,
-              }
+              })
             : undefined,
       })
     );
@@ -751,15 +649,7 @@ describe('resolveSshConnectConfig', () => {
           env: { WORK_AGENT: '/tmp/work-agent.sock', SSH_AUTH_SOCK: '/tmp/default-agent.sock' },
           resolveSshConfig: async () =>
             resolvedConfig({
-              hostname: 'dev.internal',
-              user: 'alice',
-              port: 22,
-              identityFile: [],
               identityAgent: undefined,
-              identityAgentDisabled: false,
-              identitiesOnly: false,
-              proxyCommand: undefined,
-              proxyJump: undefined,
               forwardAgent: true,
               forwardAgentValue: '$WORK_AGENT',
             }),
@@ -783,15 +673,7 @@ describe('resolveSshConnectConfig', () => {
         deps({
           resolveSshConfig: async () =>
             resolvedConfig({
-              hostname: 'dev.internal',
-              user: 'alice',
-              port: 22,
-              identityFile: [],
               identityAgent: '/tmp/auth-agent.sock',
-              identityAgentDisabled: false,
-              identitiesOnly: false,
-              proxyCommand: undefined,
-              proxyJump: undefined,
               forwardAgent: true,
               forwardAgentValue: '/tmp/forward-agent.sock',
             }),
@@ -812,15 +694,9 @@ describe('resolveSshConnectConfig', () => {
             'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILI4wa2zRZoB26D015dsafYmu3jDCI7rh26bFXZrUiAp test-key',
           resolveSshConfig: async () =>
             resolvedConfig({
-              hostname: 'dev.internal',
-              user: 'alice',
-              port: 22,
               identityFile: ['~/.ssh/corp_ed25519'],
               identityAgent: '/tmp/auth-agent.sock',
-              identityAgentDisabled: false,
               identitiesOnly: true,
-              proxyCommand: undefined,
-              proxyJump: undefined,
               forwardAgent: true,
               forwardAgentValue: '/tmp/forward-agent.sock',
             }),
@@ -861,10 +737,6 @@ describe('resolveSshConnectConfig', () => {
               hostname: 'resolved.internal',
               user: 'resolved-user',
               port: 2201,
-              identityFile: [],
-              identityAgentDisabled: false,
-              identitiesOnly: false,
-              forwardAgent: false,
               userKnownHostsFile: ['~/.ssh/custom_hosts'],
               globalKnownHostsFile: [],
             }),
@@ -893,17 +765,15 @@ describe('resolveSshConnectConfig', () => {
 
   it('reads the known_hosts files ssh config sets for a manual host', async () => {
     const read = vi.fn(async (_path: string) => null);
-    const resolveSshConfig = vi.fn(async () => ({
-      hostname: 'dev.example.com',
-      user: 'someone-else',
-      port: 2222,
-      identityFile: [],
-      identityAgentDisabled: false,
-      identitiesOnly: false,
-      forwardAgent: false,
-      userKnownHostsFile: ['/home/test/corp_known_hosts'],
-      globalKnownHostsFile: ['/opt/corp/ssh_known_hosts'],
-    }));
+    const resolveSshConfig = vi.fn(async () =>
+      resolvedConfig({
+        hostname: 'dev.example.com',
+        user: 'someone-else',
+        port: 2222,
+        userKnownHostsFile: ['/home/test/corp_known_hosts'],
+        globalKnownHostsFile: ['/opt/corp/ssh_known_hosts'],
+      })
+    );
     const result = await resolveSshConnectConfig(
       {
         kind: 'persisted',
@@ -1021,16 +891,8 @@ describe('resolveSshConnectConfig', () => {
       deps({
         resolveSshConfig: async () =>
           resolvedConfig({
-            hostname: 'dev.internal',
             user: 'deploy',
-            port: 22,
-            identityFile: [],
             identityAgent: '/tmp/agent.sock',
-            identityAgentDisabled: false,
-            identitiesOnly: false,
-            proxyCommand: undefined,
-            proxyJump: undefined,
-            forwardAgent: false,
             connectTimeout: 0,
           }),
       })
@@ -1052,14 +914,8 @@ describe('resolveSshConnectConfig', () => {
       deps({
         resolveSshConfig: async () =>
           resolvedConfig({
-            hostname: 'dev.internal',
             user: 'deploy',
-            port: 22,
-            identityFile: [],
             identityAgent: '/tmp/agent.sock',
-            identityAgentDisabled: false,
-            identitiesOnly: false,
-            forwardAgent: false,
             ...(addressFamily ? { addressFamily } : {}),
           }),
       })
@@ -1091,16 +947,11 @@ describe('resolveSshConnectConfig', () => {
         getPassphrase: async (id) => secret(`passphrase-for-${id}`),
         resolveSshConfig: async () =>
           resolvedConfig({
-            hostname: 'dev.internal',
             user: 'deploy',
             port: 2222,
             identityFile: ['~/.ssh/corp_ed25519', '~/.ssh/fallback'],
             identityAgent: undefined,
-            identityAgentDisabled: false,
             identitiesOnly: true,
-            proxyCommand: undefined,
-            proxyJump: undefined,
-            forwardAgent: false,
           }),
       })
     );
@@ -1133,16 +984,11 @@ describe('resolveSshConnectConfig', () => {
         },
         resolveSshConfig: async () =>
           resolvedConfig({
-            hostname: 'dev.internal',
             user: 'deploy',
             port: 2222,
             identityFile: ['~/.ssh/corp_ed25519'],
             identityAgent: undefined,
-            identityAgentDisabled: false,
             identitiesOnly: true,
-            proxyCommand: undefined,
-            proxyJump: undefined,
-            forwardAgent: false,
           }),
       })
     );
