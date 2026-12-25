@@ -63,7 +63,7 @@ type TransportKind = (typeof TRANSPORTS)[number];
 describe('replicated state isolation (NODE_ENV=production)', () => {
   it('shares no mutable structure with the producer, the transport or other subscribers', async () => {
     const { z } = await import('zod');
-    const api = await import('../../api');
+    const api = await import('../../rpc');
     const { client } = await import('../../rpc/client');
     const { createController } = await import('../../rpc/controller');
     const { createLiveModelReplicaCache } = await import('./replica');

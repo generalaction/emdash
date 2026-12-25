@@ -24,14 +24,6 @@ export const liveCursorEntrySchema = z.object({
 
 export type LiveCursorEntry = z.infer<typeof liveCursorEntrySchema>;
 
-export function liveSnapshotSchema<T extends z.ZodTypeAny>(data: T) {
-  return z.object({
-    generation: z.number().int().nonnegative(),
-    sequence: z.number().int().nonnegative(),
-    data: data,
-  });
-}
-
 export type LiveSnapshot<T> = {
   generation: number;
   sequence: number;
@@ -112,16 +104,7 @@ export function trimLiveLogSnapshot<T>(
   };
 }
 
-export const eventStreamSnapshotDataSchema = z.object({});
-
-export type EventStreamSnapshotData = z.infer<typeof eventStreamSnapshotDataSchema>;
-
-/** A draft-mutating function applied by live-state producers and contract mutation handlers. */
-export type Mutator<T> = (draft: T) => void;
-
-export type LiveMutationInput<I> = I & {
-  mutationId?: string;
-};
+export type EventStreamSnapshotData = Record<string, never>;
 
 export type LiveMutationSuccess<D> = {
   data: D;

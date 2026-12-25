@@ -3,7 +3,7 @@ import { createManualClock } from '@emdash/shared/testing';
 import fc from 'fast-check';
 import { describe, it } from 'vitest';
 import { z } from 'zod';
-import { defineContract, liveModel, liveState, mutation } from '../../api';
+import { defineContract, liveModel, liveState, mutation } from '../../rpc';
 import { createTestWire } from '../../testing';
 import { cell, flushStateTurn, peek, snapshot } from '../core';
 import { settleAsync } from '../testing';

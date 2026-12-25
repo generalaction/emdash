@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { connect, defineContract, liveModel, liveState, procedure } from '..';
+import { connect, defineContract, liveModel, liveState, procedure } from '../../rpc';
 import { client } from '../../rpc/client';
 import { createController } from '../../rpc/controller';
 import { domPortTransport } from './dom-port';

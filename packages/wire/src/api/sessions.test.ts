@@ -6,7 +6,7 @@ import { connect } from './connect';
 import { defineContract, liveModel, liveState } from './define';
 import { createWireSessionHub } from './sessions';
 import { encodeTopic } from './topics';
-import { memoryTransportPair } from './transports';
+import { memoryTransportPair } from './transports/memory';
 
 const contract = defineContract({
   state: liveModel({

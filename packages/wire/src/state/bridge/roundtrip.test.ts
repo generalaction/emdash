@@ -3,7 +3,7 @@ import { createScope } from '@emdash/shared/concurrency';
 import { createManualClock } from '@emdash/shared/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { defineContract, liveModel, liveState, mutation } from '../../api';
+import { defineContract, liveModel, liveState, mutation } from '../../rpc';
 import { LiveStateSource } from '../../live/state/source';
 import { createTestWire } from '../../testing';
 import { cell, derived, flushStateTurn, snapshot } from '../core';

@@ -9,7 +9,7 @@ Only macOS and Linux remotes are in scope for this design.
 flowchart LR
   subgraph desktop [Desktop Main Process]
     source["ResourceCache per target"]
-    reconnecting[reconnectingTransport]
+    replaceable[replaceableTransport]
     local[Local Unix socket connector]
     sshManager[SshConnectionManager]
     proxy[SshClientProxy]
@@ -20,10 +20,10 @@ flowchart LR
     controller[workspaceWireContract controller]
     runtimes["required core runtime subprocesses"]
   end
-  source --> reconnecting
-  reconnecting --> local
+  source --> replaceable
+  replaceable --> local
   local --> socket
-  reconnecting --> sshManager
+  replaceable --> sshManager
   sshManager --> proxy
   proxy -->|"openssh_forwardOutStreamLocal"| socket
   socket --> hub
@@ -63,21 +63,18 @@ const workspaces = createResourceCache({
   idleTtlMs: 30_000,
   async create(target: WorkspaceServerTarget, scope) {
     let negotiated: WireInitializeResult | undefined;
-    const transport = reconnectingTransport(
-      () =>
-        openInitializedWorkspaceTransport(target, (value) => {
-          negotiated = value;
-        }),
-      {
-        shouldRetry: (error) => !(error instanceof WorkspaceProtocolError),
-      }
-    );
+    const transport = replaceableTransport();
     scope.add(() => transport.close());
 
     const connection = connect(transport);
     scope.add(() => connection.dispose());
     const workspace = client(workspaceWireContract, connection);
-    await transport.ready();
+    // The owner repeats this step, under its own retry policy, whenever the transport disconnects.
+    transport.install(
+      await openInitializedWorkspaceTransport(target, (value) => {
+        negotiated = value;
+      })
+    );
     return { client: workspace, connection, negotiated: () => negotiated };
   },
 });
@@ -120,21 +117,21 @@ its parsing listeners because it does not own the streams passed to it.
 `ensureWorkspaceDaemon()` is a future desktop bootstrap step. It should call the
 server-side lifecycle CLI to probe the socket, start the daemon if absent, and
 leave version upgrades to the wire update flow. After the daemon exists, each
-`connectOnce` uses the current ssh2 client exposed by `SshClientProxy` to open an
+connection attempt uses the current ssh2 client exposed by `SshClientProxy` to open an
 `openssh_forwardOutStreamLocal` channel and adapts it with
 `streamTransport(channel, channel)`. A convenience method may be added to the proxy
 when the SSH connector is implemented.
 
 ## Handshake and Readiness Invariants
 
-Each `connectOnce` attempt owns one physical stream and performs the `initialize`
-handshake before returning it to `reconnectingTransport`. Therefore:
+Each connection attempt owns one physical stream and performs the `initialize`
+handshake before installing it in `replaceableTransport`. Therefore:
 
 1. `initialize` is the first workspace-server procedure on every candidate stream.
 2. A compatible response records the negotiated feature level and daemon identity.
-3. Only then can the stable transport flush queued messages and announce reconnect.
+3. Only then is the candidate installed and reconnect announced.
 4. `connect()` reattaches live topics after that reconnect notification.
-5. An incompatible response closes the candidate, rejects `ready()`, and stops retries.
+5. An incompatible response closes the candidate, fails the attempt, and stops retries.
 
 The temporary handshake `Connection` is disposed without closing a successful
 candidate. The stable outer `Connection` is the only connection that remains
@@ -143,23 +140,23 @@ subscribed after readiness.
 ## Failure Semantics
 
 - SSH connection drops: the streamlocal channel closes, `streamTransport` emits
-  disconnect, and `reconnectingTransport` retries `connectOnce`.
+  disconnect, and the transport's owner opens and installs a replacement.
 - SSH reconnects: `SshConnectionManager.connect(connectionId)` reuses or waits
   for the managed SSH connection using the existing credential resolution.
-- Workspace daemon restarts: `connectOnce` reopens the Unix socket, initializes the
+- Workspace daemon restarts: the next attempt reopens the Unix socket, initializes the
   new daemon generation, and exposes its new `daemonId` only after negotiation.
 - Live attachments: `connect()` observes `onReconnect` from
-  `reconnectingTransport` after initialization, re-attaches topics, and replicas
+  `replaceableTransport` after initialization, re-attaches topics, and replicas
   resync from fresh snapshots.
 - Pending calls: in-flight calls reject with `DISCONNECTED`; callers decide
   whether procedure retries are safe. Live model mutations can use mutation IDs
   and retry options.
-- Calls made while disconnected: `reconnectingTransport` queues non-blob messages
-  in a bounded drop-oldest buffer. Features should wait for `ready()` and use
-  cancellation/deadlines so an evicted request cannot wait indefinitely.
+- Calls made while disconnected: `replaceableTransport` does not queue messages.
+  `connect()` holds calls until the next reconnect or the call deadline, up to
+  `maxHeldCalls`.
 - Protocol mismatch: `initialize` returns a typed `Result` error with `action:
-  'upgrade-client' | 'upgrade-server'`. `shouldRetry` classifies it as permanent;
-  the owner surfaces the error and invalidates the cache entry. The future update
+  'upgrade-client' | 'upgrade-server'`. The owner treats it as permanent,
+  surfaces the error and invalidates the cache entry. The future update
   flow should route `upgrade-server` into workspace-server self-update.
 
 ## Server Modes

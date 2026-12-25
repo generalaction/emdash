@@ -9,7 +9,7 @@ import {
   liveState,
   memoryTransportPair,
   serve,
-} from '../api';
+} from '../rpc';
 import type { LiveSnapshot, LiveUpdate } from '../api/channel';
 import { WireError } from '../api/protocol';
 import { client as wireClient } from '../rpc/client';

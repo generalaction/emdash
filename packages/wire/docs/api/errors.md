@@ -72,13 +72,6 @@ handle was created for a different contract than the endpoint being bound.
 
 This is not retryable; fix the provider/contract pairing.
 
-### `ALREADY_EXISTS`
-
-A keyed live resource was created for a key that already has a live instance.
-
-This is a lifecycle error. Dispose or reuse the existing instance instead of
-creating another one for the same key.
-
 ### `TIMEOUT`
 
 A Wire call or snapshot exceeded an infrastructure deadline. The connection
