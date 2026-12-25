@@ -35,12 +35,11 @@ export const TypeScale: Story = {
   render: () => (
     <Box display="flex" flexDirection="column" gap="2" padding="4">
       <Box marginBottom="4">
-        <h2 className={cx(sx({ fontSize: 'sm', color: 'foreground' }))}>Type size scale</h2>
-        <p className={cx(sx({ marginTop: '1', fontSize: 'xs', color: 'foregroundMuted' }))}>
-          Primitive <code className={cx(sx({ fontFamily: 'mono' }))}>--text-*</code> tokens.
-          Semantic{' '}
-          <code className={cx(sx({ fontFamily: 'mono' }))}>--type-&lt;role&gt;-font-size</code>{' '}
-          values reference these.
+        <h2 className={sx({ fontSize: 'sm', color: 'foreground' })}>Type size scale</h2>
+        <p className={sx({ marginTop: '1', fontSize: 'xs', color: 'foregroundMuted' })}>
+          Primitive <code className={sx({ fontFamily: 'mono' })}>--text-*</code> tokens. Semantic{' '}
+          <code className={sx({ fontFamily: 'mono' })}>--type-&lt;role&gt;-font-size</code> values
+          reference these.
         </p>
       </Box>
       {SIZE_TOKENS.map(({ name, size, lh }) => (
@@ -53,17 +52,17 @@ export const TypeScale: Story = {
             style={{ textAlign: 'right' }}
           >
             <code
-              className={cx(sx({ fontFamily: 'mono', fontSize: 'xs', color: 'foregroundPassive' }))}
+              className={sx({ fontFamily: 'mono', fontSize: 'xs', color: 'foregroundPassive' })}
             >
               {name}
             </code>
-            <span className={cx(sx({ fontSize: 'xs', color: 'foregroundPassive' }))}>
+            <span className={sx({ fontSize: 'xs', color: 'foregroundPassive' })}>
               {size} / {lh}
             </span>
           </Box>
           <span
             style={{ fontSize: `var(${name})`, lineHeight: `var(${name}--line-height, ${lh})` }}
-            className={cx(sx({ color: 'foreground' }))}
+            className={sx({ color: 'foreground' })}
           >
             The quick brown fox jumps over the lazy dog.
           </span>
@@ -78,9 +77,9 @@ export const Weights: Story = {
   render: () => (
     <Box display="flex" flexDirection="column" gap="4" padding="4">
       <Box marginBottom="2">
-        <h2 className={cx(sx({ fontSize: 'sm', color: 'foreground' }))}>Font weight scale</h2>
-        <p className={cx(sx({ marginTop: '1', fontSize: 'xs', color: 'foregroundMuted' }))}>
-          Primitive <code className={cx(sx({ fontFamily: 'mono' }))}>--font-weight-*</code> tokens.
+        <h2 className={sx({ fontSize: 'sm', color: 'foreground' })}>Font weight scale</h2>
+        <p className={sx({ marginTop: '1', fontSize: 'xs', color: 'foregroundMuted' })}>
+          Primitive <code className={sx({ fontFamily: 'mono' })}>--font-weight-*</code> tokens.
         </p>
       </Box>
       {WEIGHT_TOKENS.map(({ name, value, label }) => (
@@ -93,15 +92,15 @@ export const Weights: Story = {
             style={{ textAlign: 'right' }}
           >
             <code
-              className={cx(sx({ fontFamily: 'mono', fontSize: 'xs', color: 'foregroundPassive' }))}
+              className={sx({ fontFamily: 'mono', fontSize: 'xs', color: 'foregroundPassive' })}
             >
               {name}
             </code>
-            <span className={cx(sx({ fontSize: 'xs', color: 'foregroundPassive' }))}>{value}</span>
+            <span className={sx({ fontSize: 'xs', color: 'foregroundPassive' })}>{value}</span>
           </Box>
           <span
             style={{ fontWeight: `var(${name})`, fontSize: '14px' }}
-            className={cx(sx({ color: 'foreground' }))}
+            className={sx({ color: 'foreground' })}
           >
             {label}: The quick brown fox jumps over the lazy dog.
           </span>
@@ -182,11 +181,11 @@ export const ClassExtension: Story = {
       <Text
         as="p"
         variant="body"
-        className={cx(sx({ fontStyle: 'italic', textDecoration: 'underline' }))}
+        className={sx({ fontStyle: 'italic', textDecoration: 'underline' })}
       >
         className extension: italic + underline applied after role.
       </Text>
-      <Heading level={2} className={cx(sx({ color: 'foregroundMuted' }))}>
+      <Heading level={2} className={sx({ color: 'foregroundMuted' })}>
         Muted h2 via className
       </Heading>
     </Box>
@@ -214,18 +213,16 @@ export const AllSurfaces: Story = {
       {(['sunken', 'base', 'base-emphasis', 'elevated', 'elevated-emphasis'] as const).map((sv) => (
         <Box key={sv} surface={sv} rounded="lg" padding="4">
           <p
-            className={cx(
-              sx({
-                marginBottom: '1',
-                fontFamily: 'mono',
-                fontSize: 'xs',
-                color: 'foregroundPassive',
-              })
-            )}
+            className={sx({
+              marginBottom: '1',
+              fontFamily: 'mono',
+              fontSize: 'xs',
+              color: 'foregroundPassive',
+            })}
           >
             .surface-{sv}
           </p>
-          <Heading level={2} className={cx(sx({ marginBottom: '1' }))}>
+          <Heading level={2} className={sx({ marginBottom: '1' })}>
             Heading
           </Heading>
           <Text as="p" variant="body" tone="default">
@@ -246,12 +243,12 @@ export const BothModes: Story = {
     <Box display="flex" className={cx(s.minHScreen, s.divideX, s.divideBorder)}>
       <ThemeProvider
         defaultTheme="light"
-        className={cx(sx({ flex: '1', background: 'background', padding: '8' }))}
+        className={sx({ flex: '1', background: 'background', padding: '8' })}
       >
-        <Heading level={1} className={cx(sx({ marginBottom: '2' }))}>
+        <Heading level={1} className={sx({ marginBottom: '2' })}>
           Light mode
         </Heading>
-        <Text as="p" variant="body" tone="default" className={cx(sx({ marginBottom: '1' }))}>
+        <Text as="p" variant="body" tone="default" className={sx({ marginBottom: '1' })}>
           Body text
         </Text>
         <Text as="p" variant="body" tone="muted">
@@ -260,12 +257,12 @@ export const BothModes: Story = {
       </ThemeProvider>
       <ThemeProvider
         defaultTheme="dark"
-        className={cx(sx({ flex: '1', background: 'background', padding: '8' }))}
+        className={sx({ flex: '1', background: 'background', padding: '8' })}
       >
-        <Heading level={1} className={cx(sx({ marginBottom: '2' }))}>
+        <Heading level={1} className={sx({ marginBottom: '2' })}>
           Dark mode
         </Heading>
-        <Text as="p" variant="body" tone="default" className={cx(sx({ marginBottom: '1' }))}>
+        <Text as="p" variant="body" tone="default" className={sx({ marginBottom: '1' })}>
           Body text
         </Text>
         <Text as="p" variant="body" tone="muted">

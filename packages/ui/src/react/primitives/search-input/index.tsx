@@ -70,13 +70,13 @@ const SearchInput = React.forwardRef<HTMLInputElement, SearchInputProps>(functio
         size={size}
         bare={bare}
         value={value}
-        className={cx(className)}
+        className={className}
         style={{ paddingLeft, paddingRight }}
         {...props}
       />
 
       {shortcut != null && (
-        <span data-slot="search-input-shortcut" className={cx(styles.shortcut)}>
+        <span data-slot="search-input-shortcut" className={styles.shortcut}>
           {shortcut}
         </span>
       )}

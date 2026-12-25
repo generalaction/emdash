@@ -9,7 +9,6 @@
 import { Box } from '@react/primitives/box';
 import { Button } from '@react/primitives/button';
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { cx } from '@styles/utilities/cx';
 import { AtSign, Braces, CircleDot, File } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import { ComboboxPopup, type ComboboxPopupHandle, type ComboboxPopupItem } from './combobox-popup';
@@ -94,7 +93,7 @@ function AnchoredPopup({
       <Button ref={buttonRef} variant="ghost" size="xs" onClick={toggle}>
         {anchorRect ? 'Close popup' : 'Open popup'}
       </Button>
-      <p className={cx(sx({ fontSize: 'xs', color: 'foregroundMuted' }))}>
+      <p className={sx({ fontSize: 'xs', color: 'foregroundMuted' })}>
         {anchorRect ? 'Arrow keys to navigate, Enter to select, Esc to dismiss' : ''}
       </p>
       <ComboboxPopup
@@ -124,7 +123,7 @@ export const WithHeader: Story = {
   render: () => (
     <AnchoredPopup
       items={FILE_ITEMS.slice(0, 3)}
-      header={<span className={cx(sx({ color: 'foreground' }))}>Context files</span>}
+      header={<span className={sx({ color: 'foreground' })}>Context files</span>}
     />
   ),
 };

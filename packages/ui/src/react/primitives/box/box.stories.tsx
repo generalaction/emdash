@@ -33,8 +33,8 @@ export const Default: Story = {
 
 export const WithRecipe: Story = {
   render: () => (
-    <Box className={cx(stack)} gap="3" padding="4">
-      <Box className={cx(card())} padding="3">
+    <Box className={stack} gap="3" padding="4">
+      <Box className={card()} padding="3">
         Card via recipe + Box
       </Box>
       <Box className={cx(card({ level: 'elevated' }), row)} gap="2" padding="3">

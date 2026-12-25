@@ -1,7 +1,6 @@
 import { Box } from '@react/primitives/box';
 import { Button } from '@react/primitives/button';
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { cx } from '@styles/utilities/cx';
 import { Dialog, type DialogSize } from '.';
 import { sx } from '@styles/utilities/sprinkles.css';
 
@@ -22,7 +21,7 @@ export const Default: Story = {
           <Dialog.Title>Dialog title</Dialog.Title>
         </Dialog.Header>
         <Dialog.Body>
-          <p className={cx(sx({ color: 'foregroundMuted' }))}>
+          <p className={sx({ color: 'foregroundMuted' })}>
             This is the dialog body. Place forms, content, or any composition here. The body scrolls
             independently when it overflows.
           </p>
@@ -55,7 +54,7 @@ export const Sizes: Story = {
               <Dialog.Title>{label}</Dialog.Title>
             </Dialog.Header>
             <Dialog.Body>
-              <p className={cx(sx({ color: 'foregroundMuted' }))}>
+              <p className={sx({ color: 'foregroundMuted' })}>
                 This dialog uses the <code>{size}</code> size option (<code>{width}</code>),
                 matching the emdash-desktop modal sizes.
               </p>
@@ -83,7 +82,7 @@ export const WithDescription: Story = {
           </Dialog.Description>
         </Dialog.Header>
         <Dialog.Body>
-          <p className={cx(sx({ color: 'foregroundMuted' }))}>
+          <p className={sx({ color: 'foregroundMuted' })}>
             The description renders muted supporting text under the title, with inline links
             underlined.
           </p>
@@ -107,7 +106,7 @@ export const FooterCloseButton: Story = {
           <Dialog.Title>Release notes</Dialog.Title>
         </Dialog.Header>
         <Dialog.Body>
-          <p className={cx(sx({ color: 'foregroundMuted' }))}>
+          <p className={sx({ color: 'foregroundMuted' })}>
             Informational dialogs can opt into the built-in footer Close button instead of wiring
             their own.
           </p>
@@ -127,7 +126,7 @@ export const Confirmation: Story = {
           <Dialog.Title>Delete item?</Dialog.Title>
         </Dialog.Header>
         <Dialog.Body>
-          <p className={cx(sx({ color: 'foregroundMuted' }))}>
+          <p className={sx({ color: 'foregroundMuted' })}>
             This action cannot be undone. The item will be permanently removed.
           </p>
         </Dialog.Body>
@@ -155,12 +154,12 @@ export const ExtraLarge: Story = {
           <Dialog.Title>Extra large dialog</Dialog.Title>
         </Dialog.Header>
         <Dialog.Body>
-          <p className={cx(sx({ color: 'foregroundMuted' }))}>
+          <p className={sx({ color: 'foregroundMuted' })}>
             The <code>xl</code> size takes up to 80% of the viewport width and is 80vh tall — useful
             for content-heavy views like previews, diffs, or browsers.
           </p>
           {Array.from({ length: 24 }, (_, i) => (
-            <p key={i} className={cx(sx({ color: 'foregroundMuted' }))}>
+            <p key={i} className={sx({ color: 'foregroundMuted' })}>
               {i + 1}. Lorem ipsum dolor sit amet, consectetur adipiscing elit.
             </p>
           ))}
@@ -187,12 +186,12 @@ export const FixedHeightBody: Story = {
           <Dialog.Title>Fixed-height body</Dialog.Title>
         </Dialog.Header>
         <Dialog.Body height={320}>
-          <p className={cx(sx({ color: 'foregroundMuted' }))}>
+          <p className={sx({ color: 'foregroundMuted' })}>
             This body is pinned to <code>height={'{320}'}</code>. Short content leaves empty space
             below; long content scrolls within the fixed 320px instead of growing the dialog.
           </p>
           {Array.from({ length: 16 }, (_, i) => (
-            <p key={i} className={cx(sx({ color: 'foregroundMuted' }))}>
+            <p key={i} className={sx({ color: 'foregroundMuted' })}>
               {i + 1}. Lorem ipsum dolor sit amet, consectetur adipiscing elit.
             </p>
           ))}
@@ -215,7 +214,7 @@ export const ScrollableBody: Story = {
         </Dialog.Header>
         <Dialog.Body maxHeight="50vh">
           {Array.from({ length: 20 }, (_, i) => (
-            <p key={i} className={cx(sx({ color: 'foregroundMuted' }))}>
+            <p key={i} className={sx({ color: 'foregroundMuted' })}>
               {i + 1}. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod
               tempor incididunt ut labore et dolore magna aliqua.
             </p>

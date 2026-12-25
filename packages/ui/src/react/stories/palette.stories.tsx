@@ -100,12 +100,12 @@ function ScaleRow({ scale }: { scale: ScaleName }) {
   return (
     <Box display="flex" alignItems="flex-start" gap="2">
       <Box paddingTop="3" flexShrink={0} className={s.w16}>
-        <span className={cx(sx({ fontFamily: 'mono', fontSize: 'xs', color: 'foreground' }))}>
+        <span className={sx({ fontFamily: 'mono', fontSize: 'xs', color: 'foreground' })}>
           {scale}
         </span>
       </Box>
 
-      <Box display="grid" flex="1" className={cx(s.cols12)} gap="1">
+      <Box display="grid" flex="1" className={s.cols12} gap="1">
         {STEPS.map((step) => (
           <StepSwatch key={step} scale={scale} step={step} />
         ))}
@@ -154,8 +154,8 @@ function PaletteGrid() {
   return (
     <Box display="flex" flexDirection="column" gap="3" background="background" padding="6">
       <Box marginBottom="2">
-        <h2 className={cx(sx({ fontSize: 'sm', color: 'foreground' }))}>Color Palette</h2>
-        <p className={cx(sx({ marginTop: '1', fontSize: 'xs', color: 'foregroundMuted' }))}>
+        <h2 className={sx({ fontSize: 'sm', color: 'foreground' })}>Color Palette</h2>
+        <p className={sx({ marginTop: '1', fontSize: 'xs', color: 'foregroundMuted' })}>
           Generated from OKLCH hue seeds with APCA-targeted contrast. Step 9 (ringed) is the solid
           fill. &quot;C&quot; is the auto-selected contrast text color for use on step 9. Hover a
           swatch for the CSS variable name and computed value.
@@ -188,7 +188,7 @@ export const Palette: Story = {
 export const BothModes: Story = {
   render: () => (
     <Box display="flex" className={s.minHScreen}>
-      <ThemeProvider defaultTheme="light" className={cx(sx({ flex: '1' }))}>
+      <ThemeProvider defaultTheme="light" className={sx({ flex: '1' })}>
         <Box
           borderBottomWidth="1"
           borderStyle="solid"
@@ -203,7 +203,7 @@ export const BothModes: Story = {
         </Box>
         <PaletteGrid />
       </ThemeProvider>
-      <ThemeProvider defaultTheme="dark" className={cx(sx({ flex: '1' }))}>
+      <ThemeProvider defaultTheme="dark" className={sx({ flex: '1' })}>
         <Box
           borderBottomWidth="1"
           borderStyle="solid"

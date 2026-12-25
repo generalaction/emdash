@@ -10,7 +10,7 @@ import { ChatTranscript } from '@react/chat-ui';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { cx } from '@styles/utilities/cx';
 import { ArrowDown } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ImageViewerDialog } from '@/react/components/image-viewer/image-viewer-dialog';
 import { ChatComposer, stopReasonNotice } from '../components/chat-composer';
@@ -236,12 +236,12 @@ function LiveChatPanel({
     ]);
   }, [chatState]);
 
-  const handleReady = useCallback((view: ChatView) => {
+  const handleReady = (view: ChatView) => {
     viewRef.current = view;
     setComposerSlot(view.composerSlot);
-  }, []);
+  };
 
-  const handleFilesDropped = useCallback((files: File[]) => {
+  const handleFilesDropped = (files: File[]) => {
     const nonImages = files.filter((f) => !f.type.startsWith('image/'));
     nonImages.forEach((f) => {
       editorApiRef.current?.insertMention({
@@ -251,57 +251,54 @@ function LiveChatPanel({
         kind: 'file',
       });
     });
-  }, []);
+  };
 
-  const handleSubmit = useCallback(
-    (text: string) => {
-      const api = chatState.transcript;
-      const atts = attachments
-        .filter((a) => a.kind === 'image')
-        .map((a) => ({ id: a.id, name: a.name, dataUrl: a.previewUrl }));
-      const userId = crypto.randomUUID();
-      api.activeTurn.set(
-        {
-          id: `turn:${userId}`,
-          seq: Date.now(),
-          initiator: 'user',
-          items: [
-            {
-              kind: 'message',
-              id: userId,
-              seq: 0,
-              role: 'user',
-              text,
-              attachments: atts.length > 0 ? atts : undefined,
-            } as TranscriptTurn['items'][number],
-          ],
-        },
-        'generating'
-      );
-      api.activeTurn.commit('done');
-      setAttachments([]);
-      const assistantId = crypto.randomUUID();
-      api.activeTurn.set(
-        {
-          id: `turn:${assistantId}`,
-          seq: Date.now() + 1,
-          initiator: 'agent',
-          items: [
-            {
-              kind: 'message',
-              id: assistantId,
-              seq: 0,
-              role: 'assistant',
-              text: text ? `Got it! You said: *${text}*` : 'Got it — received your image!',
-            },
-          ],
-        },
-        'generating'
-      );
-      api.activeTurn.commit('done');
-    },
-    [attachments, chatState]
-  );
+  const handleSubmit = (text: string) => {
+    const api = chatState.transcript;
+    const atts = attachments
+      .filter((a) => a.kind === 'image')
+      .map((a) => ({ id: a.id, name: a.name, dataUrl: a.previewUrl }));
+    const userId = crypto.randomUUID();
+    api.activeTurn.set(
+      {
+        id: `turn:${userId}`,
+        seq: Date.now(),
+        initiator: 'user',
+        items: [
+          {
+            kind: 'message',
+            id: userId,
+            seq: 0,
+            role: 'user',
+            text,
+            attachments: atts.length > 0 ? atts : undefined,
+          } as TranscriptTurn['items'][number],
+        ],
+      },
+      'generating'
+    );
+    api.activeTurn.commit('done');
+    setAttachments([]);
+    const assistantId = crypto.randomUUID();
+    api.activeTurn.set(
+      {
+        id: `turn:${assistantId}`,
+        seq: Date.now() + 1,
+        initiator: 'agent',
+        items: [
+          {
+            kind: 'message',
+            id: assistantId,
+            seq: 0,
+            role: 'assistant',
+            text: text ? `Got it! You said: *${text}*` : 'Got it — received your image!',
+          },
+        ],
+      },
+      'generating'
+    );
+    api.activeTurn.commit('done');
+  };
 
   return (
     <Box
@@ -319,7 +316,7 @@ function LiveChatPanel({
         context={storyChatContext}
         state={chatState}
         composer="slot"
-        className={cx(sx({ position: 'absolute', inset: '0' }))}
+        className={sx({ position: 'absolute', inset: '0' })}
         stickToBottom
         pinUserMessages
         padTop={PAD_TOP}
