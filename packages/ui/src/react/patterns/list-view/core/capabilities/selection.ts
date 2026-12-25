@@ -2,7 +2,7 @@ import { action, makeObservable, observable, ObservableSet } from 'mobx';
 import type * as React from 'react';
 
 /**
- * SelectionSlice — built-in multi/single-select with shift-range support.
+ * SelectionSlice — built-in multi-select with shift-range support.
  *
  * Range selection operates on `orderedIds` (the full visible list supplied by
  * the store), so shift-click works correctly even for off-screen virtualized rows.
@@ -13,7 +13,7 @@ export class SelectionSlice {
   readonly selectedIds: ObservableSet<string> = new ObservableSet<string>();
   private anchor: string | null = null;
 
-  constructor(private readonly mode: 'single' | 'multi') {
+  constructor() {
     // The 'anchor' generic arg tells makeObservable to annotate the private field.
     makeObservable<SelectionSlice, 'anchor'>(this, {
       selectedIds: observable,
@@ -34,25 +34,7 @@ export class SelectionSlice {
     return this.selectedIds.has(id);
   }
 
-  toggle(id: string, e?: React.MouseEvent | React.KeyboardEvent): void {
-    const isShift = e && 'shiftKey' in e && e.shiftKey;
-    if (this.mode === 'single') {
-      if (this.selectedIds.has(id)) {
-        this.selectedIds.clear();
-      } else {
-        this.selectedIds.replace([id]);
-        this.anchor = id;
-      }
-      return;
-    }
-
-    if (isShift && this.anchor) {
-      // Shift-click requires orderedIds to determine the range.
-      // The anchor is stored; the caller is responsible for passing orderedIds
-      // via selectRange() when using keyboard/shift.
-      return;
-    }
-
+  toggle(id: string): void {
     if (this.selectedIds.has(id)) {
       this.selectedIds.delete(id);
     } else {
@@ -92,7 +74,7 @@ export class SelectionSlice {
     e?: React.MouseEvent | React.KeyboardEvent
   ): void {
     const isShift = e && 'shiftKey' in e && e.shiftKey;
-    if (isShift && this.anchor && this.mode === 'multi') {
+    if (isShift && this.anchor) {
       this.selectRange(this.anchor, id, orderedIds);
       return;
     }

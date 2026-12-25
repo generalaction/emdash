@@ -97,6 +97,13 @@ const ALL_AGENTS: Agent[] = [
 
 // ── Shared row styles ─────────────────────────────────────────────────────────
 
+const SLOT_STYLE: React.CSSProperties = {
+  padding: '2rem',
+  textAlign: 'center',
+  color: 'var(--em-foreground-muted)',
+  fontSize: 'var(--em-text-sm)',
+};
+
 function AgentRowBase({
   agent,
   selected,
@@ -153,16 +160,6 @@ const searchView = createListView({
   search: { kind: 'sync', predicate: createTextMatcher((a) => [a.name, a.description]) },
 });
 
-const SearchRow = observer(function SearchRow({
-  agent,
-  isLast,
-}: {
-  agent: Agent;
-  isLast: boolean;
-}) {
-  return <AgentRowBase agent={agent} isLast={isLast} />;
-});
-
 function SearchDemo() {
   const search = searchView.useSearch();
   const { visibleItems } = searchView.useListView();
@@ -180,20 +177,9 @@ function SearchDemo() {
       <ListView.Body>
         <searchView.List
           renderItem={(agent, i) => (
-            <SearchRow key={agent.id} agent={agent} isLast={i === visibleItems.length - 1} />
+            <AgentRowBase key={agent.id} agent={agent} isLast={i === visibleItems.length - 1} />
           )}
-          emptySlot={
-            <div
-              style={{
-                padding: '2rem',
-                textAlign: 'center',
-                color: 'var(--em-foreground-muted)',
-                fontSize: 'var(--em-text-sm)',
-              }}
-            >
-              No agents match your search.
-            </div>
-          }
+          emptySlot={<div style={SLOT_STYLE}>No agents match your search.</div>}
         />
       </ListView.Body>
     </ListView>
@@ -229,16 +215,6 @@ const filterSortView = createListView({
     },
     initial: { key: 'name', dir: 'asc' },
   }),
-});
-
-const FilterSortRow = observer(function FilterSortRow({
-  agent,
-  isLast,
-}: {
-  agent: Agent;
-  isLast: boolean;
-}) {
-  return <AgentRowBase agent={agent} isLast={isLast} />;
 });
 
 function FilterSortDemo() {
@@ -300,20 +276,9 @@ function FilterSortDemo() {
       <ListView.Body>
         <filterSortView.List
           renderItem={(agent, i) => (
-            <FilterSortRow key={agent.id} agent={agent} isLast={i === visibleItems.length - 1} />
+            <AgentRowBase key={agent.id} agent={agent} isLast={i === visibleItems.length - 1} />
           )}
-          emptySlot={
-            <div
-              style={{
-                padding: '2rem',
-                textAlign: 'center',
-                color: 'var(--em-foreground-muted)',
-                fontSize: 'var(--em-text-sm)',
-              }}
-            >
-              No results.
-            </div>
-          }
+          emptySlot={<div style={SLOT_STYLE}>No results.</div>}
         />
       </ListView.Body>
     </ListView>
@@ -473,16 +438,6 @@ const infiniteView = createListView({
   },
 });
 
-const InfiniteRow = observer(function InfiniteRow({
-  agent,
-  isLast,
-}: {
-  agent: Agent;
-  isLast: boolean;
-}) {
-  return <AgentRowBase agent={agent} isLast={isLast} />;
-});
-
 function InfiniteDemo() {
   const pg = infiniteView.usePagination();
   const { visibleItems } = infiniteView.useListView();
@@ -499,20 +454,9 @@ function InfiniteDemo() {
       <ListView.Body>
         <infiniteView.List
           renderItem={(agent, i) => (
-            <InfiniteRow key={agent.id} agent={agent} isLast={i === visibleItems.length - 1} />
+            <AgentRowBase key={agent.id} agent={agent} isLast={i === visibleItems.length - 1} />
           )}
-          loadingSlot={
-            <div
-              style={{
-                padding: '2rem',
-                textAlign: 'center',
-                color: 'var(--em-foreground-muted)',
-                fontSize: 'var(--em-text-sm)',
-              }}
-            >
-              Loading…
-            </div>
-          }
+          loadingSlot={<div style={SLOT_STYLE}>Loading…</div>}
         />
       </ListView.Body>
     </ListView>

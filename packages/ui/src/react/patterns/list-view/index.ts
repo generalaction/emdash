@@ -47,7 +47,6 @@ export type { RowProps, SectionHeaderProps } from './list-row';
 // ── Pure primitives ───────────────────────────────────────────────────────────
 
 export { matchesQuery, createTextMatcher } from './matching';
-export type { TextMatcherOptions } from './matching';
 
 export { compareStrings, compareNumbers, compareDates, byField } from './comparators';
 export type { Comparator } from './comparators';
@@ -62,7 +61,7 @@ export type { ListViewApi, ListProps, VirtualizationOptions } from './core/creat
 
 export { ListViewStore } from './core/list-view-store';
 
-export { defineFilter, defineSort, defineSelection } from './core/define-helpers';
+export { defineFilter, defineSort } from './core/define-helpers';
 
 export type {
   ListViewSpec,

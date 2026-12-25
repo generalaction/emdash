@@ -50,11 +50,9 @@ export {
   useQueryListSource,
   defineFilter,
   defineSort,
-  defineSelection,
 } from './list-view';
 export type {
   Comparator,
-  TextMatcherOptions,
   ExternalListSource,
   QueryResultLike,
   ListViewSpec,

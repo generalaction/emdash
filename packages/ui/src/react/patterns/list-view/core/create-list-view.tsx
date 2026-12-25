@@ -159,14 +159,9 @@ export function createListView<const S extends ListViewSpec<any>>(
             items: section.items,
             count: section.items.length,
           };
-          const header = spec.sections?.header
-            ? spec.sections.header(section.key, section.items.length)
-            : (section.header ?? (
-                <SectionHeader label={section.key} count={section.items.length} />
-              ));
           return (
             <SectionContextProvider value={sectionVal}>
-              {renderSection ? renderSection(section.key, section.items.length) : header}
+              {renderSection ? renderSection(section.key, section.items.length) : section.header}
             </SectionContextProvider>
           );
         }

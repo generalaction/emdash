@@ -43,6 +43,13 @@ function makeFlatItems(n: number): FlatItem[] {
   }));
 }
 
+const SLOT_STYLE: React.CSSProperties = {
+  padding: '2rem',
+  textAlign: 'center',
+  color: 'var(--em-foreground-muted)',
+  fontSize: 'var(--em-text-sm)',
+};
+
 function ItemRow({ item, isLast }: { item: FlatItem; isLast: boolean }) {
   return (
     <ListView.Row interactive isLast={isLast}>
@@ -164,18 +171,7 @@ export const LoadingSlot: Story = {
           <ListView.List
             items={[]}
             isLoading
-            loadingSlot={
-              <div
-                style={{
-                  padding: '2rem',
-                  textAlign: 'center',
-                  color: 'var(--em-foreground-muted)',
-                  fontSize: 'var(--em-text-sm)',
-                }}
-              >
-                Loading pull requests…
-              </div>
-            }
+            loadingSlot={<div style={SLOT_STYLE}>Loading pull requests…</div>}
             getItemKey={(x: never) => x}
             renderItem={(x: never) => x}
           />
@@ -194,14 +190,7 @@ export const EmptySlot: Story = {
           <ListView.List
             items={[]}
             emptySlot={
-              <div
-                style={{
-                  padding: '2rem',
-                  textAlign: 'center',
-                  color: 'var(--em-foreground-muted)',
-                  fontSize: 'var(--em-text-sm)',
-                }}
-              >
+              <div style={SLOT_STYLE}>
                 <LayoutListIcon
                   style={{ width: 32, height: 32, margin: '0 auto 0.5rem', opacity: 0.4 }}
                 />
@@ -226,14 +215,7 @@ export const ErrorSlot: Story = {
           <ListView.List
             items={undefined}
             errorSlot={
-              <div
-                style={{
-                  padding: '2rem',
-                  textAlign: 'center',
-                  color: 'var(--em-foreground-muted)',
-                  fontSize: 'var(--em-text-sm)',
-                }}
-              >
+              <div style={SLOT_STYLE}>
                 <p style={{ color: 'var(--em-status-error)' }}>Failed to load items.</p>
               </div>
             }
@@ -290,18 +272,7 @@ function FullListViewDemo() {
             renderItem={(item, i) => (
               <ItemRow key={item.id} item={item} isLast={i === filtered.length - 1} />
             )}
-            emptySlot={
-              <div
-                style={{
-                  padding: '2rem',
-                  textAlign: 'center',
-                  color: 'var(--em-foreground-muted)',
-                  fontSize: 'var(--em-text-sm)',
-                }}
-              >
-                No results.
-              </div>
-            }
+            emptySlot={<div style={SLOT_STYLE}>No results.</div>}
           />
         </ListView.Body>
       </ListView>
@@ -495,18 +466,7 @@ function AgentsViewDemo() {
             renderItem={(agent, i) => (
               <AgentRow key={agent.id} agent={agent} isLast={i === visible.length - 1} />
             )}
-            emptySlot={
-              <div
-                style={{
-                  padding: '2rem',
-                  textAlign: 'center',
-                  color: 'var(--em-foreground-muted)',
-                  fontSize: 'var(--em-text-sm)',
-                }}
-              >
-                No agents match your search.
-              </div>
-            }
+            emptySlot={<div style={SLOT_STYLE}>No agents match your search.</div>}
           />
         </ListView.Body>
       </ListView>

@@ -5,31 +5,18 @@ import { PaginationSlice } from './capabilities/pagination';
 import { SearchSlice } from './capabilities/search';
 import { SelectionSlice } from './capabilities/selection';
 import { SortSlice } from './capabilities/sort';
-import { groupItems, runAsyncPipeline, runSyncPipeline } from './pipeline';
-import type { ExternalSelectionStore, FilterModel, ListViewSpec } from './types';
+import { groupItems, runSyncPipeline } from './pipeline';
+import type { ExternalSelectionStore, ListViewSpec } from './types';
 
 /**
  * ListViewStore — observable state container for a `createListView` instance.
  *
- * Two pipeline paths:
- *
- * **Sync path** (all capabilities and source are sync):
- *   `rawItems` (reactive getter / observable array) →
- *   `_syncResult` (computed) → `visibleItems` (computed).
- *   Any change to a slice's observables triggers automatic re-derivation.
- *
- * **Async path** (any capability or the source is async):
- *   A MobX `reaction` watches all relevant input observables and calls
- *   `runAsyncPipeline`, writing the result into `_asyncPipelineItems`.
- *   A request token drops stale responses.
+ * `rawItems` (reactive getter / observable array) →
+ * `_syncResult` (computed) → `visibleItems` (computed).
+ * Any change to a slice's observables triggers automatic re-derivation.
  */
 export class ListViewStore<T, S extends ListViewSpec<any>> {
   // ── Observable state ──────────────────────────────────────────────────────
-
-  /** Holds items loaded by an async source. */
-  _asyncSourceItems: T[] = [];
-  /** Output written by the async pipeline reaction. */
-  _asyncPipelineItems: T[] = [];
 
   status: 'idle' | 'loading' | 'error' = 'idle';
   error: unknown = undefined;
@@ -45,10 +32,6 @@ export class ListViewStore<T, S extends ListViewSpec<any>> {
 
   // ── Private ───────────────────────────────────────────────────────────────
 
-  private pipelineToken = 0;
-  private sourceToken = 0;
-  private pipelineController: AbortController | null = null;
-  private sourceController: AbortController | null = null;
   private readonly disposers: Array<() => void> = [];
 
   constructor(readonly spec: S) {
@@ -88,13 +71,11 @@ export class ListViewStore<T, S extends ListViewSpec<any>> {
       if (spec.selection.kind === 'external') {
         this.externalSelection = spec.selection.store;
       } else {
-        this.selectionSlice = new SelectionSlice(spec.selection.kind);
+        this.selectionSlice = new SelectionSlice();
       }
     }
 
     makeObservable(this, {
-      _asyncSourceItems: observable.ref,
-      _asyncPipelineItems: observable.ref,
       status: observable,
       error: observable.ref,
       rawItems: computed,
@@ -116,10 +97,7 @@ export class ListViewStore<T, S extends ListViewSpec<any>> {
     if (src.kind === 'sync') {
       return typeof src.items === 'function' ? src.items() : src.items;
     }
-    if (src.kind === 'external') {
-      return src.items();
-    }
-    return this._asyncSourceItems;
+    return src.items();
   }
 
   /** Applies sync stages to `rawItems`. Recalculates automatically when any slice state changes. */
@@ -132,22 +110,12 @@ export class ListViewStore<T, S extends ListViewSpec<any>> {
     });
   }
 
-  /** True when any pipeline stage requires an async call (constant after construction). */
-  get needsAsyncPipeline(): boolean {
-    return (
-      this.spec.source.kind === 'async' ||
-      this.spec.search?.kind === 'async' ||
-      this.spec.filter?.kind === 'async' ||
-      !!this.spec.sort?.remote
-    );
-  }
-
   /** The final visible items after the full pipeline. Feed this to the virtualizer. */
   get visibleItems(): T[] {
     if (this.pagination) {
       return this.pagination.accumulatedItems;
     }
-    return this.needsAsyncPipeline ? this._asyncPipelineItems : this._syncResult;
+    return this._syncResult;
   }
 
   /**
@@ -169,37 +137,20 @@ export class ListViewStore<T, S extends ListViewSpec<any>> {
   }
 
   /**
-   * Re-fetches externally owned data without changing search, filter, or sort state.
-   * No-op for `external` sources — their owner (e.g. React Query) handles refetching.
+   * Reloads a paginated list from its first page without changing search, filter, or sort state.
+   * No-op without pagination — the owner of the source (e.g. React Query) handles refetching.
    */
   async reload(): Promise<void> {
-    if (this.pagination) {
-      await this.pagination.reload();
-      return;
-    }
-    if (this.spec.source.kind === 'async') {
-      const loaded = await this.loadSource();
-      if (!loaded) return;
-    }
-    if (this.needsAsyncPipeline) {
-      await this.runAsyncPipeline();
-    }
+    await this.pagination?.reload();
   }
 
   // ── Lifecycle ─────────────────────────────────────────────────────────────
 
   /**
-   * Starts reactions and loads the initial source. Called by `Root` on mount.
+   * Starts reactions and loads the first page. Called by `Root` on mount.
    * Do not call more than once.
    */
   initialize(): void {
-    if (this.needsAsyncPipeline) {
-      this.startAsyncPipelineReaction();
-    }
-    if (this.spec.source.kind === 'async' && !this.pagination) {
-      void this.reload();
-    }
-
     // External sources own fetching; mirror their status/error into the store
     // so the framework's loading/error slots route from `store.status`.
     if (this.spec.source.kind === 'external') {
@@ -236,104 +187,11 @@ export class ListViewStore<T, S extends ListViewSpec<any>> {
     }
   }
 
-  private async loadSource(): Promise<boolean> {
-    if (this.spec.source.kind !== 'async') return false;
-    const token = ++this.sourceToken;
-    this.sourceController?.abort();
-    const controller = new AbortController();
-    this.sourceController = controller;
-    runInAction(() => {
-      this.status = 'loading';
-      this.error = undefined;
-    });
-    try {
-      const items = await this.spec.source.load(controller.signal);
-      if (token !== this.sourceToken || controller.signal.aborted) return false;
-      runInAction(() => {
-        this._asyncSourceItems = items;
-        this.status = 'idle';
-      });
-      return true;
-    } catch (e) {
-      if (token !== this.sourceToken || controller.signal.aborted || isAbortError(e)) return false;
-      runInAction(() => {
-        this.status = 'error';
-        this.error = e;
-      });
-      return false;
-    } finally {
-      if (this.sourceController === controller) this.sourceController = null;
-    }
-  }
-
-  private startAsyncPipelineReaction(): void {
-    const dispose = reaction(
-      () => ({
-        query: this.search?.activeQuery ?? '',
-        filterModel: this.filter?.model,
-        sortKey: this.sort?.key,
-        sortDir: this.sort?.dir ?? ('asc' as const),
-        // Track raw item count so the reaction re-fires when source data changes.
-        rawItemCount: this.rawItems.length,
-      }),
-      () => void this.runAsyncPipeline(),
-      { fireImmediately: this.spec.source.kind !== 'async' }
-    );
-    this.disposers.push(dispose);
-  }
-
-  private async runAsyncPipeline(): Promise<void> {
-    const token = ++this.pipelineToken;
-    this.pipelineController?.abort();
-    const controller = new AbortController();
-    this.pipelineController = controller;
-    runInAction(() => {
-      this.status = 'loading';
-      this.error = undefined;
-    });
-    try {
-      const items = await runAsyncPipeline(
-        this.spec,
-        this.rawItems,
-        {
-          query: this.search?.activeQuery ?? '',
-          filterModel: this.filter?.model as FilterModel | undefined,
-          sortKey: this.sort?.key as string | undefined,
-          sortDir: (this.sort?.dir ?? 'asc') as 'asc' | 'desc',
-        },
-        controller.signal
-      );
-      if (token !== this.pipelineToken || controller.signal.aborted) return;
-      runInAction(() => {
-        this._asyncPipelineItems = items;
-        this.status = 'idle';
-      });
-    } catch (e) {
-      if (token !== this.pipelineToken || controller.signal.aborted || isAbortError(e)) return;
-      runInAction(() => {
-        this.status = 'error';
-        this.error = e;
-      });
-    } finally {
-      if (this.pipelineController === controller) this.pipelineController = null;
-    }
-  }
-
   /** Stops all reactions and cancels in-flight requests. Called by `Root` on unmount. */
   dispose(): void {
     for (const d of this.disposers) d();
     this.disposers.length = 0;
     this.search?.dispose();
     this.pagination?.dispose();
-    this.pipelineToken++;
-    this.sourceToken++;
-    this.pipelineController?.abort();
-    this.pipelineController = null;
-    this.sourceController?.abort();
-    this.sourceController = null;
   }
-}
-
-function isAbortError(error: unknown): boolean {
-  return error instanceof Error && error.name === 'AbortError';
 }
