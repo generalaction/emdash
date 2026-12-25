@@ -19,27 +19,6 @@ function Toolbar({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) 
   return <div data-slot="list-view-toolbar" className={cx(styles.toolbar, className)} {...props} />;
 }
 
-// ── FilterPills ───────────────────────────────────────────────────────────────
-
-/**
- * ListView.FilterPills — horizontal pill strip for active filters.
- * Renders null when there are no visible children so the toolbar row
- * collapses cleanly when no filters are active.
- */
-function FilterPills({ children, className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  const hasChildren = React.Children.count(children) > 0;
-  if (!hasChildren) return null;
-  return (
-    <div
-      data-slot="list-view-filter-pills"
-      className={cx(styles.filterPills, className)}
-      {...props}
-    >
-      {children}
-    </div>
-  );
-}
-
 // ── Body ──────────────────────────────────────────────────────────────────────
 
 /**
@@ -61,4 +40,4 @@ function Footer({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return <div data-slot="list-view-footer" className={cx(styles.footer, className)} {...props} />;
 }
 
-export { ListViewRoot, Toolbar, FilterPills, Body, Footer };
+export { ListViewRoot, Toolbar, Body, Footer };

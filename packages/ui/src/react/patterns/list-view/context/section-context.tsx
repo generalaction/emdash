@@ -1,7 +1,6 @@
 import * as React from 'react';
 import type { SectionContextValue } from '../core/types';
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const SectionCtx = React.createContext<SectionContextValue<any> | null>(null);
 
 export function SectionContextProvider<T>({
@@ -18,6 +17,5 @@ export function SectionContextProvider<T>({
 export function useSectionCtx<T>(): SectionContextValue<T> {
   const ctx = React.useContext(SectionCtx);
   if (!ctx) throw new Error('useSectionCtx must be used inside a <Section>');
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return ctx as SectionContextValue<T>;
 }

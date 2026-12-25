@@ -40,15 +40,12 @@ export function groupItems<T>(
 
 /**
  * Applies sync search → filter → sort stages to `rawItems`.
- * Returns a new array; `rawItems` is not mutated.
+ * Never mutates `rawItems`; returns it unchanged when no stage applies.
  */
 export function runSyncPipeline<T>(
   spec: ListViewSpec<T>,
   rawItems: T[],
-  inputs: Pick<
-    AsyncPipelineInputs<FilterModel, string>,
-    'query' | 'filterModel' | 'sortKey' | 'sortDir'
-  >
+  inputs: AsyncPipelineInputs<FilterModel, string>
 ): T[] {
   let items = rawItems;
 

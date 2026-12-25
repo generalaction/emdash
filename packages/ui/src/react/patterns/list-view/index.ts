@@ -1,7 +1,5 @@
-import { FilterButton, FilterPill } from './filter-pill';
 import { Row, SectionHeader } from './list-row';
-import { ListViewRoot, Toolbar, FilterPills, Body, Footer } from './list-view';
-import { useListSelection } from './use-list-selection';
+import { ListViewRoot, Toolbar, Body, Footer } from './list-view';
 import { VirtualList } from './virtual-list';
 
 // ── Public namespace ──────────────────────────────────────────────────────────
@@ -20,9 +18,6 @@ import { VirtualList } from './virtual-list';
  *   <ListView.Toolbar>
  *     <SearchInput ... />
  *   </ListView.Toolbar>
- *   <ListView.FilterPills>
- *     <ListView.FilterPill label="open" onRemove={...} />
- *   </ListView.FilterPills>
  *   <ListView.Body>
  *     <ListView.List
  *       items={myItems}
@@ -37,40 +32,25 @@ import { VirtualList } from './virtual-list';
  */
 export const ListView = Object.assign(ListViewRoot, {
   Toolbar,
-  FilterPills,
   Body,
   Footer,
   List: VirtualList,
   Row,
   SectionHeader,
-  FilterButton,
-  FilterPill,
-  useSelection: useListSelection,
 });
 
 // ── Re-export types ───────────────────────────────────────────────────────────
 
 export type { ListViewSection, VirtualListProps, VirtualListHandle } from './virtual-list';
 export type { RowProps, SectionHeaderProps } from './list-row';
-export type { FilterPillProps, FilterButtonProps } from './filter-pill';
-export type { ListSelectionState } from './use-list-selection';
 
 // ── Pure primitives ───────────────────────────────────────────────────────────
 
 export { matchesQuery, createTextMatcher } from './matching';
 export type { TextMatcherOptions } from './matching';
 
-export {
-  compareStrings,
-  compareNumbers,
-  compareDates,
-  byField,
-  chainComparators,
-} from './comparators';
+export { compareStrings, compareNumbers, compareDates, byField } from './comparators';
 export type { Comparator } from './comparators';
-
-export { useClientListFilter } from './use-client-list-filter';
-export type { ClientListFilterOptions } from './use-client-list-filter';
 
 export { useQueryListSource } from './use-query-list-source';
 export type { ExternalListSource, QueryResultLike } from './use-query-list-source';
@@ -78,23 +58,11 @@ export type { ExternalListSource, QueryResultLike } from './use-query-list-sourc
 // ── Headless state factory (createListView) ───────────────────────────────────
 
 export { createListView } from './core/create-list-view';
-export type {
-  ListViewApi,
-  ListProps,
-  StaticListProps,
-  VirtualizationOptions,
-} from './core/create-list-view';
+export type { ListViewApi, ListProps, VirtualizationOptions } from './core/create-list-view';
 
 export { ListViewStore } from './core/list-view-store';
 
-export {
-  defineSearch,
-  defineFilter,
-  defineSort,
-  definePagination,
-  defineSelection,
-  defineRename,
-} from './core/define-helpers';
+export { defineFilter, defineSort, defineSelection } from './core/define-helpers';
 
 export type {
   ListViewSpec,
@@ -106,15 +74,12 @@ export type {
   SectionsSpec,
   PaginationSpec,
   SelectionSpec,
-  RenameSpec,
   ExternalSelectionStore,
   SearchApi,
   FilterApi,
   SortApi,
   PaginationApi,
   SelectionApi,
-  RenameApi,
-  ScrollApi,
   ListViewSnapshot,
   ItemContextValue,
   SectionContextValue,

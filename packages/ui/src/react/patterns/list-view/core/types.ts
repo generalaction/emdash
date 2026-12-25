@@ -131,14 +131,6 @@ export type SelectionSpec =
   | { kind: 'multi' }
   | { kind: 'external'; store: ExternalSelectionStore };
 
-// ── Rename ────────────────────────────────────────────────────────────────────
-
-/** Inline rename capability. */
-export type RenameSpec<T> = {
-  canRename?: (item: T) => boolean;
-  commit: (item: T, name: string) => void | Promise<void>;
-};
-
 // ── Full spec ─────────────────────────────────────────────────────────────────
 
 /**
@@ -148,19 +140,15 @@ export type RenameSpec<T> = {
  * corresponding hook when the capability is present.
  */
 export interface ListViewSpec<T> {
-  /** Stable unique identifier for each item — used for selection, rename, virtual keys. */
+  /** Stable unique identifier for each item — used for selection and virtual keys. */
   getItemId: (item: T) => string;
   source: ListSource<T>;
   search?: SearchSpec<T>;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   filter?: FilterSpec<T, any>;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   sort?: SortSpec<T, any>;
   sections?: SectionsSpec<T>;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   pagination?: PaginationSpec<any>;
   selection?: SelectionSpec;
-  rename?: RenameSpec<T>;
 }
 
 // ── Capability API surfaces ───────────────────────────────────────────────────
@@ -205,19 +193,6 @@ export interface SelectionApi {
   clear: () => void;
 }
 
-export interface RenameApi<T> {
-  editingId: string | null;
-  begin: (id: string) => void;
-  commit: (name: string) => Promise<void>;
-  cancel: () => void;
-  canRename: (item: T) => boolean;
-}
-
-export interface ScrollApi {
-  toId: (id: string, opts?: { align?: 'auto' | 'start' | 'center' | 'end' }) => void;
-  toIndex: (index: number, opts?: { align?: 'auto' | 'start' | 'center' | 'end' }) => void;
-}
-
 // ── Store snapshot (for useListView) ─────────────────────────────────────────
 
 export interface ListViewSnapshot<T> {
@@ -253,18 +228,14 @@ export type GetItemType<S> = S extends { getItemId: (item: infer T) => string } 
  * Extract the filter model type from a spec.
  * Uses `any` to avoid variance errors when S extends ListViewSpec<T>.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type FilterModelOf<S extends ListViewSpec<any>> =
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   S['filter'] extends FilterSpec<any, infer F> ? F : FilterModel;
 
 /**
  * Extract the sort key union from a spec.
  * Uses `any` to avoid variance errors when S extends ListViewSpec<T>.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type SortKeyOf<S extends ListViewSpec<any>> =
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   S['sort'] extends SortSpec<any, infer K> ? K : string;
 
 /** VirtualListHandle forwarded out of the list component. */

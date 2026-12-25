@@ -100,53 +100,26 @@ const ALL_AGENTS: Agent[] = [
 function AgentRowBase({
   agent,
   selected,
-  renaming,
-  onRename,
   onClick,
   isLast,
 }: {
   agent: Agent;
   selected?: boolean;
-  renaming?: boolean;
-  onRename?: (name: string) => void;
   onClick?: (e: React.MouseEvent) => void;
   isLast: boolean;
 }) {
-  const [draft, setDraft] = React.useState(agent.name);
-
   return (
     <ListView.Row interactive isLast={isLast} selected={selected} onClick={onClick}>
       <div style={{ minWidth: 0, flex: 1 }}>
-        {renaming ? (
-          <input
-            autoFocus
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onBlur={() => onRename?.(draft)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') onRename?.(draft);
-              if (e.key === 'Escape') onRename?.(agent.name);
-            }}
-            style={{
-              fontSize: 'var(--em-text-sm)',
-              width: '100%',
-              background: 'none',
-              border: '1px solid var(--em-border)',
-              borderRadius: 4,
-              padding: '0 4px',
-            }}
-          />
-        ) : (
-          <div
-            style={{
-              fontSize: 'var(--em-text-sm)',
-              fontWeight: 400,
-              color: 'var(--em-foreground)',
-            }}
-          >
-            {agent.name}
-          </div>
-        )}
+        <div
+          style={{
+            fontSize: 'var(--em-text-sm)',
+            fontWeight: 400,
+            color: 'var(--em-foreground)',
+          }}
+        >
+          {agent.name}
+        </div>
         <div
           style={{
             fontSize: 'var(--em-text-xs)',
@@ -474,76 +447,7 @@ export const MultiSelectSections: Story = {
   ),
 };
 
-// ── 4. Inline rename ──────────────────────────────────────────────────────────
-
-const renameView = createListView({
-  getItemId: (a: Agent) => a.id,
-  source: { kind: 'sync', items: ALL_AGENTS },
-  rename: {
-    canRename: () => true,
-    commit: async (agent, name) => {
-      // eslint-disable-next-line no-console
-      console.log('rename', agent.id, '->', name);
-    },
-  },
-});
-
-const RenameRow = observer(function RenameRow({
-  agent,
-  isLast,
-}: {
-  agent: Agent;
-  isLast: boolean;
-}) {
-  const rename = renameView.useRename();
-  return (
-    <AgentRowBase
-      agent={agent}
-      isLast={isLast}
-      renaming={rename.editingId === agent.id}
-      onRename={(name) => void rename.commit(name)}
-      onClick={() => {
-        if (rename.editingId !== agent.id && rename.canRename(agent)) {
-          rename.begin(agent.id);
-        }
-      }}
-    />
-  );
-});
-
-function RenameDemo() {
-  return (
-    <ListView>
-      <ListView.Toolbar>
-        <p
-          style={{ fontSize: 'var(--em-text-xs)', color: 'var(--em-foreground-muted)', margin: 0 }}
-        >
-          Click a row to rename it.
-        </p>
-      </ListView.Toolbar>
-      <ListView.Body>
-        <renameView.List
-          renderItem={(agent, i) => (
-            <RenameRow key={agent.id} agent={agent} isLast={i === ALL_AGENTS.length - 1} />
-          )}
-        />
-      </ListView.Body>
-    </ListView>
-  );
-}
-
-export const InlineRename: Story = {
-  name: 'Inline rename',
-  render: () => (
-    <div className={s.w96} style={{ height: '28rem', display: 'flex', flexDirection: 'column' }}>
-      <renameView.Root>
-        <RenameDemo />
-      </renameView.Root>
-    </div>
-  ),
-};
-
-// ── 5. Infinite scroll (async pagination) ─────────────────────────────────────
+// ── 4. Infinite scroll (async pagination) ─────────────────────────────────────
 
 function makeAgentPage(start: number, count: number): Agent[] {
   return Array.from({ length: count }, (_, i) => ({
@@ -622,71 +526,6 @@ export const InfiniteScroll: Story = {
       <infiniteView.Root>
         <InfiniteDemo />
       </infiniteView.Root>
-    </div>
-  ),
-};
-
-// ── 6. StaticList (popover, no virtualizer) ───────────────────────────────────
-
-const staticView = createListView({
-  getItemId: (a: Agent) => a.id,
-  source: { kind: 'sync', items: ALL_AGENTS.slice(0, 5) },
-  search: { kind: 'sync', predicate: createTextMatcher((a) => a.name) },
-});
-
-function StaticDemo() {
-  const search = staticView.useSearch();
-
-  return (
-    <div
-      style={{
-        border: '1px solid var(--em-border)',
-        borderRadius: 'var(--em-radius-md)',
-        width: 280,
-        overflow: 'hidden',
-        backgroundColor: 'var(--em-surface-base)',
-      }}
-    >
-      <div style={{ padding: '0.5rem' }}>
-        <SearchInput
-          size="sm"
-          value={search.query}
-          onChange={(e) => search.setQuery(e.target.value)}
-          onClear={() => search.setQuery('')}
-          placeholder="Filter…"
-        />
-      </div>
-      <staticView.StaticList
-        renderItem={(agent, i) => (
-          <ListView.Row key={agent.id} interactive isLast={i === 4}>
-            <span style={{ fontSize: 'var(--em-text-sm)', color: 'var(--em-foreground)' }}>
-              {agent.name}
-            </span>
-          </ListView.Row>
-        )}
-        emptySlot={
-          <div
-            style={{
-              padding: '0.5rem 1rem',
-              fontSize: 'var(--em-text-sm)',
-              color: 'var(--em-foreground-muted)',
-            }}
-          >
-            No results.
-          </div>
-        }
-      />
-    </div>
-  );
-}
-
-export const StaticList: Story = {
-  name: 'StaticList (popover escape hatch)',
-  render: () => (
-    <div style={{ padding: '2rem' }}>
-      <staticView.Root>
-        <StaticDemo />
-      </staticView.Root>
     </div>
   ),
 };

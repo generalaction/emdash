@@ -2,8 +2,6 @@ import { computed, makeObservable, observable, reaction, runInAction } from 'mob
 import type { ListViewSection } from '../virtual-list';
 import { FilterSlice } from './capabilities/filter';
 import { PaginationSlice } from './capabilities/pagination';
-import { RenameSlice } from './capabilities/rename';
-import { ScrollSlice } from './capabilities/scroll';
 import { SearchSlice } from './capabilities/search';
 import { SelectionSlice } from './capabilities/selection';
 import { SortSlice } from './capabilities/sort';
@@ -25,7 +23,6 @@ import type { ExternalSelectionStore, FilterModel, ListViewSpec } from './types'
  *   `runAsyncPipeline`, writing the result into `_asyncPipelineItems`.
  *   A request token drops stale responses.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export class ListViewStore<T, S extends ListViewSpec<any>> {
   // ── Observable state ──────────────────────────────────────────────────────
 
@@ -40,16 +37,11 @@ export class ListViewStore<T, S extends ListViewSpec<any>> {
   // ── Slices ────────────────────────────────────────────────────────────────
 
   readonly search?: SearchSlice<T>;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   readonly filter?: FilterSlice<T, any>;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   readonly sort?: SortSlice<T, any>;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   readonly pagination?: PaginationSlice<any>;
   readonly selectionSlice?: SelectionSlice;
   readonly externalSelection?: ExternalSelectionStore;
-  readonly rename?: RenameSlice<T>;
-  readonly scroll: ScrollSlice;
 
   // ── Private ───────────────────────────────────────────────────────────────
 
@@ -60,60 +52,44 @@ export class ListViewStore<T, S extends ListViewSpec<any>> {
   private readonly disposers: Array<() => void> = [];
 
   constructor(readonly spec: S) {
-    this.scroll = new ScrollSlice();
-
     if (spec.search) {
-      (this as { search?: SearchSlice<T> }).search = new SearchSlice(spec.search);
+      this.search = new SearchSlice(spec.search);
     }
     if (spec.filter) {
-      (this as { filter?: FilterSlice<T, FilterModel> }).filter = new FilterSlice(spec.filter);
+      this.filter = new FilterSlice(spec.filter);
     }
     if (spec.sort) {
-      (this as { sort?: SortSlice<T, string> }).sort = new SortSlice(spec.sort);
+      this.sort = new SortSlice(spec.sort);
     }
     if (spec.pagination) {
-      (this as { pagination?: PaginationSlice<T> }).pagination = new PaginationSlice(
-        spec.pagination,
-        {
-          onStart: (isInitialPage) => {
-            if (!isInitialPage) return;
-            runInAction(() => {
-              this.status = 'loading';
-              this.error = undefined;
-            });
-          },
-          onSuccess: () => {
-            runInAction(() => {
-              this.status = 'idle';
-              this.error = undefined;
-            });
-          },
-          onError: (error) => {
-            runInAction(() => {
-              this.status = 'error';
-              this.error = error;
-            });
-          },
-        }
-      );
+      this.pagination = new PaginationSlice(spec.pagination, {
+        onStart: (isInitialPage) => {
+          if (!isInitialPage) return;
+          runInAction(() => {
+            this.status = 'loading';
+            this.error = undefined;
+          });
+        },
+        onSuccess: () => {
+          runInAction(() => {
+            this.status = 'idle';
+            this.error = undefined;
+          });
+        },
+        onError: (error) => {
+          runInAction(() => {
+            this.status = 'error';
+            this.error = error;
+          });
+        },
+      });
     }
     if (spec.selection) {
       if (spec.selection.kind === 'external') {
-        (this as { externalSelection?: ExternalSelectionStore }).externalSelection =
-          spec.selection.store;
+        this.externalSelection = spec.selection.store;
       } else {
-        (this as { selectionSlice?: SelectionSlice }).selectionSlice = new SelectionSlice(
-          spec.selection.kind
-        );
+        this.selectionSlice = new SelectionSlice(spec.selection.kind);
       }
-    }
-    if (spec.rename) {
-      (this as { rename?: RenameSlice<T> }).rename = new RenameSlice(
-        spec.rename,
-        (id) => this.getItemById(id),
-        () => this.orderedIds,
-        this.scroll
-      );
     }
 
     makeObservable(this, {
@@ -150,9 +126,9 @@ export class ListViewStore<T, S extends ListViewSpec<any>> {
   get _syncResult(): T[] {
     return runSyncPipeline(this.spec, this.rawItems, {
       query: this.search?.activeQuery ?? '',
-      filterModel: this.filter?.model as FilterModel | undefined,
-      sortKey: this.sort?.key as string | undefined,
-      sortDir: (this.sort?.dir ?? 'asc') as 'asc' | 'desc',
+      filterModel: this.filter?.model,
+      sortKey: this.sort?.key,
+      sortDir: this.sort?.dir ?? 'asc',
     });
   }
 
@@ -169,7 +145,7 @@ export class ListViewStore<T, S extends ListViewSpec<any>> {
   /** The final visible items after the full pipeline. Feed this to the virtualizer. */
   get visibleItems(): T[] {
     if (this.pagination) {
-      return this.pagination.accumulatedItems as T[];
+      return this.pagination.accumulatedItems;
     }
     return this.needsAsyncPipeline ? this._asyncPipelineItems : this._syncResult;
   }
@@ -190,12 +166,6 @@ export class ListViewStore<T, S extends ListViewSpec<any>> {
       ? this.sections.flatMap((section) => section.items)
       : this.visibleItems;
     return displayedItems.map(this.spec.getItemId);
-  }
-
-  // ── Helpers ───────────────────────────────────────────────────────────────
-
-  getItemById(id: string): T | undefined {
-    return this.visibleItems.find((item) => this.spec.getItemId(item) === id);
   }
 
   /**

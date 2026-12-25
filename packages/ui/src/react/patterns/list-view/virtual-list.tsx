@@ -45,7 +45,7 @@ export interface VirtualListProps<T> {
   loadingSlot?: React.ReactNode;
   /** Rendered when items are empty and not loading. */
   emptySlot?: React.ReactNode;
-  /** Rendered when an error is present (pass `null` items to keep the slot visible). */
+  /** Rendered instead of the list when set and there are no rows. */
   errorSlot?: React.ReactNode;
 
   className?: string;
@@ -116,11 +116,7 @@ function VirtualListInner<T>(
 ) {
   const parentRef = React.useRef<HTMLDivElement>(null);
 
-  const flatRows = React.useMemo(
-    () => buildFlatRows(items, sections),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [items, sections]
-  );
+  const flatRows = React.useMemo(() => buildFlatRows(items, sections), [items, sections]);
 
   const itemCount = flatRows.length;
   const getVirtualItemKey = React.useCallback(
