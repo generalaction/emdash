@@ -523,6 +523,11 @@ describe('IP and MAC addresses', () => {
       'connect to h port 22 failed: IPv4 [REDACTED_IP] connection refused (ECONNREFUSED); IPv6 [REDACTED_IP] network unreachable (ENETUNREACH)',
     ],
     ['MAC address, as a MAC', 'ether aa:bb:cc:dd:ee:ff up', 'ether [REDACTED_MAC] up'],
+    ['MAC after a word and colon', 'mac:aa:bb:cc:dd:ee:ff', 'mac:[REDACTED_MAC]'],
+    ['MAC after node and colon', 'node:aa:bb:cc:dd:ee:ff', 'node:[REDACTED_MAC]'],
+    ['MAC after device and colon', 'device:aa:bb:cc:dd:ee:ff', 'device:[REDACTED_MAC]'],
+    ['MAC after interface and colon', 'interface:aa:bb:cc:dd:ee:ff', 'interface:[REDACTED_MAC]'],
+    ['MAC after source and colon', 'source:aa:bb:cc:dd:ee:ff', 'source:[REDACTED_MAC]'],
     [
       'MAC after an escaped newline and IPv4 after a control escape',
       JSON.stringify({ mac: 'x\naa:bb:cc:dd:ee:ff', ip: '\u000b10.0.0.1' }),

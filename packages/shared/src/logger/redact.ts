@@ -988,14 +988,18 @@ function redactIpAddresses(value: string): string {
 }
 
 function redactMacAddresses(value: string): string {
-  const mac = /(?:[A-F0-9]{2}:){5}[A-F0-9]{2}/gi;
   const find = (text: string, from: number): TokenMatch | null => {
+    const mac = /(?:[A-F0-9]{2}:){5}[A-F0-9]{2}/gi;
     mac.lastIndex = from;
-    for (const match of text.matchAll(mac)) {
+    for (let match = mac.exec(text); match; match = mac.exec(text)) {
       const start = match.index;
       const end = start + match[0].length;
-      if (!isKeyStart(text, start)) continue;
-      if (end < text.length && isWordCode(text.charCodeAt(end))) continue;
+      if (!isKeyStart(text, start) || (end < text.length && isWordCode(text.charCodeAt(end)))) {
+        // A match can begin in the middle of a word such as `mac:aa:...`, consuming the
+        // prefix's final letters. Resume one character later so the real address is considered.
+        mac.lastIndex = start + 1;
+        continue;
+      }
       return { start, end, resume: end };
     }
     return null;
@@ -1010,9 +1014,9 @@ const PII_PATTERNS: Redaction[] = [
   redactIpAddresses,
   // A MAC address is a hardware identifier, not an IP address: masked with its own label.
   redactMacAddresses,
-  [/\/Users\/[^\s/"\\]+/gi, '/Users/[REDACTED_USER]'],
-  [/\/home\/[^\s/"\\]+/g, '/home/[REDACTED_USER]'],
-  [/([A-Z]:\\+Users\\+)[^\s\\"]+/gi, '$1[REDACTED_USER]'],
+  [/\/Users\/[^\s"]+/gi, '/Users/[REDACTED_USER]'],
+  [/\/home\/[^\s"]+/g, '/home/[REDACTED_USER]'],
+  [/([A-Z]:\\+Users\\+)[^\s"]+/gi, '$1[REDACTED_USER]'],
 ];
 
 function applyRedactions(value: string, redactions: Redaction[]): string {

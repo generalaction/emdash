@@ -1,6 +1,6 @@
 import { createScope, type Scope } from '@emdash/shared/concurrency';
 import { retrySchedules, TimeoutError } from '@emdash/shared/scheduling';
-import { createManualClock, createStubLogger } from '@emdash/shared/testing';
+import { createManualClock, createStubLogger, deferred } from '@emdash/shared/testing';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { defineContract, procedure } from '../api/define';
@@ -485,7 +485,19 @@ describe('WireWorkerHost and WorkerSlot', () => {
   });
 
   it('stop after stop/ready keeps the worker stopped', async () => {
-    const spawner = new FakeWorkerProcessSpawner();
+    const baseSpawner = new FakeWorkerProcessSpawner();
+    const cleanupGate = deferred<void>();
+    const spawner = {
+      spawn: async (spec: Parameters<FakeWorkerProcessSpawner['spawn']>[0], generationScope: Scope) => {
+        const process = await baseSpawner.spawn(spec, generationScope);
+        generationScope.add(() => cleanupGate.promise);
+        return process;
+      },
+      get processes() {
+        return baseSpawner.processes;
+      },
+      latest: () => baseSpawner.latest(),
+    };
     const scope = createScope({ label: 'root' });
     const host = createWireWorkerHost({ scope, processSpawner: spawner });
     const worker = host.create(apiComponent, {
@@ -500,12 +512,14 @@ describe('WireWorkerHost and WorkerSlot', () => {
     await flush();
     void startChild(spawner.latest());
     await firstReady;
-    await worker.stop();
+    const stopped = worker.stop();
+    await stopped;
 
     const secondReady = worker.ready();
     await waitFor(() => spawner.processes.length === 2);
     void startChild(spawner.latest());
     await secondReady;
+    cleanupGate.resolve();
     await worker.stop();
 
     expect(worker.state.kind).toBe('idle');

@@ -298,9 +298,10 @@ describe('LifecycleRegistry', () => {
 
   it('a throwing stop callback leaves stop-failed, not stopping', async () => {
     const resource = { id: 'task-1', generation: 1 };
+    const restarted = { id: 'task-1', generation: 2 };
     const thrown = new Error('stop threw');
     let shouldThrow = true;
-    const start = vi.fn(async () => ok(resource));
+    const start = vi.fn(async () => ok(shouldThrow ? resource : restarted));
     const registry = createLifecycleRegistry<{ id: string }, Resource, Error>({
       keyOf: (input) => input.id,
       start,
@@ -319,8 +320,9 @@ describe('LifecycleRegistry', () => {
     });
 
     shouldThrow = false;
-    await expect(registry.start({ id: 'task-1' })).resolves.toEqual(ok(resource));
-    expect(start).not.toHaveBeenCalled();
+    await expect(registry.start({ id: 'task-1' })).resolves.toEqual(ok(restarted));
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(registry.get('task-1')).toEqual(restarted);
     await registry.stop('task-1');
   });
 

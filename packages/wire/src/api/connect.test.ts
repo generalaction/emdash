@@ -77,6 +77,22 @@ describe('connect', () => {
     transport.close();
     for (const dispose of serverDisposers) dispose();
   });
+
+  it('answers an unknown blob pull with a disconnected error', async () => {
+    const transport = new TrackedTransport();
+    const connection = connect(transport);
+    const pending = connection.openBlobConsumer('missing').bytes();
+
+    transport.receive({ kind: 'blob-pull', channel: 'missing', credit: 1 });
+
+    await expect(pending).rejects.toMatchObject({ code: 'DISCONNECTED' });
+    expect(transport.sent).toContainEqual({
+      kind: 'blob-error',
+      channel: 'missing',
+      error: { code: 'DISCONNECTED', message: 'Unknown blob channel' },
+    });
+    connection.dispose();
+  });
 });
 
 class TrackedTransport implements WireTransport {
@@ -92,6 +108,10 @@ class TrackedTransport implements WireTransport {
   post(message: WireMessage): void {
     if (this.closed) throw new Error('Tracked transport closed');
     this.sent.push(message);
+  }
+
+  receive(message: WireMessage): void {
+    for (const listener of this.messageListeners) listener(message);
   }
 
   onMessage(cb: (message: WireMessage) => void): Unsubscribe {

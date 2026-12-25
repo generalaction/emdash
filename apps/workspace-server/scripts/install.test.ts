@@ -1,5 +1,6 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import {
+  access,
   chmod,
   mkdir,
   mkdtemp,
@@ -7,6 +8,7 @@ import {
   readlink,
   rm,
   symlink,
+  utimes,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -116,11 +118,74 @@ describe('workspace-server install.sh', () => {
       await fixture.cleanup();
     }
   });
+
+  it('exits on SIGINT without continuing the install', async (ctx) => {
+    if (process.platform === 'win32') ctx.skip();
+    const fixture = await createFixture({ os: 'Linux', machine: 'x86_64', downloadDelay: 1 });
+    const versionDir = resolve(fixture.home, '.emdash/workspace-server/versions', fixture.version);
+    const child = spawn('sh', fixture.args, { env: fixture.env, stdio: ['ignore', 'ignore', 'pipe'] });
+    let stderr = '';
+    child.stderr?.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
+
+    try {
+      await waitForLog(fixture.logs.curl, (lines) => lines.length > 0);
+      child.kill('SIGINT');
+      const result = await waitForExit(child);
+      expect(result.status, stderr).toBe(130);
+      await expect(access(versionDir)).rejects.toThrow();
+    } finally {
+      child.kill('SIGKILL');
+      await fixture.cleanup();
+    }
+  });
+
+  it('reclaims an old lock without a pid file', async (ctx) => {
+    if (process.platform === 'win32') ctx.skip();
+    const fixture = await createFixture({ os: 'Linux', machine: 'x86_64' });
+    const lock = resolve(fixture.home, '.emdash/workspace-server/install.lock');
+    await mkdir(lock, { recursive: true });
+    const old = new Date(Date.now() - 120_000);
+    await utimes(lock, old, old);
+
+    try {
+      const result = spawnSync('sh', fixture.args, { env: fixture.env });
+      expect(result.status, result.stderr.toString()).toBe(0);
+      expect(await readlink(resolve(fixture.home, '.emdash/workspace-server/current'))).toBe(
+        `versions/${fixture.version}`
+      );
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('serializes six racing installers without losing the lock', async (ctx) => {
+    if (process.platform === 'win32') ctx.skip();
+    const fixture = await createFixture({ os: 'Linux', machine: 'x86_64', downloadDelay: 0.02 });
+    const current = resolve(fixture.home, '.emdash/workspace-server/current');
+
+    try {
+      for (let round = 0; round < 40; round += 1) {
+        const children = Array.from({ length: 6 }, () =>
+          spawn('sh', fixture.args, { env: fixture.env, stdio: ['ignore', 'ignore', 'pipe'] })
+        );
+        const results = await Promise.all(children.map(waitForExit));
+        for (const result of results) {
+          expect(result.status, result.stderr).toBe(0);
+        }
+        expect(await readlink(current)).toBe(`versions/${fixture.version}`);
+      }
+    } finally {
+      await fixture.cleanup();
+    }
+  });
 });
 
 type FixtureOptions = {
   os: 'Linux' | 'Darwin';
   machine: 'x86_64' | 'arm64';
+  downloadDelay?: number;
 };
 
 /**
@@ -179,6 +244,7 @@ printf '%s\\n' "$url" >> "$CURL_LOG"
 # On Windows pathToFileURL yields file:///C:/..., which leaves "/C:/..." that sh cannot open.
 src_path=\${url#file://}
 case "$src_path" in /[A-Za-z]:/*) src_path=\${src_path#/} ;; esac
+${options.downloadDelay === undefined ? '' : `sleep '${options.downloadDelay}'`}
 cp "$src_path" "$output"`
     ),
     isDarwin
@@ -272,6 +338,25 @@ async function readLog(path: string): Promise<string[]> {
   } catch (error) {
     if (isMissingFile(error)) return [];
     throw error;
+  }
+}
+
+function waitForExit(child: ReturnType<typeof spawn>): Promise<{ status: number | null; stderr: string }> {
+  let stderr = '';
+  child.stderr?.on('data', (chunk: Buffer) => {
+    stderr += chunk.toString();
+  });
+  return new Promise((resolve) => {
+    child.once('close', (status) => resolve({ status, stderr }));
+  });
+}
+
+async function waitForLog(path: string, predicate: (lines: string[]) => boolean): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  for (;;) {
+    if (predicate(await readLog(path))) return;
+    if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${path}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
 

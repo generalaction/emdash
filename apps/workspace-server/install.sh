@@ -206,7 +206,21 @@ trap - EXIT HUP INT TERM
 
 mkdir -p -- "$root"
 attempt=0
-while ! mkdir "$lock" 2>/dev/null; do
+while :; do
+  lock_candidate_name=.install-lock-$$.$attempt
+  lock_candidate=$root/$lock_candidate_name
+  if mkdir "$lock_candidate" 2>/dev/null && printf '%s\n' "$$" > "$lock_candidate/pid"; then
+    if mv -- "$lock_candidate" "$lock" 2>/dev/null &&
+      [ "$(cat "$lock_pid_file" 2>/dev/null || true)" = "$$" ]; then
+      break
+    fi
+    # On systems where mv treats an existing directory as a target directory, the candidate
+    # lands inside the incumbent lock. Remove only that candidate and retry the atomic rename.
+    rm -rf -- "$lock_candidate" "$lock/$lock_candidate_name"
+  else
+    rm -rf -- "$lock_candidate"
+  fi
+
   if [ -r "$lock_pid_file" ]; then
     lock_pid=$(cat "$lock_pid_file" 2>/dev/null || true)
   else
