@@ -115,19 +115,8 @@ export type { CommandProvider, ChatCommandMeta } from './core/markdown/command-p
 
 // ── Commands + scroll helpers ─────────────────────────────────────────────────
 
-export { CHAT_VIEW_COMMANDS } from './commands';
-export type {
-  ChatCommands,
-  ChatViewCommand,
-  ChatViewCommandId,
-  ScrollToItemOptions,
-} from './commands';
+export type { ChatCommands, ChatViewCommandId, ScrollToItemOptions } from './commands';
 
 // ── Dev helpers ───────────────────────────────────────────────────────────────
 
 export { generateMockTranscript, mockMentionProvider } from './mock-transcript';
-
-// ── Cache types (for advanced use) ────────────────────────────────────────────
-
-export type { ChatCaches, SharedCaches, ParseCaches } from './core/caches';
-export { createChatCaches } from './core/caches';

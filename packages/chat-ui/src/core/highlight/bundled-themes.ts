@@ -13,18 +13,6 @@ export const BUNDLED_LIGHT_THEME = {
   colors: {
     'editor.background': '#fcfcfc',
     'editor.foreground': '#222122',
-    'editor.selectionBackground': '#9cc8fa40',
-    'editor.lineHighlightBackground': '#f1f1f1',
-    'editorCursor.foreground': '#222122',
-    'editor.findMatchBackground': '#9cc8fa60',
-    'editor.findMatchHighlightBackground': '#9cc8fa30',
-    'editorLineNumber.foreground': '#8e8d8d',
-    'editorLineNumber.activeForeground': '#222122',
-    'editorIndentGuide.background': '#cfcfcf',
-    'editorBracketMatch.background': '#c9dcf3',
-    'editorBracketMatch.border': '#99d2ff',
-    'scrollbarSlider.background': '#c5c4c460',
-    'scrollbarSlider.hoverBackground': '#cfcece80',
   },
   tokenColors: [
     {
@@ -119,7 +107,6 @@ export const BUNDLED_LIGHT_THEME = {
       settings: { foreground: '#2263a4' },
     },
   ],
-  semanticHighlighting: true,
 } as const;
 
 export const BUNDLED_DARK_THEME = {
@@ -128,18 +115,6 @@ export const BUNDLED_DARK_THEME = {
   colors: {
     'editor.background': '#111111',
     'editor.foreground': '#e9e9e9',
-    'editor.selectionBackground': '#10396240',
-    'editor.lineHighlightBackground': '#181818',
-    'editorCursor.foreground': '#e9e9e9',
-    'editor.findMatchBackground': '#10396260',
-    'editor.findMatchHighlightBackground': '#10396230',
-    'editorLineNumber.foreground': '#929091',
-    'editorLineNumber.activeForeground': '#e9e9e9',
-    'editorIndentGuide.background': '#302f30',
-    'editorBracketMatch.background': '#1a293a',
-    'editorBracketMatch.border': '#25619e',
-    'scrollbarSlider.background': '#38383860',
-    'scrollbarSlider.hoverBackground': '#62616180',
   },
   tokenColors: [
     {
@@ -234,5 +209,4 @@ export const BUNDLED_DARK_THEME = {
       settings: { foreground: '#7cbcff' },
     },
   ],
-  semanticHighlighting: true,
 } as const;

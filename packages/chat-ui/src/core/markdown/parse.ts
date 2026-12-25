@@ -64,7 +64,7 @@ import { remarkResolveReferences } from './remark-resolve-references';
 
 // ── Shared processor instance ────────────────────────────────────────────────
 //
-// Built once at module scope. Per-call data (providers, uri, messageId, startN)
+// Built once at module scope. Per-call data (providers, uri)
 // is threaded through the VFile's `data` field so this instance is stateless.
 
 const processor = unified()
@@ -513,7 +513,7 @@ export function parseMarkdownToBlocks(
 ): Block[] {
   if (!markdown.trim()) return [];
 
-  const data: ParseData = { messageId, startN, uri, mentionProvider, commandProvider };
+  const data: ParseData = { uri, mentionProvider, commandProvider };
   const file = new VFile({ value: markdown, data: data as unknown as Record<string, unknown> });
 
   // Parse the markdown into an mdast tree, then run transforms (including

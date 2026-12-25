@@ -11,9 +11,6 @@
  *   - inner div: absolute inset-0, is the actual scroll+card element. It has
  *     no .pblock class, so overflow-x-auto wins without a specificity fight
  *     against block-frame's `overflow: visible` base rule.
- *
- * Shiki writes --shiki-light-bg / --shiki-dark-bg as inline custom properties
- * onto wrapperEl (the inner div), which carries the background Tailwind class.
  */
 
 import { useCaches } from '@components/contexts/CachesContext';
@@ -37,7 +34,6 @@ export function Code(props: CodeProps) {
   const caches = useCaches();
   const streamAnim = useStreamAnimation();
   const lineElsMap: Map<number, HTMLElement> = new Map();
-  let wrapperEl: HTMLElement | undefined;
 
   // Derive the block's position from its id (`${messageId}#${index}`).
   // The id is stable for the lifetime of this component.
@@ -53,7 +49,6 @@ export function Code(props: CodeProps) {
   );
 
   createEffect(() => {
-    if (!wrapperEl) return;
     const lang = props.block.lang;
     if (!lang) return;
 
@@ -68,15 +63,6 @@ export function Code(props: CodeProps) {
     const cached = caches.peekHighlight(code, lang);
     if (cached) {
       const lineEls = Array.from(lineElsMap.values());
-      if (cached.rootStyle) {
-        for (const decl of cached.rootStyle.split(';')) {
-          const colon = decl.indexOf(':');
-          if (colon === -1) continue;
-          const prop = decl.slice(0, colon).trim();
-          const val = decl.slice(colon + 1).trim();
-          if (prop) wrapperEl!.style.setProperty(prop, val);
-        }
-      }
       applyTokenLines(lineEls, cached.lines);
       return;
     }
@@ -87,17 +73,6 @@ export function Code(props: CodeProps) {
       if (cancelled) return;
       const hl = caches.highlight(code, lang);
       if (!hl || cancelled) return;
-      const el = wrapperEl;
-      if (!el) return;
-      if (hl.rootStyle) {
-        for (const decl of hl.rootStyle.split(';')) {
-          const colon = decl.indexOf(':');
-          if (colon === -1) continue;
-          const prop = decl.slice(0, colon).trim();
-          const val = decl.slice(colon + 1).trim();
-          if (prop) el.style.setProperty(prop, val);
-        }
-      }
       const lineEls = Array.from(lineElsMap.values());
       applyTokenLines(lineEls, hl.lines);
     });
@@ -121,16 +96,10 @@ export function Code(props: CodeProps) {
        * the frame box, preserving the reserved height arithmetic. Having no
        * .pblock class means overflow-x-auto wins without any specificity tie.
        *
-       * Background is transparent so the block inherits the chat background.
-       * Shiki writes --shiki-light-bg / --shiki-dark-bg onto wrapperEl as
-       * inline custom properties; token spans get their color from code.css.ts.
+       * Background is transparent so the block inherits the chat background;
+       * token spans get their color from code.css.ts.
        */}
-      <div
-        ref={(el) => {
-          wrapperEl = el;
-        }}
-        class={codeWrapper}
-      >
+      <div class={codeWrapper}>
         <For each={props.block.lines}>
           {(line, i) => (
             <div

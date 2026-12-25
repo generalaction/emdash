@@ -23,8 +23,6 @@ export type PinSnapshot = {
  * commit() diffs this against lastLayout and applies only the changed fields.
  */
 export type LayoutSnapshot = {
-  start: number;
-  end: number;
   canvasHeight: number;
   pin: PinSnapshot | null;
 };

@@ -144,7 +144,7 @@ export function DiffLines(props: DiffLinesProps) {
     const newHl = caches.peekHighlight(newCode, lang);
     const oldHl = props.item.oldText
       ? caches.peekHighlight(oldCode, lang)
-      : { lines: [] as CodeToken[][], rootStyle: '' };
+      : { lines: [] as CodeToken[][] };
     if (newHl && oldHl) {
       paint(newHl.lines, oldHl.lines);
       return;

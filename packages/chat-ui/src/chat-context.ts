@@ -59,8 +59,6 @@ export type ChatContextOptions = {
 export type ChatContext = {
   /** Resolved theme (typography constants drive measurement geometry). */
   readonly theme: ChatTheme;
-  /** Chat configuration that produced the theme. */
-  readonly config: ChatConfig;
   /** Optional mention provider threaded into parse caches. */
   readonly mentionProvider: MentionProvider | undefined;
   /** Optional command provider threaded into parse caches. */
@@ -115,7 +113,6 @@ export function createChatContext(opts: ChatContextOptions = {}): ChatContext {
 
   return {
     theme,
-    config,
     mentionProvider: opts.mentionProvider,
     commandProvider: opts.commandProvider,
     sharedCaches,

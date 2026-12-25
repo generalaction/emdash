@@ -65,59 +65,6 @@ describe('createViewState', () => {
     vs.setCollapsed('a', false);
     expect(vs.isCollapsed('a')).toBe(false);
   });
-
-  it('expandAll clears all collapsed entries', () => {
-    const vs = createViewState();
-    vs.toggleCollapsed('a');
-    vs.toggleCollapsed('b');
-    vs.expandAll();
-    expect(vs.isCollapsed('a')).toBe(false);
-    expect(vs.isCollapsed('b')).toBe(false);
-  });
-
-  it('snapshot() returns a plain object with collapsed entries', () => {
-    const vs = createViewState();
-    vs.toggleCollapsed('thinking-1');
-    vs.toggleCollapsed('tool-2');
-    const snap = vs.snapshot();
-    expect(snap['thinking-1']).toBe(true);
-    expect(snap['tool-2']).toBe(true);
-    expect(snap['other']).toBeUndefined();
-  });
-
-  it('restore() re-applies a snapshot from a previous session', () => {
-    const vs = createViewState();
-    vs.toggleCollapsed('a');
-    vs.toggleCollapsed('b');
-    const snap = vs.snapshot();
-
-    // Clear state.
-    vs.expandAll();
-    expect(vs.isCollapsed('a')).toBe(false);
-
-    // Restore — simulates a new view mount against the same ChatState.
-    vs.restore(snap);
-    expect(vs.isCollapsed('a')).toBe(true);
-    expect(vs.isCollapsed('b')).toBe(true);
-    expect(vs.isCollapsed('c')).toBe(false);
-  });
-
-  it('restore() clears pre-existing entries not in snapshot', () => {
-    const vs = createViewState();
-    vs.toggleCollapsed('old');
-    vs.restore({ new: true });
-    expect(vs.isCollapsed('old')).toBe(false);
-    expect(vs.isCollapsed('new')).toBe(true);
-  });
-
-  it('snapshot is a stable copy (mutations after snapshot do not affect it)', () => {
-    const vs = createViewState();
-    vs.toggleCollapsed('x');
-    const snap = vs.snapshot();
-    vs.expandAll();
-    // snap must still hold the original value
-    expect(snap['x']).toBe(true);
-  });
 });
 
 // ── scroll mode ──────────────────────────────────────────────────────────────

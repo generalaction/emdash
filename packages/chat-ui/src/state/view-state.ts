@@ -40,40 +40,5 @@ export function createViewState() {
         setCollapsed(id, true);
       }
     },
-
-    expandAll: (): void => {
-      setCollapsed(
-        produce((s) => {
-          for (const key of Object.keys(s)) {
-            delete s[key];
-          }
-        })
-      );
-    },
-
-    /**
-     * Returns a plain-object snapshot of all currently-set entries.
-     * Used by ChatRoot onCleanup to persist state before dispose.
-     */
-    snapshot(): Record<string, boolean> {
-      return { ...collapsed };
-    },
-
-    /**
-     * Bulk-restore from a snapshot (e.g. after a view is recreated).
-     * Replaces the entire store to match the provided entries.
-     */
-    restore(snap: Record<string, boolean>): void {
-      setCollapsed(
-        produce((s) => {
-          for (const key of Object.keys(s)) {
-            delete s[key];
-          }
-          for (const [k, v] of Object.entries(snap)) {
-            if (v) s[k] = true;
-          }
-        })
-      );
-    },
   };
 }

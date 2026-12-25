@@ -37,10 +37,11 @@ ChatContext (global singleton)
   └─ owns: theme, Shiki highlighter, content-addressed caches, measureEpoch
 
 ChatState (per conversation)
-  └─ owns: transcript (history + active turn), messageId-keyed parse caches
+  └─ owns: transcript (history + active turn), messageId-keyed parse caches,
+          collapse state
 
 ChatView (per mount)
-  └─ owns: Solid root, virtualizer, scroll, hardened scheduler, collapse state,
+  └─ owns: Solid root, virtualizer, scroll, hardened scheduler,
           composer slot + ResizeObserver → padBottom
 ```
 
@@ -166,7 +167,6 @@ invalidates geometry caches on font load or typography changes.
 | Member | Type | Description |
 | --- | --- | --- |
 | `theme` | `ChatTheme` | Resolved theme used for all views sharing this context. |
-| `config` | `ChatConfig` | Config that produced the theme. |
 | `mentionProvider` | `MentionProvider \| undefined` | The @-mention resolver. |
 | `sharedCaches` | `SharedCaches` | Content-addressed caches shared across conversations. |
 | `measureEpoch` | `() => number` | Reactive accessor. Bump to invalidate all geometry caches. |
@@ -237,8 +237,6 @@ host manages their lifetimes independently.
 | `loadOlder(items)` | `void` | Prepend older history items without losing scroll position. |
 | `toggleCollapsed(id)` | `void` | Toggle the collapsed state of an item by id. |
 | `setContentPadding(p)` | `void` | Update canvas padding without remounting (`bottom` ignored when `composer === 'slot'`). |
-| `saveState()` | `ChatViewSnapshot` | Snapshot collapsed items and expanded-user-id. |
-| `restoreState(snap)` | `void` | Restore a previously snapshotted view state. |
 | `dispose()` | `void` | Tear down the Solid root. Does NOT dispose context or state. |
 
 ---
@@ -368,5 +366,5 @@ Key kinds:
 
 ## Exported values
 
-- Functions: `createChatContext`, `createChatState`, `createChatView`, `buildChatTheme`, `DEFAULT_THEME`, `DEFAULT_CONFIG`, `createDefaultHighlighter`, `createTranscript`, `applyTurnEvent`, `finalizeTurn`, `createStreamSmoother`, `generateMockTranscript`, `mockMentionProvider`, `createChatCaches`.
-- Types: `ChatContext`, `ChatContextOptions`, `ChatState`, `ChatView`, `ChatViewOptions`, `ChatViewSnapshot`, `ChatCommands`, `ScrollToItemOptions`, `ChatItem` and variants, `TranscriptApi`, `ChatTheme`, `ChatConfig`, `ChatHighlighter`, `MentionProvider`, `ChatCaches`, `SharedCaches`, `ParseCaches`.
+- Functions: `createChatContext`, `createChatState`, `createChatView`, `buildChatTheme`, `DEFAULT_THEME`, `DEFAULT_CONFIG`, `createDefaultHighlighter`, `createTranscript`, `applyTurnEvent`, `finalizeTurn`, `createStreamSmoother`, `generateMockTranscript`, `mockMentionProvider`.
+- Types: `ChatContext`, `ChatContextOptions`, `ChatState`, `ChatView`, `ChatViewOptions`, `ChatCommands`, `ScrollToItemOptions`, `ChatItem` and variants, `TranscriptApi`, `ChatTheme`, `ChatConfig`, `ChatHighlighter`, `MentionProvider`.

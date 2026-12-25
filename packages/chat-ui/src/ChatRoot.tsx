@@ -1144,8 +1144,6 @@ export function ChatRoot(props: ChatRootProps) {
     const pt = padTop();
     const nextPin = computePin(shadowScrollTop, pt);
     const next: LayoutSnapshot = {
-      start: nextVisible[0] ?? 0,
-      end: nextVisible[nextVisible.length - 1] ?? -1,
       canvasHeight: contentH(),
       pin: nextPin,
     };

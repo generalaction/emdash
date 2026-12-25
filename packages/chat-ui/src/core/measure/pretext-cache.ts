@@ -5,11 +5,7 @@
  * This module now exports:
  *   registerFontsReadyClear  — font-load hook; calls onCleared which should
  *                              invoke caches.clearTextMeasure() + remeasure.
- *   clearPretextInternalCaches — flush pretext's internal global caches (re-exported
- *                               for use from ChatCaches.clearTextMeasure).
  */
-
-export { clearCache as clearPretextInternalCaches } from '@chenglou/pretext';
 
 /**
  * Named font faces to pre-load.  These must exactly match the font-family names

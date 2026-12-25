@@ -169,6 +169,3 @@ function AttachmentThumb(props: { attachment: ChatImageAttachment; itemId: strin
     </Show>
   );
 }
-
-export { userInnerWidth };
-export type { MessageVars };

@@ -28,8 +28,6 @@ import type { MentionProvider } from './mention-provider';
 
 /** Shape of the per-call data threaded through the VFile. */
 export interface ParseData {
-  messageId: string;
-  startN: number;
   uri?: string;
   mentionProvider?: MentionProvider;
   commandProvider?: CommandProvider;
@@ -64,7 +62,6 @@ export function remarkInlineMentions() {
 
         const mention: MdastMention = {
           type: 'mention',
-          syntax: 'at-bracket',
           label,
           target,
           name: meta?.name ?? label,
@@ -179,7 +176,6 @@ function splitTextNode(
         length: m[0].length,
         node: {
           type: 'mention',
-          syntax: 'at-bare',
           label: meta.label,
           target: meta.id,
           name: meta.name,
@@ -206,7 +202,6 @@ function splitTextNode(
         length: 1 + token.length,
         node: {
           type: 'mention',
-          syntax: 'slash',
           label: `/${meta.name}`,
           tone: 'command',
           name: meta.name,

@@ -98,8 +98,7 @@ when a tab is shown/hidden) without losing the transcript. Block object identiti
 are stable across view cycles, so WeakMap measurement caches continue to hit on
 re-mount.
 
-Collapse state is owned by `ChatView` (it is view state, not model state). The
-`view.saveState()` / `view.restoreState()` API snapshots and restores it across
+Collapse state is owned by `ChatState` (`viewState`), so it survives view
 re-mounts.
 
 ### Hardened scheduler
@@ -426,9 +425,8 @@ object references, which lets the identity-based memo (`nodeMemo`, a `WeakMap`
 keyed by the item object) skip re-measuring them entirely. Only `activeTurn` rows
 — the ones actually changing — bypass that cache and re-measure each tick.
 
-Collapse flags are owned by `ChatView` as view state (a `createStore` keyed by
-item id). They survive within a view's lifetime and can be snapshotted via
-`view.saveState()` / `view.restoreState()` when the view is torn down and re-created.
+Collapse flags are owned by `ChatState` (`viewState`, a `createStore` keyed by
+item id), so they survive when a view is torn down and re-created.
 
 ---
 

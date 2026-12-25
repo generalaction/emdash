@@ -1,4 +1,4 @@
-import type { MentionKind, MentionSyntax } from '@emdash/shared/markdown';
+import type { MentionKind } from '@emdash/shared/markdown';
 /**
  * MdastMention — custom mdast node produced by the `remarkInlineMentions`
  * transform plugin.
@@ -11,8 +11,6 @@ import type { Node } from 'unist';
 
 export interface MdastMention extends Node {
   type: 'mention';
-  /** Which grammar form produced this node. */
-  syntax: MentionSyntax;
   /** Display text shown in the pill (basename for file mentions). */
   label: string;
   /** Stable path/id for click-to-open (the link URL for bracket form). */

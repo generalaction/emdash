@@ -59,12 +59,10 @@ export function modifyFileDiffFromItem(
 }
 
 export type DiffLayout = {
-  kind: 'diff';
   previewRows: DiffRow[];
   adds: number;
   dels: number;
   lang: string | undefined;
-  truncated: boolean;
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -94,8 +92,7 @@ function DiffUnitRender(props: { data: ChatDiff; ctx: RenderCtx; vars: DiffVars 
     const { maxLines, context } = props.vars;
     const previewRows = selectPreview(rows, maxLines, context);
     const lang = langFromPath(props.data.path);
-    const truncated = previewRows.length > 0 && previewRows.at(-1) !== rows.at(-1);
-    return { kind: 'diff', previewRows, adds, dels, lang, truncated };
+    return { previewRows, adds, dels, lang };
   });
 
   const totalH = createMemo(() => {

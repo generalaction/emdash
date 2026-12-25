@@ -157,15 +157,6 @@ describe('createChatCaches().parseBlocksStreaming', () => {
     expect(restarted[0]).not.toBe(streamBlock);
   });
 
-  it('evictBlocks clears the streaming record as well', () => {
-    const caches = createChatCaches();
-    caches.parseBlocksStreaming('m1', 'Para one.\n\n');
-    caches.evictBlocks('m1');
-    // After evict, streaming restarts with counter 0.
-    const blocks = caches.parseBlocksStreaming('m1', 'Fresh start');
-    expect(blocks[0].id).toBe('m1#0');
-  });
-
   it('clearAll() removes streaming records', () => {
     const caches = createChatCaches();
     caches.parseBlocksStreaming('m1', 'Para one.\n\nPara two grow');
@@ -267,13 +258,6 @@ describe('createChatCaches().settledBlockCount', () => {
     caches.parseBlocksStreaming('m1', 'Intro.\n\n```js\nconst x = 1;\n\nconst y = 2;\n');
     // Intro prose has settled (1 block), but the code block is still open.
     expect(caches.settledBlockCount('m1')).toBe(1);
-  });
-
-  it('returns 0 after evictBlocks', () => {
-    const caches = createChatCaches();
-    caches.parseBlocksStreaming('m1', 'Para one.\n\nPara two grows');
-    caches.evictBlocks('m1');
-    expect(caches.settledBlockCount('m1')).toBe(0);
   });
 
   it('returns 0 after clearAll', () => {

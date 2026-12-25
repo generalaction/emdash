@@ -52,13 +52,4 @@ describe('tagged message parse caches', () => {
     expect(content(caches.parseBlocksStreaming('message', source))).toBe(compact(source));
     expect(content(caches.parseBlocks('message', source))).toBe(compact(source));
   });
-
-  it.each(['evict', 'clear'] as const)('preserves tagged text after cache %s', (mode) => {
-    const caches = createParseCaches();
-    const source = '<summary>\nMonitor finished\n</summary>';
-    caches.parseBlocks('message', source);
-    if (mode === 'evict') caches.evictBlocks('message');
-    else caches.clearAll();
-    expect(content(caches.parseBlocks('message', source))).toBe(compact(source));
-  });
 });
