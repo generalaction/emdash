@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
+import type { Logger } from '@emdash/shared/logger';
 import { blobSourceFromBytes, type BlobSource } from '@emdash/wire/rpc';
 import { parsePortableRelativePath, type PortableRelativePath } from '#primitives/path/api';
 import {
@@ -59,17 +60,21 @@ type GitCheckoutOptions = {
   identity: CheckoutIdentity;
   exec: BoundExec;
   untrackedStats?: UntrackedStatsOptions;
+  logger?: Logger;
 };
 
 export class GitCheckout {
   readonly identity: CheckoutIdentity;
   private readonly exec: BoundExec;
   private readonly untrackedStats: UntrackedStatsCache;
+  private readonly logger?: Logger;
+  private readonly loggedUnrepresentablePaths = new Set<string>();
 
   constructor(options: GitCheckoutOptions) {
     this.identity = options.identity;
     this.exec = options.exec;
     this.untrackedStats = new UntrackedStatsCache(options.untrackedStats);
+    this.logger = options.logger;
   }
 
   get checkoutRoot(): string {
@@ -81,10 +86,16 @@ export class GitCheckout {
   }
 
   getStatus(): Promise<CheckoutStatusState> {
-    return computeStatusState(this.exec, this.gitDir, {
-      checkoutRoot: this.checkoutRoot,
-      stats: this.untrackedStats,
-    });
+    return computeStatusState(
+      this.exec,
+      this.gitDir,
+      {
+        checkoutRoot: this.checkoutRoot,
+        stats: this.untrackedStats,
+      },
+      this.logger,
+      this.loggedUnrepresentablePaths
+    );
   }
 
   getHead(): Promise<CheckoutHeadState> {

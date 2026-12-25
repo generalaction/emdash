@@ -1,4 +1,5 @@
 import type { Secret } from '@emdash/shared';
+import { log } from '@emdash/shared/logger';
 import type { SecretStore } from '@core/primitives/secrets/api/secret-store';
 import { bindCredential, readBoundCredential, sshCredentialKeys } from './credential-record';
 
@@ -146,10 +147,23 @@ export class SshCredentialService {
     }
   }
 
-  async deleteAllCredentials(connectionId: string): Promise<void> {
-    await Promise.all([
-      this.deletePassword(connectionId).catch(() => {}),
-      this.deletePassphrase(connectionId).catch(() => {}),
+  async deleteAllCredentials(connectionId: string): Promise<Array<'password' | 'passphrase'>> {
+    const credentials = ['password', 'passphrase'] as const;
+    const results = await Promise.allSettled([
+      this.deletePassword(connectionId),
+      this.deletePassphrase(connectionId),
     ]);
+    const failures: Array<'password' | 'passphrase'> = [];
+    for (const [index, result] of results.entries()) {
+      if (result.status === 'fulfilled') continue;
+      const credential = credentials[index]!;
+      failures.push(credential);
+      log.warn('SshCredentialService: failed to delete credential', {
+        connectionId,
+        credential,
+        error: String(result.reason),
+      });
+    }
+    return failures;
   }
 }

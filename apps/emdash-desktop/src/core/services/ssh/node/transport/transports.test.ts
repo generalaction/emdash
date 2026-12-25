@@ -94,6 +94,10 @@ describe('buildProxyJumpArgs', () => {
     expect(buildProxyJumpArgs(jumpSpec, 'dest.internal', 22)).toEqual(expectedArgs);
   });
 
+  it('brackets an IPv6 destination in the -W argument', () => {
+    expect(buildProxyJumpArgs('bastion', '2001:db8::1', 22)).toContainEqual('[2001:db8::1]:22');
+  });
+
   it.each(['-oProxyCommand=evil', 'alice@-bad-host', 'good,-bad', 'bastion:-22'])(
     'rejects option-like or invalid jump specs: %s',
     (jumpSpec) => {

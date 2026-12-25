@@ -205,6 +205,30 @@ describe('NotificationService', () => {
     }
   );
 
+  it('does not count an earlier delivery batch in a later turn', async () => {
+    const clock = new ManualClock();
+    const systemSink = { id: 'system', deliver: vi.fn() };
+    service = new NotificationService({
+      store: new MemoryNotificationStore(),
+      clock,
+      routingContext,
+    });
+    service.registerSink(systemSink);
+
+    service.publish(input());
+    clock.runAll();
+    await vi.waitFor(() => expect(systemSink.deliver).toHaveBeenCalledOnce());
+
+    service.publish(input());
+    clock.runAll();
+    await vi.waitFor(() => expect(systemSink.deliver).toHaveBeenCalledTimes(2));
+
+    expect(systemSink.deliver.mock.calls[1]?.[0].summary).toEqual({
+      title: 'Codex - Task',
+      body: 'Your agent is waiting for input',
+    });
+  });
+
   it('emits delivery stream events', () => {
     service = new NotificationService({
       store: new MemoryNotificationStore(),

@@ -1,6 +1,7 @@
 import { toPendingLease, type Lease, type PendingLease, type Result } from '@emdash/shared';
 import { createResourceCache, type ResourceCache } from '@emdash/shared/concurrency';
 import { KeyedMutex } from '@emdash/shared/concurrency';
+import type { Logger } from '@emdash/shared/logger';
 import type { Clock } from '@emdash/shared/scheduling';
 import type { CheckoutSelector, GitResolutionError, RepositorySelector } from '#runtimes/git/api';
 import { CheckoutResource } from '#runtimes/git/node/checkout/checkout-resource';
@@ -33,6 +34,7 @@ export type GitAllocationGraphOptions = Readonly<{
   untrackedStats?: UntrackedStatsOptions;
   clock?: Clock;
   onError?: (context: string, error: unknown) => void;
+  logger?: Logger;
 }>;
 
 export class GitResolutionException extends Error {
@@ -93,6 +95,7 @@ export class GitAllocationGraph {
           identity,
           exec: options.exec.withCwd(identity.checkoutRoot),
           untrackedStats: options.untrackedStats,
+          logger: options.logger,
         });
         const resource = new CheckoutResource({
           identity,

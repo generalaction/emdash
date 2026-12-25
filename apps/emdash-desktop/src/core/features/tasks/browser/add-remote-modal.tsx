@@ -355,7 +355,7 @@ export const AddRemoteModal = observer(function AddRemoteModal({
                 onChange={(e) => setRepositoryName(e.target.value)}
               />
               {nameError && (
-                <p role="alert" className="text-destructive text-xs">
+                <p role="alert" className="text-xs text-destructive">
                   {nameError}
                 </p>
               )}
@@ -377,7 +377,7 @@ export const AddRemoteModal = observer(function AddRemoteModal({
                 className="w-full"
               />
               {ownersErrorMessage && (
-                <p className="text-destructive text-xs">{ownersErrorMessage}</p>
+                <p className="text-xs text-destructive">{ownersErrorMessage}</p>
               )}
             </Field.Root>
             <Field.Root>
@@ -453,7 +453,7 @@ export const AddRemoteModal = observer(function AddRemoteModal({
           />
         ) : null}
 
-        {error && <p className="text-destructive text-sm">{error}</p>}
+        {error && <p className="text-sm text-destructive">{error}</p>}
       </Dialog.Body>
     </ModalLayout>
   );
