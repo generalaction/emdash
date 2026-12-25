@@ -124,13 +124,6 @@ function fixture() {
     },
     settings: {
       setWorktreeRoot: hostPatch,
-      getStoredGitSettings: vi.fn(async () => ({
-        baseRemote: 'origin',
-        pushRemote: 'stale-fork',
-        agentGitCredentials: 'none' as const,
-        worktreeRoot: '/project/worktrees',
-      })),
-      getStoredPlacementSettings: vi.fn(async () => ({ tmux: true })),
       getPlacementContext: vi.fn(async () => ({
         hostWorktreeRoot: null,
         builtInWorktreeRoot: '/tmp/worktrees',
@@ -181,7 +174,6 @@ function fixture() {
     isRegistryBackfilled,
     patch,
     hostPatch,
-    readDurable,
     patchPersonalProjectConfig,
     refreshProjectConfig,
     approveTeamConfig,
@@ -370,11 +362,10 @@ describe('ProjectSettingsService personal lifecycle writes', () => {
     ];
 
     for (const operation of operations) {
-      const { service, getProjectConfig, createWorkspace } = fixture();
+      const { service, getProjectConfig } = fixture();
       getProjectConfig.mockResolvedValue(
         err({ type: 'workspace-not-found', workspaceId: 'repo-1' }) as never
       );
-      createWorkspace.mockResolvedValue(err({ type: 'path-not-found', path: '/repo' }) as never);
 
       await expect(operation(service)).resolves.toEqual({
         success: false,
