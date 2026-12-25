@@ -16,15 +16,14 @@ import { copyButtonInline, copyButtonOverlay } from './copy-button.css';
 export type CopyButtonProps = {
   text: string;
   variant: 'inline' | 'overlay';
-  /** aria-label, followed by the result of the last copy. Defaults to 'Copy'. */
-  label?: string;
+  /** aria-label, followed by the result of the last copy. */
+  label: string;
 };
 
 export function CopyButton(props: CopyButtonProps) {
   const { copied, failed, copy } = createClipboard();
-  const label = () => props.label ?? 'Copy';
   const ariaLabel = () =>
-    copied() ? `${label()} — copied` : failed() ? `${label()} — failed` : label();
+    copied() ? `${props.label} — copied` : failed() ? `${props.label} — failed` : props.label;
   const icon = () => (
     <Show when={copied()} fallback={failed() ? <IconError /> : <IconCopy />}>
       <IconCheck />

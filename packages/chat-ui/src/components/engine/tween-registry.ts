@@ -92,12 +92,11 @@ export type TweenRegistry = {
 // ── createTweenRegistry ───────────────────────────────────────────────────────
 
 export type TweenRegistryOptions = {
-  durationMs?: number;
   reducedMotion?: () => boolean;
   /**
    * Called when a new tween is armed so the frame scheduler wakes up.
-   * In ChatRoot this calls `schedulerRef.request()`. Optional; falls back to a
-   * standalone rAF (useful for tests that don't use the frame scheduler).
+   * In ChatRoot this calls `scheduler.request()`. Optional; without it the
+   * caller must drive `advance()` itself (as the tests do).
    */
   requestFrame?: () => void;
   /**
@@ -117,14 +116,6 @@ export function createTweenRegistry(
     requestFrame,
     now: nowFn = () => performance.now(),
   } = opts;
-
-  const armScheduler =
-    requestFrame ??
-    (() => {
-      // Fallback for environments without a frame scheduler (tests, stories).
-      // A single rAF is enough; the registry will re-arm via advance() returning true.
-      if (typeof requestAnimationFrame !== 'undefined') requestAnimationFrame(() => {});
-    });
 
   const entries = new Map<string, TweenEntry>();
 
@@ -192,7 +183,7 @@ export function createTweenRegistry(
       existing.active = true;
       existing.setAnimating(true);
       // Arm the frame scheduler so advance() runs next frame.
-      armScheduler();
+      requestFrame?.();
     }
 
     return makeHandle(existing);

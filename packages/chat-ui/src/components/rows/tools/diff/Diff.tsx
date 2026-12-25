@@ -6,14 +6,12 @@ import { applyTokensToElement } from '@core/highlight/apply-tokens';
 import type { CodeToken } from '@core/highlight/highlighter';
 import { resolveFileIconClass } from '@lib/file-icons';
 import { basename } from '@lib/path';
-import { assignInlineVars } from '@vanilla-extract/dynamic';
 import { For, Show, createEffect, onCleanup } from 'solid-js';
 import type { ChatDiff } from '@/model';
 import type { DiffLayout } from './diff.def';
 import {
   diffAddsCount,
   diffBodyCard,
-  diffCardVars,
   diffDelsCount,
   diffErrorIcon,
   diffFileName,
@@ -33,7 +31,6 @@ export type DiffHeaderProps = {
   item: ChatDiff;
   adds: number;
   dels: number;
-  headerH: number;
   /**
    * Whether a diff body is rendered below this header. Controls the border
    * shape: with a body the header owns the top + side edges and the separator
@@ -56,12 +53,7 @@ export function DiffHeader(props: DiffHeaderProps) {
   };
 
   return (
-    <div
-      class={diffHeader({ hasBody: props.hasBody })}
-      style={assignInlineVars({ [diffCardVars.headerH]: `${props.headerH}px` })}
-      role="button"
-      onClick={handleClick}
-    >
+    <div class={diffHeader({ hasBody: props.hasBody })} role="button" onClick={handleClick}>
       {iconClass() ? (
         <i
           class={`${iconClass()} shrink-0`}
