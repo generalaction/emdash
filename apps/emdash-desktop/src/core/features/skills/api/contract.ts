@@ -36,5 +36,3 @@ export const skillsContract = defineContract({
     error: skillsErrorSchema,
   }),
 });
-
-export type SkillsContract = typeof skillsContract;

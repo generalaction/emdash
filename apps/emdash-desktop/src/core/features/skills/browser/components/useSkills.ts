@@ -191,8 +191,6 @@ export function useSkills({ host, searchQuery = '' }: { host: HostRef; searchQue
     catalog,
     isLoading,
     isRefreshing: refreshMutation.isPending,
-    searchQuery,
-    filteredSkills,
     installedSkills,
     recommendedSkills,
     skillShSearchSkills,

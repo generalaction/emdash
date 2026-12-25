@@ -77,8 +77,6 @@ describe('SkillsList details modal', () => {
       catalog,
       isLoading: false,
       isRefreshing: false,
-      searchQuery: '',
-      filteredSkills: [skill],
       installedSkills: [skill],
       recommendedSkills: [],
       skillShSearchSkills: [],

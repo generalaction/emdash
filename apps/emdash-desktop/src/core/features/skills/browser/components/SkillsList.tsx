@@ -42,7 +42,7 @@ export const SkillsList: React.FC<SkillsListProps> = ({ skills, onOpenTerminal }
   );
 
   const handleOpenDetail = useCallback(
-    (skill: UseSkillsResult['filteredSkills'][number]) => {
+    (skill: CatalogSkill) => {
       void openSkillDetail({
         skill,
         onInstall: skills.install,
