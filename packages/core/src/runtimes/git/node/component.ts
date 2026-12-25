@@ -11,9 +11,6 @@ import { userShellEnvContract } from '#services/shell-env/api';
 
 export const gitComponentConfigSchema = z.object({
   executable: z.string().min(1).optional(),
-  idleTtlMs: z.number().nonnegative().optional(),
-  aliasTtlMs: z.number().nonnegative().optional(),
-  maxFileContentStates: z.number().nonnegative().optional(),
   watchIgnore: z.array(z.string()).optional(),
 });
 
@@ -37,9 +34,6 @@ export const gitComponent = defineWireComponent({
       watchIgnoreGlobs: config.watchIgnore,
       executable: config.executable,
       env: async () => gitRuntimeEnv(await dependencies.userEnv.get()),
-      idleTtlMs: config.idleTtlMs,
-      aliasTtlMs: config.aliasTtlMs,
-      maxFileContentStates: config.maxFileContentStates,
       logger,
       onError: (context, error) => logger.warn(context, { error }),
     });
