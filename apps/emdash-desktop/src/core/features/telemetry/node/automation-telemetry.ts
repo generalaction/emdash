@@ -15,7 +15,6 @@ const TERMINAL_RUN_STATUSES = new Set<AutomationRunStatus>([
   'cancelled',
 ]);
 const startedRunIds = new Set<string>();
-const completedRunIds = new Set<string>();
 let installed = false;
 
 function automationTelemetryProps(automation: Automation) {
@@ -49,11 +48,6 @@ function captureRunStarted(telemetry: Pick<TelemetryService, 'capture'>, run: Au
   telemetry.capture('automation_run_started', runTelemetryProps(run));
 }
 
-function clearRunTelemetryDedupe(runId: string): void {
-  startedRunIds.delete(runId);
-  completedRunIds.delete(runId);
-}
-
 export function installAutomationTelemetry(
   telemetry: TelemetryService,
   automationsService: AutomationsService
@@ -82,8 +76,7 @@ export function installAutomationTelemetry(
       captureRunStarted(telemetry, run);
     }
 
-    if (!TERMINAL_RUN_STATUSES.has(run.status) || completedRunIds.has(run.id)) return;
-    completedRunIds.add(run.id);
+    if (!TERMINAL_RUN_STATUSES.has(run.status)) return;
 
     telemetry.capture('automation_run_completed', {
       ...runTelemetryProps(run),
@@ -92,6 +85,6 @@ export function installAutomationTelemetry(
       error_step: run.error?.step,
       error_code: run.error?.code,
     });
-    clearRunTelemetryDedupe(run.id);
+    startedRunIds.delete(run.id);
   });
 }
