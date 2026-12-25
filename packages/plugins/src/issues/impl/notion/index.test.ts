@@ -506,7 +506,10 @@ describe('notion issues plugin', () => {
 
     const context = await formatNotionContext(blocks, {
       maxBlocks: 1,
-      fetchChildren: async () => [paragraphBlock('nested-row', 'Nested row')],
+      fetchChildren: async () =>
+        [paragraphBlock('nested-row', 'Nested row')] as unknown as Parameters<
+          typeof formatNotionContext
+        >[0],
     });
 
     expect(context).toContain('Toggle after limit');
