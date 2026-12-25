@@ -18,6 +18,19 @@ describe('ACP initial queue persistence', () => {
     const intents = createMemorySessionIntentStore();
     const h = makeAcpHarness({ intents });
     const runtime = new AcpRuntime(h.deps);
+    h.agent.newSession.mockResolvedValueOnce({
+      sessionId: 'session-1',
+      configOptions: [
+        {
+          id: 'model',
+          name: 'Model',
+          category: 'model',
+          type: 'select',
+          currentValue: 'default-model',
+          options: [{ value: 'supported-model', name: 'Supported model' }],
+        },
+      ],
+    });
     const entered = deferred<void>();
     const release = deferred<void>();
     const originalSave = intents.saveActive.bind(intents);
@@ -31,14 +44,14 @@ describe('ACP initial queue persistence', () => {
     try {
       const starting = runtime.startSession(input, 'resume');
       await entered.promise;
-      expect((await runtime.setOption(input.conversationId, 'model', 'updated')).success).toBe(
+      expect((await runtime.setOption(input.conversationId, 'model', 'supported-model')).success).toBe(
         true
       );
       release.resolve();
       expect((await starting).success).toBe(true);
       await vi.waitFor(() => expect(h.agent.prompt).toHaveBeenCalled());
       expect(h.agent.setSessionConfigOption).toHaveBeenCalledWith(
-        expect.objectContaining({ configId: 'model', value: 'updated' })
+        expect.objectContaining({ configId: 'model', value: 'supported-model' })
       );
       expect(h.agent.setSessionConfigOption.mock.invocationCallOrder[0]).toBeLessThan(
         h.agent.prompt.mock.invocationCallOrder[0]!
