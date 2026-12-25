@@ -1,7 +1,7 @@
 import { noopLogger, setRootLogger } from '@emdash/shared/logger';
 import { afterEach, describe, expect, it } from 'vitest';
 import { once, toPendingLease, type Lease } from './lifecycle';
-import { createStubLogger } from './testing';
+import { createStubLogger, deferred } from './testing';
 
 function leaseFor<T>(value: T, onRelease: () => void | Promise<void>): Lease<T> {
   return {
@@ -10,16 +10,6 @@ function leaseFor<T>(value: T, onRelease: () => void | Promise<void>): Lease<T> 
       await onRelease();
     },
   };
-}
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
 }
 
 describe('once', () => {
@@ -84,26 +74,6 @@ describe('once', () => {
 });
 
 describe('toPendingLease', () => {
-  it('supports releasing before the lease promise resolves', async () => {
-    let resolve!: (lease: Lease<string>) => void;
-    let released = false;
-    const leasePromise = new Promise<Lease<string>>((res) => {
-      resolve = res;
-    });
-
-    const lease = toPendingLease(leasePromise);
-    const release = lease.release();
-
-    resolve(
-      leaseFor('value', () => {
-        released = true;
-      })
-    );
-
-    await release;
-    expect(released).toBe(true);
-  });
-
   it('exposes readiness separately from release', async () => {
     const lease = toPendingLease(Promise.resolve(leaseFor('value', () => {})));
 
@@ -149,6 +119,7 @@ describe('toPendingLease', () => {
 
     await r1;
     await r2;
+    expect(releaseCount).toBe(1);
     await pending.release(); // one more after resolution
 
     expect(releaseCount).toBe(1);

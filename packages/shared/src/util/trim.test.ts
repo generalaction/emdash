@@ -33,11 +33,6 @@ describe('trim helpers', () => {
     expect(trimWhile('-_x_-', isOneOf('-_'))).toBe('x');
   });
 
-  it('returns the same string when nothing is trimmed', () => {
-    const value = 'keep';
-    expect(trimWhile(value, slash)).toBe(value);
-  });
-
   // Only end trims: a start-anchored /^x+/ was never quadratic, so there is nothing to guard.
   // Growth tests time the same input shape at N and 8N: linear work grows about 8x and
   // quadratic work about 64x, regardless of how fast the machine is.

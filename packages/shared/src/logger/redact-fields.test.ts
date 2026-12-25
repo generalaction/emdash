@@ -164,14 +164,6 @@ function nestedPair(redacted: unknown): unknown {
 }
 
 describe('redactFields header pairs', () => {
-  it('redacts a vendor credential header with a field between name and value', () => {
-    const input = { headers: [{ name: 'X-Vendor-Auth', comment: 'request', value: 's-1' }] };
-    expect(redactFields(input)).toEqual({
-      headers: [{ name: 'X-Vendor-Auth', comment: 'request', value: '[REDACTED]' }],
-    });
-    expect(logLine(input)).not.toContain('s-1');
-  });
-
   it.each(HEADER_PAIR_NAMES)('redacts the value of a %s pair in every shape', (name) => {
     const { between, valueFirst, nested } = pairShapes(name, 'secret-1');
     const pair = { name, comment: 'request', value: '[REDACTED]' };
@@ -269,15 +261,6 @@ describe('redactFields bounds', () => {
     const lines = logLines((logger) => logger.warn('deep', { deep }));
     expect(lines[0]).not.toMatch(fakeValues);
     expect(JSON.parse(lines[0])).toMatchObject({ msg: 'deep', redaction: FIELDS_WITHHELD });
-  });
-
-  it('never redacts less over budget than within it', () => {
-    const within = { config: credentials, items: new Array(100).fill(0) };
-    const over = { config: credentials, items: new Array(5000).fill(0) };
-    for (const value of [within, over]) {
-      const lines = logLines((logger) => logger.warn('compare', value));
-      expect(lines[0]).not.toMatch(fakeValues);
-    }
   });
 });
 

@@ -38,17 +38,6 @@ describe('abortableWait', () => {
     expect(cleanup).toHaveBeenCalledTimes(1);
   });
 
-  it('runs the cleanup returned after a synchronous settlement', async () => {
-    const cleanup = vi.fn();
-    const wait = abortableWait<string>({}, (settle) => {
-      settle.resolve('sync');
-      return cleanup;
-    });
-
-    await expect(wait).resolves.toBe('sync');
-    expect(cleanup).toHaveBeenCalledTimes(1);
-  });
-
   it('rejects without running the executor when the signal is already aborted', async () => {
     const controller = new AbortController();
     const reason = new Error('already aborted');

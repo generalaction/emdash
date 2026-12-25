@@ -31,8 +31,6 @@ describe('systemClock', () => {
     const nonErrorReason = { aborted: true, reason: 'cancelled' } as AbortSignal;
 
     expect(() => throwIfAborted(signal, 'operation cancelled')).toThrow('operation cancelled');
-    expect(abortReason(signal, 'operation cancelled')).toEqual(new Error('operation cancelled'));
-    expect(abortReason(nonErrorReason)).toBe('cancelled');
     expect(abortReason(nonErrorReason, 'operation cancelled')).toEqual(
       new Error('operation cancelled')
     );

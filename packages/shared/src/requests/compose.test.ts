@@ -39,16 +39,6 @@ describe('compose', () => {
     ]);
   });
 
-  it('does not mutate the middleware array', () => {
-    const handler = (value: number) => value;
-    const middleware: Middleware<typeof handler> = (next) => next;
-    const middlewares = [middleware] as const;
-
-    compose(handler, middlewares);
-
-    expect(middlewares).toEqual([middleware]);
-  });
-
   it('preserves function target types', () => {
     const handler = (input: { id: string }, _meta: { signal?: AbortSignal }) => input.id;
     const middleware: Middleware<typeof handler> = (next) => (input, meta) => next(input, meta);

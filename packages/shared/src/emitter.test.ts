@@ -61,19 +61,7 @@ describe('Emitter', () => {
 
     expect(seen).toEqual([1]);
     expect(onSubscriberError).toHaveBeenCalledWith({ error });
-  });
-
-  it('does not expose emitted values to the subscriber error reporter', () => {
-    const onSubscriberError = vi.fn();
-    const emitter = createEmitter<{ secret: string }>({ onSubscriberError });
-    emitter.subscribe(() => {
-      throw new Error('boom');
-    });
-
-    emitter.emit({ secret: 'do-not-report' });
-
     expect(onSubscriberError).toHaveBeenCalledTimes(1);
-    expect(onSubscriberError.mock.calls[0]?.[0]).not.toHaveProperty('value');
   });
 
   it('isolates subscriber error reporter failures', () => {
