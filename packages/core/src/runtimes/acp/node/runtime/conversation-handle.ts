@@ -733,7 +733,7 @@ export class ConversationHandle {
         return;
       case 'idle':
       case 'start-failed':
-        if (this.everMaterialized) this.suspend();
+        if (this.everMaterialized || this.hasReturnedPrompts()) this.suspend();
         else this.close();
         return;
       case 'disposed':
