@@ -202,11 +202,7 @@ export const AddRemoteModal = observer(function AddRemoteModal({
             : undefined;
       let remoteUrl = url.trim();
       if (tab === 'create') {
-        if (!accountId) return;
-        if (!owner) {
-          setError(ownersErrorMessage ?? 'No repository owner available');
-          return;
-        }
+        if (!accountId || !owner) return;
 
         const ensured = await ensureForgeRepository(
           createdRepository,
