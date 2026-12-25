@@ -911,6 +911,107 @@ describe('OpenFileStore', () => {
       expect(disk?.kind === 'text' && disk.content).toBe('mine');
     });
 
+    it('a second save during an in-flight save does not conflict', async () => {
+      const h = start();
+      const path = '/repo/src/index.ts';
+      const { entry } = await openReady(h, path, 'one');
+      bufferHandle(entry).setText('two');
+      const pending = deferred<void>();
+      h.beforeWrite.mockImplementationOnce(() => pending.promise);
+
+      const first = h.store.save(entry);
+      await waitFor(() => h.beforeWrite.mock.calls.length === 1);
+      const second = h.store.save(entry);
+      pending.resolve();
+
+      expect(await first).toEqual(ok(undefined));
+      expect(await second).toEqual(ok(undefined));
+      expect(entry.conflicted).toBe(false);
+      // The first write covered everything, so nothing was left for the second to write.
+      expect(h.beforeWrite).toHaveBeenCalledTimes(1);
+
+      bufferHandle(entry).setText('three');
+      expect(await h.store.save(entry)).toEqual(ok(undefined));
+    });
+
+    it('a save waiting for another writes the edits made meanwhile, once', async () => {
+      const h = start();
+      const path = '/repo/src/index.ts';
+      const { entry } = await openReady(h, path, 'one');
+      bufferHandle(entry).setText('two');
+      const pending = deferred<void>();
+      h.beforeWrite.mockImplementationOnce(() => pending.promise);
+
+      const first = h.store.save(entry);
+      await waitFor(() => h.beforeWrite.mock.calls.length === 1);
+      bufferHandle(entry).setText('three');
+      const waiting = [h.store.save(entry), h.store.save(entry)];
+      pending.resolve();
+
+      expect(await Promise.all([first, ...waiting])).toEqual([
+        ok(undefined),
+        ok(undefined),
+        ok(undefined),
+      ]);
+      expect(h.beforeWrite).toHaveBeenCalledTimes(2);
+      expect(entry.dirty).toBe(false);
+      expect(entry.conflicted).toBe(false);
+      const disk = h.diskContent(h.diskKey(path));
+      expect(disk?.kind === 'text' && disk.content).toBe('three');
+    });
+
+    it('a save waiting for one that fails still writes', async () => {
+      const h = start();
+      const { entry } = await openReady(h, '/repo/src/index.ts', 'one');
+      bufferHandle(entry).setText('two');
+      const pending = deferred<void>();
+      h.beforeWrite.mockImplementationOnce(async () => {
+        await pending.promise;
+        throw new Error('connection lost');
+      });
+
+      const first = h.store.save(entry);
+      await waitFor(() => h.beforeWrite.mock.calls.length === 1);
+      const second = h.store.save(entry);
+      pending.resolve();
+
+      await expect(first).rejects.toThrow();
+      expect(await second).toEqual(ok(undefined));
+      expect(entry.dirty).toBe(false);
+    });
+
+    it('clears conflict when an unreadable file returns unchanged', async () => {
+      const h = start();
+      const path = '/repo/src/index.ts';
+      const { entry } = await openReady(h, path, 'one');
+      bufferHandle(entry).setText('mine');
+
+      h.publish(h.diskKey(path), unavailableContent('unavailable'));
+      await waitFor(() => entry.status.kind === 'error');
+      expect(entry.conflicted).toBe(true);
+
+      h.publish(h.diskKey(path), textContent('one', 'e1'));
+      await waitFor(() => entry.status.kind === 'ready');
+      expect(entry.conflicted).toBe(false);
+      expect(entry.dirty).toBe(true);
+      expect(await h.store.save(entry)).toEqual(ok(undefined));
+    });
+
+    it('keeps the conflict when an unreadable file returns changed', async () => {
+      const h = start();
+      const path = '/repo/src/index.ts';
+      const { entry } = await openReady(h, path, 'one');
+      bufferHandle(entry).setText('mine');
+
+      h.publish(h.diskKey(path), unavailableContent('unavailable'));
+      await waitFor(() => entry.status.kind === 'error');
+      h.publish(h.diskKey(path), textContent('theirs', 'e2'));
+      await waitFor(() => entry.status.kind === 'ready');
+
+      expect(entry.conflicted).toBe(true);
+      expect(await h.store.save(entry)).toEqual(err({ type: 'conflict' }));
+    });
+
     it('resolves a conflict by reloading from disk and discarding the buffer', async () => {
       const h = start();
       const path = '/repo/src/index.ts';

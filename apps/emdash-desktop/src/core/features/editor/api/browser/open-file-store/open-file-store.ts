@@ -166,6 +166,8 @@ class OpenFileEntryImpl implements OpenFileEntry {
   /** Suppresses buffer change handling while the store itself writes text. */
   applyingStoreEdit = false;
   autosaveTimer: TimerHandle | null = null;
+  /** Settles, never rejecting, when the write in flight has finished. */
+  pendingWrite: Promise<void> | null = null;
 
   constructor(key: ResourceKey, uri: ResourceUri) {
     this.key = key;
@@ -337,13 +339,44 @@ export class OpenFileStore {
    * `conflicted` and the caller resolves via `{ overwrite: true }` or
    * {@link reloadFromDisk}. A successful save clears the crash-recovery
    * buffer.
+   *
+   * One write runs per file. A write sent during another would carry the etag
+   * that one is replacing and report a conflict with the app's own save, so a
+   * later save waits and then writes only what is still unsaved.
    */
   async save(
     entry: OpenFileEntry,
     options: { overwrite?: boolean } = {}
   ): Promise<Result<void, SaveFileError>> {
-    const impl = this.entries.get(entry.key);
-    if (!impl || impl !== entry) return err({ type: 'not-open' as const });
+    const current = () => {
+      const impl = this.entries.get(entry.key);
+      return impl === entry ? impl : undefined;
+    };
+    let impl = current();
+    let waited = false;
+    while (impl?.pendingWrite) {
+      await impl.pendingWrite;
+      waited = true;
+      impl = current();
+    }
+    if (!impl) return err({ type: 'not-open' as const });
+    if (waited && !impl.dirty) return ok(undefined);
+
+    const target = impl;
+    const write = this.writeBuffer(target, options).finally(() => {
+      target.pendingWrite = null;
+    });
+    target.pendingWrite = write.then(
+      () => undefined,
+      () => undefined
+    );
+    return write;
+  }
+
+  private async writeBuffer(
+    impl: OpenFileEntryImpl,
+    options: { overwrite?: boolean }
+  ): Promise<Result<void, SaveFileError>> {
     if (impl.readOnly) return err({ type: 'readonly' as const });
     const slot = impl.slots.get(BUFFER_SLOT);
     const handle = slot?.handle;
@@ -881,6 +914,11 @@ export class OpenFileStore {
     } else if (entry.baseEtag !== entry.lastDiskEtag) {
       runInAction(() => {
         entry.conflicted = true;
+      });
+    } else if (entry.baseEtag) {
+      // The version these edits started from is on disk again, for example after a failed read.
+      runInAction(() => {
+        entry.conflicted = false;
       });
     }
   }
