@@ -1,4 +1,4 @@
-import { mkdtempSync, promises, rmSync } from 'node:fs';
+import { chmod, lstat, mkdtempSync, promises, readFile, rmSync, symlink } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -28,6 +28,61 @@ describe('local plugin fs Windows retries', () => {
       platform.mockRestore();
       rename.mockRestore();
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('local plugin fs writes', () => {
+  it('keeps a 0600 file private and creates new files privately', async () => {
+    if (process.platform === 'win32') return;
+    const root = mkdtempSync(join(tmpdir(), 'plugin-fs-mode-'));
+    try {
+      const fs = createLocalPluginFs(root);
+      await fs.write('settings.json', 'initial');
+      await chmod(join(root, 'settings.json'), 0o600);
+      await fs.write('settings.json', 'updated');
+      expect((await lstat(join(root, 'settings.json'))).mode & 0o777).toBe(0o600);
+      await fs.write('new.json', 'new');
+      expect((await lstat(join(root, 'new.json'))).mode & 0o777).toBe(0o600);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('writes through an opted-in symlink and keeps the link', async () => {
+    if (process.platform === 'win32') return;
+    const root = mkdtempSync(join(tmpdir(), 'plugin-fs-link-'));
+    const outside = mkdtempSync(join(tmpdir(), 'plugin-fs-target-'));
+    try {
+      await promises.writeFile(join(outside, 'settings.json'), 'initial');
+      await chmod(join(outside, 'settings.json'), 0o600);
+      await symlink(join(outside, 'settings.json'), join(root, 'settings.json'));
+      const fs = createLocalPluginFs(root, { followLinks: true });
+      await fs.write('settings.json', 'updated');
+      expect(await fs.read('settings.json')).toBe('updated');
+      expect(await readFile(join(outside, 'settings.json'), 'utf8')).toBe('updated');
+      expect((await lstat(join(root, 'settings.json'))).isSymbolicLink()).toBe(true);
+      expect((await lstat(join(outside, 'settings.json'))).mode & 0o777).toBe(0o600);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('does not write through a symlink by default', async () => {
+    if (process.platform === 'win32') return;
+    const root = mkdtempSync(join(tmpdir(), 'plugin-fs-link-off-'));
+    const outside = mkdtempSync(join(tmpdir(), 'plugin-fs-target-off-'));
+    try {
+      await promises.writeFile(join(outside, 'settings.json'), 'initial');
+      await symlink(join(outside, 'settings.json'), join(root, 'settings.json'));
+      const fs = createLocalPluginFs(root);
+      await fs.write('settings.json', 'updated');
+      expect(await readFile(join(outside, 'settings.json'), 'utf8')).toBe('initial');
+      expect((await lstat(join(root, 'settings.json'))).isSymbolicLink()).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
     }
   });
 });

@@ -47,7 +47,25 @@ export async function writeTomlConfig(
   path: string,
   config: Record<string, unknown>
 ): Promise<void> {
+  await backupTomlConfig(fs, path);
   await fs.write(path, toml.stringify(config));
+}
+
+/**
+ * Keep one copy of a TOML file before the first whole-file rewrite. The parser
+ * intentionally drops comments, so the backup is the recovery path for users
+ * who need to restore hand-written or commented-out settings.
+ */
+export async function backupTomlConfig(fs: PluginFs, path: string): Promise<void> {
+  const content = await fs.read(path);
+  if (content === null || (await fs.exists(`${path}.bak`))) return;
+  const copy = (fs as PluginFs & { copy?: (source: string, destination: string) => Promise<void> })
+    .copy;
+  if (copy) {
+    await copy(path, `${path}.bak`);
+  } else {
+    await fs.write(`${path}.bak`, content);
+  }
 }
 
 function isConfigObject(value: unknown): value is Record<string, unknown> {
