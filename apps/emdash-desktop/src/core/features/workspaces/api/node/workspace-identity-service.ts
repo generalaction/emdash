@@ -30,7 +30,6 @@ export type WorkspaceIdentityRow = Readonly<{
 
 export interface WorkspaceIdentitySource {
   findById(workspaceId: string): Promise<WorkspaceIdentityRow | null>;
-  findRepositoryForProject(projectId: string): Promise<WorkspaceIdentityRow | null>;
   findByPath(path: string): Promise<readonly WorkspaceIdentityRow[]>;
 }
 
@@ -40,11 +39,6 @@ export class WorkspaceIdentityService {
 
   async resolve(workspaceId: string): Promise<WorkspaceIdentity | null> {
     const row = await this.source.findById(workspaceId);
-    return row ? identityFromRow(row) : null;
-  }
-
-  async resolveProject(projectId: string): Promise<WorkspaceIdentity | null> {
-    const row = await this.source.findRepositoryForProject(projectId);
     return row ? identityFromRow(row) : null;
   }
 
