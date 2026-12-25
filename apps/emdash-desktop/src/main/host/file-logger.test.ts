@@ -176,7 +176,9 @@ describe('diagnostic attachment', () => {
     const logFile = join(dir, 'emdash.log');
     process.env.EMDASH_LOG_FILE = logFile;
     initializeFileLogger();
-    onTestFinished(() => delete process.env.EMDASH_LOG_FILE);
+    onTestFinished(() => {
+      delete process.env.EMDASH_LOG_FILE;
+    });
 
     writeRendererLogEntry({
       level: 'error',
