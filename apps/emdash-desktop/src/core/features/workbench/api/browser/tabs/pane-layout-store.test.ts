@@ -622,6 +622,93 @@ describe('PaneLayoutStore: memento-backed snapshot hydration', () => {
     expect(layout.focusedPane.tabOrder).toHaveLength(0);
   });
 
+  it('forgets queued tabs as soon as the layout is disposed', () => {
+    const layout = new PaneLayoutStore(taskTabView.registry, testCtx, new FakeSnapshotMemento());
+    void layout.hydrate();
+    layout.open('browser', {});
+    expect(layout['_pendingOpens']).toHaveLength(1);
+    expect(layout['_preHydrationOpens']).toHaveLength(1);
+
+    layout.dispose();
+
+    expect(layout['_pendingOpens']).toHaveLength(0);
+    expect(layout['_preHydrationOpens']).toHaveLength(0);
+  });
+
+  it('keeps already open tabs once when there is no saved layout', async () => {
+    const memento = new FakeSnapshotMemento();
+    const layout = new PaneLayoutStore(taskTabView.registry, testCtx, memento);
+    layout.open('browser', {});
+    const openTabIds = [...layout.focusedPane.tabOrder];
+    expect(openTabIds).toHaveLength(1);
+
+    memento.finishHydration();
+    await expect(layout.hydrate()).resolves.toBe(false);
+
+    expect(layout.focusedPane.tabOrder).toEqual(openTabIds);
+    layout.dispose();
+  });
+
+  it('does not replay a queued tab again after hydration', async () => {
+    const memento = new FakeSnapshotMemento();
+    const layout = new PaneLayoutStore(taskTabView.registry, testCtx, memento);
+    const pending = layout.hydrate();
+    layout.open('browser', {});
+    memento.finishHydration(storedDocumentWithTabs(1));
+    await pending;
+    expect(layout.focusedPane.tabOrder).toHaveLength(2);
+
+    layout.releasePendingOpens();
+
+    expect(layout.focusedPane.tabOrder).toHaveLength(2);
+    expect(layout['_preHydrationOpens']).toHaveLength(0);
+    layout.dispose();
+  });
+
+  it('keeps a tab opened while the workspace restarts after a failed restore', async () => {
+    const memento = new FakeSnapshotMemento();
+    const layout = new PaneLayoutStore(taskTabView.registry, testCtx, memento);
+    const failed = layout.hydrate();
+    memento.failHydration(new Error('memento failed'));
+    await expect(failed).rejects.toThrow('memento failed');
+
+    layout.prepareHydration();
+    layout.open('browser', {});
+    expect(layout.focusedPane.tabOrder).toHaveLength(0);
+    layout.releasePendingOpens();
+
+    expect(layout.focusedPane.tabOrder).toHaveLength(1);
+    layout.dispose();
+  });
+
+  it.each(['hydrate', 'releasePendingOpens'] as const)(
+    'replays all queued tabs in one MobX action on %s',
+    async (trigger) => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const onActiveTabChange = vi.fn();
+      const memento = new FakeSnapshotMemento();
+      const layout = new PaneLayoutStore(taskTabView.registry, testCtx, memento, {
+        onActiveTabChange,
+      });
+      const pending = layout.hydrate();
+      layout.open('browser', {});
+      layout.open('browser', {});
+      onActiveTabChange.mockClear();
+
+      if (trigger === 'releasePendingOpens') layout.releasePendingOpens();
+      else {
+        memento.finishHydration();
+        await pending;
+      }
+
+      expect(layout.focusedPane.tabOrder).toHaveLength(2);
+      expect(onActiveTabChange.mock.calls).toEqual([[layout.focusedPane.tabOrder[1]]]);
+      expect(warn).not.toHaveBeenCalled();
+      warn.mockRestore();
+      layout.dispose();
+    }
+  );
+
   it('keeps the fresh initial pane when hydration completes with nothing stored', async () => {
     const memento = new FakeSnapshotMemento();
     const layout = new PaneLayoutStore(taskTabView.registry, testCtx, memento);

@@ -1,4 +1,12 @@
-import { action, computed, makeObservable, observable, reaction, untracked } from 'mobx';
+import {
+  action,
+  computed,
+  makeObservable,
+  observable,
+  reaction,
+  runInAction,
+  untracked,
+} from 'mobx';
 import { PaneStore } from '@core/primitives/workbench-shell/browser/tabs/pane-store';
 import type { OpenTarget, TabViewContext } from './core/tab-provider';
 import type {
@@ -296,7 +304,7 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
     const request = tracked ? { kind, args, config, released: false } : undefined;
     if (request) this._preHydrationOpens.push(request);
     if (this._hydrating) {
-      if (request) this._pendingOpens.push(request);
+      this._pendingOpens.push(request ?? { kind, args, config, released: false });
       return;
     }
     this._openRecorded(request ?? { kind, args, config, released: true });
@@ -481,24 +489,28 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
 
   private _replayPendingOpens(): void {
     const pending = this._pendingOpens.splice(0);
-    for (const request of pending) {
-      try {
-        this._openRecorded(request);
-      } catch (error) {
-        console.warn('[PaneLayoutStore] Failed to replay a tab open after hydration', error);
+    runInAction(() => {
+      for (const request of pending) {
+        try {
+          this._openRecorded(request);
+        } catch (error) {
+          console.warn('[PaneLayoutStore] Failed to replay a tab open after hydration', error);
+        }
       }
-    }
+    });
   }
 
   private _replayPreHydrationOpens(restored: boolean): void {
-    for (const request of this._preHydrationOpens) {
-      if (!restored && request.released) continue;
-      try {
-        this._openRecorded(request);
-      } catch (error) {
-        console.warn('[PaneLayoutStore] Failed to replay a tab open after hydration', error);
+    runInAction(() => {
+      for (const request of this._preHydrationOpens) {
+        if (!restored && request.released) continue;
+        try {
+          this._openRecorded(request);
+        } catch (error) {
+          console.warn('[PaneLayoutStore] Failed to replay a tab open after hydration', error);
+        }
       }
-    }
+    });
   }
 
   private _dropClosedPreHydrationOpens(): void {
