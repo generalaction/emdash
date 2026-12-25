@@ -51,7 +51,6 @@ interface TerminalDrawerTabBarProps {
   onHoverTerminal?: (id: string) => void;
   projectId: string;
   liveActionsDisabled: boolean;
-  className?: string;
 }
 
 const SCRIPT_STATUS_MAP: Record<LifecycleScriptStatus, ScriptStatusKind> = {
@@ -83,14 +82,11 @@ export const TerminalDrawerTabBar = observer(function TerminalDrawerTabBar({
   onHoverTerminal,
   projectId,
   liveActionsDisabled,
-  className,
 }: TerminalDrawerTabBarProps) {
   const scripts = lifecycleScriptsMgr?.tabs ?? [];
 
   return (
-    <div
-      className={cn('flex h-9 shrink-0 items-center gap-1 overflow-hidden pr-2 text-sm', className)}
-    >
+    <div className="flex h-9 shrink-0 items-center gap-1 overflow-hidden pr-2 text-sm">
       <div
         className="flex h-full min-w-0 flex-1 items-center overflow-x-auto"
         role="tablist"

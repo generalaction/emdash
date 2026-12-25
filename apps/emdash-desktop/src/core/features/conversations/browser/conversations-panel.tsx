@@ -162,7 +162,6 @@ export const ConversationsPanel = observer(function ConversationsPanel() {
                     <TerminalSearchOverlay
                       sessionId={activeSessionId}
                       isOpen={isSearchOpen}
-                      fullWidth
                       searchQuery={searchQuery}
                       searchStatus={searchStatus}
                       searchInputRef={searchInputRef}

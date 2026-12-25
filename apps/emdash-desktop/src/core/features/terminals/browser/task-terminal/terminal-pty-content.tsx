@@ -19,8 +19,6 @@ export interface TerminalPtyContentProps {
   allSessionIds: string[];
   autoFocus?: boolean;
   onFocusChange?: (focused: boolean) => void;
-  onInterruptPress?: () => void;
-  mapShiftEnterToCtrlJ?: boolean;
   emptyState: ReactNode;
   unavailableState?: ReactNode;
   workspaceId: string;
@@ -35,8 +33,6 @@ export const TerminalPtyContent = observer(function TerminalPtyContent({
   allSessionIds,
   autoFocus,
   onFocusChange,
-  onInterruptPress,
-  mapShiftEnterToCtrlJ,
   emptyState,
   unavailableState,
   workspaceId,
@@ -135,7 +131,6 @@ export const TerminalPtyContent = observer(function TerminalPtyContent({
                     <TerminalSearchOverlay
                       sessionId={activeSessionId}
                       isOpen={isSearchOpen}
-                      fullWidth
                       searchQuery={searchQuery}
                       searchStatus={searchStatus}
                       searchInputRef={searchInputRef}
@@ -154,8 +149,6 @@ export const TerminalPtyContent = observer(function TerminalPtyContent({
                         background: 'var(--em-surface-paper)',
                       }}
                       paddingBottom={terminalPaddingBottom}
-                      onInterruptPress={onInterruptPress}
-                      mapShiftEnterToCtrlJ={mapShiftEnterToCtrlJ}
                       readOnly={Boolean(disabledReason)}
                       workspaceId={workspaceId}
                       attachments={attachments}

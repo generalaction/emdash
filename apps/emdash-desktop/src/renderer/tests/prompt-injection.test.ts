@@ -1,8 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import {
-  buildPromptInjectionPayload,
-  pastePromptInjection,
-} from '@core/features/terminals/api/browser/pty/prompt-injection';
+import { pastePromptInjection } from '@core/features/terminals/api/browser/pty/prompt-injection';
+import { buildPromptInjectionPayload } from '@core/primitives/prompt-injection/api/prompt-injection';
 
 describe('prompt injection', () => {
   it('keeps Claude multiline input unwrapped by default', () => {

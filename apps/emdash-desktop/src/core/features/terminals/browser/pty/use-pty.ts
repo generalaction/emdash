@@ -2,8 +2,6 @@ import { type Terminal } from '@xterm/xterm';
 import { reaction } from 'mobx';
 import { useCallback, useEffect, useRef } from 'react';
 import type { FrontendPty, SessionTheme } from '@core/features/terminals/api/browser/pty/pty';
-import { TERMINAL_PADDING_PX } from '@core/features/terminals/api/browser/pty/pty';
-import { measureDimensions } from '@core/features/terminals/api/browser/pty/pty-dimensions';
 import { isTerminalGeneratedInput } from '@core/features/terminals/api/browser/pty/pty-session';
 import { buildTerminalFontFamily } from '@core/features/terminals/api/browser/pty/terminal-font';
 import { getCellMetrics } from '@core/features/terminals/api/browser/pty/xterm-cell-metrics';
@@ -36,10 +34,11 @@ function getRecentSelection(selection: { text: string; capturedAt: number } | nu
   return selection.text;
 }
 
-function createContextMenuRequestId(): string {
-  return typeof crypto.randomUUID === 'function'
-    ? crypto.randomUUID()
-    : `${Date.now()}-${Math.random()}`;
+/** Keeps a shortcut the terminal handled away from xterm and the app. */
+function cancelKeyEvent(event: KeyboardEvent): void {
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  event.stopPropagation();
 }
 
 export interface UsePtyOptions {
@@ -171,13 +170,6 @@ export function usePty(
   const measureAndResizeRef = useRef(measureAndResize);
   measureAndResizeRef.current = measureAndResize;
 
-  const applyTheme = useCallback(
-    (t?: SessionTheme) => {
-      pty.setTheme(t);
-    },
-    [pty]
-  );
-
   const focus = useCallback(() => {
     // Don't steal focus from an open modal — unless this terminal is rendered
     // inside it (e.g. the agent sign-in terminal).
@@ -246,33 +238,9 @@ export function usePty(
     const container = containerRef.current;
     if (!container) return;
 
-    // ── Compute targetDims synchronously ─────────────────────────────────────
-    // Reads the previous session's terminal cell metrics before overwriting
-    // termRef. PaneSizingContext dimensions are also sampled here so the
-    // pre-resize happens against the live pane dimensions.
-    const pane = paneSizingRef.current;
-    const prevCell = termRef.current ? getCellMetrics(termRef.current) : null;
-    let targetDims: { cols: number; rows: number } | undefined;
-
-    // Pane path: prefer the controller's current dims (already correct for the
-    // pane size); fall back to a fresh pixel measurement if the controller
-    // hasn't computed yet (e.g. very first mount before any calibration).
-    if (pane) {
-      targetDims = pane.getCurrentDimensions() ?? undefined;
-      if (!targetDims && pane.containerRef.current && prevCell) {
-        // Mirror the controller's padding exactly so the pre-mount dims match
-        // what the controller will compute on first calibration.
-        const measured = measureDimensions(
-          pane.containerRef.current,
-          prevCell.width,
-          prevCell.height,
-          0,
-          TERMINAL_PADDING_PX,
-          { bottom: pane.bottomPadding }
-        );
-        if (measured) targetDims = measured;
-      }
-    }
+    // The controller's dims, once a terminal has calibrated this pane, so the
+    // terminal is resized before it is shown.
+    const targetDims = paneSizingRef.current?.getCurrentDimensions() ?? undefined;
 
     // ── Mount ─────────────────────────────────────────────────────────────────
     // pty is pre-connected by PtySession before TerminalPane renders, so no
@@ -365,33 +333,25 @@ export function usePty(
             getRecentSelection(lastSelectionRef.current) !== ''
           )
         ) {
-          event.preventDefault();
-          event.stopImmediatePropagation();
-          event.stopPropagation();
+          cancelKeyEvent(event);
           copySelectionToClipboard();
           return false;
         }
 
         if (shouldPasteToTerminal(event, IS_MAC_PLATFORM, IS_WINDOWS_PLATFORM)) {
-          event.preventDefault();
-          event.stopImmediatePropagation();
-          event.stopPropagation();
+          cancelKeyEvent(event);
           pasteFromClipboard();
           return false;
         }
 
         if (mapShiftEnterToCtrlJ && shouldMapShiftEnterToCtrlJ(event)) {
-          event.preventDefault();
-          event.stopImmediatePropagation();
-          event.stopPropagation();
+          cancelKeyEvent(event);
           sendInput(CTRL_J_ASCII);
           return false;
         }
 
         if (shouldKillLineFromTerminal(event, IS_MAC_PLATFORM)) {
-          event.preventDefault();
-          event.stopImmediatePropagation();
-          event.stopPropagation();
+          cancelKeyEvent(event);
           sendInput(CTRL_U_ASCII);
           return false;
         }
@@ -404,9 +364,7 @@ export function usePty(
         if (inputContextRef.current === 'shell') {
           const optionArrowSequence = getMacOptionArrowSequence(event, IS_MAC_PLATFORM);
           if (optionArrowSequence) {
-            event.preventDefault();
-            event.stopImmediatePropagation();
-            event.stopPropagation();
+            cancelKeyEvent(event);
             sendInput(optionArrowSequence);
             return false;
           }
@@ -420,16 +378,12 @@ export function usePty(
           !event.altKey
         ) {
           if (event.key === 'ArrowLeft') {
-            event.preventDefault();
-            event.stopImmediatePropagation();
-            event.stopPropagation();
+            cancelKeyEvent(event);
             sendInput('\x01');
             return false;
           }
           if (event.key === 'ArrowRight') {
-            event.preventDefault();
-            event.stopImmediatePropagation();
-            event.stopPropagation();
+            cancelKeyEvent(event);
             sendInput('\x05');
             return false;
           }
@@ -476,7 +430,7 @@ export function usePty(
         event.preventDefault();
         event.stopPropagation();
 
-        const requestId = createContextMenuRequestId();
+        const requestId = crypto.randomUUID();
         contextMenuRequestIdRef.current = requestId;
         const selectionText =
           terminal.getSelection() || getRecentSelection(lastSelectionRef.current);
@@ -609,8 +563,8 @@ export function usePty(
 
   // ── Theme update (after initial mount) ──────────────────────────────────────
   useEffect(() => {
-    applyTheme(theme);
-  }, [theme, applyTheme]);
+    pty.setTheme(theme);
+  }, [theme, pty]);
 
   return { focus, sendInput };
 }

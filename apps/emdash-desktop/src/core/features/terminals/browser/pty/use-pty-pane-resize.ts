@@ -63,11 +63,6 @@ export function usePtyPaneResize(
   // ── Cell size: set by calibration from a mounted terminal ───────────────────
   const cellSizeRef = useRef<{ width: number; height: number } | null>(null);
 
-  // ── Calibration guard ────────────────────────────────────────────────────────
-  // Nothing is published (controllerDims, pre-mount dims or backend broadcasts)
-  // until a real terminal has calibrated the cell size via calibrateCell().
-  const hasCalibratedRef = useRef(false);
-
   // ── Broadcast scheduler ─────────────────────────────────────────────────────
   const schedulerRef = useRef<ResizeScheduler<{ cols: number; rows: number }> | null>(null);
   if (schedulerRef.current === null) {
@@ -97,6 +92,10 @@ export function usePtyPaneResize(
     const currentSink = sinkRef.current;
     const cell = cellSizeRef.current;
     const pixelDims = currentSink?.dimensions;
+    // Publish nothing until a mounted terminal has calibrated the cell size. Any other
+    // size would only estimate the real cell (and ignore custom fonts), so its dims
+    // would let a remount resize xterm without its PTY. The running TUI then keeps
+    // painting against a grid that reflowed underneath it (#2985).
     if (!cell || !pixelDims) return;
 
     // The provider measures the content region (TabBar excluded). The uniform
@@ -112,11 +111,6 @@ export function usePtyPaneResize(
       padding: { bottom: bottomPaddingRef.current },
     });
     if (!dims) return;
-    // Publish nothing until a mounted terminal has calibrated the cell size. Seed
-    // metrics only estimate the real cell (and ignore custom fonts), so seeded dims
-    // would let a remount resize xterm without its PTY. The running TUI then keeps
-    // painting against a grid that reflowed underneath it (#2985).
-    if (!hasCalibratedRef.current) return;
 
     runInAction(() => {
       controllerDimsBoxRef.current!.set(dims);
@@ -159,7 +153,7 @@ export function usePtyPaneResize(
     const added = sessionIds.filter((id) => !prev.includes(id));
     sessionsRef.current = sessionIds;
     const dims = controllerDimsBoxRef.current!.get();
-    if (dims && added.length > 0 && hasCalibratedRef.current) {
+    if (dims && added.length > 0) {
       for (const id of added) {
         const frontendPty = getFrontendPty(id);
         frontendPty?.resizeBackend(dims.cols, dims.rows);
@@ -178,12 +172,7 @@ export function usePtyPaneResize(
 
   // ── Public API ──────────────────────────────────────────────────────────────
   const calibrateCell = useCallback((width: number, height: number) => {
-    const alreadyCalibrated = hasCalibratedRef.current;
-    hasCalibratedRef.current = true;
-    const unchanged =
-      cellSizeRef.current?.width === width && cellSizeRef.current?.height === height;
-    // The first calibration always recomputes: nothing was published before it.
-    if (alreadyCalibrated && unchanged) return;
+    if (cellSizeRef.current?.width === width && cellSizeRef.current?.height === height) return;
     cellSizeRef.current = { width, height };
     recomputeRef.current();
   }, []);
