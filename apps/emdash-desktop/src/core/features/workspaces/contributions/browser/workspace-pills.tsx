@@ -27,19 +27,17 @@ export function RemovalPill({
   pendingRemoval,
   needsAttention,
   message,
-  className,
 }: {
   pendingRemoval: boolean;
   needsAttention: boolean;
   message?: string;
-  className?: string;
 }) {
   if (!pendingRemoval) return null;
   if (needsAttention) {
     return (
       <Tooltip.Root>
         <Tooltip.Trigger>
-          <span className={pillClass('destructive', { className })}>Removal failed</span>
+          <span className={pillClass('destructive')}>Removal failed</span>
         </Tooltip.Trigger>
         <Tooltip.Content className="max-w-70 text-xs">
           {message ?? 'The removal stopped after a failure that needs your decision.'}
@@ -47,7 +45,7 @@ export function RemovalPill({
       </Tooltip.Root>
     );
   }
-  return <span className={pillClass('warning', { pulse: true, className })}>Removing…</span>;
+  return <span className={pillClass('warning', { pulse: true })}>Removing…</span>;
 }
 
 /** Aggregate pending-removal pill for a whole project; renders nothing while clear. */
@@ -87,23 +85,11 @@ export function pathIssueMessage(
   return `Directory not found at ${path}.`;
 }
 
-export function PathIssueChip({
-  issue,
-  path,
-  className,
-}: {
-  issue: ProjectWorkspacePathIssue;
-  path: string;
-  className?: string;
-}) {
+export function PathIssueChip({ issue, path }: { issue: ProjectWorkspacePathIssue; path: string }) {
   return (
     <Tooltip.Root>
       <Tooltip.Trigger>
-        <span
-          className={pillClass(issue.kind === 'prunable' ? 'warning' : 'destructive', {
-            className,
-          })}
-        >
+        <span className={pillClass(issue.kind === 'prunable' ? 'warning' : 'destructive')}>
           {issue.kind === 'prunable' ? 'Stale git record' : 'Missing'}
         </span>
       </Tooltip.Trigger>

@@ -1,8 +1,4 @@
-import {
-  WorkspaceIcon,
-  type WorkspaceIconStatus,
-  type WorkspaceIconType,
-} from '@emdash/ui/react/components';
+import { WorkspaceIcon, type WorkspaceIconStatus } from '@emdash/ui/react/components';
 import {
   CollectionToolbar,
   CollectionView,
@@ -14,7 +10,7 @@ import { Button, DropdownMenu, RelativeTime, toast, Tooltip } from '@emdash/ui/r
 import { useQueryClient } from '@tanstack/react-query';
 import { BrushCleaningIcon, EllipsisIcon, FolderOpenIcon, Trash2Icon } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
-import { useCallback, useId, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useId, useMemo, useState } from 'react';
 import type { ProjectHostAccess } from '@core/features/projects/api/browser/stores/project-context';
 import { useOpenModal } from '@core/manifests/browser/modal-api';
 import { projectAvailabilityUi } from '@core/manifests/browser/project-availability-ui';
@@ -68,7 +64,6 @@ type WorkspaceDetailListItem = {
   id: string;
   name: string;
   path: string;
-  iconType: WorkspaceIconType;
   status: WorkspaceIconStatus;
   branch?: string;
   gitStats?: ProjectWorkspaceGitStats;
@@ -120,7 +115,7 @@ const DETAIL_COLUMNS: CollectionViewColumn<WorkspaceDetailListItem>[] = [
   {
     id: 'icon',
     width: '2.25rem',
-    cell: (item) => <WorkspaceIcon type={item.iconType} status={item.status} />,
+    cell: (item) => <WorkspaceIcon type="worktree" status={item.status} />,
   },
   {
     id: 'name',
@@ -348,7 +343,7 @@ export const WorkspaceDetailPage = observer(function WorkspaceDetailPage({
           deleteConversations: outcome.data?.checked ?? false,
         });
         const failure = result.results.find((entry) => !entry.success);
-        if (failure && !failure.success) {
+        if (failure) {
           toast.error('Could not delete workspace', { description: failure.message });
         } else {
           toast(`Deleted ${item.name}`);
@@ -432,7 +427,7 @@ export const WorkspaceDetailPage = observer(function WorkspaceDetailPage({
 
         <WorkspaceRemovalAttentionPanel rows={rows.map((joined) => joined.row)} />
 
-        <WorkspaceSection>
+        <section className="flex min-h-0 flex-col gap-2">
           <CollectionView
             items={visibleWorktreeItems}
             columns={columns}
@@ -457,15 +452,11 @@ export const WorkspaceDetailPage = observer(function WorkspaceDetailPage({
               />
             }
           />
-        </WorkspaceSection>
+        </section>
       </div>
     </Tooltip.Provider>
   );
 });
-
-function WorkspaceSection({ children }: { children: ReactNode }) {
-  return <section className="flex min-h-0 flex-col gap-2">{children}</section>;
-}
 
 function buildWorktreeItem({
   joined,
@@ -479,7 +470,6 @@ function buildWorktreeItem({
     id: joined.key,
     name: workspaceRowLabel(row),
     path: row.path,
-    iconType: 'worktree',
     status: joined.status satisfies WorkspaceIconStatus,
     branch: row.branch,
     gitStats: joined.gitStats,
