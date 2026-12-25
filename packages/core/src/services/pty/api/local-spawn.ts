@@ -1,3 +1,4 @@
+import path from 'node:path';
 import {
   assertFitsOneArgument,
   formatCommandLine,
@@ -222,15 +223,26 @@ function assertBalancedWindowsCmdSetup(setup: string): void {
   }
 }
 
+function relativeWindowsSetupCommand(
+  command: string,
+  args: readonly string[],
+  invocation: Extract<NativeInvocation, { kind: 'argv' }>
+): { command: string; args: string[] } {
+  if (path.win32.extname(command).toLowerCase() !== '.ps1') {
+    return { command, args: [...args] };
+  }
+  const plannedArgs = [...invocation.argv];
+  const fileIndex = plannedArgs.indexOf('-File');
+  if (fileIndex >= 0 && fileIndex + 1 < plannedArgs.length) plannedArgs[fileIndex + 1] = command;
+  return { command: invocation.executable, args: plannedArgs };
+}
+
 function resolveWindowsSpawn(
   intent: PtySpawnIntent,
   env: NodeJS.ProcessEnv,
   fileExists?: FileExists
 ): ResolvedPlatformSpawn {
   const warnings = windowsWarnings(intent);
-  if (intent.shellSetup && (intent.shellProfile?.family ?? 'windows-cmd') === 'windows-cmd') {
-    assertBalancedWindowsCmdSetup(intent.shellSetup);
-  }
   const resolvedEnv =
     intent.kind === 'run-command' ? withWindowsSafeExeSearchEnv(env, 'win32') : env;
   const shell = intent.shellProfile?.executable ?? getWindowsShell(env);
@@ -286,6 +298,7 @@ function resolveWindowsSpawn(
   const { command, args } = intent.command;
   if (intent.shellSetup) {
     const family = intent.shellProfile?.family ?? 'windows-cmd';
+    if (family === 'windows-cmd') assertBalancedWindowsCmdSetup(intent.shellSetup);
     const planned = planExecutableLaunch({
       platform: 'win32',
       command,
@@ -295,22 +308,26 @@ function resolveWindowsSpawn(
       shellProfile: intent.shellProfile,
       fileExists,
     });
-    const commandForSetup = isRelativeWindowsPath(command)
-      ? command
-      : (planned.resolvedExecutable ?? command);
     const plannedCommandLine =
       family === 'windows-cmd'
         ? planned.diagnostics.length > 0
-          ? formatWindowsBatchCommandLine({ command: commandForSetup, args })
+          ? formatWindowsBatchCommandLine({ command, args })
           : planned.invocation.kind === 'argv'
-            ? formatWindowsCmdSetupCommandLine({ command: commandForSetup, args })
-            : formatWindowsBatchCommandLine({ command: commandForSetup, args })
+            ? formatWindowsCmdSetupCommandLine(
+                isRelativeWindowsPath(command)
+                  ? relativeWindowsSetupCommand(command, args, planned.invocation)
+                  : { command: planned.invocation.executable, args: [...planned.invocation.argv] }
+              )
+            : formatWindowsBatchCommandLine({
+                command: planned.resolvedExecutable ?? command,
+                args,
+              })
         : planned.diagnostics.length === 0 && planned.invocation.kind === 'argv'
           ? formatCommandLine(
               { command: planned.invocation.executable, args: [...planned.invocation.argv] },
               family
             )
-          : formatCommandLine({ command: commandForSetup, args }, family);
+          : formatCommandLine({ command: planned.resolvedExecutable ?? command, args }, family);
     const batchFile = family === 'windows-cmd';
     return windowsShellLineSpawn({
       commandLine: combineShellSetup(intent.shellSetup, plannedCommandLine, family),
