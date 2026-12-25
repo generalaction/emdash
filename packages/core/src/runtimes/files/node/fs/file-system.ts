@@ -67,11 +67,9 @@ const REPOSITORY_PROBE_CONCURRENCY = 8;
 const MAX_OVERWRITE_ATTEMPTS = 3;
 
 /**
- * The stateless fs plane, keyed by bare host-absolute paths (spec §3.4). Every
- * successful mutation is reflected into affected live folder listings before it
- * resolves (ack-time republish); the fs watcher covers external changes only.
+ * File reads (`readText`, `readBytes`, `contentEtag`) that may run at once; the rest
+ * queue in order.
  */
-/** File reads (`readText`, `readBytes`) that may run at once; the rest queue in order. */
 export const FILE_READ_CONCURRENCY = 16;
 
 export type FileSystemRuntimeOptions = {
@@ -81,6 +79,11 @@ export type FileSystemRuntimeOptions = {
 
 const NEVER_ABORTED = new AbortController().signal;
 
+/**
+ * The stateless fs plane, keyed by bare host-absolute paths (spec §3.4). Every
+ * successful mutation is reflected into affected live folder listings before it
+ * resolves (ack-time republish); the fs watcher covers external changes only.
+ */
 export class FileSystemRuntime {
   private readonly reads: ConcurrencyLimiter;
 

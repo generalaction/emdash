@@ -47,7 +47,7 @@ async function settleIo(rounds = 4): Promise<void> {
 }
 
 /**
- * Seeded interleavings of the scheduler alone (after the review of #3497). Ordered frames (results,
+ * Seeded interleavings of the scheduler alone. Ordered frames (results,
  * live state) and three live-log lanes; random stalls, partial drains, clock jumps, snapshot
  * requests (resume + result), detach with re-attach, and dispose. Invariants:
  * - non-log frames leave in exactly the order they were posted;
@@ -300,7 +300,7 @@ describe('seeded interleavings: createOutboundScheduler', () => {
   }, 60_000);
 });
 
-describe('review findings on serve() + outbound scheduler, fixed', () => {
+describe('serve() + outbound scheduler', () => {
   function makeControlledStream(highWaterMark = 64) {
     const serverInput = new EventEmitter();
     const clientInput = new EventEmitter();
@@ -474,7 +474,7 @@ describe('review findings on serve() + outbound scheduler, fixed', () => {
     conn.dispose();
     stop();
 
-    // Nothing of the detached log attachment; its live-state updates leave in order, as on main.
+    // Nothing of the detached log attachment; its live-state updates leave in order.
     expect(
       sentAfterDetach.filter(
         (m) => (m.kind === 'topic-gap' || m.kind === 'update') && m.topic === 'log:0'

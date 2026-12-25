@@ -578,7 +578,7 @@ describe('state query after a failed fetch', () => {
   });
 
   it('shows a new observer the retry in flight instead of the old error, without another fetch', async () => {
-    // Reviewer seed 21: refresh fails, a second refresh is in flight, then a first observer.
+    // QUERY_FUZZ_SEED=21: refresh fails, a second refresh is in flight, then a first observer.
     const clock = createManualClock();
     const retry = deferred<string>();
     let fetchCount = 0;
@@ -609,7 +609,7 @@ describe('state query after a failed fetch', () => {
   });
 
   it('ignores a failure of a fetch superseded by a settle', async () => {
-    // Reviewer seed 2: refresh starts, settle commits, then the old fetch fails.
+    // QUERY_FUZZ_SEED=2: refresh starts, settle commits, then the old fetch fails.
     const clock = createManualClock();
     const failing = deferred<number>();
     let fetchCount = 0;

@@ -33,8 +33,6 @@ export interface DiffPayload {
  *
  * Replaces DiffTabStore. The identity fields (tabId, kind, isPreview) live on
  * TabEntry; this class holds only the live/mutable diff state.
- *
- * Holds tabId so that DiffTabLifecycleStore can call pane.closeTab(resource.tabId).
  */
 export class DiffTabResource implements TabResource {
   /** Provided so lifecycle stores can close/transition by tabId. */
@@ -112,7 +110,7 @@ export class DiffTabResource implements TabResource {
 
   /**
    * Transitions this diff tab between 'disk' and 'staged' groups in-place.
-   * Called by DiffTabLifecycleStore when a file moves between the staged/unstaged lists.
+   * Called by DiffTabManager when a file moves between the staged/unstaged lists.
    */
   transition(
     newGroup: 'disk' | 'staged',

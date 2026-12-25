@@ -104,7 +104,7 @@ interface BoundShortcutProps {
   bare?: boolean;
 }
 
-/** Display a shortcut directly from an app shortcut settings key. */
+/** Displays the shortcut currently bound to a command (definition or id). */
 const BoundShortcut = observer(function BoundShortcut({
   command,
   className,

@@ -46,8 +46,8 @@ function worktreeConfig(branchName: string) {
 
 /**
  * Realistic but fully synthetic dataset — no sensitive data.
- * Represents a developer's day-to-day emdash state: two projects,
- * four tasks across various lifecycle statuses, and a couple of conversations.
+ * Represents a developer's day-to-day emdash state: local and SSH projects,
+ * tasks across various lifecycle statuses, and a couple of conversations.
  */
 export async function baseline(db: AppDb): Promise<void> {
   await db.insert(sshConnections).values({

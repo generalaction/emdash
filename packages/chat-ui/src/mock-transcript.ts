@@ -270,7 +270,7 @@ const MENTION_TOKENS = Object.keys(MENTION_META);
 
 /**
  * Synchronous mock mention resolver for the perf/stress stories. Pass to
- * `<ChatRoot mentionProvider={mockMentionProvider} />` so the `@token` spans
+ * `createChatContext({ mentionProvider: mockMentionProvider })` so the `@token` spans
  * produced by `richBodyFor` render as context-mention pills.
  */
 export const mockMentionProvider: MentionProvider = {

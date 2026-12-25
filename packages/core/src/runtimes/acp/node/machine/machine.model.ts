@@ -1,5 +1,5 @@
 /**
- * Exhaustive state-space exploration of the ACP session machine (invariants report 2).
+ * Exhaustive state-space exploration of the ACP session machine.
  *
  * The transition functions are the REAL `decide` / `evolve` from `./machine`. Only the
  * environment is modelled: which events `SessionCell` can apply in which phase, how the cell
@@ -9,8 +9,8 @@
  * background agents, permission requests of the conversation and of child sessions). Effects are
  * drained FIFO, nested effects appended, exactly like `createMachineEffectDriver`.
  *
- * Bounds: at most MAX_PROMPTS prompts ever submitted, MAX_PERMS permission requests ever made,
- * at most MAX_BG background agents running at once. Within those bounds the search runs to a
+ * Bounds: at most maxPrompts prompts ever submitted, maxPerms permission requests ever made,
+ * at most maxBg background agents running at once. Within those bounds the search runs to a
  * fixpoint over canonical states (`nextTurnIndex` and timestamps abstracted), so every reachable
  * state and every enabled transition is checked, for every trace length.
  */

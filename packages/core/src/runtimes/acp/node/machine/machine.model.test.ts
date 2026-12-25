@@ -1,5 +1,5 @@
 /**
- * Invariants report 2: bounded exhaustive check of the session machine (see machine.model.ts)
+ * Bounded exhaustive check of the session machine (see machine.model.ts)
  * and a conformance test that replays random model traces against the real SessionCell.
  *
  * The invariants this file asserts HOLD within the bounds. Issue #3614 added the queue laws:
