@@ -225,6 +225,9 @@ describe('TaskComposition pane hydration', () => {
 
     composition.paneLayout.open('browser', { initialUrl: 'https://a.test' });
     composition.paneLayout.open('browser', { initialUrl: 'https://b.test' });
+    composition.paneLayout.open('browser', { initialUrl: 'https://closed.test' });
+    const closedTabId = composition.paneLayout.focusedPane.tabOrder.at(-1);
+    composition.paneLayout.focusedPane.closeTab(closedTabId!);
     expect(browserUrls(composition)).toEqual(['https://a.test/', 'https://b.test/']);
 
     startWorkspace(taskStore);
@@ -294,22 +297,6 @@ describe('TaskComposition pane hydration', () => {
     expect(composition.paneLayout.focusedPane.activeEntry?.state).toMatchObject({
       session: { currentUrl: 'https://b.test/' },
     });
-    composition.dispose();
-  });
-
-  it('does not replay a tab closed before the saved layout is restored', async () => {
-    mocks.layoutSnapshot = savedBrowserLayout();
-    const layoutReady = deferred<void>();
-    mocks.layoutReady = layoutReady.promise;
-    const { composition, taskStore } = createComposition('unprovisioned');
-
-    composition.paneLayout.open('browser', { initialUrl: 'https://closed.test' });
-    const [tabId] = composition.paneLayout.focusedPane.tabOrder;
-    composition.paneLayout.focusedPane.closeTab(tabId!);
-
-    startWorkspace(taskStore);
-    layoutReady.resolve();
-    await vi.waitFor(() => expect(browserUrls(composition)).toEqual(['https://saved.test/']));
     composition.dispose();
   });
 
