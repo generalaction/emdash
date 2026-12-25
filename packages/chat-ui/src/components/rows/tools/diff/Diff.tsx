@@ -193,27 +193,3 @@ export function DiffLines(props: DiffLinesProps) {
     </div>
   );
 }
-
-// ── Diff (legacy combined component for contract tests) ───────────────────────
-
-/** @deprecated Use diffDef.Render via Project instead. Kept for open-file.contract.test.tsx. */
-export type DiffProps = {
-  item: ChatDiff;
-  layout: DiffLayout;
-  codeLineHeight: () => number;
-};
-
-export function Diff(props: DiffProps) {
-  return (
-    <div>
-      <DiffHeader
-        item={props.item}
-        adds={props.layout.adds}
-        dels={props.layout.dels}
-        headerH={32}
-        hasBody
-      />
-      <DiffLines item={props.item} layout={props.layout} codeLineHeight={props.codeLineHeight} />
-    </div>
-  );
-}

@@ -6,9 +6,7 @@ import { assignInlineVars } from '@vanilla-extract/dynamic';
 import { For, Show, createEffect } from 'solid-js';
 import type { ChatFileOpToolCall, FileOp, FileOpKind } from '@/model';
 import {
-  chevronSm,
   fileOpErrorIcon,
-  fileOpHeader,
   fileOpPermissionIcon,
   fileRow,
   monoRunning,
@@ -211,75 +209,5 @@ export function FileOpPreviewBody(props: FileOpPreviewBodyProps) {
         </For>
       </div>
     </div>
-  );
-}
-
-// ── FileOperation (legacy component kept for open-file contract test) ──────────
-
-/** @deprecated Use fileOpDef.Render via Project instead. Kept for open-file.contract.test.tsx. */
-export type FileOperationProps = {
-  item: ChatFileOpToolCall;
-  /** Inverted semantics: stored "collapsed" bool means "expanded". */
-  collapsed?: boolean;
-};
-
-export function FileOperation(props: FileOperationProps) {
-  const commands = useCommands();
-  const verb = () => VERB[props.item.op];
-  const expanded = () => !!props.collapsed;
-
-  const openFile = (op: FileOp) => {
-    commands().onOpenFile?.({
-      path: op.path,
-      ...(op.line !== undefined ? { line: op.line } : {}),
-      itemId: props.item.id,
-      source: 'file-op',
-    });
-  };
-
-  return (
-    <Show
-      when={props.item.ops.length > 1}
-      fallback={
-        <Show
-          when={props.item.ops[0]}
-          fallback={
-            <span
-              class={monoRunning}
-              classList={{ [textShimmer]: props.item.status === 'running' }}
-            >
-              {verb()}…
-            </span>
-          }
-        >
-          {(op) => (
-            <FileRowItem verb={verb()} path={op().path} lineH={16} onClick={() => openFile(op())} />
-          )}
-        </Show>
-      }
-    >
-      <div>
-        <div
-          class={fileOpHeader}
-          role="button"
-          aria-expanded={expanded() ? 'true' : 'false'}
-          data-collapse-id={props.item.id}
-        >
-          <span classList={{ [textShimmer]: props.item.status === 'running' }}>
-            {verb()} {props.item.ops.length} files
-          </span>
-          <span class={chevronSm({ expanded: expanded() })} aria-hidden="true">
-            ›
-          </span>
-        </div>
-        <Show when={expanded()}>
-          <For each={props.item.ops}>
-            {(op) => (
-              <FileRowItem verb={verb()} path={op.path} lineH={16} onClick={() => openFile(op)} />
-            )}
-          </For>
-        </Show>
-      </div>
-    </Show>
   );
 }

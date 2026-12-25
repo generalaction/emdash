@@ -746,35 +746,9 @@ and visual snapshot tests cover the new kind:
 
 ### 5. Add a height contract test
 
-Create `src/tests/status.contract.test.tsx`. The contract test verifies that
-`measure()` returns an exact height, protecting against slot-height drift:
-
-```tsx
-import { describe, expect, it } from 'vitest';
-import { DEFAULT_THEME } from '../core/theme';
-import { createChatCaches } from '../core/caches';
-import { makeContractCtx, renderAndMeasure } from './contract';
-import { statusDef } from '../components/status/status.def';
-
-const ctx = makeContractCtx({ width: 640 });
-const item: ChatStatus = { kind: 'status', id: 's1', text: 'Indexing…' };
-
-describe('statusDef height contract', () => {
-  it('measure height matches rendered height', async () => {
-    const layout = statusDef.measure(item, ctx);
-    const renderedH = await renderAndMeasure(
-      <statusDef.Render item={item} layout={layout} ctx={/* RenderCtx */} />,
-      layout.height
-    );
-    expect(renderedH).toBe(layout.height);
-  });
-});
-```
-
-The `renderAndMeasure` helper (see `src/tests/contract.tsx`) mounts the
-component in a headless browser, reads the actual DOM height, and compares
-it to the engine's prediction. A failing test here means a slot height
-constant or padding value is wrong.
+Create `src/status.contract.test.tsx`. Follow an existing one such as
+`src/table.contract.test.tsx`: mount the row through `createChatView` with a
+seeded `ChatState`, then compare the rendered DOM with what the engine reserved.
 
 ---
 
