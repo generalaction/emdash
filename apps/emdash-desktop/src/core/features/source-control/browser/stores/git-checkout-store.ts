@@ -376,14 +376,10 @@ export class GitCheckoutStore {
     const client = await getSourceControlClient();
     const remote = repository?.pushRemote?.name;
     const pushedHead = this.pullRequestHead(repository);
-    const result = await runLiveJob(
-      sourceControlContract.checkout.push,
-      client.checkout.push,
-      {
-        ...checkoutSelector(this.workspaceId),
-        options: remote ? { remote } : undefined,
-      }
-    );
+    const result = await runLiveJob(sourceControlContract.checkout.push, client.checkout.push, {
+      ...checkoutSelector(this.workspaceId),
+      options: remote ? { remote } : undefined,
+    });
     if (result.success) this.refreshPullRequestsAfterPush(pushedHead);
     return result;
   }

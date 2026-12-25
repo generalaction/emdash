@@ -140,7 +140,7 @@ describe('Host supervisor when the workspace server stops', () => {
       if (action === 'Connect') await driver.managed.pin();
       else {
         const scope = createScope({ label: 'availability-test' });
-    const availability = new HostAvailabilityService({
+        const availability = new HostAvailabilityService({
           scope,
           local: {} as never,
           remote: () => ({

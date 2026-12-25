@@ -23,7 +23,7 @@ import type {
  */
 export function forwardLiveModel<Group extends LiveModelDef>(
   contract: Group,
-  resolveState: LiveModelProvider<Group>['resolveState'],
+  resolveState: LiveModelProvider<Group>['resolveState']
 ): LiveModelProvider<Group> {
   return {
     kind: 'liveModelProvider',

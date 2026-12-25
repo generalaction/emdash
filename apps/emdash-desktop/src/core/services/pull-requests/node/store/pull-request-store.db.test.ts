@@ -345,17 +345,21 @@ describe('PullRequestStore', () => {
     store.registerRepository(pullRequest.repositoryUrl);
     store.savePullRequest(pullRequest);
 
-    store.saveCommentObservation(pullRequest.url, [
-      pullRequestCommentFixture({ id: 'issue-comment:1', pullRequestUrl: pullRequest.url }),
-      pullRequestCommentFixture({
-        id: 'review-comment:2',
-        pullRequestUrl: pullRequest.url,
-        body: 'Inline feedback',
-        path: 'src/index.ts',
-        line: 42,
-        isOutdated: true,
-      }),
-    ], Date.now());
+    store.saveCommentObservation(
+      pullRequest.url,
+      [
+        pullRequestCommentFixture({ id: 'issue-comment:1', pullRequestUrl: pullRequest.url }),
+        pullRequestCommentFixture({
+          id: 'review-comment:2',
+          pullRequestUrl: pullRequest.url,
+          body: 'Inline feedback',
+          path: 'src/index.ts',
+          line: 42,
+          isOutdated: true,
+        }),
+      ],
+      Date.now()
+    );
     store.setCommentState(pullRequest.url, '"etag-1"');
 
     expect(store.getComments(pullRequest.url)).toMatchObject([
@@ -370,13 +374,17 @@ describe('PullRequestStore', () => {
     ]);
     expect(store.getCommentState(pullRequest.url)).toMatchObject({ etag: '"etag-1"' });
 
-    store.saveCommentObservation(pullRequest.url, [
-      pullRequestCommentFixture({
-        id: 'review:3',
-        pullRequestUrl: pullRequest.url,
-        body: 'Replacement',
-      }),
-    ], Date.now());
+    store.saveCommentObservation(
+      pullRequest.url,
+      [
+        pullRequestCommentFixture({
+          id: 'review:3',
+          pullRequestUrl: pullRequest.url,
+          body: 'Replacement',
+        }),
+      ],
+      Date.now()
+    );
     store.setCommentState(pullRequest.url, '"etag-2"');
 
     expect(store.getComments(pullRequest.url).map((comment) => comment.id)).toEqual(['review:3']);
@@ -394,9 +402,11 @@ describe('PullRequestStore', () => {
     });
     store.registerRepository(repositoryUrl);
     store.savePullRequest(cachedPullRequest);
-    store.saveCommentObservation(cachedPullRequest.url, [
-      pullRequestCommentFixture({ pullRequestUrl: cachedPullRequest.url }),
-    ], Date.now());
+    store.saveCommentObservation(
+      cachedPullRequest.url,
+      [pullRequestCommentFixture({ pullRequestUrl: cachedPullRequest.url })],
+      Date.now()
+    );
     store.setCommentState(cachedPullRequest.url, '"etag"');
     store.savePullRequest(
       pullRequestFixture({

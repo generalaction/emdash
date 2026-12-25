@@ -323,11 +323,15 @@ export function spawnProxyJump(
 ): TransportResult {
   const args = buildProxyJumpArgs(jumpSpec, destHost, destPort);
   return createTransport(
-    spawnProcess(process.platform === 'win32' ? resolveWindowsSshExecutable(process.env) : 'ssh', args, {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true,
-      ...windowsSpawnOptions(),
-    })
+    spawnProcess(
+      process.platform === 'win32' ? resolveWindowsSshExecutable(process.env) : 'ssh',
+      args,
+      {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: true,
+        ...windowsSpawnOptions(),
+      }
+    )
   );
 }
 

@@ -8,10 +8,7 @@ export {
   type HostReady,
   type RecoveryCause,
 } from './availability';
-export type {
-  SshWorkspaceServerTarget,
-  WorkspaceServerTarget,
-} from './targets';
+export type { SshWorkspaceServerTarget, WorkspaceServerTarget } from './targets';
 
 export {
   hostsContract,

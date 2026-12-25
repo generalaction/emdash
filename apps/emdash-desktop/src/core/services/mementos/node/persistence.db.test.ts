@@ -112,5 +112,4 @@ describe('MementoPersistenceService', () => {
     expect(service.sweep([{ mementoId: 'tasks.drawer', maxAge: 50, maxEntries: 2 }], 110)).toBe(2);
     expect(service.snapshot().map(({ key }) => key)).toEqual(['recent-2', 'recent-3']);
   });
-
 });

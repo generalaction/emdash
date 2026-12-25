@@ -8,8 +8,8 @@ import {
 import { err, ok } from '@emdash/shared';
 import { createController, type Controller, type LiveModelProvider } from '@emdash/wire/rpc';
 import type { MachinesService } from '@core/features/machines/api/node/machines-service';
-import { forwardLiveModel } from '@core/services/runtime-clients/node/forward-live-model';
 import { runLiveJob } from '@core/primitives/wire/api/run-live-job';
+import { forwardLiveModel } from '@core/services/runtime-clients/node/forward-live-model';
 import type { InstallMachineSystemDependenciesResult } from '../api';
 import { machinesContract } from '../api';
 import { mapSystemDependencyView, systemDependencyIds } from '../api/system-dependencies';

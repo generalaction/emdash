@@ -110,7 +110,6 @@ describe('round-trip', () => {
     const data = { version: '2' as const, name: 'Iris', count: 3 };
     expect(parseVersionedColumn(schema, serializeVersionedColumn(schema, data))).toEqual(data);
   });
-
 });
 
 describe('logging', () => {

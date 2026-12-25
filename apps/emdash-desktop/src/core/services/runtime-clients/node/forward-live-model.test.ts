@@ -39,6 +39,4 @@ describe('forwardLiveModel', () => {
       "Live model 'state' has no mutations"
     );
   });
-
-
 });

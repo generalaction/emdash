@@ -1,8 +1,5 @@
 import { parseRepositoryRef, repositoryUrlKey } from '@emdash/core/primitives/repository/api';
-import type {
-  PullRequest,
-  PullRequestMergeOptions,
-} from '@emdash/plugins/pull-requests/schemas';
+import type { PullRequest, PullRequestMergeOptions } from '@emdash/plugins/pull-requests/schemas';
 import type {
   Observed,
   PullRequestMetadata,

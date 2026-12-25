@@ -259,4 +259,3 @@ export function findSshConfigHostByHostName(
   const normalizedHostname = hostname.toLowerCase();
   return hosts.find((host) => host.hostname?.toLowerCase() === normalizedHostname);
 }
-

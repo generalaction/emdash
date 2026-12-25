@@ -671,8 +671,7 @@ describe('PullRequestsRegistration', () => {
     mocks.projects.set('project-1', { remoteUrls: [repositoryUrl] });
     mocks.projects.set('project-2', { remoteUrls: [repositoryUrl] });
     const client = createClient();
-    const registration = createRegistration(client, {
-    });
+    const registration = createRegistration(client, {});
     registration.initialize();
     await registration.onProjectOpened('project-1');
     await registration.onProjectOpened('project-2');

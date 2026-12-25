@@ -1,11 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { hostPathFromNative, nativePathFromHost } from '@core/primitives/desktop-runtime/api';
-import {
-  fileKey,
-  fileRelativePath,
-  filesClientScope,
-  parentFilePaths,
-} from './files';
+import { fileKey, fileRelativePath, filesClientScope, parentFilePaths } from './files';
 
 describe('Files runtime client paths', () => {
   it('preserves a POSIX target root independently of the desktop path dialect', () => {

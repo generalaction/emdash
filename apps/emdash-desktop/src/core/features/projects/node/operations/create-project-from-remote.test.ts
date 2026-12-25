@@ -185,9 +185,7 @@ describe('createProjectFromRemote', () => {
   it('explains disabled credential prompts as missing Git authentication', async () => {
     const rawMessage =
       "fatal: could not read Username for 'https://github.com': terminal prompts disabled";
-    mocks.runLiveJob.mockResolvedValueOnce(
-      err({ type: 'auth_required', message: rawMessage })
-    );
+    mocks.runLiveJob.mockResolvedValueOnce(err({ type: 'auth_required', message: rawMessage }));
     const publish = vi.fn();
 
     const result = await createProjectFromRemote(

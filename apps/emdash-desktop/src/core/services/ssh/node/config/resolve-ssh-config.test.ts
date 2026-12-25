@@ -328,7 +328,6 @@ Host corp-dev
       ).resolves.toEqual(expected);
     }
   });
-
 });
 
 describe('createExecFileSshConfigRunner', () => {

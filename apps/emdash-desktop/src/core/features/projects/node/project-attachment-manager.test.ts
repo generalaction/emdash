@@ -1293,7 +1293,7 @@ function runtimeConnection(call: Connection['call']): Connection {
 function supervisedHostAvailability(scope: Scope, host: HostRef) {
   const peer = createFaultPeer();
   const driver = createSupervisorDriver(peer);
-    const availability = new HostAvailabilityService({
+  const availability = new HostAvailabilityService({
     scope,
     local: createWorkerHostAvailability({ scope, readiness: { prepare: async () => ok() } }),
     remote: () => ({

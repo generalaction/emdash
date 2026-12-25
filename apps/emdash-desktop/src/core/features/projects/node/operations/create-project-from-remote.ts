@@ -20,8 +20,8 @@ import {
 import { formatCloneErrorDetail } from '@core/features/source-control/api/git-error-messages';
 import { fileKeyForAbsolutePath, hostPathFromNative } from '@core/primitives/desktop-runtime/api';
 import type { Project } from '@core/primitives/projects/api';
-import { fsErrorMessage } from '@core/services/runtime-broker/node/files';
 import { runLiveJob } from '@core/primitives/wire/api/run-live-job';
+import { fsErrorMessage } from '@core/services/runtime-broker/node/files';
 import { getProjectByPath } from './getProjects';
 
 export type ProjectCreationPublisher = (projectId: string, state: ProjectCreationState) => void;

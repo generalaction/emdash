@@ -160,7 +160,8 @@ export function connectDirectTcp(options: DirectTcpOptions): DirectTcpConnection
     });
     // Concurrent sockets cannot share a fixed local port (EADDRINUSE), so with one the attempts
     // run one after another: the next starts only when the current one fails.
-    if (next < addresses.length && !localPort) timer = setTimeout(startNext, CONNECTION_ATTEMPT_DELAY_MS);
+    if (next < addresses.length && !localPort)
+      timer = setTimeout(startNext, CONNECTION_ATTEMPT_DELAY_MS);
   };
 
   const failureMessage = (): string => `connect to ${host} port ${port} failed: ${describe()}`;

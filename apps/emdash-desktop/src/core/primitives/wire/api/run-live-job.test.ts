@@ -1,5 +1,5 @@
-import { LiveJobFailedError } from '@emdash/wire/live';
 import { deferred } from '@emdash/shared/testing';
+import { LiveJobFailedError } from '@emdash/wire/live';
 import type { JobInput, LiveJobClientHandle, LiveJobEndpointDef } from '@emdash/wire/rpc';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { runLiveJob } from './run-live-job';
