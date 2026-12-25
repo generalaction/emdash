@@ -163,7 +163,7 @@ async function runLegacyPortExclusive(
       legacyPath,
       error: error instanceof Error ? error.message : String(error),
     });
-    return;
+    throw error;
   }
 
   const start = Date.now();
@@ -277,6 +277,7 @@ async function runLegacyPortExclusive(
     log.warn('legacy-port: aborted mid-run, will retry next launch', {
       error: error instanceof Error ? error.message : String(error),
     });
+    throw error;
   } finally {
     legacyDb.close();
   }
