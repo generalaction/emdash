@@ -3,14 +3,17 @@ import { getTaskComposition } from '@core/features/workbench/api/browser/task-co
 import { openModal } from '@core/manifests/browser/modal-api';
 import {
   copyTextToClipboard,
+  getHostClient,
   openExternal,
 } from '@core/primitives/desktop-host/browser/host-client';
+import { hostFileRefFromNativePath } from '@core/primitives/desktop-runtime/api';
 import { modalStore } from '@core/primitives/modals/react/modal-store';
 import { getNavigation } from '@core/primitives/navigation/browser/navigation-selectors';
 import { normalizeExternalHttpUrl } from './external-url';
 
 const HTTP_URL_PATTERN = /^https?:\/\//i;
 const MAILTO_URL_PATTERN = /^mailto:/i;
+const FILE_URL_PATTERN = /^file:/i;
 
 /** Returns a function that closes this confirmation if it is still open. */
 export function confirmOpenExternalLink(
@@ -21,6 +24,11 @@ export function confirmOpenExternalLink(
 
   if (MAILTO_URL_PATTERN.test(normalizedUrl)) {
     void Promise.resolve(openExternal(normalizedUrl)).catch((error) => onError?.(error));
+    return () => {};
+  }
+
+  if (FILE_URL_PATTERN.test(normalizedUrl)) {
+    void openLocalFileUrl(normalizedUrl, onError);
     return () => {};
   }
 
@@ -51,6 +59,21 @@ export function confirmOpenExternalLink(
   return () => {
     if (key !== undefined) modalStore.dismissEntry(key, 'passive');
   };
+}
+
+async function openLocalFileUrl(url: string, onError?: (error: unknown) => void): Promise<void> {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'file:' || (parsed.hostname && parsed.hostname !== 'localhost')) {
+      return;
+    }
+    const path = decodeURIComponent(parsed.pathname);
+    if (!path) return;
+    const result = await (await getHostClient()).openPath({ ref: hostFileRefFromNativePath(path) });
+    if (!result.success) onError?.(new Error(result.error));
+  } catch (error) {
+    onError?.(error);
+  }
 }
 
 async function copyExternalLink(url: string): Promise<boolean> {

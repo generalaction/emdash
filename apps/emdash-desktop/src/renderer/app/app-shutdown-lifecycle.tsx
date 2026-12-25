@@ -21,46 +21,17 @@ export function AppShutdownLifecycle() {
   const [showOverlay, setShowOverlay] = useState(false);
 
   const runQuitGuards = useCallback(
-    async (requestId: string, summary: ActiveSessionSummary): Promise<boolean> => {
-      // All dirty buffers — file tabs and editable diffs alike — live in the
-      // app-global OpenFileStore.
-      const dirtyCount = openFileStore.dirtyEntries().length;
-      let discardAfterConfirm = false;
-      if (dirtyCount > 0) {
-        const outcome = await openUnsavedChangesModal({ count: dirtyCount });
-        if (!outcome.success || activeRequestId.current !== requestId) return false;
-
-        try {
-          if (outcome.data === 'save-all') {
-            const allSaved = await openFileStore.saveAllDirty();
-            if (!allSaved) {
-              toast.error('Could not save all files', {
-                description: 'Resolve any file conflicts and try quitting again.',
-              });
-              return false;
-            }
-          } else {
-            discardAfterConfirm = true;
-          }
-        } catch (error) {
-          log.error('Failed to resolve unsaved files before quit:', error);
-          toast.error('Could not resolve unsaved files', {
-            description: 'Your changes were kept. Try quitting again.',
-          });
-          return false;
-        }
-      }
-
-      if (activeRequestId.current !== requestId) return false;
-      const confirmation = await openConfirmQuitModal({
-        title: 'Quit Emdash?',
-        description: describeShutdownImpact(summary),
-        confirmLabel: 'Quit',
-      });
-      if (!confirmation.success || activeRequestId.current !== requestId) return false;
-      if (discardAfterConfirm) openFileStore.discardAllDirty();
-      return true;
-    },
+    (requestId: string, summary: ActiveSessionSummary) =>
+      resolveQuitGuards({
+        requestId,
+        summary,
+        activeRequestId,
+        dirtyCount: openFileStore.dirtyEntries().length,
+        openUnsavedChangesModal,
+        saveAllDirty: () => openFileStore.saveAllDirty(),
+        discardAllDirty: () => openFileStore.discardAllDirty(),
+        openConfirmQuitModal,
+      }),
     [openConfirmQuitModal, openUnsavedChangesModal]
   );
 
@@ -138,6 +109,59 @@ export function AppShutdownLifecycle() {
   }, [shuttingDown]);
 
   return showOverlay ? <ShutdownOverlay /> : null;
+}
+
+type QuitModalOutcome<T> = { success: true; data: T } | { success: false };
+
+export async function resolveQuitGuards(args: {
+  requestId: string;
+  summary: ActiveSessionSummary;
+  activeRequestId: { current: string | null };
+  dirtyCount: number;
+  openUnsavedChangesModal(input: { count: number }): Promise<QuitModalOutcome<'save-all' | 'discard'>>;
+  saveAllDirty(): Promise<boolean>;
+  discardAllDirty(): void;
+  openConfirmQuitModal(input: {
+    title: string;
+    description: string;
+    confirmLabel: string;
+  }): Promise<QuitModalOutcome<unknown>>;
+}): Promise<boolean> {
+  let discardAfterConfirm = false;
+  if (args.dirtyCount > 0) {
+    const outcome = await args.openUnsavedChangesModal({ count: args.dirtyCount });
+    if (!outcome.success || args.activeRequestId.current !== args.requestId) return false;
+
+    try {
+      if (outcome.data === 'save-all') {
+        const allSaved = await args.saveAllDirty();
+        if (!allSaved) {
+          toast.error('Could not save all files', {
+            description: 'Resolve any file conflicts and try quitting again.',
+          });
+          return false;
+        }
+      } else {
+        discardAfterConfirm = true;
+      }
+    } catch (error) {
+      log.error('Failed to resolve unsaved files before quit:', error);
+      toast.error('Could not resolve unsaved files', {
+        description: 'Your changes were kept. Try quitting again.',
+      });
+      return false;
+    }
+  }
+
+  if (args.activeRequestId.current !== args.requestId) return false;
+  const confirmation = await args.openConfirmQuitModal({
+    title: 'Quit Emdash?',
+    description: describeShutdownImpact(args.summary),
+    confirmLabel: 'Quit',
+  });
+  if (!confirmation.success || args.activeRequestId.current !== args.requestId) return false;
+  if (discardAfterConfirm) args.discardAllDirty();
+  return true;
 }
 
 function ShutdownOverlay() {

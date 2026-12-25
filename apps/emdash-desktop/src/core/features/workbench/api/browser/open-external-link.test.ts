@@ -5,6 +5,7 @@ import { confirmOpenExternalLink } from './open-external-link';
 const mocks = vi.hoisted(() => ({
   clipboardWriteText: vi.fn(),
   getTaskComposition: vi.fn(),
+  getHostClient: vi.fn(),
   navigationRef: {
     viewId: 'home',
     params: {} as { projectId?: string; taskId?: string },
@@ -26,6 +27,7 @@ vi.mock('@emdash/ui/react/primitives', async (importOriginal) => ({
 
 vi.mock('@core/primitives/desktop-host/browser/host-client', () => ({
   copyTextToClipboard: mocks.clipboardWriteText,
+  getHostClient: mocks.getHostClient,
   openExternal: mocks.openExternal,
 }));
 
@@ -59,6 +61,7 @@ describe('confirmOpenExternalLink', () => {
       success: false,
       error: { type: 'modal_dismissed', reason: 'explicit' },
     });
+    mocks.getHostClient.mockResolvedValue({ openPath: vi.fn() });
   });
 
   it('copies the normalized link and reports success', async () => {
@@ -117,6 +120,17 @@ describe('confirmOpenExternalLink', () => {
     await vi.waitFor(() => {
       expect(mocks.openExternal).toHaveBeenCalledWith('mailto:team@example.com?subject=Hello');
     });
+    expect(mocks.openModal).not.toHaveBeenCalled();
+  });
+
+  it('opens local file links through the OS fallback', async () => {
+    const openPath = vi.fn().mockResolvedValue({ success: true });
+    mocks.getHostClient.mockResolvedValue({ openPath });
+
+    confirmOpenExternalLink('file:///tmp/report.md');
+
+    await vi.waitFor(() => expect(openPath).toHaveBeenCalledOnce());
+    expect(openPath.mock.calls[0]?.[0].ref.host.type).toBe('local');
     expect(mocks.openModal).not.toHaveBeenCalled();
   });
 

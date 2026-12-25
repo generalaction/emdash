@@ -2,10 +2,10 @@ import fc from 'fast-check';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Law: for every URL a page in the main window tries to open (window.open / target=_blank) or
-// navigate to, and for every main-window state (open, destroyed, absent), an http(s) URL outside
-// the renderer's own origin is kept out of the Electron window and handed on exactly once: to
-// the renderer's external-link prompt while the main window is alive, otherwise straight to the
-// system browser. Every other URL reaches neither the prompt nor the system browser.
+// navigate to, and for every main-window state (open, destroyed, absent), no new Electron window
+// is ever allowed. External http(s), mailto, and file URLs are handed on exactly once to the
+// renderer fallback while the main window is alive, otherwise straight to the system browser.
+// Every other URL reaches neither the prompt nor the system browser.
 //
 // Guards:
 // - a3a4e70d9b (#2515): with no live main window the request was only emitted to a renderer
@@ -78,11 +78,11 @@ describe('external link handlers', () => {
         mocks.emit.mockClear();
         mocks.mainWindow = state === 'absent' ? null : { isDestroyed: () => state === 'destroyed' };
         const handlers = registerOnFakeWindow(renderer);
-        const external = /^https?:\/\//i.test(target) && !sameOrigin(target, renderer);
+        const external = /^(?:https?:\/\/|mailto:|file:)/i.test(target) && !sameOrigin(target, renderer);
 
         if (via === 'window-open') {
           expect(handlers.windowOpen({ url: target })).toEqual({
-            action: external ? 'deny' : 'allow',
+            action: 'deny',
           });
         } else {
           const preventDefault = vi.fn();
