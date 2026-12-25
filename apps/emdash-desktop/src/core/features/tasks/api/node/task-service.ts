@@ -62,9 +62,7 @@ import { archiveTask } from '../../node/operations/archiveTask';
 import { createTask, resolveProjectPreservePatterns } from '../../node/operations/createTask';
 import {
   deleteTask,
-  type DeleteTaskInput,
   type TaskDeletionDependencies,
-  type TaskDeletionResult,
   WORKTREE_NOT_REMOVED,
 } from '../../node/operations/deleteTask';
 import { getDeletePreflight } from '../../node/operations/getDeletePreflight';
@@ -561,22 +559,6 @@ export class TaskService implements Hookable<TaskLifecycleHooks> {
 
   async getDeletePreflight(taskIds: string[]) {
     return getDeletePreflight(this.dependencies.db, this.dependencies.projects, taskIds);
-  }
-
-  /**
-   * The wire `delete` mutation's entry point: the plain task deletion (no kernel
-   * submit), surfacing the Result unchanged so duplicate/absence stays non-throwing.
-   */
-  async delete(input: DeleteTaskInput): Promise<TaskDeletionResult> {
-    const [row] = await this.dependencies.db
-      .select({ projectId: tasks.projectId })
-      .from(tasks)
-      .where(eq(tasks.id, input.taskId))
-      .limit(1);
-    const result = await deleteTask(this.dependencies.deletion, input);
-    const deleted = result.success || result.error.type === WORKTREE_NOT_REMOVED;
-    if (deleted && row) this.notifyTaskDeleted(input.taskId, row.projectId);
-    return result;
   }
 
   async deleteTask(projectId: string, taskId: string, options?: DeleteTaskOptions): Promise<void> {

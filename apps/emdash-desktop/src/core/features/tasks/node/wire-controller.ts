@@ -1,4 +1,4 @@
-import { err, ok } from '@emdash/shared';
+import { ok } from '@emdash/shared';
 import type { Scope } from '@emdash/shared/concurrency';
 import type { Contract, ContractImpl } from '@emdash/wire/rpc';
 import { expose, family, query } from '@emdash/wire/state';
@@ -151,18 +151,12 @@ export function createTasksWireController(options: {
       createTask: (input) => taskOperations.createTask(input),
       getDeletePreflight: ({ projectId, taskIds }) =>
         taskOperations.getDeletePreflight(projectId, taskIds),
-      deleteTask: ({ projectId, taskId, options }) =>
-        taskOperations.deleteTask(projectId, taskId, options),
       deleteTasks: ({ projectId, taskIds, options }) =>
         taskOperations.deleteTasks(projectId, taskIds, options),
       teardownTask: ({ projectId, taskId }) => taskOperations.teardownTask(projectId, taskId),
       generateTaskName: (input) => taskOperations.generateTaskName(input),
       taskList: taskListProvider,
       taskStats: taskStatsProvider,
-      delete: async (input) => {
-        const result = await options.service.delete(input);
-        return result.success ? ok({}) : err(result.error);
-      },
     },
     async dispose() {
       await taskListProvider.dispose();

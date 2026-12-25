@@ -1,7 +1,6 @@
 import type { Result } from '@emdash/shared';
 import {
   defineContract,
-  fallible,
   liveModel,
   liveState,
   mutation,
@@ -22,14 +21,6 @@ import {
   type TaskListData,
   type TaskStatsData,
 } from '@core/primitives/tasks/api';
-import { mutationAckSchema, mutationErrorSchema } from '@core/primitives/wire/api/mutations';
-
-export const deleteTaskInputSchema = z.object({
-  taskId: z.string(),
-  deleteWorktree: z.boolean().optional(),
-  deleteBranch: z.boolean().optional(),
-  deleteConversations: z.boolean().optional(),
-});
 
 const taskIdInputSchema = z.object({
   taskId: z.string(),
@@ -46,18 +37,8 @@ export const tasksWireContract = defineContract({
     input: z.object({ projectId: z.string(), taskIds: z.array(z.string()) }),
     output: z.custom<DeletePreflightResult>(),
   }),
-  // Deleting (`deleteTask`, `deleteTasks`, `delete`) and tearing down a task wait for host
-  // work with no fixed bound — teardown scripts, worktree removal — so they carry no call
-  // deadline. Main bounds the teardown itself.
-  deleteTask: procedure({
-    input: z.object({
-      projectId: z.string(),
-      taskId: z.string(),
-      options: z.custom<DeleteTaskOptions>().optional(),
-    }),
-    output: z.void(),
-    callTimeoutMs: 0,
-  }),
+  // Deleting and tearing down a task wait for host work with no fixed bound — teardown
+  // scripts, worktree removal — so they carry no call deadline. Main bounds the teardown itself.
   deleteTasks: procedure({
     input: z.object({
       projectId: z.string(),
@@ -131,12 +112,4 @@ export const tasksWireContract = defineContract({
       stats: liveState({ data: z.custom<TaskStatsData>() }),
     },
   }),
-  delete: fallible({
-    input: deleteTaskInputSchema,
-    data: mutationAckSchema,
-    error: mutationErrorSchema,
-    callTimeoutMs: 0,
-  }),
 });
-
-export type DeleteTaskInput = z.infer<typeof deleteTaskInputSchema>;

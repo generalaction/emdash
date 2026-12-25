@@ -187,14 +187,12 @@ function createTaskWire() {
   return createTestWire(tasksWireContract, {
     createTask: mocks.createTask,
     getDeletePreflight: vi.fn(),
-    deleteTask: vi.fn(),
     deleteTasks: (input: { projectId: string; taskIds: string[]; options?: unknown }) =>
       mocks.deleteTasks(input),
     teardownTask: mocks.teardownTask,
     generateTaskName: vi.fn(async () => 'Task'),
     taskList: taskListProvider,
     taskStats: taskStatsProvider,
-    delete: vi.fn(),
   } as never);
 }
 

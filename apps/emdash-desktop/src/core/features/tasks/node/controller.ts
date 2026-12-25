@@ -18,9 +18,6 @@ export function createTaskOperations(dependencies: {
     async getDeletePreflight(_projectId: string, taskIds: string[]) {
       return taskService.getDeletePreflight(taskIds);
     },
-    async deleteTask(projectId: string, taskId: string, options?: DeleteTaskOptions) {
-      return taskService.deleteTask(projectId, taskId, options);
-    },
     async deleteTasks(projectId: string, taskIds: string[], options?: DeleteTaskOptions) {
       return taskService.deleteTasks(projectId, taskIds, options);
     },
