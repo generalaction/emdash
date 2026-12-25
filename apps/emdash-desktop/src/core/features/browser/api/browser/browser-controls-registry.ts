@@ -20,10 +20,6 @@ class BrowserControlsRegistry {
   get(browserId: string): BrowserControls | undefined {
     return this.controls.get(browserId);
   }
-
-  clear(): void {
-    this.controls.clear();
-  }
 }
 
 export const browserControlsRegistry = new BrowserControlsRegistry();

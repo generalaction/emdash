@@ -14,8 +14,8 @@ export type Facet = { kind: 'buffer' } | { kind: 'disk' } | { kind: 'git'; ref: 
  * The small editor-framework-free interface each facet exposes to
  * OpenFileStore — the store's only view of facet content. All editing policy
  * (dirty, etag, conflict, save) is computed against this interface, never
- * against Monaco types. Ticket 06 provides the `MonacoFacetBinder`
- * implementation over ITextModel; tests use fakes.
+ * against Monaco types. `MonacoFacetBinder` is the implementation over
+ * ITextModel; tests use fakes.
  */
 export interface FacetHandle {
   /** Current full text of the facet. */
@@ -52,7 +52,7 @@ export type FacetDescriptor = Readonly<{
 
 /**
  * The seam through which OpenFileStore obtains facet handles. Registered once
- * at startup by the editor bootstrap (ticket 06 supplies the Monaco-backed
+ * at startup by the editor bootstrap (`MonacoFacetBinder` is the Monaco-backed
  * implementation). A rejected `createHandle` degrades the entry to an error
  * placeholder instead of wedging the stack (spec §7).
  */

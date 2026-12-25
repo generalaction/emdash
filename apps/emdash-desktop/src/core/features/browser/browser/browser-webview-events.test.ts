@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { browserDiagnosticsStore } from '@core/features/browser/api/browser/browser-diagnostics-store';
 import { browserSessionStore } from '@core/features/browser/api/browser/browser-session-store';
 import { bindBrowserWebviewEvents } from './browser-webview-events';
 import type { BrowserWebviewElement, BrowserWebviewEventMap } from './browser-webview-types';
@@ -59,6 +58,15 @@ function asWebview(fake: FakeBrowserWebview): BrowserWebviewElement {
   return fake as unknown as BrowserWebviewElement;
 }
 
+function createSession() {
+  return browserSessionStore.createSession({
+    browserId: 'browser-1',
+    projectId: 'project-1',
+    workspaceId: 'workspace-1',
+    taskId: 'task-1',
+  });
+}
+
 describe('bindBrowserWebviewEvents', () => {
   const disposers: (() => void)[] = [];
 
@@ -70,7 +78,6 @@ describe('bindBrowserWebviewEvents', () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
-    browserDiagnosticsStore.clear();
     browserSessionStore.clear();
   });
 
@@ -84,12 +91,7 @@ describe('bindBrowserWebviewEvents', () => {
   });
 
   it('updates browser session state from webview events', () => {
-    const session = browserSessionStore.createSession({
-      browserId: 'browser-1',
-      projectId: 'project-1',
-      workspaceId: 'workspace-1',
-      taskId: 'task-1',
-    });
+    const session = createSession();
     const webview = new FakeBrowserWebview();
     webview.url = 'https://example.com/';
     webview.titleText = 'Example';
@@ -127,12 +129,6 @@ describe('bindBrowserWebviewEvents', () => {
 
     webview.emit('page-title-updated', { title: 'Docs' });
     webview.emit('page-favicon-updated', { favicons: ['https://example.com/favicon.ico'] });
-    webview.emit('console-message', {
-      level: 3,
-      message: 'Unhandled error token=secret',
-      line: 42,
-      sourceId: 'https://example.com/app.js',
-    });
     expect(browserSessionStore.getSession(session.browserId)).toMatchObject({
       title: 'Docs',
       faviconUrl: 'https://example.com/favicon.ico',
@@ -155,31 +151,12 @@ describe('bindBrowserWebviewEvents', () => {
         url: 'https://missing.invalid/',
       },
     });
-    expect(browserDiagnosticsStore.entriesForBrowser(session.browserId)).toMatchObject([
-      {
-        level: 'error',
-        source: 'console',
-        message: 'Unhandled error token=[REDACTED]',
-        line: 42,
-      },
-      {
-        level: 'error',
-        source: 'navigation',
-        message: 'Name not resolved',
-        url: 'https://missing.invalid/',
-      },
-    ]);
   });
 
   it.each([false, true])(
     'only treats main-frame failures as page errors (isMainFrame: %s)',
     (isMainFrame) => {
-      const session = browserSessionStore.createSession({
-        browserId: 'browser-1',
-        projectId: 'project-1',
-        workspaceId: 'workspace-1',
-        taskId: 'task-1',
-      });
+      const session = createSession();
       const webview = new FakeBrowserWebview();
       webview.url = 'http://localhost:3000/';
       webview.titleText = 'Healthy parent';
@@ -214,28 +191,15 @@ describe('bindBrowserWebviewEvents', () => {
         isLoading: false,
         loadError,
       });
-      expect(browserDiagnosticsStore.entriesForBrowser(session.browserId)).toMatchObject([
-        {
-          level: 'error',
-          source: 'navigation',
-          message: 'ERR_CONNECTION_REFUSED',
-          url: 'http://localhost:3001/unavailable',
-        },
-      ]);
     }
   );
 
   it.each([false, true])('ignores cancelled loads (isMainFrame: %s)', (isMainFrame) => {
-    const session = browserSessionStore.createSession({
-      browserId: 'browser-1',
-      projectId: 'project-1',
-      workspaceId: 'workspace-1',
-      taskId: 'task-1',
-    });
+    const session = createSession();
     const webview = new FakeBrowserWebview();
     bindTrackedWebviewEvents(session.browserId, asWebview(webview));
     webview.emit('did-start-loading');
-    const beforeFailure = browserSessionStore.getSnapshot(session.browserId);
+    const beforeFailure = browserSessionStore.getSession(session.browserId);
 
     webview.emit('did-fail-load', {
       errorCode: -3,
@@ -244,17 +208,11 @@ describe('bindBrowserWebviewEvents', () => {
       isMainFrame,
     });
 
-    expect(browserSessionStore.getSnapshot(session.browserId)).toEqual(beforeFailure);
-    expect(browserDiagnosticsStore.entriesForBrowser(session.browserId)).toEqual([]);
+    expect(browserSessionStore.getSession(session.browserId)).toEqual(beforeFailure);
   });
 
   it('reapplies the session zoom after navigation commits', () => {
-    const session = browserSessionStore.createSession({
-      browserId: 'browser-1',
-      projectId: 'project-1',
-      workspaceId: 'workspace-1',
-      taskId: 'task-1',
-    });
+    const session = createSession();
     browserSessionStore.updateSession(session.browserId, { zoomFactor: 1.5 });
     const webview = new FakeBrowserWebview();
 
@@ -267,12 +225,7 @@ describe('bindBrowserWebviewEvents', () => {
   });
 
   it('removes listeners and pending history updates when disposed', async () => {
-    const session = browserSessionStore.createSession({
-      browserId: 'browser-1',
-      projectId: 'project-1',
-      workspaceId: 'workspace-1',
-      taskId: 'task-1',
-    });
+    const session = createSession();
     const webview = new FakeBrowserWebview();
     const dispose = bindTrackedWebviewEvents(session.browserId, asWebview(webview));
     webview.emit('dom-ready');
@@ -294,12 +247,7 @@ describe('bindBrowserWebviewEvents', () => {
   });
 
   it('does not read webview state before dom-ready', () => {
-    const session = browserSessionStore.createSession({
-      browserId: 'browser-1',
-      projectId: 'project-1',
-      workspaceId: 'workspace-1',
-      taskId: 'task-1',
-    });
+    const session = createSession();
     const webview = new FakeBrowserWebview();
     webview.getURL = () => {
       throw new Error('not ready');
@@ -315,33 +263,8 @@ describe('bindBrowserWebviewEvents', () => {
     });
   });
 
-  it('ignores Electron internal security warnings', () => {
-    const session = browserSessionStore.createSession({
-      browserId: 'browser-1',
-      projectId: 'project-1',
-      workspaceId: 'workspace-1',
-      taskId: 'task-1',
-    });
-    const webview = new FakeBrowserWebview();
-
-    bindTrackedWebviewEvents(session.browserId, asWebview(webview));
-    webview.emit('console-message', {
-      level: 2,
-      message: '%cElectron Security Warning (Insecure Content-Security-Policy) font-weight: bold;',
-      line: 1,
-      sourceId: 'node:electron/js2c/sandbox_bundle',
-    });
-
-    expect(browserDiagnosticsStore.entriesForBrowser(session.browserId)).toEqual([]);
-  });
-
   it('refreshes history state after navigation commits', async () => {
-    const session = browserSessionStore.createSession({
-      browserId: 'browser-1',
-      projectId: 'project-1',
-      workspaceId: 'workspace-1',
-      taskId: 'task-1',
-    });
+    const session = createSession();
     const webview = new FakeBrowserWebview();
     webview.url = 'https://example.com/';
 
@@ -361,12 +284,7 @@ describe('bindBrowserWebviewEvents', () => {
   });
 
   it('refreshes history state when Electron updates navigation entries after load events', async () => {
-    const session = browserSessionStore.createSession({
-      browserId: 'browser-1',
-      projectId: 'project-1',
-      workspaceId: 'workspace-1',
-      taskId: 'task-1',
-    });
+    const session = createSession();
     const webview = new FakeBrowserWebview();
     webview.url = 'https://example.com/';
 

@@ -314,7 +314,6 @@ describe('save-conflict prompts', () => {
     expect(toastError).toHaveBeenCalledExactlyOnceWith('Save failed', {
       description: reason,
     });
-    expect(store.isSaving).toBe(false);
     expect(answers.map((a) => a.path)).toEqual(['/repo/a.ts', '/repo/a.ts']);
     detach();
   });

@@ -84,20 +84,6 @@ export function isBrowsingDataKind(value: string): value is BrowsingDataKind {
   return value === 'all' || value === 'cookies' || value === 'siteData' || value === 'cache';
 }
 
-export type BrowserDiagnosticsLevel = 'info' | 'warning' | 'error';
-
-export type BrowserDiagnosticsEntry = {
-  id: string;
-  browserId: string;
-  level: BrowserDiagnosticsLevel;
-  source: 'console' | 'navigation' | 'network';
-  message: string;
-  url?: string;
-  line?: number;
-  column?: number;
-  timestamp: number;
-};
-
 export const BROWSER_DEFAULT_URL = 'about:blank';
 export const BROWSER_DEFAULT_SEARCH_URL = 'https://www.google.com/search';
 

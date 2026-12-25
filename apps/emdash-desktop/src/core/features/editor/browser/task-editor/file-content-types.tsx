@@ -1,14 +1,10 @@
 /**
  * FILE_CONTENT_TYPES — single source of truth for file rendering capabilities.
  *
- * Each entry declares:
- *   editable  — true when the file has a Monaco source view (text/csv/markdown/html/svg)
- *   Preview   — present when the file has a rendered preview component
- *
- * The FileContent container derives showSource / showPreview / canToggle from these
- * two flags plus FileTabResource.viewMode. Load-time states (loading, errors,
- * orphaned) are not kinds: they come from the tab's OpenFileStore entry and render
- * as FileStatusPlaceholder above this map.
+ * The FileContent container derives showSource / showPreview / canToggle from each
+ * entry's `editable` and `Preview` plus FileTabResource.viewMode. Load-time states
+ * (loading, errors, orphaned) are not kinds: they come from the tab's OpenFileStore
+ * entry and render as FileStatusPlaceholder above this map.
  */
 
 import { Spinner } from '@emdash/ui/react/primitives';
@@ -104,10 +100,7 @@ function BinaryPreview({ tab }: { tab: FileTabResource }) {
   return <BinaryRenderer file={tab} />;
 }
 
-export const FILE_CONTENT_TYPES: Record<
-  Exclude<ManagedFileKind, 'too-large'>,
-  FileContentTypeDef
-> = {
+export const FILE_CONTENT_TYPES: Record<ManagedFileKind, FileContentTypeDef> = {
   text: { editable: true },
   csv: { editable: true, Preview: CsvPreview },
   markdown: { editable: true, Preview: MarkdownPreview },

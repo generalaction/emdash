@@ -7,8 +7,6 @@ export type BrowserOperations = {
   registerSession(input: { browserId: string; partition: string }): BrowserActionResult;
   unregisterSession(browserId: string): BrowserActionResult;
   bindWebContents(input: { browserId: string; webContentsId: number }): BrowserActionResult;
-  setActiveBrowser(browserId: string | null): BrowserActionResult;
-  getActiveBrowser(): { browserId: string | null };
   openDevTools(browserId: string): BrowserActionResult;
   captureScreenshot(browserId: string): Promise<BrowserActionResult>;
   clearData(browserId: string, kind: BrowserDataClearKind): Promise<BrowserActionResult>;
@@ -23,8 +21,6 @@ export function createBrowserWireController(browserOperations: BrowserOperations
     registerSession: (input) => browserOperations.registerSession(input),
     unregisterSession: ({ browserId }) => browserOperations.unregisterSession(browserId),
     bindWebContents: (input) => browserOperations.bindWebContents(input),
-    setActiveBrowser: ({ browserId }) => browserOperations.setActiveBrowser(browserId),
-    getActiveBrowser: () => browserOperations.getActiveBrowser(),
     openDevTools: ({ browserId }) => browserOperations.openDevTools(browserId),
     captureScreenshot: ({ browserId }) => browserOperations.captureScreenshot(browserId),
     clearData: ({ browserId, kind }) => browserOperations.clearData(browserId, kind),

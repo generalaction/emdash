@@ -1,10 +1,5 @@
 import { hostRef, LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
-import {
-  encodeResourceUri,
-  hostFileRef,
-  parseAbsolute,
-  type HostAbsolutePath,
-} from '@emdash/core/primitives/path/api';
+import { encodeResourceUri, hostFileRef } from '@emdash/core/primitives/path/api';
 import type { RuntimeResolveError } from '@emdash/core/services/runtime-broker/api';
 import { err, ok } from '@emdash/shared';
 import { createScope } from '@emdash/shared/concurrency';
@@ -12,6 +7,7 @@ import type { LiveSource } from '@emdash/wire/rpc';
 import { encodeTopic, isDownloadFileOpenResult, WireError } from '@emdash/wire/rpc';
 import { cell, flushStateTurn, snapshot } from '@emdash/wire/state';
 import { describe, expect, it, vi } from 'vitest';
+import { hostPathFromNative } from '@core/primitives/desktop-runtime/api';
 import { filesWireContract } from '../api';
 import { createFilesWireController, gitContentModel, mirrorGitContent } from './wire-controller';
 
@@ -27,13 +23,13 @@ describe('createFilesWireController', () => {
       controller.call('fs.exists', { uri: uriFor(LOCAL_HOST_REF, '/repo/a.txt') })
     ).resolves.toEqual(ok({ exists: true }));
     expect(client).toHaveBeenLastCalledWith(LOCAL_HOST_REF);
-    expect(exists).toHaveBeenLastCalledWith({ path: absolute('/repo/a.txt') }, {});
+    expect(exists).toHaveBeenLastCalledWith({ path: hostPathFromNative('/repo/a.txt') }, {});
 
     await expect(
       controller.call('fs.exists', { uri: uriFor(remoteHost, '/home/dev/b.txt') })
     ).resolves.toEqual(ok({ exists: true }));
     expect(client).toHaveBeenLastCalledWith(remoteHost);
-    expect(exists).toHaveBeenLastCalledWith({ path: absolute('/home/dev/b.txt') }, {});
+    expect(exists).toHaveBeenLastCalledWith({ path: hostPathFromNative('/home/dev/b.txt') }, {});
   });
 
   it('resolves the decoded host for each attached content state', async () => {
@@ -47,7 +43,10 @@ describe('createFilesWireController', () => {
     const lease = controller.acquireLive(topic);
     await expect(lease?.ready()).resolves.toBe(source);
     expect(client).toHaveBeenCalledWith(remoteHost);
-    expect(state).toHaveBeenCalledWith({ path: absolute('/home/dev/README.md') }, 'content');
+    expect(state).toHaveBeenCalledWith(
+      { path: hostPathFromNative('/home/dev/README.md') },
+      'content'
+    );
 
     await lease?.release();
   });
@@ -64,7 +63,7 @@ describe('createFilesWireController', () => {
     await expect(lease?.ready()).resolves.toBe(source);
     expect(client).toHaveBeenCalledWith(remoteHost);
     expect(state).toHaveBeenCalledWith(
-      { root: absolute('/home/dev/project'), path: 'src' },
+      { root: hostPathFromNative('/home/dev/project'), path: 'src' },
       'listing'
     );
 
@@ -85,7 +84,7 @@ describe('createFilesWireController', () => {
         uri: uriFor(LOCAL_HOST_REF, '/repo/new-dir'),
       })
     ).resolves.toEqual(ok(undefined));
-    expect(createDirectory).toHaveBeenCalledWith({ path: absolute('/repo/new-dir') }, {});
+    expect(createDirectory).toHaveBeenCalledWith({ path: hostPathFromNative('/repo/new-dir') }, {});
 
     await expect(
       controller.call('fs.delete', {
@@ -94,7 +93,7 @@ describe('createFilesWireController', () => {
       })
     ).resolves.toEqual(ok(undefined));
     expect(deleteEntry).toHaveBeenCalledWith(
-      { path: absolute('/repo/new-dir'), recursive: true },
+      { path: hostPathFromNative('/repo/new-dir'), recursive: true },
       {}
     );
 
@@ -105,7 +104,7 @@ describe('createFilesWireController', () => {
       })
     ).resolves.toEqual(ok(undefined));
     expect(rename).toHaveBeenCalledWith(
-      { from: absolute('/repo/a.txt'), to: absolute('/repo/b.txt') },
+      { from: hostPathFromNative('/repo/a.txt'), to: hostPathFromNative('/repo/b.txt') },
       {}
     );
   });
@@ -136,9 +135,12 @@ describe('createFilesWireController', () => {
 
     expect(isDownloadFileOpenResult(result)).toBe(true);
     if (!isDownloadFileOpenResult(result)) throw new Error('Expected a download source');
-    for await (const _chunk of result.data.source as AsyncIterable<Uint8Array>) {
-      // Consume the source.
+    const received: number[] = [];
+    for await (const chunk of result.data.source as AsyncIterable<Uint8Array>) {
+      received.push(...chunk);
     }
+    expect(received).toEqual([1, 2, 3]);
+    expect(result.data.meta).toMatchObject({ name: 'image.png', mimeType: 'image/png' });
   });
 
   it('rejects content writes for git-ref sources without resolving any runtime', async () => {
@@ -186,14 +188,8 @@ describe('createFilesWireController', () => {
   });
 });
 
-function absolute(path: string): HostAbsolutePath {
-  const parsed = parseAbsolute(path, { profile: { style: 'posix' } });
-  if (!parsed.success) throw new Error(parsed.error.message);
-  return parsed.data;
-}
-
 function uriFor(host: Parameters<typeof hostFileRef>[0], path: string) {
-  return encodeResourceUri(hostFileRef(host, absolute(path)));
+  return encodeResourceUri(hostFileRef(host, hostPathFromNative(path)));
 }
 
 function liveSource(data: unknown): LiveSource {

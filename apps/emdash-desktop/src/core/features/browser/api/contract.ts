@@ -23,14 +23,6 @@ export const browserContract = defineContract({
     input: z.object({ browserId: z.string(), webContentsId: z.number() }),
     output: z.custom<BrowserActionResult>(),
   }),
-  setActiveBrowser: procedure({
-    input: z.object({ browserId: z.string().nullable() }),
-    output: z.custom<BrowserActionResult>(),
-  }),
-  getActiveBrowser: procedure({
-    input: z.void(),
-    output: z.object({ browserId: z.string().nullable() }),
-  }),
   openDevTools: procedure({
     input: z.object({ browserId: z.string() }),
     output: z.custom<BrowserActionResult>(),

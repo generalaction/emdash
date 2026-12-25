@@ -124,7 +124,6 @@ describe('BrowserWebContentsRegistry', () => {
 
     expect(registry.openDevTools('browser-1')).toBe(true);
     expect(first.openDevTools).toHaveBeenCalled();
-    expect(registry.getActiveBrowser()).toBe('browser-2');
   });
 
   it('rejects binding for unknown browsers, unattached or already-bound webContents', () => {
@@ -235,11 +234,9 @@ describe('BrowserWebContentsRegistry', () => {
     const webContents = fakeWebContents();
     registry.handleWebviewAttached(webContents);
     registry.bindWebContents('browser-1', webContents);
-    expect(registry.getActiveBrowser()).toBe('browser-1');
 
     webContents.destroy();
 
-    expect(registry.getActiveBrowser()).toBeNull();
     expect(registry.openDevTools('browser-1')).toBe(false);
   });
 

@@ -36,15 +36,10 @@ export type RevealFileRequest =
  * Manages file persistence (save, conflict resolution) and sidebar navigation state.
  *
  * Content state lives in the app-global OpenFileStore; file tabs hold the
- * leases. This store focuses on save commands, conflict resolution, buffer
- * restore after a crash, and the sidebar file tree.
+ * leases. This store focuses on save commands, conflict resolution, and the
+ * sidebar file tree.
  */
 export class EditorViewStore {
-  isSaving = false;
-  /**
-   * Workspace-absolute path of a file with a conflict pending resolution.
-   * EditorProvider watches this via a MobX reaction and shows the conflict modal.
-   */
   /** Files whose save hit a disk conflict, asked about one at a time in this order. */
   pendingConflictPaths: string[] = [];
   private conflictPrompt: { stop: () => void; users: number } | null = null;
@@ -87,7 +82,6 @@ export class EditorViewStore {
     this.revealScope = createScope({ label: `editor-view:${workspaceId}:reveal` });
 
     makeObservable<EditorViewStore, 'treeHandle'>(this, {
-      isSaving: observable,
       pendingConflictPaths: observable,
       fileSearchFocusRequest: observable,
       revealFileRequest: observable.struct,
@@ -290,9 +284,6 @@ export class EditorViewStore {
       return;
     }
 
-    runInAction(() => {
-      this.isSaving = true;
-    });
     try {
       const result = await openFileStore.save(entry);
       if (!result.success) {
@@ -305,10 +296,6 @@ export class EditorViewStore {
       }
     } catch (error) {
       log.error('[EditorViewStore] Error saving file:', error);
-    } finally {
-      runInAction(() => {
-        this.isSaving = false;
-      });
     }
   }
 
@@ -333,9 +320,6 @@ export class EditorViewStore {
     if (accept) {
       openFileStore.reloadFromDisk(entry);
     } else {
-      runInAction(() => {
-        this.isSaving = true;
-      });
       try {
         const result = await openFileStore.save(entry, { overwrite: true });
         if (!result.success) {
@@ -348,10 +332,6 @@ export class EditorViewStore {
       } catch (error) {
         log.error('[EditorViewStore] Error overwriting file:', error);
         this.keepUnresolvedConflict(path);
-      } finally {
-        runInAction(() => {
-          this.isSaving = false;
-        });
       }
     }
   }

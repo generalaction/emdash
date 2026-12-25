@@ -16,6 +16,5 @@ export function createEditorWireController(options: CreateEditorWireControllerOp
     getBuffer: ({ uri }) => options.editorBuffer.getBuffer(uri),
     retryFailedClears: () => options.editorBuffer.retryFailedClears(),
     clearBuffer: ({ uri }) => options.editorBuffer.clearBuffer(uri),
-    listBuffers: ({ root }) => options.editorBuffer.listBuffers(root),
   });
 }

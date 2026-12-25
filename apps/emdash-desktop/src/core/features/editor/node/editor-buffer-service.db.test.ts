@@ -58,10 +58,10 @@ describe('EditorBufferService', () => {
     await service.saveBuffer(uri, 'first');
     await service.saveBuffer(uri, 'second');
 
-    await expect(service.listBuffers()).resolves.toEqual([{ uri, content: 'second' }]);
+    await expect(service.getBuffer(uri)).resolves.toEqual({ content: 'second' });
 
     await service.clearBuffer(uri);
-    await expect(service.listBuffers()).resolves.toEqual([]);
+    await expect(service.getBuffer(uri)).resolves.toBeNull();
   });
 
   it('returns one buffer with the disk version its edit started from', async () => {
@@ -88,48 +88,9 @@ describe('EditorBufferService', () => {
 
     await service.clearBuffersUnder(uriFor('/repo'));
 
-    const left = await service.listBuffers();
-    expect(left.map((buffer) => buffer.uri).sort()).toEqual([sibling, remote].sort());
-  });
-
-  it('lists buffers under a root ResourceUri prefix only', async () => {
-    const inside = uriFor('/repo/src/index.ts');
-    const nested = uriFor('/repo/docs/notes/readme.md');
-    const sibling = uriFor('/repo-other/src/index.ts');
-    const outside = uriFor('/elsewhere/file.txt');
-    await service.saveBuffer(inside, 'a');
-    await service.saveBuffer(nested, 'b');
-    await service.saveBuffer(sibling, 'c');
-    await service.saveBuffer(outside, 'd');
-
-    const buffers = await service.listBuffers(uriFor('/repo'));
-
-    expect(buffers.map((buffer) => buffer.uri).sort()).toEqual([nested, inside].sort());
-  });
-
-  it('scopes root queries to the root host', async () => {
-    const local = uriFor('/repo/file.ts');
-    const remote = uriFor('/repo/file.ts', REMOTE_HOST);
-    await service.saveBuffer(local, 'local');
-    await service.saveBuffer(remote, 'remote');
-
-    await expect(service.listBuffers(uriFor('/repo'))).resolves.toEqual([
-      { uri: local, content: 'local' },
-    ]);
-    await expect(service.listBuffers(uriFor('/repo', REMOTE_HOST))).resolves.toEqual([
-      { uri: remote, content: 'remote' },
-    ]);
-  });
-
-  it('enumerates buffers outside any root via the unscoped listing', async () => {
-    const external = uriFor('/tmp/scratch.md');
-    const remote = uriFor('/home/user/notes.md', REMOTE_HOST);
-    await service.saveBuffer(external, 'scratch');
-    await service.saveBuffer(remote, 'notes');
-
-    const buffers = await service.listBuffers();
-
-    expect(buffers.map((buffer) => buffer.uri).sort()).toEqual([external, remote].sort());
+    await expect(service.getBuffer(inside)).resolves.toBeNull();
+    await expect(service.getBuffer(sibling)).resolves.toEqual({ content: 'b' });
+    await expect(service.getBuffer(remote)).resolves.toEqual({ content: 'c' });
   });
 
   it('treats percent-encoded characters literally in prefix matching', async () => {
@@ -138,9 +99,10 @@ describe('EditorBufferService', () => {
     await service.saveBuffer(spaced, 'spaced');
     await service.saveBuffer(decoy, 'decoy');
 
-    await expect(service.listBuffers(uriFor('/repo dir'))).resolves.toEqual([
-      { uri: spaced, content: 'spaced' },
-    ]);
+    await service.clearBuffersUnder(uriFor('/repo dir'));
+
+    await expect(service.getBuffer(spaced)).resolves.toBeNull();
+    await expect(service.getBuffer(decoy)).resolves.toEqual({ content: 'decoy' });
   });
 
   it('prunes stale buffers', async () => {
@@ -159,7 +121,8 @@ describe('EditorBufferService', () => {
 
     await service.pruneStale();
 
-    await expect(service.listBuffers()).resolves.toEqual([{ uri: fresh, content: 'fresh' }]);
+    await expect(service.getBuffer(fresh)).resolves.toEqual({ content: 'fresh' });
+    await expect(service.getBuffer(stale)).resolves.toBeNull();
   });
 
   describe('a store that cannot be opened never stops the app', () => {
@@ -352,7 +315,8 @@ describe('EditorBufferService', () => {
   });
 
   it('drops and recreates the store on a user_version mismatch', async () => {
-    await service.saveBuffer(uriFor('/repo/file.ts'), 'dirty');
+    const uri = uriFor('/repo/file.ts');
+    await service.saveBuffer(uri, 'dirty');
     service.dispose();
 
     const tamper = editorBufferSqliteStore.open(databasePath);
@@ -360,9 +324,8 @@ describe('EditorBufferService', () => {
     tamper.close();
     service = createEditorBufferService({ databasePath });
 
-    await expect(service.listBuffers()).resolves.toEqual([]);
-    const uri = uriFor('/repo/file.ts');
+    await expect(service.getBuffer(uri)).resolves.toBeNull();
     await service.saveBuffer(uri, 'fresh start');
-    await expect(service.listBuffers()).resolves.toEqual([{ uri, content: 'fresh start' }]);
+    await expect(service.getBuffer(uri)).resolves.toEqual({ content: 'fresh start' });
   });
 });

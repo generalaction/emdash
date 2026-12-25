@@ -77,15 +77,6 @@ export function createWorkspaceResourceReader(
   };
 
   return {
-    readText: (filePath: string, signal?: AbortSignal) =>
-      orNull(async () => {
-        const ref = await containedRef(filePath, signal);
-        if (!ref || signal?.aborted) return null;
-        const result = await (
-          await getFilesClient()
-        ).fs.readText({ uri: encodeResourceUri(ref) }, { signal });
-        return result.success ? result.data.content : null;
-      }),
     readTextResource: async (
       filePath: string,
       options: WorkspaceReadTextOptions = {}

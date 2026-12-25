@@ -162,23 +162,9 @@ describe('file tree utils', () => {
       'src/components/ui/button.tsx',
       'src/components/ui/card.tsx',
     ]);
+    expect(rows[0].chain.map((n) => n.name)).toEqual(['src', 'components', 'ui']);
     expect(rows[1].renderDepth).toBe(1);
     expect(rows[2].renderDepth).toBe(1);
-  });
-
-  it('stops fusing at a directory with file children', () => {
-    const a = makeNode('a', 'directory');
-    const b = makeNode('a/b', 'directory');
-    const c = makeNode('a/b/c', 'directory');
-    attach(c, makeNode('a/b/c/file.ts', 'file'));
-    attach(b, c);
-    attach(a, b);
-
-    const rows = buildNestedVisibleRows([a], new Set(['a/b/c']));
-
-    expect(rows[0].chain.map((n) => n.name)).toEqual(['a', 'b', 'c']);
-    expect(rows[0].node.path).toBe('a/b/c');
-    expect(rows[1].node.path).toBe('a/b/c/file.ts');
   });
 
   it('expands a fused chain when an intermediate segment is in expandedPaths', () => {

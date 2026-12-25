@@ -1,15 +1,13 @@
 import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
-import { parseNativeAbsolute } from '@emdash/core/primitives/path/api';
 import { RuntimeBroker } from '@emdash/core/services/runtime-broker/api';
 import { ok } from '@emdash/shared';
 import { createTestWire } from '@emdash/wire/testing';
 import { describe, expect, it, vi } from 'vitest';
+import { hostPathFromNative } from '@core/primitives/desktop-runtime/api';
 import { editorLspContract } from '../api/lsp-contract';
 import { createEditorLspImpl } from './lsp-controller';
 
-const parsed = parseNativeAbsolute('/worktree');
-if (!parsed.success) throw new Error('invalid test path');
-const root = parsed.data;
+const root = hostPathFromNative('/worktree');
 
 describe('editor language services routing', () => {
   it.each(['definition', 'typeDefinition', 'references'] as const)(

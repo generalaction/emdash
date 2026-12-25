@@ -64,7 +64,6 @@ export class BrowserWebContentsRegistry {
   private readonly webContentsByBrowserId = new Map<string, WebContents>();
   private readonly browserIdByWebContentsId = new Map<number, string>();
   private readonly pendingWebContentsIds = new Set<number>();
-  private activeBrowserId: string | null = null;
   private browserShortcuts = buildBrowserClaims();
 
   registerSession(input: RegisteredBrowserSession): void {
@@ -78,9 +77,6 @@ export class BrowserWebContentsRegistry {
     }
     this.sessionsByBrowserId.delete(browserId);
     this.webContentsByBrowserId.delete(browserId);
-    if (this.activeBrowserId === browserId) {
-      this.activeBrowserId = null;
-    }
   }
 
   setKeyboardSettings(keyboard: AppSettings['keyboard']): void {
@@ -120,9 +116,6 @@ export class BrowserWebContentsRegistry {
       if (this.webContentsByBrowserId.get(boundBrowserId) === webContents) {
         this.webContentsByBrowserId.delete(boundBrowserId);
       }
-      if (this.activeBrowserId === boundBrowserId) {
-        this.activeBrowserId = null;
-      }
     });
 
     return true;
@@ -145,17 +138,7 @@ export class BrowserWebContentsRegistry {
     }
     this.webContentsByBrowserId.set(browserId, webContents);
     this.browserIdByWebContentsId.set(webContents.id, browserId);
-    this.activeBrowserId = browserId;
     return true;
-  }
-
-  setActiveBrowser(browserId: string | null): void {
-    if (browserId !== null && !this.sessionsByBrowserId.has(browserId)) return;
-    this.activeBrowserId = browserId;
-  }
-
-  getActiveBrowser(): string | null {
-    return this.activeBrowserId;
   }
 
   openDevTools(browserId: string): boolean {

@@ -79,7 +79,7 @@ export class FileTabResource implements TabResource {
   readonly path: string;
   readonly displayPath: string;
   readonly inWorkspace: boolean;
-  readonly fileKind: Exclude<ManagedFileKind, 'too-large'>;
+  readonly fileKind: ManagedFileKind;
   readonly ref: HostFileRef | null;
 
   viewMode: FileViewMode;
@@ -128,10 +128,6 @@ export class FileTabResource implements TabResource {
     this.dirtyReaction = null;
     for (const lease of this.leases) lease.release();
     this.leases = [];
-  }
-
-  onActivate?(): void {
-    // No-op; file tabs don't need activation side-effects.
   }
 
   /** True for text-backed files whose content lives in OpenFileStore. */
