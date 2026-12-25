@@ -1,3 +1,4 @@
+import { toast } from '@emdash/ui/react/primitives';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getPromptLibraryClient } from '@core/features/library/api/browser/client';
 import { type PromptLibraryPrompt } from '@core/primitives/prompt-library/api';

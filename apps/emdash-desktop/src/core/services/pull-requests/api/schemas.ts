@@ -53,6 +53,10 @@ export const repositoryListInputSchema = z.object({
   repositoryUrls: z.array(z.string()).min(1),
 });
 
+export const branchPullRequestsInputSchema = repositoryInputSchema.extend({
+  branch: z.string(),
+});
+
 export const headPullRequestsInputSchema = repositoryInputSchema.extend({
   headRepositoryUrl: z.string(),
   headRefName: z.string(),
