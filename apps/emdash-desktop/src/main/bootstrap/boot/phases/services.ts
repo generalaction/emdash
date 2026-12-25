@@ -226,8 +226,6 @@ export async function bootServices(
   });
   const getMementosRuntimeClient = async () => clients.mementos;
   const getPullRequestsRuntimeClient = async () => clients.pullRequests;
-  const getTerminalsRuntimeClient = async () => clients.terminals;
-  const getTuiAgentsRuntimeClient = async () => clients.tuiAgents;
   previewServerService.attachSshRuntime({
     getConnectionState: (connectionId) =>
       infrastructure.ssh.manager.getConnectionState(connectionId),
@@ -401,14 +399,19 @@ export async function bootServices(
       tuiConversationDependencies
     );
   const workspaceCreations = new WorkspaceCreations();
+  const getHostRuntimeClient = async (host: HostRef) => {
+    const runtime = await runtimes.client(host);
+    if (!runtime.success) throw new Error(runtime.error.message);
+    return runtime.data;
+  };
   const sessionCleanupDependencies: SessionCleanupDependencies = {
-    getAcpRuntimeClient: async () => clients.acp,
+    getAcpRuntimeClient: async (host) => (await getHostRuntimeClient(host)).acp,
     getProjectTerminals: (projectId: string) => {
       const attached = projectManager.requireAttached(projectId);
       return attached.success ? attached.data.terminals : undefined;
     },
-    getTerminalsRuntimeClient,
-    getTuiAgentsRuntimeClient,
+    getTerminalsRuntimeClient: async (host) => (await getHostRuntimeClient(host)).terminals,
+    getTuiAgentsRuntimeClient: async (host) => (await getHostRuntimeClient(host)).tuiAgents,
   };
   const lifecycleSessions: TaskSessionCleanup = {
     resolve: (database, scope, context) =>
