@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useImportGitHubCliAccounts } from '@core/features/github/api/browser/use-github-auth';
 import type { IntegrationAuthUiProps } from '@core/features/integrations/api/browser/integration-auth-ui';
 import { StandardIntegrationAuth } from '@core/features/integrations/contributions/browser/standard-integration-auth';
+import { log } from '@core/primitives/logging/browser/logger';
 
 export function GitHubIntegrationAuth(props: IntegrationAuthUiProps) {
   const { toast } = useToast();
@@ -34,6 +35,13 @@ export function GitHubIntegrationAuth(props: IntegrationAuthUiProps) {
             : `${result.importedAccountIds.length} accounts are available in Emdash.`,
       });
       onSuccess();
+    } catch (error) {
+      log.error('GitHub CLI account import failed', { error });
+      setCliError(
+        error instanceof Error && error.message
+          ? error.message
+          : 'Failed to import GitHub CLI accounts'
+      );
     } finally {
       setCliLoading(false);
     }
