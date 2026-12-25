@@ -81,7 +81,7 @@ export class ReplicaJob<Def extends LiveJobEndpointDef = LiveJobEndpointDef> imp
     });
     this.result = this.client.result;
     const firstSnapshot = handle.snapshot();
-    // A failed first snapshot leaves the follower to resync on the next update, as before.
+    // A failed first snapshot leaves the follower to resync on the next update.
     void firstSnapshot.catch((error: unknown) => {
       if (this.disposed) return;
       // Too large to transfer: its result never will be either.

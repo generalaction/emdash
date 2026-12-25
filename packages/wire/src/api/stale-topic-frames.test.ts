@@ -778,7 +778,6 @@ describe('topic attachment compatibility', () => {
 });
 
 describe('no regression: detach ordering', () => {
-  // These guard existing detach behaviour, not the stale-frame fix.
   it('preserves B when A is detached before a held attach for B', async () => {
     const h = harness();
     try {

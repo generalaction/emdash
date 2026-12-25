@@ -447,7 +447,7 @@ describe('serve over a stream with backpressure', () => {
     return await pending;
   }
 
-  it('a create result never reaches the client before an older record update (review)', async () => {
+  it('a create result never reaches the client before an older record update', async () => {
     const h = mixed();
     const seen: number[] = [];
     await attached(h, 'log:0', () => {});
@@ -536,7 +536,7 @@ describe('serve over a stream with backpressure', () => {
     stop();
   });
 
-  it('a non-retrying error on a backed-up log is delivered once; its queued updates are not (review)', async () => {
+  it('a non-retrying error on a backed-up log is delivered once; its queued updates are not', async () => {
     const log = new LiveLogSource({ generation: 1 });
     let fail: ((error: unknown, context: { retrying: boolean }) => void) | undefined;
     const source: LiveSource = {

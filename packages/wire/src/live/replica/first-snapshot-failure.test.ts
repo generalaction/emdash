@@ -15,7 +15,7 @@ import { ReplicaLog } from './log';
 import { ReplicaState } from './state';
 
 // #3498: a replica whose own first snapshot fails while its attach succeeds is never seeded by its
-// owner. It must still end current through a resync, as on main: started by the next update, or at
+// owner. It must still end current through a resync: started by the next update, or at
 // once if updates were already held when the snapshot failed. Its `ready` still rejects.
 
 const api = defineContract({

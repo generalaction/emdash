@@ -49,7 +49,7 @@ export class ReplicaLog implements LiveSource {
       topic: handle.topic,
     });
     const firstSnapshot = handle.snapshot();
-    // A failed first snapshot leaves the follower to resync on the next update, as before.
+    // A failed first snapshot leaves the follower to resync on the next update.
     void firstSnapshot.catch(() => {
       if (!this.disposed) this.client.seedFailed();
     });

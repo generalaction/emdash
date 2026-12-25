@@ -15,8 +15,7 @@ import { expose } from './expose';
  * always settles, and the exposed state then shows the cell's final value, whether a client held it
  * during the mutation (warm) or acquires it only afterwards (cold).
  *
- * Derived exposures are left out: they violate this law (EXPOSE-ACK, a live bug kept in
- * `expose-coalesced-ack.counterexample.test.ts` on branch invariants/1).
+ * Derived exposures are left out: they violate this law (EXPOSE-ACK, a live bug).
  *
  * Not covered: derived, query and family exposures, the `diff` publish mode, and the cursor a
  * mutation returns. A mutation that settles with the previous publication's cursor passes.
