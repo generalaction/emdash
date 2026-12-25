@@ -18,18 +18,12 @@ export {
   automationTuiAgentConfigSchema,
   automationWorkspaceConfigSchema,
   automationWorktreeConfigSchema,
-  type AutomationAcpAgentConfig,
   type AutomationAgentConfig,
   type AutomationDeployment,
-  type AutomationDirectoryConfig,
-  type AutomationGitBranchRef,
-  type AutomationGitRemote,
   type AutomationId,
   type AutomationRunConfigSnapshot,
   type AutomationSchedule,
-  type AutomationTuiAgentConfig,
   type AutomationWorkspaceConfig,
-  type AutomationWorktreeConfig,
 } from './deployment';
 export {
   cancelRunErrorSchema,

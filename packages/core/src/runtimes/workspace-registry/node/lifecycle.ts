@@ -27,7 +27,6 @@ export const LIFECYCLE_STEP_ORDER: readonly WorkspaceLifecycleStepId[] = [
 
 /** The steps the runtime replays when left pending/running (restart, next activation). */
 export const BACKGROUND_STEP_IDS = ['copy-artifacts', 'push-branch', 'fetch-refs'] as const;
-export type BackgroundStepId = (typeof BACKGROUND_STEP_IDS)[number];
 
 /** Activation-script steps: reset wholesale at each activation, never accumulated. */
 export const SCRIPT_STEP_IDS: ReadonlySet<WorkspaceLifecycleStepId> = new Set([

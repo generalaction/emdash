@@ -11,8 +11,6 @@ export type ScriptKind = z.infer<typeof scriptKindSchema>;
  */
 export const scriptProvenanceSchema = z.enum(['activation', 'manual', 'retry']);
 
-export type ScriptProvenance = z.infer<typeof scriptProvenanceSchema>;
-
 /** Terminal outcomes are distinct: timed-out is not failed, cancelled is not failed. */
 export const scriptRunStatusSchema = z.enum([
   'running',
@@ -21,8 +19,6 @@ export const scriptRunStatusSchema = z.enum([
   'timed-out',
   'cancelled',
 ]);
-
-export type ScriptRunStatus = z.infer<typeof scriptRunStatusSchema>;
 
 /**
  * Workspace facts the env builder derives `EMDASH_*` variables from. Callers pass
@@ -106,19 +102,14 @@ export const scriptsScopeInputSchema = z.object({
   workspacePath: z.string().min(1),
 });
 
-export const waitScriptRunInputSchema = z.object({
-  workspacePath: z.string().min(1),
-  script: scriptKindSchema,
+export const waitScriptRunInputSchema = scriptRunKeySchema.extend({
   /** When set, waits for that specific run; a different current run resolves immediately. */
   runId: z.string().min(1).optional(),
 });
 
 export type WaitScriptRunInput = z.infer<typeof waitScriptRunInputSchema>;
 
-export const stopScriptRunInputSchema = z.object({
-  workspacePath: z.string().min(1),
-  script: scriptKindSchema,
-});
+export const stopScriptRunInputSchema = scriptRunKeySchema;
 
 export type StopScriptRunInput = z.infer<typeof stopScriptRunInputSchema>;
 

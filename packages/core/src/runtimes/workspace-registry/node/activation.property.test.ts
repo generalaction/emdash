@@ -83,6 +83,7 @@ class Harness {
       resetScriptSteps: () => undefined,
       recordScriptStep: () => undefined,
       recordActivated: async () => undefined,
+      awaitArtifacts: async () => undefined,
       resolveLifecycleConfig: async (id): Promise<ActivationLifecycleConfig> => {
         const ws = id as Ws;
         const config = this.configs[ws];

@@ -116,9 +116,9 @@ describe.skipIf(process.platform === 'win32')('writeFileAtomically: permissions'
     expect((await fs.stat(file)).mode & 0o777).toBe(0o666 & ~mask);
   });
 
-  it('keeps the group of an existing file when the writer may set it', async () => {
+  it('keeps the group of an existing file when the writer may set it', async (ctx) => {
     const otherGroup = process.getgroups?.().find((gid) => gid !== process.getgid?.());
-    if (otherGroup === undefined) return; // needs a supplementary group
+    if (otherGroup === undefined) return ctx.skip(); // needs a supplementary group
     const file = path.join(root, 'host-settings.json');
     await fs.writeFile(file, '{}');
     await fs.chown(file, process.getuid!(), otherGroup);
@@ -207,10 +207,10 @@ describe('writeFileAtomically: symbolic links', () => {
   // Needs a second mount: /dev/shm on Linux; macOS and Windows have none at that path.
   it.skipIf(!existsSync('/dev/shm'))(
     'writes through a link to a file on another file system',
-    async () => {
+    async (ctx) => {
       const other = await fs.mkdtemp(path.join('/dev/shm', 'atomic-file-link-'));
       try {
-        if ((await fs.stat(other)).dev === (await fs.stat(root)).dev) return; // needs two mounts
+        if ((await fs.stat(other)).dev === (await fs.stat(root)).dev) return ctx.skip(); // needs two mounts
         const target = path.join(other, 'settings.json');
         await fs.writeFile(target, '{}');
         const link = path.join(root, 'host-settings.json');

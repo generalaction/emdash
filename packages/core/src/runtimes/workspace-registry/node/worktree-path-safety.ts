@@ -129,7 +129,7 @@ function isDescendant(
   );
 }
 
-async function defaultPathExists(targetPath: string): Promise<boolean> {
+export async function defaultPathExists(targetPath: string): Promise<boolean> {
   try {
     await lstat(targetPath);
     return true;

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import {
+  EMDASH_CONFIG_FILE,
   EMDASH_EXECUTABLE_FIELDS,
   emdashExecutableConfig,
   type EmdashConfig,
@@ -136,54 +137,33 @@ export function resolveProjectConfig(input: {
  * record id wins. Each working directory therefore contributes at most once.
  */
 export function collectProjectConfigSources(
-  records: readonly DurableWorkspaceRecord[],
-  configs: Pick<ReadonlyMap<string, WorkspaceConfigEntry>, 'get'>,
-  pathIdentity: (path: string) => string = (path) => path
+  record: DurableWorkspaceRecord,
+  configs: Pick<ReadonlyMap<string, WorkspaceConfigEntry>, 'get'>
 ): ProjectConfigSources {
   const sources = emptyProjectConfigSources();
-  const ordered = [...records].sort((left, right) => {
-    const leftRoot = left.parentId === null ? 0 : 1;
-    const rightRoot = right.parentId === null ? 0 : 1;
-    return (
-      leftRoot - rightRoot || compareText(left.path, right.path) || compareText(left.id, right.id)
-    );
-  });
-  const seenPaths = new Set<string>();
-
-  for (const record of ordered) {
-    const pathKey = pathIdentity(record.path);
-    if (seenPaths.has(pathKey)) continue;
-    seenPaths.add(pathKey);
-    const entry = configs.get(record.id);
-    if (!entry) continue;
-    const configPath = path.join(record.path, '.emdash.json');
-    if (entry.config.preservePatterns !== undefined) {
-      sources.preservePatterns.push({
-        workspaceId: record.id,
-        path: configPath,
-        value: [...entry.config.preservePatterns],
-      });
-    }
-    for (const script of ['prepare', 'setup', 'run', 'teardown'] as const) {
-      const value = entry.config.scripts?.[script];
-      if (value !== undefined) {
-        sources[script].push({ workspaceId: record.id, path: configPath, value });
-      }
-    }
-    if (entry.config.shellSetup !== undefined) {
-      sources.shellSetup.push({
-        workspaceId: record.id,
-        path: configPath,
-        value: entry.config.shellSetup,
-      });
-    }
+  const entry = configs.get(record.id);
+  if (!entry) return sources;
+  const configPath = path.join(record.path, EMDASH_CONFIG_FILE);
+  if (entry.config.preservePatterns !== undefined) {
+    sources.preservePatterns.push({
+      workspaceId: record.id,
+      path: configPath,
+      value: [...entry.config.preservePatterns],
+    });
   }
-
+  for (const script of ['prepare', 'setup', 'run', 'teardown'] as const) {
+    const value = entry.config.scripts?.[script];
+    if (value !== undefined)
+      sources[script].push({ workspaceId: record.id, path: configPath, value });
+  }
+  if (entry.config.shellSetup !== undefined) {
+    sources.shellSetup.push({
+      workspaceId: record.id,
+      path: configPath,
+      value: entry.config.shellSetup,
+    });
+  }
   return sources;
-}
-
-function compareText(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 export function applyPersonalProjectConfigPatch(

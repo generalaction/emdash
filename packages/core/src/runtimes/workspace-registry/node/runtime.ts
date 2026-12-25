@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
 import { KeyedMutex } from '@emdash/shared/concurrency';
@@ -59,7 +58,6 @@ import type {
   RevokeTeamConfigApprovalInput,
   RunScriptInput,
   UpdateWorktreeInput,
-  WorkspaceGitSetup,
   WorkspaceLifecycleStep,
   WorkspaceLifecycleStepId,
   WorkspaceRecord,
@@ -77,6 +75,7 @@ import { createRegistryGitContext, type RegistryGitContext } from './git-context
 import {
   canonicalizeWorkspacePath,
   inspectWorkspacePath,
+  isDirectory,
   type PathInspector,
 } from './inspect-path';
 import {
@@ -854,10 +853,6 @@ export class WorkspaceRegistryRuntime {
     return created;
   }
 
-  refresh(input: RefreshWorkspacesInput): Promise<Result<void, WorkspaceNotFoundError>> {
-    return this.executeRefresh(input);
-  }
-
   async getProjectConfig(
     input: GetProjectConfigInput
   ): Promise<Result<ProjectConfigState, WorkspaceNotFoundError>> {
@@ -1231,10 +1226,6 @@ export class WorkspaceRegistryRuntime {
   }
 
   /** Scheduler entry point; the pass bodies live on the scanner. */
-  executeScanRequest(request: ScanRequest): Promise<void> {
-    return this.scanner.executeScanRequest(request);
-  }
-
   /** The scheduler's view of the registry: present paths to watch, staleness to bound. */
   scanTargets(): ScanTarget[] {
     return this.store.list().map((record) => ({
@@ -1353,11 +1344,16 @@ export class WorkspaceRegistryRuntime {
     const existing = this.store.get(input.workspaceId);
     if (existing) {
       const spec = existing.creation;
+      /**
+       * Replay-identity comparison of two gitSetup blocks, key-order independent: durable
+       * records round-trip through JSON, so the stable serialized form is compared instead
+       * of the raw objects.
+       */
       const matches =
         spec !== null &&
         spec.branch === input.branch &&
         spec.baseRef === (input.baseRef ?? null) &&
-        sameGitSetup(spec.gitSetup, input.gitSetup) &&
+        stableStringify(spec.gitSetup) === stableStringify(input.gitSetup) &&
         Boolean(spec.untrusted) === Boolean(input.untrusted) &&
         this.store.pathsEqual(existing.path, path.resolve(input.path)) &&
         existing.parentId === input.repositoryId;
@@ -1793,14 +1789,8 @@ export class WorkspaceRegistryRuntime {
   // lands here is re-validated against the live store on the mutation lane.
   // -------------------------------------------------------------------------
 
-  /**
-   * The refresh verb's body; the scans run on the scanner's lane, and existence is
-   * judged there too — a record deleted while earlier scans drain reads as not found,
-   * exactly as it did before the extraction.
-   */
-  private async executeRefresh(
-    input: RefreshWorkspacesInput
-  ): Promise<Result<void, WorkspaceNotFoundError>> {
+  /** Runs the refresh scan and reports a missing targeted workspace. */
+  async refresh(input: RefreshWorkspacesInput): Promise<Result<void, WorkspaceNotFoundError>> {
     if (input.workspaceId !== undefined) {
       const scanned = await this.scanner.scanRecord(input.workspaceId);
       if (!scanned) {
@@ -1882,14 +1872,14 @@ export class WorkspaceRegistryRuntime {
    * failure degrades to the empty config plus a visible notice; a change republishes
    * the record so the wire summary stays fresh.
    */
-  private async refreshConfig(id: string, workspacePath: string): Promise<WorkspaceConfigEntry> {
+  private async refreshConfig(id: string, workspacePath: string): Promise<void> {
     try {
-      return await this.configs.refresh(id, workspacePath);
+      await this.configs.refresh(id, workspacePath);
     } catch (error) {
       this.logger.warn?.(`config refresh for '${workspacePath}' failed; keeping last good value`, {
         error,
       });
-      return this.configs.get(id) ?? { config: {}, parseError: false };
+      return;
     }
   }
 
@@ -1906,11 +1896,7 @@ export class WorkspaceRegistryRuntime {
         .list()
         .filter((record) => record.observedStatus === 'present')
         .map(async (record) => {
-          try {
-            await this.refreshConfig(record.id, record.path);
-          } catch (error) {
-            this.logger.warn?.(`boot config hydration for '${record.path}' failed`, { error });
-          }
+          await this.refreshConfig(record.id, record.path);
         })
     );
   }
@@ -1935,9 +1921,7 @@ export class WorkspaceRegistryRuntime {
       repositoryId: repository.id,
       ...resolved,
       personalConfig,
-      sources: collectProjectConfigSources([repository], this.configs, (path) =>
-        this.store.pathKey(path)
-      ),
+      sources: collectProjectConfigSources(repository, this.configs),
       legacyDesktopSettingsMigrated: this.store.hasMigratedLegacyDesktopSettings(repository.id),
     };
   }
@@ -2036,10 +2020,10 @@ export class WorkspaceRegistryRuntime {
               : []),
           ],
         }),
-        { deferPublish: this.scanPublishBatchDepth > 0 }
+        { deferPublish: true }
       );
     } else if (record) {
-      this.publish(record, { deferPublish: this.scanPublishBatchDepth > 0 });
+      this.publish(record, { deferPublish: true });
     }
     const projectRoot = record ? this.projectRootFor(record) : null;
     if (projectRoot) this.invalidateProjectConfigForProjectRoot(projectRoot.id);
@@ -2061,7 +2045,7 @@ export class WorkspaceRegistryRuntime {
           },
         ],
       }),
-      { deferPublish: this.scanPublishBatchDepth > 0 }
+      { deferPublish: true }
     );
   }
 
@@ -2074,7 +2058,7 @@ export class WorkspaceRegistryRuntime {
         ...current,
         notices: current.notices.filter((notice) => notice.id !== 'config-unreadable'),
       }),
-      { deferPublish: this.scanPublishBatchDepth > 0 }
+      { deferPublish: true }
     );
   }
 
@@ -2233,7 +2217,7 @@ export class WorkspaceRegistryRuntime {
       };
       lifecycle = [...(lifecycle ?? []).filter((step) => step.id !== running.id), running];
     }
-    const notices = overlay?.notices ?? [];
+    const notices = overlay ? overlay.notices : [];
     const runtime =
       overlay !== undefined || lifecycle !== null || notices.length > 0
         ? {
@@ -2273,33 +2257,11 @@ function errorMessage(error: unknown): string {
   return `${code}${error.message}`;
 }
 
-/**
- * Replay-identity comparison of two gitSetup blocks, key-order independent: durable
- * records round-trip through JSON, so a field-by-field canonical form is compared
- * instead of the raw objects.
- */
 function isUntrustedWorkspace(record: DurableWorkspaceRecord): boolean {
   if (record.creation?.untrusted !== undefined) return record.creation.untrusted;
   return /^refs\/(pull|merge-requests)\//.test(
     record.creation?.gitSetup?.fetchBranch?.sourceRef ?? ''
   );
-}
-
-function sameGitSetup(a?: WorkspaceGitSetup, b?: WorkspaceGitSetup): boolean {
-  const canonical = (setup?: WorkspaceGitSetup) =>
-    setup === undefined
-      ? null
-      : {
-          fetchBranch: setup.fetchBranch
-            ? { remote: setup.fetchBranch.remote, sourceRef: setup.fetchBranch.sourceRef }
-            : null,
-          upstream: setup.upstream
-            ? { remote: setup.upstream.remote, mergeRef: setup.upstream.mergeRef }
-            : null,
-          breadcrumb: setup.breadcrumb ? { prUrl: setup.breadcrumb.prUrl } : null,
-          followRef: setup.followRef ?? null,
-        };
-  return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 }
 
 /** The change-detection view of a record: everything except the bookkeeping stamps. */
@@ -2313,17 +2275,8 @@ function recordEssence(
 /**
  * Key-order-independent equality of two records' change-detection essence: a stored
  * record round-trips through JSON in zod parse order while a scan result is built as
- * a literal, so key order must never masquerade as a change (the {@link sameGitSetup}
- * precedent). Exported for saveRecord's unit test only.
+ * a literal, so key order must never masquerade as a change. Exported for saveRecord's unit test only.
  */
 export function sameRecordEssence(a: DurableWorkspaceRecord, b: DurableWorkspaceRecord): boolean {
   return stableStringify(recordEssence(a)) === stableStringify(recordEssence(b));
-}
-
-async function isDirectory(path: string): Promise<boolean> {
-  try {
-    return (await fs.stat(path)).isDirectory();
-  } catch {
-    return false;
-  }
 }

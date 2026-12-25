@@ -25,6 +25,7 @@ import {
 } from '#runtimes/workspace-registry/node/persistence/store';
 import { WorkspaceRegistryRuntime } from '#runtimes/workspace-registry/node/runtime';
 import { LocalAttachmentStore } from '#services/attachments/node/local-attachment-store';
+import { git, TEST_USER_ENV } from '../registry-test-support';
 import { createWorkspaceRegistryController } from './controller';
 
 // A copy cancelled while the same run's push is still in flight is copied again before the
@@ -32,25 +33,6 @@ import { createWorkspaceRegistryController } from './controller';
 // Clean Artifacts, or a delete refused as busy never starts setup without the preserved files.
 // Deterministic: background budget slots wait for the test's gate, the push waits on a FIFO,
 // and the setup script reports through a FIFO whether it saw the preserved file.
-
-const TEST_USER_ENV = Object.fromEntries(
-  Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)
-);
-
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: 'Test',
-      GIT_AUTHOR_EMAIL: 'test@example.com',
-      GIT_COMMITTER_NAME: 'Test',
-      GIT_COMMITTER_EMAIL: 'test@example.com',
-      GIT_TERMINAL_PROMPT: '0',
-    },
-  }).trim();
-}
 
 // POSIX only: FIFOs and shell scripts.
 describe.skipIf(process.platform === 'win32')(

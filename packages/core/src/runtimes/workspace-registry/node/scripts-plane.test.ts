@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { scriptsContract } from '#runtimes/scripts/api';
 // oxlint-disable-next-line emdash/core-module-boundaries -- see above
 import type { ScriptRuns, ScriptRunState, StopScriptRunInput } from '#runtimes/scripts/api';
+import { eventually } from './registry-test-support';
 import {
   createScriptsPlaneRunner,
   ScriptRunsObserver,
@@ -17,19 +18,6 @@ import {
 // Unit tests for the observation seam: the observer surfaces run transitions exactly
 // once, and a run vanishing from the model without settling (a scripts worker
 // restart) surfaces as a synthetic cancelled transition.
-
-async function eventually(assertion: () => void, timeoutMs = 5_000): Promise<void> {
-  const started = Date.now();
-  for (;;) {
-    try {
-      assertion();
-      return;
-    } catch (error) {
-      if (Date.now() - started > timeoutMs) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-  }
-}
 
 function run(partial: Partial<ScriptRunState> & Pick<ScriptRunState, 'runId'>): ScriptRunState {
   return {

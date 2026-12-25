@@ -61,13 +61,13 @@ export type WorkspaceScanSchedulerOptions = {
   pollIntervalMs?: number;
 };
 
-export const DEFAULT_SCAN_DEBOUNCE_MS = 2_000;
+const DEFAULT_SCAN_DEBOUNCE_MS = 2_000;
 /**
  * Active workspaces coalesce on 1 s: task-card badges trailing a write burst
  * by ≤1 s + scan time is imperceptible, and the steady-state subprocess load
  * during agent write bursts drops to roughly a quarter of the previous 250 ms.
  */
-export const DEFAULT_ACTIVE_SCAN_DEBOUNCE_MS = 1_000;
+const DEFAULT_ACTIVE_SCAN_DEBOUNCE_MS = 1_000;
 const DEFAULT_POLL_INTERVAL_MS = 5 * 60_000;
 
 type PendingScan = {
@@ -407,7 +407,6 @@ export class WorkspaceScanScheduler {
   private requestContentScan(targetId: string): void {
     const target = this.targetsById.get(targetId);
     if (!target) return;
-    if (this.muted.has(target.id)) return;
     // A parent reconcile that has not started yet will observe this record anyway. One
     // already in flight may have observed it before the change, so it does not count.
     if (

@@ -60,13 +60,13 @@ describe('language server process transport', () => {
     const tsserver = resolve('typescript/lib/tsserver.js');
     const session = new LanguageServerSession({
       rootUri: pathToFileURL(root).href,
-      initializationOptions: { tsserver: { path: tsserver } },
       connect: () =>
         spawnLanguageServer({
           command: process.execPath,
           args: [cli, '--stdio'],
           cwd: root,
           requestHandlers: createServerRequestHandlers(pathToFileURL(root).href),
+          initializationOptions: { tsserver: { path: tsserver } },
           env: process.env,
         }),
     });

@@ -31,13 +31,9 @@ export class ResourceUsageRuntime {
   private pendingSample: Promise<ResourceUsageSample> | undefined;
 
   sample(): Promise<ResourceUsageSample> {
-    if (this.pendingSample) return this.pendingSample;
-
-    const pending = this.collectSample().finally(() => {
-      if (this.pendingSample === pending) this.pendingSample = undefined;
-    });
-    this.pendingSample = pending;
-    return pending;
+    return (this.pendingSample ??= this.collectSample().finally(() => {
+      this.pendingSample = undefined;
+    }));
   }
 
   private async collectSample(): Promise<ResourceUsageSample> {

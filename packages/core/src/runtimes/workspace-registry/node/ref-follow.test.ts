@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,6 +11,7 @@ import {
 import { WorkspaceRegistryRuntime } from '#runtimes/workspace-registry/node/runtime';
 import { LocalAttachmentStore } from '#services/attachments/node/local-attachment-store';
 import { RefFollowScheduler } from './ref-follow';
+import { git, eventually } from './registry-test-support';
 
 // The autonomous ref-follow pass (pr-workspace-model spec, Staleness — ref follow):
 // follow-flagged, clean, sessionless PR checkouts quietly fast-forward to their
@@ -19,21 +19,6 @@ import { RefFollowScheduler } from './ref-follow';
 // non-error retried on a later pass. Structural reuse is by construction: the pass is
 // a thin caller of `executeUpdateWorktree`, the same guarded fetch + ff-only core the
 // manual updateWorktree verb wraps — there is no second guard implementation to test.
-
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: 'Test',
-      GIT_AUTHOR_EMAIL: 'test@example.com',
-      GIT_COMMITTER_NAME: 'Test',
-      GIT_COMMITTER_EMAIL: 'test@example.com',
-      GIT_TERMINAL_PROMPT: '0',
-    },
-  }).trim();
-}
 
 async function commitFile(repoPath: string, name: string, contents: string): Promise<string> {
   await fs.writeFile(path.join(repoPath, name), contents);
@@ -214,19 +199,6 @@ describe('workspace registry ref-follow pass', () => {
 });
 
 describe('RefFollowScheduler', () => {
-  async function eventually(assertion: () => void, timeoutMs = 3_000): Promise<void> {
-    const started = Date.now();
-    for (;;) {
-      try {
-        assertion();
-        return;
-      } catch (error) {
-        if (Date.now() - started > timeoutMs) throw error;
-        await new Promise((resolve) => setTimeout(resolve, 5));
-      }
-    }
-  }
-
   it('runs passes on the jittered cadence, one at a time, rescheduling after each', async () => {
     let passes = 0;
     let concurrent = 0;

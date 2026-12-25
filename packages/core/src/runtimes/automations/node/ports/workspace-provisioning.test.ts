@@ -90,6 +90,10 @@ function admissionStub(refusal?: WorkspaceCreationRefusal) {
   return { client, calls };
 }
 
+function portFor(wire: ReturnType<typeof registryWire>) {
+  return createWorkspacePortFromDependency(wire.client, admissionStub().client, testPortOptions);
+}
+
 describe('createWorkspacePortFromDependency', () => {
   it('UNC worktree root parses as win32', () => {
     expect(parseNativePath('\\\\server\\share\\wt')).toMatchObject({
@@ -223,11 +227,7 @@ describe('createWorkspacePortFromDependency', () => {
 
   it('registers the repository and awaits createWorktree with the compiled payload', async () => {
     const wire = registryWire();
-    const port = createWorkspacePortFromDependency(
-      wire.client,
-      admissionStub().client,
-      testPortOptions
-    );
+    const port = portFor(wire);
 
     try {
       const result = await port.provision({
@@ -265,11 +265,7 @@ describe('createWorkspacePortFromDependency', () => {
     const wire = registryWire({
       createWorkspace: (input) => ok(stubRecord('repo-existing', input.path, 'repository')),
     });
-    const port = createWorkspacePortFromDependency(
-      wire.client,
-      admissionStub().client,
-      testPortOptions
-    );
+    const port = portFor(wire);
 
     try {
       const result = await port.provision({
@@ -288,11 +284,7 @@ describe('createWorkspacePortFromDependency', () => {
 
   it('requests a branch push when the workspace configures a push remote', async () => {
     const wire = registryWire();
-    const port = createWorkspacePortFromDependency(
-      wire.client,
-      admissionStub().client,
-      testPortOptions
-    );
+    const port = portFor(wire);
 
     try {
       const result = await port.provision({
@@ -314,11 +306,7 @@ describe('createWorkspacePortFromDependency', () => {
 
   it('uses the configured branch as its own base ref for use-branch workspaces', async () => {
     const wire = registryWire();
-    const port = createWorkspacePortFromDependency(
-      wire.client,
-      admissionStub().client,
-      testPortOptions
-    );
+    const port = portFor(wire);
 
     try {
       const result = await port.provision({
@@ -370,11 +358,7 @@ describe('createWorkspacePortFromDependency', () => {
           : err({ type: 'path-conflict' as const, path: input.path });
       },
     });
-    const port = createWorkspacePortFromDependency(
-      wire.client,
-      admissionStub().client,
-      testPortOptions
-    );
+    const port = portFor(wire);
     const workspace = {
       ...worktreeConfig,
       git: { kind: 'use-branch' as const, branchName: 'feature/x' },
@@ -396,6 +380,7 @@ describe('createWorkspacePortFromDependency', () => {
       );
       expect(wire.calls.refresh).toEqual([{ workspaceId: 'run-reuse' }]);
       expect(existing.git?.dirty).toBe(true);
+      expect(wire.calls.createWorktree).toHaveLength(2);
     } finally {
       await wire.dispose();
     }
@@ -412,11 +397,7 @@ describe('createWorkspacePortFromDependency', () => {
         return ok(undefined);
       },
     });
-    const port = createWorkspacePortFromDependency(
-      wire.client,
-      admissionStub().client,
-      testPortOptions
-    );
+    const port = portFor(wire);
     const resultPromise = port.provision({
       workspace: useBranchConfig(),
       generatedName: 'ignored',
@@ -434,11 +415,7 @@ describe('createWorkspacePortFromDependency', () => {
     const wire = registryWire({
       createWorktree: (input) => err({ type: 'path-conflict' as const, path: input.path }),
     });
-    const port = createWorkspacePortFromDependency(
-      wire.client,
-      admissionStub().client,
-      testPortOptions
-    );
+    const port = portFor(wire);
 
     try {
       await expect(
@@ -512,11 +489,7 @@ describe('createWorkspacePortFromDependency', () => {
       records: { [base.id]: mutate(base) },
       createWorktree: (input) => err({ type: 'path-conflict' as const, path: input.path }),
     });
-    const port = createWorkspacePortFromDependency(
-      wire.client,
-      admissionStub().client,
-      testPortOptions
-    );
+    const port = portFor(wire);
 
     return port
       .provision({
@@ -569,11 +542,7 @@ describe('createWorkspacePortFromDependency', () => {
       refreshRecords: () => ({ [base.id]: mutate(base) }),
       createWorktree: (input) => err({ type: 'path-conflict' as const, path: input.path }),
     });
-    const port = createWorkspacePortFromDependency(
-      wire.client,
-      admissionStub().client,
-      testPortOptions
-    );
+    const port = portFor(wire);
 
     return port
       .provision({
@@ -599,11 +568,7 @@ describe('createWorkspacePortFromDependency', () => {
       refreshRecords: () => ({}),
       createWorktree: (input) => err({ type: 'path-conflict' as const, path: input.path }),
     });
-    const port = createWorkspacePortFromDependency(
-      wire.client,
-      admissionStub().client,
-      testPortOptions
-    );
+    const port = portFor(wire);
 
     try {
       const result = await port.provision({
@@ -616,36 +581,6 @@ describe('createWorkspacePortFromDependency', () => {
       expect(result.error.message).toContain('no registered workspace record was found');
       expect(wire.calls.createWorkspace).toHaveLength(1);
       expect(wire.calls.refresh).toEqual([{ workspaceId: base.id }]);
-    } finally {
-      await wire.dispose();
-    }
-  });
-
-  it('keeps a dirty existing worktree untouched while reusing it', async () => {
-    const base = reusableRecord();
-    base.git!.dirty = true;
-    const wire = registryWire({
-      createWorkspace: (input) => ok(stubRecord('repo-existing', input.path, 'repository')),
-      records: { [base.id]: base },
-      createWorktree: (input) => err({ type: 'path-conflict' as const, path: input.path }),
-    });
-    const port = createWorkspacePortFromDependency(
-      wire.client,
-      admissionStub().client,
-      testPortOptions
-    );
-
-    try {
-      await expect(
-        port.provision({
-          workspace: useBranchConfig(),
-          generatedName: 'ignored',
-          runId: base.id,
-          signal: new AbortController().signal,
-        })
-      ).resolves.toEqual(ok({ workspace: existingWorkspacePath(), branchName: 'feature/x' }));
-      expect(base.git?.dirty).toBe(true);
-      expect(wire.calls.createWorktree).toHaveLength(1);
     } finally {
       await wire.dispose();
     }
@@ -735,11 +670,7 @@ describe('createWorkspacePortFromDependency', () => {
           message: 'fatal: branch exists',
         }),
     });
-    const port = createWorkspacePortFromDependency(
-      wire.client,
-      admissionStub().client,
-      testPortOptions
-    );
+    const port = portFor(wire);
 
     try {
       await expect(
@@ -762,11 +693,7 @@ describe('createWorkspacePortFromDependency', () => {
     const wire = registryWire({
       createWorkspace: (input) => err({ type: 'path-not-found' as const, path: input.path }),
     });
-    const port = createWorkspacePortFromDependency(
-      wire.client,
-      admissionStub().client,
-      testPortOptions
-    );
+    const port = portFor(wire);
 
     try {
       await expect(
@@ -788,11 +715,7 @@ describe('createWorkspacePortFromDependency', () => {
 
   it('does not call the registry for an already-aborted run', async () => {
     const wire = registryWire();
-    const port = createWorkspacePortFromDependency(
-      wire.client,
-      admissionStub().client,
-      testPortOptions
-    );
+    const port = portFor(wire);
     const controller = new AbortController();
     controller.abort();
 
@@ -835,11 +758,7 @@ describe('createWorkspacePortFromDependency', () => {
           controller.abort();
         }),
     });
-    const port = createWorkspacePortFromDependency(
-      wire.client,
-      admissionStub().client,
-      testPortOptions
-    );
+    const port = portFor(wire);
 
     try {
       await expect(
@@ -871,11 +790,7 @@ describe('createWorkspacePortFromDependency', () => {
         return ok(stubRecord(input.workspaceId, input.path, 'worktree'));
       },
     });
-    const port = createWorkspacePortFromDependency(
-      wire.client,
-      admissionStub().client,
-      testPortOptions
-    );
+    const port = portFor(wire);
     const provision = () =>
       port.provision({
         workspace: worktreeConfig,

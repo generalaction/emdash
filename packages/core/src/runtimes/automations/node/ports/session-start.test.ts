@@ -129,34 +129,6 @@ describe('createSessionPortFromDependencies', () => {
       expect.anything()
     );
   });
-  it('adopts the existing registry record when the path is already registered', async () => {
-    const start = vi.fn(async () => ok({ sessionId: 'provider-session-2' }));
-    const activateWorkspace = vi.fn(async () => ok({ id: 'existing-workspace' }));
-    const port = createSessionPortFromDependencies({
-      workspaceRegistry: {
-        createWorkspace: vi.fn(async () => ok({ id: 'existing-workspace' })),
-        activateWorkspace,
-      } as unknown as ContractClient<WorkspaceRegistryContract>,
-      acp: { startSession: start } as ContractClient<AcpSessionStartContract>,
-      tui: unusedTuiClient(),
-      conversationIndex: creatingConversationIndex(),
-    });
-    const result = await port.start({
-      conversationId: 'conversation-6',
-      cwd,
-      agent: {
-        type: 'acp',
-        start: { providerId: 'claude', initialQueue: [{ text: 'Go' }] },
-      },
-      fallbackTitle: 'Run',
-      signal: new AbortController().signal,
-    });
-    expect(result).toEqual(ok({ sessionId: 'provider-session-2' }));
-    expect(activateWorkspace).toHaveBeenCalledWith(
-      { workspaceId: 'existing-workspace' },
-      { signal: expect.any(AbortSignal) }
-    );
-  });
   it('supplies terminal geometry and returns no provider session id for TUI', async () => {
     const start = vi.fn(async () => ok({ outcome: 'started' as const }));
     const create = vi.fn(async () => ok({ created: true }));

@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,20 +23,8 @@ import * as execApi from '#services/exec/api';
 import { measureAbsolutePathUsage } from '#services/fs-usage/node';
 import { nativeWatchBackend } from '#services/fs-watch/impl/native-backend';
 import { createWatchService } from '#services/fs-watch/impl/watch-service';
+import { eventually, git, makeRepo } from '../registry-test-support';
 import { createWorkspaceRegistryController } from './controller';
-
-async function eventually(assertion: () => Promise<void>, timeoutMs = 10_000): Promise<void> {
-  const started = Date.now();
-  for (;;) {
-    try {
-      await assertion();
-      return;
-    } catch (error) {
-      if (Date.now() - started > timeoutMs) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-  }
-}
 
 // Contract-seam tests for the host workspace registry (ADR 0005), against real SQLite
 // and real git repositories in a temp dir. Property statements under test:
@@ -48,31 +35,6 @@ async function eventually(assertion: () => Promise<void>, timeoutMs = 10_000): P
 // - Identity: ids are minted by the caller on create verbs and never reused; path is a
 //   mutable unique attribute, not the identity.
 // - Deletes are idempotent facts, not desired state.
-
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: 'Test',
-      GIT_AUTHOR_EMAIL: 'test@example.com',
-      GIT_COMMITTER_NAME: 'Test',
-      GIT_COMMITTER_EMAIL: 'test@example.com',
-      GIT_TERMINAL_PROMPT: '0',
-    },
-  }).trim();
-}
-
-async function makeRepo(root: string, name: string): Promise<string> {
-  const repoPath = path.join(root, name);
-  await fs.mkdir(repoPath, { recursive: true });
-  git(repoPath, 'init', '--initial-branch=main');
-  await fs.writeFile(path.join(repoPath, 'README.md'), `# ${name}\n`);
-  git(repoPath, 'add', '.');
-  git(repoPath, 'commit', '-m', 'initial');
-  return repoPath;
-}
 
 async function makeWorktree(repoPath: string, root: string, name: string): Promise<string> {
   const worktreePath = path.join(root, name);
@@ -1472,7 +1434,7 @@ describe('workspace registry contract', () => {
     const watchService = createWatchService({ backend: nativeWatchBackend() });
     const scheduler = new WorkspaceScanScheduler({
       watcher: watchService,
-      execute: (request) => runtime.executeScanRequest(request),
+      execute: (request) => runtime.scanner.executeScanRequest(request),
       listTargets: () => runtime.scanTargets(),
       isActive: (id) => runtime.isWorkspaceActive(id),
       debounceMs: 25,

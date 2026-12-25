@@ -3,54 +3,19 @@ import { ManualClock } from '@emdash/shared/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LOCAL_HOST_REF } from '#primitives/host/api';
 import type { TempStoreHandle } from '#primitives/sqlite-store/api';
-import type { AutomationDeployment } from '../api/deployment';
 import { AutomationDeploymentStore } from './persistence/deployment-store';
 import type { AutomationsDb } from './persistence/store';
 import { automationsStore } from './persistence/store';
 import type { AutomationSessionPort } from './ports/session-start';
 import type { AutomationWorkspacePort } from './ports/workspace-provisioning';
 import { AutomationsRuntime } from './runtime';
+import { deployment } from './testing/deployment';
 const MINUTE = 60000;
 const START = Date.UTC(2026, 6, 16, 8, 59);
 const worktree = {
   host: LOCAL_HOST_REF,
   path: { root: { kind: 'posix' as const }, segments: ['tmp', 'wt-1'] },
 };
-function deployment(overrides: Partial<AutomationDeployment> = {}): AutomationDeployment {
-  return {
-    automationId: 'auto-1',
-    enabled: true,
-    name: 'Nightly',
-    schedule: { expr: '0 9 * * *', tz: 'UTC' },
-    agent: {
-      type: 'acp' as const,
-      start: {
-        providerId: 'claude',
-        initialQueue: [{ text: 'Review open PRs' }],
-      },
-    },
-    workspace: {
-      kind: 'worktree' as const,
-      repository: {
-        host: LOCAL_HOST_REF,
-        path: { root: { kind: 'posix' as const }, segments: ['repo'] },
-      },
-      worktreePoolPath: {
-        root: { kind: 'posix' as const },
-        segments: ['worktrees', 'repo-12345678'],
-      },
-      baseRemote: 'origin',
-      preservePatterns: ['.env*'],
-      git: {
-        kind: 'create-branch' as const,
-        fromBranch: { type: 'local' as const, branch: 'main' },
-        pushRemote: null,
-      },
-    },
-    revision: 1,
-    ...overrides,
-  };
-}
 function fakeWorkspacePort(): AutomationWorkspacePort {
   return {
     provision: vi.fn(() => Promise.resolve(ok({ workspace: worktree, branchName: 'emdash-abc' }))),

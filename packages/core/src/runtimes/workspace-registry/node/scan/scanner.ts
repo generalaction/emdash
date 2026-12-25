@@ -1,10 +1,10 @@
 import crypto from 'node:crypto';
-import { promises as fs } from 'node:fs';
 import { noopLogger, type Logger } from '@emdash/shared/logger';
 import { systemClock, type Clock } from '@emdash/shared/scheduling';
 import { nativePathIdentityKey } from '#primitives/path/api';
 import type { WorkspaceGitObservations } from '../../api/schemas';
 import type { RegistryGitContext } from '../git-context';
+import { isDirectory, realpathSafe } from '../inspect-path';
 import type { DurableWorkspaceRecord } from '../persistence/record-store';
 import {
   createRemoteUrlCache,
@@ -440,21 +440,5 @@ export class RegistryScanner {
     const next = this.scanQueue.then(operation, operation);
     this.scanQueue = next.catch(() => undefined);
     return next;
-  }
-}
-
-async function isDirectory(path: string): Promise<boolean> {
-  try {
-    return (await fs.stat(path)).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-async function realpathSafe(target: string): Promise<string> {
-  try {
-    return await fs.realpath(target);
-  } catch {
-    return target;
   }
 }

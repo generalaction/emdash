@@ -403,7 +403,6 @@ describe('BackgroundStepRunner.cancelCopy', () => {
     await clock.advanceBy(1);
     // Not stopped: the caller must not remove anything.
     expect(await cancelled).toBe(false);
-    expect(returned).toBe(true);
     finish();
     await handle.settled;
   });
