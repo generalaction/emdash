@@ -199,13 +199,13 @@ describe('Host service when the workspace server stops', () => {
     await connect();
     remote.slowStart = true;
     const update = entry.service.server.update().catch((error: unknown) => error);
-    remote.channelFailure = true;
     const refresh = entry.service.server.refresh(); // Machines queues this while Update is running.
     await vi.advanceTimersByTimeAsync(180_000);
     expect(await update).toMatchObject({
       name: 'WorkspaceServerDaemonError',
       message: expect.stringMatching(/connect ENOENT.*last probe: open failed/),
     });
+    remote.channelFailure = true;
     await refresh;
     expect(peek(entry.service.server.state)).toMatchObject({ status: 'stopped' });
     expect(availability()).toMatchObject({ kind: 'unavailable', recovery: 'manual' });
