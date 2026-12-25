@@ -294,9 +294,10 @@ function resolveWindowsSpawn(
         ? planned.diagnostics.length > 0
           ? formatWindowsBatchCommandLine({ command, args })
           : planned.invocation.kind === 'argv'
-            ? formatWindowsCmdSetupCommandLine(
-                { command: planned.invocation.executable, args: [...planned.invocation.argv] }
-              )
+            ? formatWindowsCmdSetupCommandLine({
+                command: planned.invocation.executable,
+                args: [...planned.invocation.argv],
+              })
             : formatWindowsBatchCommandLine({
                 command,
                 args,
