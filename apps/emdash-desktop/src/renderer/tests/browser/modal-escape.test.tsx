@@ -61,6 +61,18 @@ function dispatchNewProject() {
   dispatchNewShortcut(true);
 }
 
+function activateWindowScope(executors: Record<string, () => void>) {
+  const implementation = Object.fromEntries(
+    windowScope.commands.map((command) => [
+      command.id,
+      () => ({ execute: executors[command.id] ?? vi.fn() }),
+    ])
+  ) as unknown as ViewScopeImpl<typeof windowScope>;
+  const windowInstance = scopes.instantiate(windowScope(), { impl: implementation });
+  scopes.activate(windowInstance);
+  return windowInstance;
+}
+
 async function openConfirmModal(title: string) {
   await act(async () => {
     void modalStore.open('confirmActionModal', {
@@ -125,16 +137,7 @@ describe('Modal Escape routing', () => {
 
   it('preserves window commands when a fresh modal activates before focus', async () => {
     const executeTheme = vi.fn();
-    const implementation = Object.fromEntries(
-      windowScope.commands.map((command) => [
-        command.id,
-        () => ({
-          execute: command === toggleThemeCommand ? executeTheme : vi.fn(),
-        }),
-      ])
-    ) as unknown as ViewScopeImpl<typeof windowScope>;
-    const windowInstance = scopes.instantiate(windowScope(), { impl: implementation });
-    scopes.activate(windowInstance);
+    const windowInstance = activateWindowScope({ [toggleThemeCommand.id]: executeTheme });
 
     try {
       await openConfirmModal('Capture origin');
@@ -151,21 +154,10 @@ describe('Modal Escape routing', () => {
   it('restores window shortcuts after the last modal closes', async () => {
     const executeNewTask = vi.fn();
     const executeNewProject = vi.fn();
-    const implementation = Object.fromEntries(
-      windowScope.commands.map((command) => [
-        command.id,
-        () => ({
-          execute:
-            command === newTaskCommand
-              ? executeNewTask
-              : command === newProjectCommand
-                ? executeNewProject
-                : vi.fn(),
-        }),
-      ])
-    ) as unknown as ViewScopeImpl<typeof windowScope>;
-    const windowInstance = scopes.instantiate(windowScope(), { impl: implementation });
-    scopes.activate(windowInstance);
+    const windowInstance = activateWindowScope({
+      [newTaskCommand.id]: executeNewTask,
+      [newProjectCommand.id]: executeNewProject,
+    });
 
     try {
       await openConfirmModal('Restore window');
@@ -233,14 +225,7 @@ describe('Modal Escape routing', () => {
 
   it('keeps the top capture active when the bottom modal unmounts first', async () => {
     const executeNewTask = vi.fn();
-    const implementation = Object.fromEntries(
-      windowScope.commands.map((command) => [
-        command.id,
-        () => ({ execute: command === newTaskCommand ? executeNewTask : vi.fn() }),
-      ])
-    ) as unknown as ViewScopeImpl<typeof windowScope>;
-    const windowInstance = scopes.instantiate(windowScope(), { impl: implementation });
-    scopes.activate(windowInstance);
+    const windowInstance = activateWindowScope({ [newTaskCommand.id]: executeNewTask });
 
     try {
       await openConfirmModal('Bottom navigation modal');
@@ -271,14 +256,7 @@ describe('Modal Escape routing', () => {
 
   it('restores shortcuts after dismissAll completes navigation teardown', async () => {
     const executeNewTask = vi.fn();
-    const implementation = Object.fromEntries(
-      windowScope.commands.map((command) => [
-        command.id,
-        () => ({ execute: command === newTaskCommand ? executeNewTask : vi.fn() }),
-      ])
-    ) as unknown as ViewScopeImpl<typeof windowScope>;
-    const windowInstance = scopes.instantiate(windowScope(), { impl: implementation });
-    scopes.activate(windowInstance);
+    const windowInstance = activateWindowScope({ [newTaskCommand.id]: executeNewTask });
 
     try {
       await openConfirmModal('Bottom navigation modal');

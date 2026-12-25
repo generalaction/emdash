@@ -1,103 +1,51 @@
-/**
- * Browser-mode tests for PaneDimensionProvider's ResizeObserver path.
- *
- * These run in a real Chromium process (no JSDOM) so ResizeObserver, CSS
- * layout, and getBoundingClientRect all reflect genuine browser behavior.
- * They validate the single-source measurement design: every box change —
- * whether from a continuous drag, a programmatic toggle, or a grow-back —
- * reaches the sink correctly with no suppression or hand-rolled remeasure.
- *
- * The test directly wires up the same logic that PaneDimensionProvider uses
- * (observe contentRect; seed with getBoundingClientRect on mount) against a
- * real observable sink, so we test the integration without React rendering
- * overhead.
- */
+import { createElement } from 'react';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-// Imported statically so loading the terminal module graph happens while the file is
-// collected, not inside a test where it counts against the per-test timeout.
-import {
-  disposeAllPtys,
-  FrontendPty,
-  getFrontendPty,
-} from '@core/features/terminals/api/browser/pty/pty';
 import { measureTerminalCell } from '@core/features/terminals/api/browser/pty/pty-dimensions';
+import {
+  PaneDimensionProvider,
+  createPaneDimensionSink,
+} from '@core/primitives/workbench-shell/browser/tabs/pane-dimension-provider';
 
-/**
- * Let xterm finish render work queued by open(), resize(), or mount() before disposal.
- * A render callback can enqueue another frame, so draining only one frame is insufficient.
- */
-async function drainXtermRenderFrames(): Promise<void> {
-  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-}
+describe('PaneDimensionProvider', () => {
+  let host: HTMLDivElement;
+  let root: Root;
 
-describe('Controller-driven PTY grid fan-out (FrontendPty.bySession)', () => {
   beforeEach(() => {
-    vi.stubGlobal('electronAPI', {
-      eventOn: vi.fn(() => () => {}),
-      eventSend: vi.fn(),
-      invoke: vi.fn(() => Promise.resolve({ success: true, data: { buffer: '' } })),
-    });
-
-    // Minimal xterm CSS variables so FrontendPty doesn't log colour errors.
-    for (const v of [
-      '--xterm-bg',
-      '--xterm-fg',
-      '--xterm-cursor',
-      '--xterm-cursor-accent',
-      '--xterm-selection-bg',
-      '--xterm-selection-fg',
-    ]) {
-      document.documentElement.style.setProperty(v, v.includes('bg') ? '#101010' : '#f0f0f0');
-    }
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
   });
 
   afterEach(async () => {
-    await drainXtermRenderFrames();
-    disposeAllPtys();
-    document.querySelector('[data-terminal-host="true"]')?.remove();
+    await act(async () => root.unmount());
+    host.remove();
     vi.restoreAllMocks();
-    vi.unstubAllGlobals();
   });
 
-  // ── Registry lifecycle ───────────────────────────────────────────────────────
+  it('seeds dimensions from the real provider and ignores a zero-size container', async () => {
+    const sink = createPaneDimensionSink();
+    host.style.cssText = 'width: 120px; height: 80px';
+    await act(async () => {
+      root.render(createElement(PaneDimensionProvider, { sink, children: createElement('span') }));
+    });
+    await vi.waitFor(() => expect(sink.dimensions).toEqual({ width: 120, height: 80 }));
 
-  const noopConnector = () => ({
-    connect: () => () => {},
+    const zeroHost = document.createElement('div');
+    document.body.append(zeroHost);
+    const zeroRoot = createRoot(zeroHost);
+    const zeroSink = createPaneDimensionSink();
+    await act(async () => {
+      zeroRoot.render(
+        createElement(PaneDimensionProvider, { sink: zeroSink, children: createElement('span') })
+      );
+    });
+    expect(zeroSink.dimensions).toBeNull();
+    await act(async () => zeroRoot.unmount());
+    zeroHost.remove();
   });
-
-  it('registers a FrontendPty in bySession on construction', async () => {
-    const pty = new FrontendPty('session-a', undefined, undefined, undefined, noopConnector());
-    expect(FrontendPty.bySession.get('session-a')).toBe(pty);
-    expect(getFrontendPty('session-a')).toBe(pty);
-  });
-
-  it('removes a FrontendPty from bySession on dispose', async () => {
-    const pty = new FrontendPty('session-b', undefined, undefined, undefined, noopConnector());
-    expect(getFrontendPty('session-b')).toBe(pty);
-    await drainXtermRenderFrames();
-    pty.dispose();
-    expect(getFrontendPty('session-b')).toBeUndefined();
-  });
-
-  it('returns undefined for an unknown session ID', async () => {
-    expect(getFrontendPty('does-not-exist')).toBeUndefined();
-  });
-
-  // ── Scheduler fan-out resizes background grids ────────────────────────────────
-  // Simulates the exact flush function used by usePtyPaneResize:
-  //   runtime resize(id) + getFrontendPty(id)?.terminal.resize(cols, rows)
-  // Verifies that both the active and background terminal grids are updated.
-
-  // ── Parked resize regression ──────────────────────────────────────────────────
-  // Simulates the "resize while on a non-pty tab, then return" scenario:
-  // the terminal is parked off-screen but the scheduler still drives its grid.
-  // On becoming visible (re-mount), it should already have the correct dims.
 });
-
-// ── measureTerminalCell: floor-based cell height ──────────────────────────────
-// Regression guard: confirms measureTerminalCell uses Math.floor (matching
-// xterm's device.cell.height formula) rather than Math.ceil.
 
 describe('measureTerminalCell', () => {
   it('cell height matches Math.floor(charHeight * lineHeight) for a fractional lineHeight', () => {

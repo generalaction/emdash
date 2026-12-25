@@ -89,7 +89,7 @@ export function resolveGitBin(env: NodeJS.ProcessEnv = process.env): string {
   return 'git';
 }
 
-/** Git executable used for local and remote commands. */
+/** Git executable used for local commands. */
 export const GIT_EXECUTABLE = resolveGitBin();
 
 export function getGitExecutable(connectionId?: string): string {

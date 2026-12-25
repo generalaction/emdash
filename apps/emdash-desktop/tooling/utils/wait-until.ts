@@ -1,5 +1,8 @@
 export const WAIT_DEADLINE_MS = 10_000;
 
+// Checks once per frame until `check()` holds or the deadline passes. The
+// deadline bounds each wait so a regression reports its condition and last value.
+
 export function waitUntil(
   what: string,
   check: () => boolean,

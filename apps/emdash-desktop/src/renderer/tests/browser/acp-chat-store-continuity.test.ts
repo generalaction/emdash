@@ -207,6 +207,7 @@ describe('history response ordering', () => {
     harness.publish(first);
     await harness.bootstrap();
     expect(harness.active).toBeNull();
+    expect(harness.committed.map((turn) => turn.id)).toEqual([first.id]);
     harness.publish({
       ...first,
       items: [
@@ -265,15 +266,6 @@ describe('history response ordering', () => {
       expect.objectContaining({ before: 5 }),
       expect.anything()
     );
-  });
-
-  it('does not duplicate a live turn already present in the initial history response', async () => {
-    const first = makeTurn(1);
-    harness = createContinuityHarness(fixture, [{ ...first, outcome: { kind: 'done' } }]);
-    harness.publish(first);
-    await harness.bootstrap();
-    expect(harness.committed.map((turn) => turn.id)).toEqual([first.id]);
-    expect(harness.active).toBeNull();
   });
 
   it.each(['before-subscription', 'after-subscription'] as const)(

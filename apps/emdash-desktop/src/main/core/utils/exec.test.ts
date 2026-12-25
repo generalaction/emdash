@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { resolveGitBin, runLocalCommand } from './exec';
+import { GIT_EXECUTABLE, getGitExecutable, resolveGitBin, runLocalCommand } from './exec';
 
 const { execFileMock } = vi.hoisted(() => ({ execFileMock: vi.fn() }));
 
@@ -74,6 +74,13 @@ describe('resolveGitBin', () => {
     expect(resolveGitBin({ PATH: '.;\\tmp\\bin', PATHEXT: '.exe' })).toBe('git');
     expect(statSync).not.toHaveBeenCalled();
     expect(existsSync).not.toHaveBeenCalled();
+  });
+});
+
+describe('getGitExecutable', () => {
+  it('uses plain git for SSH and the resolved executable locally', () => {
+    expect(getGitExecutable('ssh-connection')).toBe('git');
+    expect(getGitExecutable()).toBe(GIT_EXECUTABLE);
   });
 });
 
