@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { noopLogger } from '@emdash/shared/logger';
+import { noopLogger, runWithLogger, type Logger } from '@emdash/shared/logger';
 import { describe, expect, it, vi } from 'vitest';
 import type { BundledMigration, MigrationInterop } from '../api';
 import { betterSqlite3Driver } from './better-sqlite3-driver';
@@ -54,6 +54,33 @@ function cleanup(path: string): void {
 }
 
 describe('durable SQLite migrations', () => {
+  it('uses the ambient logger when no store logger is configured', () => {
+    const path = tempPath();
+    const messages: string[] = [];
+    const logger: Logger = {
+      level: 'debug',
+      debug: () => {},
+      info: (message) => messages.push(message),
+      warn: () => {},
+      error: () => {},
+      child: () => logger,
+    };
+    const store = defineDurableSqliteStore({
+      name: 'ambient-logger-test',
+      driver: betterSqlite3Driver,
+      migrations: [migrations[0]],
+    });
+
+    try {
+      const handle = runWithLogger(logger, () => store.open(path));
+      handle.close();
+      expect(messages).toContain('Bootstrapped durable SQLite store bookkeeping');
+      expect(messages).toContain('Applied durable SQLite store migration');
+    } finally {
+      cleanup(path);
+    }
+  });
+
   it('applies migrations idempotently with FK-safe table rebuilds', () => {
     const path = tempPath();
     const store = defineDurableSqliteStore({
