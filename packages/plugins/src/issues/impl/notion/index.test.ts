@@ -337,10 +337,10 @@ describe('notion issues plugin', () => {
   });
 
   it('notes omitted nested content after the context cap', async () => {
+    const blocks = [paragraphBlock('one', 'First'), paragraphBlock('two', 'Second')] as unknown as
+      Parameters<typeof formatNotionContext>[0];
     await expect(
-      formatNotionContext([paragraphBlock('one', 'First'), paragraphBlock('two', 'Second')], {
-        maxBlocks: 1,
-      })
+      formatNotionContext(blocks, { maxBlocks: 1 })
     ).resolves.toContain('Some Notion content was omitted');
   });
 });
