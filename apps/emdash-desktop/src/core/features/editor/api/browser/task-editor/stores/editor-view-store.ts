@@ -239,13 +239,15 @@ export class EditorViewStore {
    * Rewrites open tabs after a rename/move: re-keys the OpenFileStore entry
    * first (preserving buffer text and dirty state under the new identity),
    * then retargets the pane entries so the replacement tab resources acquire
-   * the re-keyed entry.
+   * the re-keyed entry. Tabs of a file whose unsaved text could not move stay
+   * at the old path, where that text still is.
    */
   async retargetOpenFiles(oldPath: string, newPath: string): Promise<void> {
     const normalizedOld = normalizeTreePath(oldPath);
     const normalizedNew = normalizeTreePath(newPath);
     const retargets: Array<() => void> = [];
     const rekeyed = new Set<string>();
+    const kept = new Set<string>();
 
     for (const { pane } of this.paneLayout.groups) {
       for (const tab of pane.resolvedTabs) {
@@ -256,8 +258,16 @@ export class EditorViewStore {
         const ref = resource.ref;
         if (ref && !rekeyed.has(resource.path)) {
           rekeyed.add(resource.path);
-          await openFileStore.rekey(ref, hostFileRef(ref.host, hostPathFromNative(rewritten)));
+          const newRef = hostFileRef(ref.host, hostPathFromNative(rewritten));
+          if ((await openFileStore.rekey(ref, newRef)) === 'kept-old-path') {
+            kept.add(resource.path);
+            const name = normalizeTreePath(resource.path).split('/').at(-1);
+            toast.info(`Unsaved changes to ${name} are still in its old tab`, {
+              description: `The file at the new path has unsaved changes too. Create ${name} again at its old path to get these back.`,
+            });
+          }
         }
+        if (kept.has(resource.path)) continue;
         retargets.push(() => {
           pane.retargetEntry(tab.tabId, {
             state: { path: rewritten } satisfies FilePayload,

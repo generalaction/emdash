@@ -491,8 +491,12 @@ export class OpenFileStore {
    * renames implicitly — the owner re-keys). Buffer text and dirty state are
    * preserved; the crash-recovery row moves to the new ResourceUri; facet
    * handles and wire subscriptions restart under the new identity.
+   *
+   * A path holds one buffer and one backup. When both files have unsaved text
+   * the entry therefore stays at its old path, with its backup, and this
+   * resolves to 'kept-old-path': its tabs must not be retargeted.
    */
-  async rekey(from: HostFileRef, to: HostFileRef): Promise<void> {
+  async rekey(from: HostFileRef, to: HostFileRef): Promise<'kept-old-path' | undefined> {
     const oldKey = resourceKeyFromFileRef(from);
     const entry = this.entries.get(oldKey);
     if (!entry) return;
@@ -506,6 +510,8 @@ export class OpenFileStore {
     const unsavedText = () =>
       entry.dirty ? (bufferSlot?.handle?.getText() ?? entry.pendingBufferSeed) : undefined;
     const backedUpText = unsavedText();
+    const targetIsUnsaved = () => newKey !== oldKey && this.entries.get(newKey)?.dirty === true;
+    if (backedUpText !== undefined && targetIsUnsaved()) return 'kept-old-path';
 
     // A rename always completes in the editor; a backup the store refuses stays pending.
     let backupRefused = false;
@@ -513,8 +519,7 @@ export class OpenFileStore {
       const client = await getEditorClient();
       // The moved text stays recoverable as the new path's backup, even when that path is open
       // (restored on its next open). An open file there with unsaved edits keeps its own backup.
-      const target = newKey !== oldKey ? this.entries.get(newKey) : undefined;
-      if (!target?.dirty) {
+      if (!targetIsUnsaved()) {
         const base = entry.baseEtag ?? entry.pendingBufferBaseEtag;
         backupRefused = !(await writeBackupRow(client, newUri, backedUpText, base).then(
           () => true,
@@ -529,6 +534,11 @@ export class OpenFileStore {
     const dirtyText = unsavedText();
     const movedBase = entry.baseEtag ?? entry.pendingBufferBaseEtag;
     const editedMeanwhile = dirtyText !== backedUpText;
+    if (dirtyText !== undefined && targetIsUnsaved()) {
+      // The open file was edited during the awaits above, which cleared this entry's backup.
+      this.scheduleBackup(entry);
+      return 'kept-old-path';
+    }
 
     this.entries.delete(oldKey);
     if (newKey !== oldKey && this.entries.has(newKey)) {

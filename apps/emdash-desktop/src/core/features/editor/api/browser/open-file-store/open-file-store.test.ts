@@ -1477,6 +1477,62 @@ describe('OpenFileStore', () => {
       expect(bufferHandle(target.entry).getText()).toBe('bbb mine');
       expect(h.backups.get(target.entry.uri)?.content).toBe('bbb mine');
     });
+
+    it('keeps the unsaved text of both files when both have some', async () => {
+      const h = start();
+      const moved = await openReady(h, '/repo/a.ts', 'aaa', 'a1');
+      const target = await openReady(h, '/repo/b.ts', 'bbb', 'b1');
+      bufferHandle(target.entry).setText('bbb mine');
+      bufferHandle(moved.entry).setText('aaa edited');
+      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await waitFor(() => h.backups.size === 2);
+
+      await h.store.rekey(from, to);
+      h.publish(h.diskKey('/repo/a.ts'), unavailableContent('not-found'));
+      h.publish(h.diskKey('/repo/b.ts'), textContent('aaa', 'a1'));
+      await waitFor(() => target.entry.conflicted);
+
+      expect(bufferHandle(target.entry).getText()).toBe('bbb mine');
+      expect(h.backups.get(encodeResourceUri(to))?.content).toBe('bbb mine');
+      expect(h.backups.get(encodeResourceUri(from))).toEqual({
+        content: 'aaa edited',
+        baseEtag: 'a1',
+      });
+      expect(h.store.peek(from)).toBe(moved.entry);
+      await waitFor(() => moved.entry.status.kind === 'orphaned');
+      expect(moved.entry.dirty).toBe(true);
+      expect(bufferHandle(moved.entry).getText()).toBe('aaa edited');
+
+      // Creating the file again makes the text usable, and saving it asks first.
+      h.publish(h.diskKey('/repo/a.ts'), textContent('', 'new'));
+      await waitFor(() => moved.entry.status.kind === 'ready');
+      expect(await h.store.save(moved.entry)).toEqual(err({ type: 'conflict' }));
+      expect(await h.store.save(moved.entry, { overwrite: true })).toEqual(ok(undefined));
+      const disk = h.diskContent(h.diskKey('/repo/a.ts'));
+      expect(disk?.kind === 'text' && disk.content).toBe('aaa edited');
+    });
+
+    it('keeps both texts when the open file is first edited during the rename', async () => {
+      const h = start();
+      const moved = await openReady(h, '/repo/a.ts', 'aaa', 'a1');
+      const target = await openReady(h, '/repo/b.ts', 'bbb', 'b1');
+      bufferHandle(moved.entry).setText('aaa edited');
+      const pending = deferred<void>();
+      h.beforeSaveBuffer.mockImplementationOnce(() => pending.promise);
+
+      const renaming = h.store.rekey(from, to);
+      await waitFor(() => h.saveBufferCalls.length === 1);
+      bufferHandle(target.entry).setText('bbb mine');
+      pending.resolve();
+      await renaming;
+
+      expect(h.store.peek(from)).toBe(moved.entry);
+      expect(bufferHandle(moved.entry).getText()).toBe('aaa edited');
+      expect(bufferHandle(target.entry).getText()).toBe('bbb mine');
+      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await waitFor(() => h.backups.get(encodeResourceUri(from))?.content === 'aaa edited');
+      await waitFor(() => h.backups.get(encodeResourceUri(to))?.content === 'bbb mine');
+    });
   });
 
   describe('a late backup never replaces what the user did meanwhile', () => {
