@@ -27,13 +27,7 @@ function SyncStatusCard({ icon, label, content, actions, status, className }: Sy
   );
 }
 
-function SyncErrorStatusCard({
-  error,
-  actions,
-}: {
-  error: string;
-  actions?: ReactNode;
-}) {
+function SyncErrorStatusCard({ error, actions }: { error: string; actions?: ReactNode }) {
   return (
     <SyncStatusCard
       status="destructive"
