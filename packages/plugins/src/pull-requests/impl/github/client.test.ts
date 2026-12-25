@@ -208,6 +208,18 @@ describe('GitHub pull request provider (without persistence)', () => {
     resolve({ repository: { pullRequest: gqlPullRequest() } });
     expect(await pending).toMatchObject({ success: true, data: { fetchedAt: 1_000 } });
   });
+  it.each([
+    ['a deleted fork', null],
+    ['an unparseable head URL', { url: '' }],
+  ])('maps %s to an empty head repository', async (_case, headRepository) => {
+    const { context } = await graphQlRepository(() => ({
+      data: { repository: { pullRequest: { ...gqlPullRequest(), headRepository } } },
+    }));
+    expect(await context.fetchPullRequest(42, new AbortController().signal)).toMatchObject({
+      success: true,
+      data: { data: { repositoryUrl, headRepositoryUrl: '' } },
+    });
+  });
   it('returns a missing PR failure', async () => {
     const graphql = vi.fn(async () => ({ repository: { pullRequest: null } }));
     const { logger } = createStubLogger();

@@ -161,6 +161,7 @@ async function boot(fixture: Fixture, host: Host, gate: () => Promise<void>) {
       } as unknown as MementosRuntimeClient;
     },
     logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() } as unknown as Logger,
+    hosts: { lease: () => {}, requireReady: () => ({ success: false }) as never },
     projects: { invalidate: async () => gate() },
     pullRequests: { deleteProjectData: async () => gate() },
     sessionCleanup: {

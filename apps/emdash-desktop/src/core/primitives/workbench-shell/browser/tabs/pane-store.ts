@@ -98,10 +98,10 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
     | null;
   private readonly _paneForTab: (id: string) => PaneStore<R> | undefined;
   /**
-   * Returns true when a single-mount tab with this kind + resourceKey is open.
+   * Returns the pane where a single-mount tab with this kind + resourceKey is open.
    * Injected by PaneLayoutStore to scan every pane; defaults to this pane only.
    */
-  private readonly _isSingleMountOpen: (kind: string, key: string) => boolean;
+  private readonly _paneForSingleMount: (kind: string, key: string) => PaneStore<R> | undefined;
   private readonly _closedTabHistory: Array<{
     desc: TabDescriptor;
     index: number;
@@ -122,7 +122,7 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
     opts?: {
       layoutOpener?: (kind: string, args: Record<string, unknown>, config?: TabOpenOptions) => void;
       paneForTab?: (id: string) => PaneStore<R> | undefined;
-      isSingleMountOpen?: (kind: string, key: string) => boolean;
+      paneForSingleMount?: (kind: string, key: string) => PaneStore<R> | undefined;
       isViewActive?: () => boolean;
     }
   ) {
@@ -130,8 +130,9 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
     this._ctx = ctx;
     this._layoutOpener = opts?.layoutOpener ?? null;
     this._paneForTab = opts?.paneForTab ?? (() => this);
-    this._isSingleMountOpen =
-      opts?.isSingleMountOpen ?? ((kind, key) => !!this.findSingleMountEntry(kind, key));
+    this._paneForSingleMount =
+      opts?.paneForSingleMount ??
+      ((kind, key) => (this.findSingleMountEntry(kind, key) ? this : undefined));
     this._isViewActive = opts?.isViewActive ?? (() => false);
 
     makeObservable(this, {
@@ -611,7 +612,7 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
       const def = this.registry.get(kind);
       if (
         (def.mount ?? 'multi') === 'single' &&
-        this._isSingleMountOpen(kind, def.resourceKey(state as never))
+        this._paneForSingleMount(kind, def.resourceKey(state as never))
       ) {
         continue;
       }
@@ -705,6 +706,21 @@ export class PaneStore<R extends TabRegistry = TabRegistry>
         runInAction(remove);
         return Promise.resolve(true);
       },
+      updateState: action((state: unknown) => {
+        const pane = this._paneForTab(entry.tabId);
+        if (pane?.entries.get(entry.tabId) !== entry) return;
+        const key = pane.registry.get(entry.kind).resourceKey(state as never);
+        const otherPane = this._paneForSingleMount(entry.kind, key);
+        const other = otherPane?.findSingleMountEntry(entry.kind, key);
+        if (!otherPane || !other || other === entry) {
+          entry.state = state;
+          return;
+        }
+        const wasActive = pane.resolvedActiveTabId === entry.tabId;
+        if (!entry.isPreview) other.isPreview = false;
+        pane._removeTab(entry.tabId);
+        if (wasActive) otherPane.setActiveTab(other.tabId);
+      }),
       open: (
         kind: string,
         args: Record<string, unknown>,

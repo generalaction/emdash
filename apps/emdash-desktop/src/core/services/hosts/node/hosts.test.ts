@@ -344,6 +344,17 @@ describe('Hosts production supervisor ownership', () => {
     expect(peek(fixture.service.availability('ssh-1')).kind).toBe('suspended');
   });
 
+  it('already reports an explicit Disconnect while it closes SSH', async () => {
+    await fixture.service.lifecycle.connect('ssh-1');
+    // Consumers of the SSH "disconnected" event tell a user's choice from an outage by this.
+    const seen: string[] = [];
+    fixture.reset.mockImplementation(() => {
+      seen.push(peek(fixture.service.availability('ssh-1')).kind);
+    });
+    await fixture.service.lifecycle.disconnect('ssh-1');
+    expect(seen).toEqual(['suspended']);
+  });
+
   it('isolates failing identity observers from other observers', async () => {
     const reached = vi.fn();
     fixture.service.onInvalidate(() => {
@@ -377,6 +388,9 @@ function createFixture() {
     connected = true;
     return proxy as never;
   });
+  const reset = vi.fn(() => {
+    connected = false;
+  });
   const service = createHosts({
     scope,
     ssh: {
@@ -396,9 +410,7 @@ function createFixture() {
           intended = enabled;
         },
         establish,
-        reset: () => {
-          connected = false;
-        },
+        reset,
         probe: async () => {},
       },
     },
@@ -423,6 +435,7 @@ function createFixture() {
       return host;
     },
     establish,
+    reset,
     invalidations,
     mutate: () => mutation?.({ connectionId: 'ssh-1' }),
     closeSsh: () => {
