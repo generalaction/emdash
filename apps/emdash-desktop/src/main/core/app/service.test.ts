@@ -381,7 +381,14 @@ describe('AppService.openIn', () => {
         ['-na', 'Ghostty'],
       ],
     },
-    { app: 'kitty', prefix: [], macApps: [['-n', '-b', 'net.kovidgoyal.kitty'], ['-na', 'kitty']] },
+    {
+      app: 'kitty',
+      prefix: [],
+      macApps: [
+        ['-n', '-b', 'net.kovidgoyal.kitty'],
+        ['-na', 'kitty'],
+      ],
+    },
     {
       app: 'alacritty',
       prefix: ['-e'],
@@ -392,7 +399,7 @@ describe('AppService.openIn', () => {
     },
     { app: 'kaku', prefix: ['start', '--'], macApps: [['-na', 'Kaku']] },
   ] as const)('remote $app launch', ({ app, prefix, macApps }) => {
-    it.each(['darwin', 'linux'] as const)('makes these attempts in order on %s', async (platform) => {
+    it.each(['darwin', 'linux'] as const)('tries in order on %s', async (platform) => {
       setPlatform(platform);
       mocks.appDb.select.mockReturnValue({
         from: () => ({
