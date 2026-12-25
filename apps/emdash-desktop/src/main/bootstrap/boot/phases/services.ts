@@ -231,6 +231,8 @@ export async function bootServices(
   previewServerService.attachSshRuntime({
     getConnectionState: (connectionId) =>
       infrastructure.ssh.manager.getConnectionState(connectionId),
+    isUserDisconnected: (connectionId) =>
+      peek(infrastructure.hosts.availability(connectionId)).kind === 'suspended',
     getSshProxy: async (connectionId) => {
       await infrastructure.ssh.ssh.ensureConnected(connectionId);
       const proxy = infrastructure.ssh.manager.getProxy(connectionId);
