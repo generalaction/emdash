@@ -145,10 +145,13 @@ describe('AcpAgentStatusBridge', () => {
       mocks.applySignal.mockClear();
       mocks.resetToIdle.mockClear();
 
-      runtime.host.model.states.list.set({}, {
-        status: 'error',
-        error: new Error('worker unavailable'),
-      });
+      runtime.host.model.states.list.set(
+        {},
+        {
+          status: 'error',
+          error: new Error('worker unavailable'),
+        }
+      );
       await Promise.resolve();
 
       expect(mocks.cacheSignal).not.toHaveBeenCalled();
