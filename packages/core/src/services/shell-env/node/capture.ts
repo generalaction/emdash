@@ -9,7 +9,6 @@ import { stringEnv } from './user-env';
 
 export type CaptureShellEnvOptions = {
   readonly baseEnv?: NodeJS.ProcessEnv;
-  readonly timeoutMs?: number;
   readonly now?: () => number;
 };
 
@@ -61,7 +60,7 @@ export async function captureShellEnv(
   }
 
   const shell = resolveLoginShell(baseEnv);
-  const timeoutMs = options.timeoutMs ?? 5_000;
+  const timeoutMs = 5_000;
   const shellEnvProbeOptions = {
     env: {
       ...baseEnv,

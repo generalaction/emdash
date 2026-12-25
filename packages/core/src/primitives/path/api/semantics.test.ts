@@ -4,6 +4,7 @@ import {
   createPathSemantics,
   nativePathIdentityKey,
   parseAbsolute,
+  pathIdentityKey,
   stableNativePathDisplay,
 } from './index';
 
@@ -58,6 +59,11 @@ describe('path semantics', () => {
 
   it('keeps inferred POSIX identity case-sensitive', () => {
     expect(nativePathIdentityKey('/Repo')).not.toBe(nativePathIdentityKey('/repo'));
+  });
+
+  it.each(['relative/path', 'RELATIVE\\PATH', 'relative\\path'])('raw-keys invalid paths without throwing', (input) => {
+    expect(() => nativePathIdentityKey(input)).toThrow();
+    expect(pathIdentityKey(input)).toBe(`raw:${input}`);
   });
 
   it('keeps canonical display casing but replaces legacy non-canonical spelling', () => {
