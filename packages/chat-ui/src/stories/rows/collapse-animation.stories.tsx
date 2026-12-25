@@ -50,7 +50,6 @@ const ITEMS: ChatItem[] = [
     command:
       'pnpm run typecheck --filter=@emdash/desktop && pnpm run test --filter=@emdash/desktop -- --run',
     status: 'done',
-    startedAt: Date.now() - 2000,
   },
   {
     kind: 'plan',
@@ -173,7 +172,6 @@ export const Execute: Story = {
           id: 'exec-solo',
           command: 'pnpm run build --filter=@emdash/chat-ui',
           status: 'done',
-          startedAt: Date.now() - 800,
         },
         { kind: 'message', id: 'a1', role: 'assistant', text: 'Build complete.' },
       ]}

@@ -548,16 +548,13 @@ export function generateMockTranscript(
         text: assistantBody(i, 0, () => bodyFor(rng, i)),
       });
     } else if (slot === 4) {
-      // ── execute done (occasional error, ~20% no duration) ─────────────────
+      // ── execute done (occasional error) ───────────────────────────────────
       const isError = rng() < 0.1;
-      const hasDuration = rng() > 0.2;
       items.push({
         kind: 'execute',
         id: `exec-${i}`,
         command: pick(rng, COMMANDS),
         status: isError ? 'error' : ('done' as ToolStatus),
-        startedAt: 0,
-        ...(hasDuration ? { durationMs: 500 + Math.floor(rng() * 4500) } : {}),
       });
     } else if (slot === 5) {
       // ── file-op multi edit (2-8 paths) ───────────────────────────────────

@@ -8,7 +8,6 @@ function item(overrides: Partial<ChatExecute> = {}): ChatExecute {
     id: 'x',
     command: 'echo ok',
     status: 'done',
-    startedAt: 0,
     ...overrides,
   };
 }

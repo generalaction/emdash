@@ -67,8 +67,6 @@ export type ChatToolCall = {
   error?: string;
   /** Short one-line synopsis shown alongside the tool name. */
   inputSummary?: string;
-  /** Id of the parent tool call (for hierarchical rendering). */
-  parentId?: string;
 };
 
 export type SubagentPhase = 'spawning' | 'running' | 'completed' | 'stopped' | 'failed';
@@ -85,8 +83,6 @@ export type ChatSubagentToolCall = {
   awaitingPermission?: boolean;
   /** Optional failure message shown in the failed state tooltip. */
   error?: string;
-  /** Id of the parent tool call (for hierarchical rendering). */
-  parentId?: string;
 };
 
 /**
@@ -152,8 +148,6 @@ export type ChatFileOpToolCall = {
   error?: string;
   /** Accumulating list of files touched. Replaced (not appended) on each update. */
   ops: FileOp[];
-  /** Id of the parent tool call (for hierarchical rendering). */
-  parentId?: string;
 };
 
 /**
@@ -185,14 +179,6 @@ export type ChatExecute = {
   awaitingPermission?: boolean;
   /** Optional failure message shown in the error icon's native tooltip. */
   error?: string;
-  /** Start time (epoch ms) — used to derive the live timer and frozen duration. */
-  startedAt: number;
-  /** Frozen duration once status flips to 'done'. Absent when data is unavailable. */
-  durationMs?: number;
-  /** ACP terminal id backing live output, when the command runs in a terminal. */
-  terminalId?: string;
-  /** Id of the parent tool call (for hierarchical rendering). */
-  parentId?: string;
 };
 
 /**
@@ -233,8 +219,6 @@ export type ChatDiff = {
   awaitingPermission?: boolean;
   /** Optional failure message shown in the error icon's native tooltip. */
   error?: string;
-  /** Id of the parent tool call (for hierarchical rendering). */
-  parentId?: string;
 };
 
 /**
