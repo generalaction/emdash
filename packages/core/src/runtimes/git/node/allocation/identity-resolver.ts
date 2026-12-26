@@ -113,7 +113,6 @@ export class CanonicalGitIdentityResolver implements GitIdentityResolver {
 
   private armExpiry(alias: string, entry: AliasEntry): void {
     if (entry.timer) clearTimeout(entry.timer);
-    if (DEFAULT_ALIAS_TTL_MS <= 0) return;
     entry.timer = setTimeout(() => this.deleteEntry(alias, entry), DEFAULT_ALIAS_TTL_MS);
     entry.timer.unref?.();
   }

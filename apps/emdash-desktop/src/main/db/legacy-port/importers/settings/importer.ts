@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type Database from 'better-sqlite3';
 import { isValidProviderId } from '@core/features/agents/api/node/plugin-registry';
 import { getDefaultForKey } from '@core/manifests/node/settings-contributions';
+import type { AppDb } from '@core/services/app-db/node/db';
 import type { AppSettings, AppSettingsKey } from '@core/services/settings/api';
 import { isPlainObject, mergeDeep } from '@core/services/settings/node/utils';
 import {
@@ -10,7 +11,6 @@ import {
   getPromptLibraryService,
 } from '@main/bootstrap/core/service-instances';
 import { tableExists } from '../../sqlite-utils';
-import type { RelationalImportDb } from '../relational/types';
 
 const LEGACY_SETTINGS_FILE = 'settings.json';
 
@@ -20,7 +20,7 @@ export type LegacySettingsPortSummary = {
 };
 
 export type PortLegacySettingsOptions = {
-  appDb: RelationalImportDb;
+  appDb: AppDb;
   appSqlite: Database.Database;
   settingsStore?: {
     get<K extends AppSettingsKey>(key: K): Promise<AppSettings[K]>;
@@ -30,8 +30,6 @@ export type PortLegacySettingsOptions = {
     upsertReviewPrompt(prompt: string): Promise<void>;
   };
 };
-
-type LegacyTheme = 'light' | 'dark' | 'dark-black' | 'system';
 
 function readJsonFile(filePath: string): unknown | null {
   if (!existsSync(filePath)) return null;
@@ -80,7 +78,7 @@ async function updateScalarSetting<K extends AppSettingsKey>(
 }
 
 function mapLegacyTheme(theme: unknown): AppSettings['theme'] | undefined {
-  const value = theme as LegacyTheme;
+  const value = theme;
   if (value === 'light') return 'emlight';
   if (value === 'dark' || value === 'dark-black') return 'emdark';
   if (value === 'system') return null;

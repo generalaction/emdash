@@ -1,33 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import type { PluginFs } from '#primitives/plugin-fs/api';
 import { opencodeMcpAdapter } from './mcp';
+import { memoryFs } from './test-support';
 
 // Guards 303716e20f (fix(mcp): keep env when forwarding servers to OpenCode):
 // HTTP servers written to OpenCode remote servers must keep their env.
-function createMemoryFs(): PluginFs {
-  const store = new Map<string, string>();
-  return {
-    async read(path) {
-      return store.get(path) ?? null;
-    },
-    async write(path, content) {
-      store.set(path, content);
-    },
-    async delete(path) {
-      store.delete(path);
-    },
-    async exists(path) {
-      return store.has(path);
-    },
-    async list() {
-      return [];
-    },
-  };
-}
-
 describe('MCP adapters keep env on HTTP servers', () => {
   it('opencodeMcpAdapter writes env for a remote server', async () => {
-    const fs = createMemoryFs();
+    const fs = memoryFs();
     await opencodeMcpAdapter().writeServers(fs, [
       { name: 'remote', type: 'http', url: 'https://mcp.example.com', env: { TOKEN_VAR: 'x' } },
     ]);

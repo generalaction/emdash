@@ -58,11 +58,10 @@ beforeEach(() => {
   opened = [];
   const stopWatching = reaction(
     () => modalStore.stack.map((entry) => entry.key),
-    (keys, previous) => {
+    (_keys, previous) => {
       for (const entry of modalStore.stack) {
         if (!previous.includes(entry.key)) opened.push(entry.id);
       }
-      void keys;
     }
   );
   const platform = detectPlatformContext();

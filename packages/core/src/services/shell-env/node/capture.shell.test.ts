@@ -76,7 +76,6 @@ describe.skipIf(process.platform === 'win32')('captureShellEnv with a real shell
     try {
       const result = await captureShellEnv({
         baseEnv: { HOME: home, PATH: process.env.PATH, SHELL: '/bin/sh' },
-        timeoutMs: 1000,
       });
 
       expect(result).toEqual({
@@ -84,10 +83,10 @@ describe.skipIf(process.platform === 'win32')('captureShellEnv with a real shell
         error: {
           type: 'capture-failed',
           shell: '/bin/sh',
-          message: 'Timed out after 1000ms',
+          message: 'Timed out after 5000ms',
         },
       });
-      expect(Date.now() - started).toBeLessThan(5000);
+      expect(Date.now() - started).toBeLessThan(10_000);
 
       const pid = Number((await readFile(pidPath, 'utf8')).trim());
       await expectProcessGone(pid);
@@ -99,7 +98,7 @@ describe.skipIf(process.platform === 'win32')('captureShellEnv with a real shell
         // The timeout path should already have killed the background process.
       }
     }
-  });
+  }, 15_000);
 });
 
 async function expectProcessGone(pid: number): Promise<void> {

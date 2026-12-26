@@ -3,14 +3,6 @@ import { gitContract } from '#runtimes/git/api';
 import type { GitRuntime } from '#runtimes/git/node/git-runtime';
 import { createGitProcedures } from './procedures';
 
-export type GitControllerOptions = {
-  contract?: typeof gitContract;
-};
-
-export function createGitController(
-  runtime: GitRuntime,
-  options: GitControllerOptions = {}
-): Controller {
-  const contract = options.contract ?? gitContract;
-  return createController(contract, createGitProcedures(runtime, contract));
+export function createGitController(runtime: GitRuntime): Controller {
+  return createController(gitContract, createGitProcedures(runtime, gitContract));
 }

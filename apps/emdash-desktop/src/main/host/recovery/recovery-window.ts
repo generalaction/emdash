@@ -183,7 +183,6 @@ export async function showRecoveryWindow(options: RecoveryWindowOptions): Promis
     }
   }
 
-  // Subscribe to update events and push state on each change.
   let unsubscribeUpdates: (() => void) | undefined;
   if (updateEventSource) {
     unsubscribeUpdates = updateEventSource.resolve(undefined).subscribe(pushState);

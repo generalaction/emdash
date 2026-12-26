@@ -21,11 +21,21 @@ import {
   decodeLegacyTmuxSessionName,
   makeLegacyTmuxSessionName,
   makeTmuxSessionName,
+  workspaceLabel,
 } from './tmux-identity';
 
 const TMUX_AVAILABLE = spawnSync('tmux', ['-V']).status === 0;
 
 describe('tmux session naming', () => {
+  it.each([
+    ['/workspaces/project', 'project'],
+    ['C:\\workspaces\\project', 'project'],
+    ['/workspaces/project/', 'project'],
+    ['', 'workspace'],
+  ])('extracts the workspace label from %j as %j', (path, label) => {
+    expect(workspaceLabel(path)).toBe(label);
+  });
+
   it('creates deterministic readable names while preserving the legacy codec', () => {
     const identity = 'project:task:terminal';
     const name = makeTmuxSessionName(identity, 'Fix login.flow: now');

@@ -136,12 +136,11 @@ describe('createContentSearchPreview', () => {
     assertLocationsSelectSourceText(text, preview);
   });
 
-  it('does not split UTF-16 surrogate pairs at preview boundaries', () => {
+  it('uses the default context ratio without splitting UTF-16 surrogate pairs', () => {
     const text = `${'😀'.repeat(30)}needle${'🚀'.repeat(30)}`;
     const preview = createContentSearchPreview(text, [range(61, 67)], {
       charsPerMatch: 21,
       maxLength: 80,
-      leadingContextRatio: 0.5,
     });
 
     expect(hasUnpairedSurrogate(preview.previewText)).toBe(false);

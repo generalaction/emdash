@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
 import { abortReason } from '@emdash/shared/scheduling';
-import type { ExclusionMatcher } from '#primitives/exclusion-policy/api';
+import { ExclusionPolicy, type ExclusionMatcher } from '#primitives/exclusion-policy/api';
 import type { EnvSource } from '#primitives/exec/api';
 import { parsePortableRelativePath, type PortableRelativePath } from '#primitives/path/api';
 import {
@@ -9,7 +9,6 @@ import {
   type ContentSearchResult,
 } from '#runtimes/file-search/api';
 import { createBoundExec, type BoundExec } from '#services/exec/api';
-import { DefaultFileSearchExclusions } from '../../exclusions';
 import { containsNativePath } from '../../native-paths';
 import { errorMessage, nodeErrorCode } from '../../node-errors';
 import type {
@@ -61,9 +60,7 @@ export class RipgrepContentSearcher implements FileContentSearcher {
       cwd: input.rootPath,
       env: this.env,
     });
-    const exclusions = input.exclusions
-      ? new DefaultFileSearchExclusions({ patterns: input.exclusions })
-      : this.exclusions;
+    const exclusions = input.exclusions ? new ExclusionPolicy(input.exclusions) : this.exclusions;
     return runRipgrep(executable, input, context, exclusions, this.maxRecordBytes);
   }
 }

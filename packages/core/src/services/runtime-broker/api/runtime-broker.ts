@@ -2,8 +2,8 @@ import { err, ok, type Result } from '@emdash/shared';
 import type { Contract, ContractClient } from '@emdash/wire/rpc';
 import { formatHostRef, type HostRef } from '../../../primitives/host/api';
 import { runtimeHostIdentityLost } from '../../../primitives/runtime-resolution/api';
+import type { RuntimeResolveError } from '../../../primitives/runtime-resolution/api';
 import type { hostRuntimesContract } from './contract';
-import type { RuntimeResolveError } from './errors';
 import {
   createRuntimeClientBinding,
   type RuntimeClientBinding,
@@ -25,7 +25,6 @@ export type RuntimeSessionResolver = (
 
 export type RuntimeBrokerOptions = Readonly<{
   resolve: RuntimeSessionResolver;
-  invalidate?: (host: HostRef) => void | Promise<void>;
 }>;
 
 export class RuntimeBroker {
@@ -67,10 +66,6 @@ export class RuntimeBroker {
       this.bindings.set(key, binding);
     }
     return binding.client;
-  }
-
-  async invalidate(host: HostRef): Promise<void> {
-    await this.options.invalidate?.(host);
   }
 
   /** Final identity invalidation, unlike ordinary physical transport recovery. */

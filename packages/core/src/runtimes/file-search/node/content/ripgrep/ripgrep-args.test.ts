@@ -1,12 +1,12 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DefaultFileSearchExclusions } from '../../exclusions';
+import { DEFAULT_SEARCH_EXCLUDE, ExclusionPolicy } from '#primitives/exclusion-policy/api';
 import { hostAbsolutePathFromNative } from '../../native-paths';
 import { relativePath as relative } from '../../testing/paths';
 import { createRipgrepContentSearchArgs } from './ripgrep-args';
 
 describe('createRipgrepContentSearchArgs', () => {
-  const exclusions = new DefaultFileSearchExclusions({ caseSensitive: true });
+  const exclusions = new ExclusionPolicy(DEFAULT_SEARCH_EXCLUDE, { caseSensitive: true });
 
   it('uses literal case-insensitive JSON search, hard exclusions, and an argument boundary', () => {
     const args = createRipgrepContentSearchArgs(

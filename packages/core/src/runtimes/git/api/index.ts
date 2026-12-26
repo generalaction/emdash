@@ -17,7 +17,6 @@ export { gitCheckoutContract, type GitCheckoutContract } from '#runtimes/git/api
 export {
   MAX_STATUS_FILES,
   StatusParser,
-  TooManyFilesChangedError,
   type FileStatus,
 } from '#runtimes/git/api/checkout/status-parser';
 export { gitErr } from './errors';

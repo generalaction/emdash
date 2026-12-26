@@ -58,7 +58,6 @@ export const installCommandsSchema = z.partialRecord(
   z.enum(PLATFORMS),
   z.array(installCommandOptionSchema)
 );
-export type InstallCommands = z.output<typeof installCommandsSchema>;
 export type InstallCommandsInput = z.input<typeof installCommandsSchema>;
 
 export const hostDependencyDescriptorSchema = z

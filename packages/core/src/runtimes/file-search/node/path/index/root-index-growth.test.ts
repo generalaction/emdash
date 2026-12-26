@@ -3,8 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createScope } from '@emdash/shared/concurrency';
 import { afterEach, describe, expect, it } from 'vitest';
+import { DEFAULT_SEARCH_EXCLUDE, ExclusionPolicy } from '#primitives/exclusion-policy/api';
 import type { PortableRelativePath } from '#primitives/path/api';
-import { DefaultFileSearchExclusions } from '../../exclusions';
 import { GenerationReclaimer } from '../../storage/generation-reclaimer';
 import { SqliteFileSearchStore } from '../../storage/sqlite-file-search-store';
 import { fileSearchStore } from '../../storage/store';
@@ -36,7 +36,7 @@ describe('RootIndex rebuild growth', () => {
       store,
       watcher: new NoopWatchService(),
       scanner: new FixedTreeScanner(),
-      exclusions: new DefaultFileSearchExclusions({ caseSensitive: true }),
+      exclusions: new ExclusionPolicy(DEFAULT_SEARCH_EXCLUDE, { caseSensitive: true }),
       scope,
       runScan: async (_signal, operation) => operation(),
       runWatchStart: async (_signal, operation) => operation(),
@@ -75,7 +75,7 @@ describe('RootIndex rebuild growth', () => {
         store,
         watcher: new NoopWatchService(),
         scanner,
-        exclusions: new DefaultFileSearchExclusions({ caseSensitive: true }),
+        exclusions: new ExclusionPolicy(DEFAULT_SEARCH_EXCLUDE, { caseSensitive: true }),
         scope: buildScope,
         runScan: async (_signal, operation) => operation(),
         runWatchStart: async (_signal, operation) => operation(),

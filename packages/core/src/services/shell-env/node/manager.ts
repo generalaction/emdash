@@ -1,13 +1,12 @@
 import { applyShellEnvCapture } from './apply';
 import { captureShellEnv } from './capture';
 import { type ShellEnvLogger, type ShellEnvManager, type ShellEnvPolicy } from './types';
-import { buildUserShellEnvSeed } from './user-env';
+import { buildUserShellEnvSeed, stringEnv } from './user-env';
 
 export type CreateShellEnvManagerOptions = {
   readonly target?: NodeJS.ProcessEnv;
   readonly policy?: Partial<ShellEnvPolicy>;
   readonly baseEnvForProbe?: () => NodeJS.ProcessEnv;
-  readonly timeoutMs?: number;
   readonly logger?: ShellEnvLogger;
 };
 
@@ -51,7 +50,6 @@ async function refreshShellEnv(
   const baseEnv = buildUserShellEnvSeed(options.baseEnvForProbe?.() ?? target);
   const capture = await captureShellEnv({
     baseEnv,
-    timeoutMs: options.timeoutMs,
   });
 
   if (!capture.success) {
@@ -78,14 +76,6 @@ async function refreshShellEnv(
     pathEntries: target.PATH?.split(process.platform === 'win32' ? ';' : ':').length ?? 0,
   });
   return true;
-}
-
-function stringEnv(env: NodeJS.ProcessEnv): Record<string, string> {
-  const result: Record<string, string> = {};
-  for (const [key, value] of Object.entries(env)) {
-    if (value !== undefined) result[key] = value;
-  }
-  return result;
 }
 
 function replaceEnv(target: Record<string, string>, source: Record<string, string>): void {

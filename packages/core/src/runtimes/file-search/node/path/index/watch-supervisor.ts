@@ -56,10 +56,6 @@ export class WatchSupervisor {
     this.startAttachmentLoop();
   }
 
-  get health(): WatchSupervisorHealth {
-    return peek(this.state);
-  }
-
   get healthChanges(): Readable<WatchSupervisorHealth> {
     return this.state;
   }

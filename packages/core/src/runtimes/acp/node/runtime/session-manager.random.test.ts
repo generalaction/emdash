@@ -245,14 +245,7 @@ async function runSeed(seed: number): Promise<void> {
       if (settled.length > 0) {
         const child = r.pick(settled);
         const state = child.active ? r.pick(['idle', 'running'] as const) : 'idle';
-        await send({
-          sessionId: 'session-1',
-          update: {
-            sessionUpdate: 'subagent_update',
-            sessionId: child.id,
-            state: { state },
-          } as SessionUpdate,
-        });
+        await announce(child.id, state);
         child.active = state !== 'idle';
         if (!child.active) child.cancels = 0;
       }

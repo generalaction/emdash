@@ -6,6 +6,7 @@ import type {
   LegacyProjectConflict,
   SourceProjectInfo,
 } from '@core/primitives/legacy-port/api/legacy-port';
+import type { AppDb } from '@core/services/app-db/node/db';
 import {
   projectRemotes,
   projects,
@@ -19,7 +20,6 @@ import {
   toInteger,
   toTrimmedString,
 } from './importers/relational/helpers';
-import type { RelationalImportDb } from './importers/relational/types';
 import { makeSshFingerprint, normalizePort } from './legacy-source/normalize';
 import {
   gitRemoteIdentityKeys,
@@ -51,7 +51,7 @@ type AppProjectRemoteRow = {
   remoteUrl: string;
 };
 
-function readAppProjectRemoteRows(appDb: RelationalImportDb): AppProjectRemoteRow[] {
+function readAppProjectRemoteRows(appDb: AppDb): AppProjectRemoteRow[] {
   try {
     return appDb
       .select({
@@ -176,7 +176,7 @@ export function readLegacyProjectInfos(legacyDb: Database.Database): SourceProje
   return result;
 }
 
-export function readAppProjectInfos(appDb: RelationalImportDb): SourceProjectInfo[] {
+export function readAppProjectInfos(appDb: AppDb): SourceProjectInfo[] {
   const taskCounts = appDb.select({ projectId: tasks.projectId }).from(tasks).all();
   const taskCountByProject = new Map<string, number>();
   for (const task of taskCounts) {
@@ -245,7 +245,7 @@ export function readAppProjectInfos(appDb: RelationalImportDb): SourceProjectInf
 }
 
 export function findLegacyProjectConflicts(
-  appDb: RelationalImportDb,
+  appDb: AppDb,
   legacyDb: Database.Database
 ): LegacyProjectConflict[] {
   const legacyProjects = readLegacyProjectInfos(legacyDb);
@@ -296,7 +296,7 @@ function findProjectConflicts(
 }
 
 export function buildLegacyProjectSelection(args: {
-  appDb: RelationalImportDb;
+  appDb: AppDb;
   legacyDb: Database.Database;
   selectedSources: ReadonlySet<LegacyImportSource>;
   conflictChoices: Record<string, LegacyImportSource>;
@@ -334,8 +334,8 @@ export function buildLegacyProjectSelection(args: {
 }
 
 export function createLegacyPortPreview(args: {
-  appDb: RelationalImportDb;
-  betaDb?: RelationalImportDb | null;
+  appDb: AppDb;
+  betaDb?: AppDb | null;
   legacyDb: Database.Database | null;
   hasLegacyDb: boolean;
   hasBetaDb: boolean;

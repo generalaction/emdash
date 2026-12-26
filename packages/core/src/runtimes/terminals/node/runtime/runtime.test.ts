@@ -1,6 +1,6 @@
 import { createScope } from '@emdash/shared/concurrency';
 import { noopLogger } from '@emdash/shared/logger';
-import { createManualClock, deferred } from '@emdash/shared/testing';
+import { createManualClock, deferred, waitFor } from '@emdash/shared/testing';
 import { describe, expect, it, vi } from 'vitest';
 import type { IExecutionContext } from '#primitives/exec/api';
 import { LOCAL_HOST_REF } from '#primitives/host/api';
@@ -546,20 +546,17 @@ describe('TerminalsRuntime', () => {
     });
 
     it('starts overlapping hydrates of one terminal once and keeps its channel', async () => {
-      let resolveEnv!: () => void;
-      const envReady = new Promise<void>((resolve) => {
-        resolveEnv = resolve;
-      });
+      const envReady = deferred<void>();
       const { spawner, scope, released, start } = credentialHarness(new FakePtySpawner(), {
         userEnv: async () => {
-          await envReady;
+          await envReady.promise;
           return testUserEnv();
         },
       });
 
       const first = start('channel-1');
       const second = start('channel-1');
-      resolveEnv();
+      envReady.resolve();
       await Promise.all([first, second]);
 
       expect(spawner.processes).toHaveLength(1);
@@ -569,10 +566,7 @@ describe('TerminalsRuntime', () => {
     });
 
     it('keeps the channel for a queued start when the start ahead of it fails', async () => {
-      let resolveEnv!: () => void;
-      const envReady = new Promise<void>((resolve) => {
-        resolveEnv = resolve;
-      });
+      const envReady = deferred<void>();
       const spawner = new FakePtySpawner();
       const spawn = spawner.spawn.bind(spawner);
       let spawns = 0;
@@ -583,14 +577,14 @@ describe('TerminalsRuntime', () => {
       };
       const { scope, runtime, released, key, start } = credentialHarness(spawner, {
         userEnv: async () => {
-          await envReady;
+          await envReady.promise;
           return testUserEnv();
         },
       });
 
       const first = start('channel-1');
       const second = start('channel-1');
-      resolveEnv();
+      envReady.resolve();
       const results = await Promise.all([first, second]);
 
       expect(results.map((result) => result.success)).toEqual([false, true]);
@@ -750,37 +744,6 @@ describe('TerminalsRuntime', () => {
     expect(exec.exec).toHaveBeenCalledWith(
       'tmux',
       ['kill-session', '-t', `=${makeTmuxSessionName(identity, 'workspace')}`],
-      { timeout: TMUX_COMMAND_TIMEOUT_MS }
-    );
-    expect(exec.exec).toHaveBeenCalledWith(
-      'tmux',
-      ['kill-session', '-t', `=${makeLegacyTmuxSessionName(identity)}`],
-      { timeout: TMUX_COMMAND_TIMEOUT_MS }
-    );
-    await scope.dispose();
-  });
-
-  it('killTmuxSessions tries readable and legacy names when metadata is unavailable', async () => {
-    const exec = fakeExec();
-    const spawner = new FakePtySpawner();
-    const scope = createScope({ label: 'test-terminals' });
-    const runtime = new TerminalsRuntime({
-      spawner,
-      userEnv: async () => testUserEnv(),
-      createExecutionContext: () => exec,
-      scope,
-    });
-    const identity = 'project:task:terminal';
-
-    const result = await runtime.killTmuxSessions({
-      sessionIdentities: [identity],
-      workspaceLabel: 'Fix login',
-    });
-
-    expect(result).toEqual({ success: true, data: undefined });
-    expect(exec.exec).toHaveBeenCalledWith(
-      'tmux',
-      ['kill-session', '-t', `=${makeTmuxSessionName(identity, 'Fix login')}`],
       { timeout: TMUX_COMMAND_TIMEOUT_MS }
     );
     expect(exec.exec).toHaveBeenCalledWith(
@@ -1099,12 +1062,4 @@ async function devServers(runtime: TerminalsRuntime) {
 
 function workspaceKey(workspace: HostFileRef): string {
   return resourceKeyFromFileRef(workspace);
-}
-
-async function waitFor(predicate: () => boolean | Promise<boolean>): Promise<void> {
-  for (let i = 0; i < 50; i += 1) {
-    if (await predicate()) return;
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  }
-  throw new Error('Timed out waiting for predicate');
 }

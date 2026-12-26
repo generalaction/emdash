@@ -1,13 +1,10 @@
 import type { HookRegistration } from '@emdash/core/services/agent-plugins/api/plugins';
 import type { PluginFs } from '@emdash/core/services/agent-plugins/api/plugins';
 import {
-  buildNestedEntry,
+  buildNestedJsonHookConfig,
   configRoots,
-  filterUserHooks,
   homeConfigRoot,
-  hookMapFromConfig,
   makeStdinHookCommand,
-  readJsonConfig,
   writeJsonConfig,
 } from '@emdash/core/services/agent-plugins/api/plugins/helpers';
 
@@ -30,52 +27,15 @@ const GOOSE_HOOK_SPECS = [
   { hookKey: 'SessionEnd', command: makeStdinHookCommand('stop') },
 ];
 
-const specsByHookKey = new Map<string, typeof GOOSE_HOOK_SPECS>();
-for (const spec of GOOSE_HOOK_SPECS) {
-  specsByHookKey.set(spec.hookKey, [...(specsByHookKey.get(spec.hookKey) ?? []), spec]);
-}
-
-function hasAllManagedHooks(hooks: Record<string, unknown[]>): boolean {
-  return [...specsByHookKey].every(([hookKey, specs]) => {
-    const entries = Array.isArray(hooks[hookKey]) ? hooks[hookKey] : [];
-    const serializedEntries = entries.map((entry) => JSON.stringify(entry));
-    return specs.every(({ command }) =>
-      serializedEntries.includes(JSON.stringify(buildNestedEntry(command)))
-    );
-  });
-}
-
 export function buildGooseHookConfig() {
+  const shared = buildNestedJsonHookConfig(GOOSE_HOOKS_PATH, GOOSE_HOOK_SPECS);
   return {
+    ...shared,
     resolveConfigRoots: configRoots(homeConfigRoot('.agents')),
-    async writeHooks(fs: PluginFs, _hooks: HookRegistration[]): Promise<string[]> {
+    async writeHooks(fs: PluginFs, hooks: HookRegistration[]): Promise<string[]> {
       await writeJsonConfig(fs, GOOSE_PLUGIN_MANIFEST_PATH, GOOSE_PLUGIN_MANIFEST);
-
-      const config = await readJsonConfig(fs, GOOSE_HOOKS_PATH);
-      const hooks = hookMapFromConfig(config, GOOSE_HOOKS_PATH);
-
-      for (const [hookKey, specs] of specsByHookKey) {
-        const existing = Array.isArray(hooks[hookKey]) ? hooks[hookKey] : [];
-        hooks[hookKey] = [
-          ...filterUserHooks(existing),
-          ...specs.map(({ command }) => buildNestedEntry(command)),
-        ];
-      }
-
-      await writeJsonConfig(fs, GOOSE_HOOKS_PATH, { ...config, hooks });
+      await shared.writeHooks(fs, hooks);
       return [GOOSE_PLUGIN_MANIFEST_PATH, GOOSE_HOOKS_PATH];
-    },
-    async deleteHooks(fs: PluginFs): Promise<void> {
-      const config = await readJsonConfig(fs, GOOSE_HOOKS_PATH);
-      const hooks = hookMapFromConfig(config, GOOSE_HOOKS_PATH);
-      for (const key of Object.keys(hooks)) {
-        hooks[key] = filterUserHooks(hooks[key]);
-      }
-      await writeJsonConfig(fs, GOOSE_HOOKS_PATH, { ...config, hooks });
-    },
-    async getHooksInstalled(fs: PluginFs): Promise<boolean> {
-      const config = await readJsonConfig(fs, GOOSE_HOOKS_PATH);
-      return hasAllManagedHooks(hookMapFromConfig(config, GOOSE_HOOKS_PATH));
     },
   };
 }

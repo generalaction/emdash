@@ -23,7 +23,7 @@ import {
   type ResolvedHostDependency,
 } from '#primitives/host-dependencies/api';
 import type { KeyValueStore } from '#primitives/kv/api';
-import { nativePathIdentityKey } from '#primitives/path/api';
+import { pathIdentityKey } from '#primitives/path/api';
 import {
   hostDependenciesContract,
   type HostDependencyInstallBatchResult,
@@ -707,7 +707,7 @@ export class HostDependenciesRuntime {
         this.pathAnswers.set(command, { order, paths });
       }
       for (const { path, realpath } of paths) {
-        const identity = executablePathIdentityKey(realpath);
+        const identity = pathIdentityKey(realpath);
         if (seen.has(identity)) continue;
         seen.add(identity);
         candidates.push({ command, path, realpath, isPathDefault: candidates.length === 0 });
@@ -743,14 +743,6 @@ export class HostDependenciesRuntime {
 
   private storeKey(): string {
     return `${STORE_KEY_PREFIX}:${this.deps.hostId}:selections`;
-  }
-}
-
-function executablePathIdentityKey(path: string): string {
-  try {
-    return nativePathIdentityKey(path);
-  } catch {
-    return `raw:${path}`;
   }
 }
 

@@ -14,7 +14,6 @@ import {
   isExpectedRootNodeError,
   nodeErrorCode,
 } from './node-errors';
-import { RootWatchError } from './path/index/errors';
 import { isOperationalSqliteError } from './storage/errors';
 
 type RootUnavailableError = Extract<FileSearchRegisterRootError, { type: 'root-unavailable' }>;
@@ -95,11 +94,6 @@ export function toExpectedRootOrIndexError(
   fallback: string,
   boundary: 'root' | 'path-index'
 ): FileSearchRegisterRootError | undefined {
-  if (error instanceof RootWatchError) {
-    return (
-      toExpectedRootAccessError(root, error.cause) ?? ioError(root, error.cause, error.message)
-    );
-  }
   const access = toExpectedRootAccessError(root, error);
   if (access) return access;
   const expectedNodeError =

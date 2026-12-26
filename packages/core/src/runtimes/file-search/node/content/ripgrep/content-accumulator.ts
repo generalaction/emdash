@@ -47,7 +47,7 @@ export class ContentSearchAccumulator {
     appendLineMatch(this.files, path, lineMatch);
     appendLineMatch(this.progress, path, {
       ...lineMatch,
-      locations: lineMatch.locations,
+      locations: [...lineMatch.locations],
     });
     this.textLength += match.previewText.length;
     this.occurrenceCount += locations.length;
@@ -90,14 +90,6 @@ function toFileResults(
     path,
     matches: matches.map((match) => ({
       ...match,
-      locations: match.locations.map(cloneLocation),
     })),
   }));
-}
-
-function cloneLocation(location: ContentSearchLineMatch['locations'][number]) {
-  return {
-    sourceRange: { ...location.sourceRange },
-    previewRange: { ...location.previewRange },
-  };
 }
