@@ -1,3 +1,4 @@
+import { SettingsRow } from '@emdash/ui/react/patterns';
 import { Switch, Tooltip } from '@emdash/ui/react/primitives';
 import { Info } from 'lucide-react';
 import React from 'react';
@@ -6,7 +7,6 @@ import { useTaskSettings } from '@core/features/tasks/api/browser/hooks/useTaskS
 import type { TaskSettings } from '@core/primitives/app-settings/api';
 import { detectPlatformContext } from '@core/primitives/keybindings/api';
 import { ResetToDefaultButton } from './ResetToDefaultButton';
-import { SettingRow } from './SettingRow';
 
 function InfoTooltip({ label, content }: { label: string; content: React.ReactNode }) {
   return (
@@ -46,8 +46,8 @@ function TaskSettingToggleRow({
   const disabled = taskSettings.loading || taskSettings.saving;
 
   return (
-    <SettingRow
-      title={title}
+    <SettingsRow
+      label={title}
       description={description}
       control={
         <>
@@ -144,8 +144,8 @@ export const EnableTmuxRow: React.FC = () => {
   const tmuxSupported = detectPlatformContext().os !== 'windows';
 
   return (
-    <SettingRow
-      title="Enable tmux"
+    <SettingsRow
+      label="Enable tmux"
       description={
         tmuxSupported
           ? 'Run agent sessions and terminals in tmux sessions by default.'

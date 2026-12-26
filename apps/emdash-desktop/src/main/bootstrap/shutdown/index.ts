@@ -91,10 +91,3 @@ export function isShutdownInProgress(): boolean {
 export function shouldAllowWindowClose(): boolean {
   return shutdownCoordinator.state === 'shutting-down' || updateService.isInstallRequested;
 }
-
-export { createShutdownCoordinator, runQuitCleanup };
-export type {
-  QuitState,
-  ShutdownCoordinator,
-  ShutdownCoordinatorDependencies,
-} from './coordinator';

@@ -88,6 +88,11 @@ function createLayout(opts?: { onActiveTabChange?: (tabId: string | undefined) =
   return new PaneLayoutStore(taskTabView.registry, testCtx, undefined, opts);
 }
 
+beforeEach(() => {
+  vi.clearAllMocks();
+  browserSessionStore.clear();
+});
+
 it('routes a resource close to its current pane, preserving veto, force and programmatic disposal', async () => {
   const handles = new Map<string, TabHandle>();
   const decision = deferred<boolean>();
@@ -198,22 +203,19 @@ function storedDocumentWithTabs(tabCount: number): PaneLayoutSnapshotDocument {
 class FakeTerminalManagerStore {
   terminals = observable.map<string, TerminalStore>();
   sessions = observable.map();
-  isLoaded: boolean;
+  isLoaded = true;
   dispose = vi.fn();
 
-  constructor({ terminalIds, isLoaded }: { terminalIds: string[]; isLoaded: boolean }) {
-    this.isLoaded = isLoaded;
-    for (const id of terminalIds) {
-      this.terminals.set(id, {
-        data: {
-          id,
-          projectId: 'project-1',
-          taskId: 'task-1',
-          shellId: 'system',
-          name: 'Terminal 1',
-        },
-      } as TerminalStore);
-    }
+  constructor() {
+    this.terminals.set('terminal-1', {
+      data: {
+        id: 'terminal-1',
+        projectId: 'project-1',
+        taskId: 'task-1',
+        shellId: 'system',
+        name: 'Terminal 1',
+      },
+    } as TerminalStore);
     makeObservable(this, {
       terminals: observable,
       sessions: observable,
@@ -224,24 +226,49 @@ class FakeTerminalManagerStore {
 
 function terminalRegistryEntries(): {
   set(taskId: string, manager: TerminalManagerStore): void;
-  delete(taskId: string): boolean;
 } {
   return (
     terminalRegistry as unknown as {
       entries: {
         set(taskId: string, manager: TerminalManagerStore): void;
-        delete(taskId: string): boolean;
       };
     }
   ).entries;
 }
 
-describe('PaneLayoutStore: isViewActive and onActivate', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    browserSessionStore.clear();
-  });
+it('keeps the state of an open single-mount tab when the same resource is opened again', () => {
+  const registry = createTabRegistry([
+    {
+      kind: 'test',
+      mount: 'single',
+      resourceKey: (state: { name: string; line: number }) => state.name,
+      initialize: () => ({ dispose() {} }),
+      dispose() {},
+      TabBarItem: () => null,
+      TabBarItemDragPreview: () => null,
+      TabContent: () => null,
+    },
+  ]);
+  const layout = new PaneLayoutStore(registry, testCtx);
+  layout.open('test', { name: 'a', line: 1 });
+  layout.open('test', { name: 'b', line: 1 });
+  const entry = layout.focusedPane.findSingleMountEntry('test', 'a')!;
 
+  layout.open('test', { name: 'a', line: 2 });
+  expect(entry.state).toEqual({ name: 'a', line: 1 });
+
+  layout.focusedPane.openWithState('test', { name: 'a', line: 3 });
+  expect(entry.state).toEqual({ name: 'a', line: 1 });
+
+  const paneId = layout.insertPane(layout.activePaneId, 'right')!;
+  layout.open('test', { name: 'a', line: 4 }, { target: { paneId } });
+  expect(layout.activePaneId).toBe(paneId);
+  expect(layout.focusedPane.activeEntry).toBe(entry);
+  expect(entry.state).toEqual({ name: 'a', line: 1 });
+  layout.dispose();
+});
+
+describe('PaneLayoutStore: isViewActive and onActivate', () => {
   it('isVisible is false for all panes when isViewActive is false (default)', () => {
     const layout = createLayout();
     expect(layout.focusedPane.isVisible).toBe(false);
@@ -290,18 +317,6 @@ describe('PaneLayoutStore: isViewActive and onActivate', () => {
     runInAction(() => layout.focusedPane.setActiveTab(tabs[0]!.tabId));
     expect(firstSpy).toHaveBeenCalledTimes(1);
 
-    layout.dispose();
-  });
-
-  it('does not fire onActivate when the view is inactive', () => {
-    const layout = createLayout();
-    layout.open('browser', {});
-    const resource = layout.focusedPane.resolvedTabs[0]?.resource;
-    const onActivate = vi.fn();
-    (resource as { onActivate?: () => void }).onActivate = onActivate;
-
-    // View stays inactive — no onActivate.
-    expect(onActivate).not.toHaveBeenCalled();
     layout.dispose();
   });
 
@@ -365,20 +380,14 @@ describe('PaneLayoutStore: isViewActive and onActivate', () => {
 
 describe('PaneLayoutStore: single-mount explicit target opens', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
-    browserSessionStore.clear();
     terminalRegistryEntries().set(
       'task-1',
-      new FakeTerminalManagerStore({
-        terminalIds: ['terminal-1'],
-        isLoaded: true,
-      }) as unknown as TerminalManagerStore
+      new FakeTerminalManagerStore() as unknown as TerminalManagerStore
     );
   });
 
   afterEach(() => {
     terminalRegistry.release('task-1');
-    terminalRegistryEntries().delete('task-1');
   });
 
   it('moves an existing single-mount tab to an explicit target pane', () => {
@@ -412,11 +421,6 @@ describe('PaneLayoutStore: single-mount explicit target opens', () => {
 });
 
 describe('PaneLayoutStore: onActiveTabChange callback', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    browserSessionStore.clear();
-  });
-
   it('calls onActiveTabChange with the focused pane active tab id when a tab opens', () => {
     const onChange = vi.fn();
     const layout = createLayout({ onActiveTabChange: onChange });
@@ -451,16 +455,12 @@ describe('PaneLayoutStore: onActiveTabChange callback', () => {
 
     layout.dispose();
     // Open on the already-disposed pane shouldn't trigger (reactions are stopped).
+    layout.open('browser', {});
     expect(onChange).not.toHaveBeenCalled();
   });
 });
 
 describe('PaneLayoutStore: memento-backed snapshot hydration', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    browserSessionStore.clear();
-  });
-
   it('restores a stored snapshot even when memento hydration resolves after hydrate() is called', async () => {
     // The former hasStoredValue race: a synchronous load before the memento
     // finished hydrating saw hasStoredValue === false and silently skipped
@@ -590,6 +590,95 @@ describe('PaneLayoutStore: memento-backed snapshot hydration', () => {
     expect(layout.focusedPane.tabOrder).toHaveLength(0);
   });
 
+  it('forgets queued and recorded tabs as soon as the layout is disposed', () => {
+    const layout = new PaneLayoutStore(taskTabView.registry, testCtx, new FakeSnapshotMemento());
+    layout.open('browser', {});
+    void layout.hydrate();
+    layout.open('browser', {});
+    expect(layout['_pendingOpens']).toHaveLength(1);
+    expect(layout['_preHydrationOpens'].size).toBe(1);
+
+    layout.dispose();
+
+    expect(layout['_pendingOpens']).toHaveLength(0);
+    expect(layout['_preHydrationOpens'].size).toBe(0);
+  });
+
+  it('keeps already open tabs once when there is no saved layout', async () => {
+    const memento = new FakeSnapshotMemento();
+    const layout = new PaneLayoutStore(taskTabView.registry, testCtx, memento);
+    layout.open('browser', {});
+    const openTabIds = [...layout.focusedPane.tabOrder];
+    expect(openTabIds).toHaveLength(1);
+
+    memento.finishHydration();
+    await expect(layout.hydrate()).resolves.toBe(false);
+
+    expect(layout.focusedPane.tabOrder).toEqual(openTabIds);
+    layout.dispose();
+  });
+
+  it('does not replay an open or queued tab again after hydration', async () => {
+    const memento = new FakeSnapshotMemento();
+    const layout = new PaneLayoutStore(taskTabView.registry, testCtx, memento);
+    layout.open('browser', {});
+    const pending = layout.hydrate();
+    layout.open('browser', {});
+    memento.finishHydration(storedDocumentWithTabs(1));
+    await pending;
+    expect(layout.focusedPane.tabOrder).toHaveLength(3);
+
+    layout.releasePendingOpens();
+
+    expect(layout.focusedPane.tabOrder).toHaveLength(3);
+    expect(layout['_preHydrationOpens'].size).toBe(0);
+    layout.dispose();
+  });
+
+  it('keeps a tab opened while the workspace restarts after a failed restore', async () => {
+    const memento = new FakeSnapshotMemento();
+    const layout = new PaneLayoutStore(taskTabView.registry, testCtx, memento);
+    const failed = layout.hydrate();
+    memento.failHydration(new Error('memento failed'));
+    await expect(failed).rejects.toThrow('memento failed');
+
+    layout.prepareHydration();
+    layout.open('browser', {});
+    expect(layout.focusedPane.tabOrder).toHaveLength(0);
+    layout.releasePendingOpens();
+
+    expect(layout.focusedPane.tabOrder).toHaveLength(1);
+    layout.dispose();
+  });
+
+  it.each(['hydrate', 'releasePendingOpens'] as const)(
+    'replays all queued tabs in one MobX action on %s',
+    async (trigger) => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const onActiveTabChange = vi.fn();
+      const memento = new FakeSnapshotMemento();
+      const layout = new PaneLayoutStore(taskTabView.registry, testCtx, memento, {
+        onActiveTabChange,
+      });
+      const pending = layout.hydrate();
+      layout.open('browser', {});
+      layout.open('browser', {});
+      onActiveTabChange.mockClear();
+
+      if (trigger === 'releasePendingOpens') layout.releasePendingOpens();
+      else {
+        memento.finishHydration();
+        await pending;
+      }
+
+      expect(layout.focusedPane.tabOrder).toHaveLength(2);
+      expect(onActiveTabChange.mock.calls).toEqual([[layout.focusedPane.tabOrder[1]]]);
+      expect(warn).not.toHaveBeenCalled();
+      warn.mockRestore();
+      layout.dispose();
+    }
+  );
+
   it('keeps the fresh initial pane when hydration completes with nothing stored', async () => {
     const memento = new FakeSnapshotMemento();
     const layout = new PaneLayoutStore(taskTabView.registry, testCtx, memento);
@@ -644,11 +733,6 @@ describe('PaneLayoutStore: memento-backed snapshot hydration', () => {
 });
 
 describe('PaneLayoutStore: pane group id restart stability', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    browserSessionStore.clear();
-  });
-
   // Spec requirement (pane-layout ownership): shared layout-storage entries
   // are keyed by pane group id, so ids must survive restarts. Ids are random
   // UUIDs at creation but must round-trip unchanged through the persisted
@@ -690,11 +774,6 @@ describe('PaneLayoutStore: pane group id restart stability', () => {
 });
 
 describe('PaneLayoutStore: insertPane and drag-to-split', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    browserSessionStore.clear();
-  });
-
   it('insertPane right inserts a fresh pane after the target and returns its id', () => {
     const layout = createLayout();
     const firstPaneId = layout.groups[0]!.paneId;
@@ -861,11 +940,6 @@ describe('PaneLayoutStore: insertPane and drag-to-split', () => {
 });
 
 describe('PaneLayoutStore: onPaneDestroyed', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    browserSessionStore.clear();
-  });
-
   it('fires with the pane id when a pane is closed directly', () => {
     const onPaneDestroyed = vi.fn();
     const layout = new PaneLayoutStore(taskTabView.registry, testCtx, undefined, {

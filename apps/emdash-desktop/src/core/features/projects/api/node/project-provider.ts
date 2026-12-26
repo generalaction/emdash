@@ -1,6 +1,5 @@
 import type { HostRef } from '@emdash/core/primitives/host/api';
 import type {
-  GitBranchRef,
   GitRemotesState,
   LocalBranchRef,
   RepositorySelector,
@@ -47,14 +46,11 @@ export type ProvisionResult = {
   persistData: {
     workspaceId: string;
     sshConnectionId?: string;
-    worktreeGitDir?: string;
   };
 };
 
 export interface TaskProvider {
   readonly taskId: string;
-  readonly taskBranch: string | undefined;
-  readonly sourceBranch: GitBranchRef | undefined;
   readonly conversations: ConversationProvider;
 }
 

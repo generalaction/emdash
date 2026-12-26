@@ -41,7 +41,6 @@ import type {
   DeleteTaskOptions,
   RenameTaskError,
   RenameTaskSuccess,
-  TaskLifecycleStatus,
   TaskListData,
   TaskListRow,
   TaskStatsData,
@@ -106,7 +105,6 @@ export class TaskManagerStore {
   private readonly projectId: string;
   private readonly _settingsStore: ProjectSettingsStore;
   private _loadPromise: Promise<void> | null = null;
-  private _teardownPromises = new Map<string, Promise<void>>();
   private _provisionPromises = new Map<string, Promise<TaskProvisionOutcome>>();
   private readonly _taskListScope: Scope = createScope({ label: 'task-list-replica' });
   private _taskListRemote: RemoteModel<typeof tasksWireContract.taskList> | null = null;
@@ -114,10 +112,8 @@ export class TaskManagerStore {
   private _taskListView: OptimisticView<TaskListData> | null = null;
   private _taskListData: TaskListData | null = null;
   private _taskStats: TaskStatsData = { byWorkspaceId: {}, observedAt: null };
-  private _taskListAttemptScope: Scope | null = null;
   private readonly _taskMutations: TaskStoreMutations = {
     rename: (task, name) => this._renameTask(task, name),
-    updateStatus: (task, status) => this._updateTaskStatus(task, status),
     setPinned: (task, isPinned) => this._setTaskPinned(task, isPinned),
     updateLinkedIssue: (task, issue) => this._updateLinkedIssue(task, issue),
     convertAutomationTask: (task) => this._convertAutomationTask(task),
@@ -206,7 +202,6 @@ export class TaskManagerStore {
     );
     try {
       await ready;
-      this._taskListAttemptScope = attemptScope;
     } catch (error) {
       if (this._taskListRemote === taskListRemote) this._taskListRemote = null;
       if (this._taskStatsRemote === taskStatsRemote) this._taskStatsRemote = null;
@@ -468,14 +463,7 @@ export class TaskManagerStore {
           taskId,
           error,
         });
-        runInAction(() => {
-          const current = this.tasks.get(taskId);
-          if (current && isUnprovisioned(current)) {
-            current.phase = 'provision-error';
-            current.errorMessage = message;
-          }
-        });
-        return { kind: 'failed', message };
+        return this.failProvision(taskId, message);
       })
       .finally(() => {
         this._provisionPromises.delete(taskId);
@@ -483,6 +471,17 @@ export class TaskManagerStore {
 
     this._provisionPromises.set(taskId, promise);
     return promise;
+  }
+
+  private failProvision(taskId: string, message: string): TaskProvisionOutcome {
+    runInAction(() => {
+      const current = this.tasks.get(taskId);
+      if (current && isUnprovisioned(current)) {
+        current.phase = 'provision-error';
+        current.errorMessage = message;
+      }
+    });
+    return { kind: 'failed', message };
   }
 
   private async _doProvision(taskId: string): Promise<TaskProvisionOutcome> {
@@ -497,14 +496,7 @@ export class TaskManagerStore {
     const wsId = task.data.workspaceId;
     if (!wsId) {
       const message = 'This task does not have a workspace record and cannot be opened.';
-      runInAction(() => {
-        const current = this.tasks.get(taskId);
-        if (current && isUnprovisioned(current)) {
-          current.phase = 'provision-error';
-          current.errorMessage = message;
-        }
-      });
-      return { kind: 'failed', message };
+      return this.failProvision(taskId, message);
     }
 
     // Activation gates on registry/outbox state, then assembles and registers the task session.
@@ -527,14 +519,7 @@ export class TaskManagerStore {
 
     if (!result.success) {
       const message = formatProvisionWorkspaceError(result.error);
-      runInAction(() => {
-        const current = this.tasks.get(taskId);
-        if (current && isUnprovisioned(current)) {
-          current.phase = 'provision-error';
-          current.errorMessage = message;
-        }
-      });
-      return { kind: 'failed', message };
+      return this.failProvision(taskId, message);
     }
 
     const taskBeforeTransition = this.tasks.get(taskId);
@@ -564,82 +549,6 @@ export class TaskManagerStore {
       : { kind: 'skipped', reason: current ? 'task-not-provisionable' : 'task-missing' };
   }
 
-  private async _doHandleProvisioned(
-    taskId: string,
-    path: string,
-    workspaceId: string,
-    sshConnectionId?: string
-  ): Promise<void> {
-    const taskBeforeTransition = this.tasks.get(taskId);
-    if (taskBeforeTransition && isUnprovisioned(taskBeforeTransition)) {
-      await taskBeforeTransition.ready();
-    }
-    runInAction(() => {
-      const current = this.tasks.get(taskId);
-      if (current && isUnprovisioned(current)) {
-        current.transitionToProvisioned(
-          { ...current.data, lastInteractedAt: new Date().toISOString() },
-          path,
-          workspaceId,
-          sshConnectionId
-        );
-        current.activate();
-      }
-    });
-  }
-
-  async teardownTask(taskId: string): Promise<void> {
-    if (!this.host.requireLive().success) return;
-    const inFlight = this._teardownPromises.get(taskId);
-    if (inFlight) return inFlight;
-
-    const task = this.tasks.get(taskId);
-    if (!task) return;
-
-    runInAction(() => {
-      const current = this.tasks.get(taskId);
-      if (!current) return;
-      if (isProvisioned(current)) {
-        current.transitionToUnprovisioned({ ...current.data }, 'teardown');
-      } else if (isUnprovisioned(current)) {
-        current.phase = 'teardown';
-      }
-    });
-
-    const promise = getTasksWireClient()
-      .then((client) => client.teardownTask({ projectId: this.projectId, taskId }))
-      .then((result) => {
-        throwIfMutationFailed(result);
-        runInAction(() => {
-          const current = this.tasks.get(taskId);
-          if (current && isUnprovisioned(current)) {
-            current.phase = 'idle';
-          }
-        });
-      })
-      .catch((err: unknown) => {
-        runInAction(() => {
-          const current = this.tasks.get(taskId);
-          if (current && isUnprovisioned(current)) {
-            current.phase = 'teardown-error';
-          }
-        });
-        throw err;
-      })
-      .finally(() => {
-        this._teardownPromises.delete(taskId);
-      });
-
-    this._teardownPromises.set(taskId, promise);
-    return promise;
-  }
-
-  async setTaskPinned(taskId: string, isPinned: boolean): Promise<void> {
-    const task = this.tasks.get(taskId);
-    if (!task) return;
-    await task.setPinned(isPinned);
-  }
-
   private async _renameTask(
     task: RegisteredTaskData,
     name: string
@@ -654,24 +563,6 @@ export class TaskManagerStore {
     );
     if (!result.success) return err(result.error);
     return ok(result.data.data);
-  }
-
-  private async _updateTaskStatus(
-    task: RegisteredTaskData,
-    status: TaskLifecycleStatus
-  ): Promise<void> {
-    const changedAt = new Date().toISOString();
-    const result = await this._runTaskListMutation(
-      (member) => member.mutations.setStatus,
-      { taskId: task.id, status },
-      (draft) => {
-        const target = draft.tasks.find((candidate) => candidate.id === task.id);
-        if (!target) return;
-        target.status = status;
-        target.statusChangedAt = changedAt;
-      }
-    );
-    throwIfMutationFailed(result);
   }
 
   private async _setTaskPinned(task: RegisteredTaskData, isPinned: boolean): Promise<void> {
@@ -784,10 +675,6 @@ export class TaskManagerStore {
     return await view.run(selectMutation(member), input, recipe);
   }
 
-  async deleteTask(taskId: string, opts?: DeleteTaskOptions): Promise<void> {
-    return this.deleteTasks([taskId], opts);
-  }
-
   async deleteTasks(taskIds: string[], opts?: DeleteTaskOptions): Promise<void> {
     const removed = new Map<string, TaskStore>();
     const tasksClient = await getTasksWireClient();
@@ -853,7 +740,6 @@ export class TaskManagerStore {
     }
     this.tasks.clear();
     void this._taskListScope.dispose();
-    void this._taskListAttemptScope?.dispose();
     void this._taskListRemote?.dispose();
     void this._taskStatsRemote?.dispose();
   }

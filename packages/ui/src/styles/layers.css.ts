@@ -12,10 +12,7 @@
  * - tokens    CSS custom properties (palette ramps, semantic aliases)
  * - base      global element defaults (body bg/fg, scrollbars, selection)
  * - recipes   component variant classes (VE recipe() output)
- * - utilities atomic helpers (sx() sprinkles, layout utils)
- *
- * The utilities layer sits highest so sx({ padding: '4' }) always overrides
- * a recipe base value — deterministic merge without tailwind-merge.
+ * - utilities explicit overrides that must beat @layer recipes (sx() sprinkles are unlayered)
  */
 
 import { globalLayer } from '@vanilla-extract/css';

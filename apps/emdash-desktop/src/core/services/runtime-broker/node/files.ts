@@ -73,10 +73,6 @@ export function fsErrorMessage(error: FsError): string {
   }
 }
 
-export function isFileNotFoundError(error: FsError): boolean {
-  return error.type === 'not-found' || error.type === 'not-a-directory';
-}
-
 function asHostAbsolutePath(path: HostAbsolutePathInput): HostAbsolutePath {
   return typeof path === 'string' ? hostPathFromNative(path) : path;
 }

@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PreviewServerEvent } from '@core/primitives/preview-servers/api';
 import { previewServerUrl } from '@core/primitives/preview-servers/api';
-import type { ConnectionState } from '@core/primitives/ssh/api';
 import type { SshClientProxy } from '@core/services/ssh/node/lifecycle/ssh-client-proxy';
 import { PortForwardService } from './port-forward-service';
 import type {
@@ -13,7 +12,6 @@ import { PreviewServerService } from './preview-server-service';
 
 function createService(
   options: {
-    connectionState?: ConnectionState;
     openTunnel?: (request: OpenPortForwardTunnelOptions) => Promise<PortForwardTunnel>;
     getSshProxy?: (
       connectionId: string
@@ -28,7 +26,6 @@ function createService(
   const events: PreviewServerEvent[] = [];
   const closedTunnelIds: string[] = [];
   let openedTunnels = 0;
-  let connectionState = options.connectionState ?? 'connected';
   const portForwards = new PortForwardService({
     openTunnel:
       options.openTunnel ??
@@ -46,7 +43,6 @@ function createService(
     emit: (event) => events.push(event),
   });
   service.attachSshRuntime({
-    getConnectionState: () => connectionState,
     getSshProxy: options.getSshProxy ?? (async () => fakeProxy()),
     inspectRemotePort: options.inspectRemotePort,
     isUserDisconnected: options.isUserDisconnected,
@@ -57,9 +53,6 @@ function createService(
     closedTunnelIds,
     get openedTunnels() {
       return openedTunnels;
-    },
-    setConnectionState(next: ConnectionState) {
-      connectionState = next;
     },
   };
 }

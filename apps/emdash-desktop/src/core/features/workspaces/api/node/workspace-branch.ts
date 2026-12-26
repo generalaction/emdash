@@ -6,7 +6,7 @@ type WorkspaceBranchRow = {
   config?: WorkspaceConfig | null;
 };
 
-export function deriveBranchName(git: GitSetup): string | null {
+function deriveBranchName(git: GitSetup): string | null {
   switch (git.kind) {
     case 'none':
       return null;

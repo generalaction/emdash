@@ -297,31 +297,30 @@ export class PaneStore<R extends TabRegistry = TabRegistry> implements TabHost {
    * preview retarget.
    *
    * `initialState` is the already-computed state from the layout store.
-   * `isPreview` comes from the caller's `preview` flag.
-   * `overrideState` replaces the state of an existing single-mount tab in this pane.
+   * `isPreview` comes from the caller's `preview` flag. Returns the id of the opened or
+   * focused tab.
    */
   openWithState(
     kind: string,
     initialState: unknown,
-    opts?: { isPreview?: boolean; overrideState?: boolean }
-  ): void {
+    opts?: { isPreview?: boolean }
+  ): string | undefined {
     const isPreview = opts?.isPreview ?? false;
 
     if (!this.registry.has(kind)) {
       console.warn(`[PaneStore] Unknown tab kind: ${kind}`);
-      return;
+      return undefined;
     }
     const def = this.registry.get(kind);
 
-    // Single-mount dedup: if already open in THIS pane, focus (and optionally update state).
+    // Single-mount dedup: if already open in THIS pane, focus it.
     if ((def.mount ?? 'multi') === 'single') {
       const key = def.resourceKey(initialState as never);
       const existing = this.findSingleMountEntry(kind, key);
       if (existing) {
         if (!isPreview) existing.isPreview = false;
-        if (opts?.overrideState) existing.state = initialState;
         this.setActiveTab(existing.tabId);
-        return;
+        return existing.tabId;
       }
     }
 
@@ -331,7 +330,7 @@ export class PaneStore<R extends TabRegistry = TabRegistry> implements TabHost {
       if (previewEntry) {
         this.retargetEntry(previewEntry.tabId, { state: initialState, isPreview: true });
         this.setActiveTab(previewEntry.tabId);
-        return;
+        return previewEntry.tabId;
       }
     }
 
@@ -339,6 +338,7 @@ export class PaneStore<R extends TabRegistry = TabRegistry> implements TabHost {
     const tabId = crypto.randomUUID();
     const entry = new TabEntryImpl(kind, tabId, isPreview, initialState);
     this._attachEntryAndInitialize(entry, { activate: true });
+    return tabId;
   }
 
   /**
@@ -357,10 +357,7 @@ export class PaneStore<R extends TabRegistry = TabRegistry> implements TabHost {
         ? def.onBeforeOpen(args as never, this._ctx)
         : (args as unknown);
       if (state === null) return;
-      this.openWithState(kind, state, {
-        isPreview: !!config?.preview,
-        overrideState: !!config?.overrideState,
-      });
+      this.openWithState(kind, state, { isPreview: !!config?.preview });
     }
   }
 
@@ -532,20 +529,25 @@ export class PaneStore<R extends TabRegistry = TabRegistry> implements TabHost {
   /**
    * Adopts a detached entry+resource from another pane WITHOUT calling initialize.
    * Used by moveTab — the resource continues with no lifecycle transition.
+   * With `replacePreview`, an adopted preview takes the place of this pane's preview of its kind.
    */
   adoptEntry(
     entry: TabEntryImpl,
     resource: TabResource,
-    opts?: { insertBeforeTabId?: string; activate?: boolean }
+    opts?: { insertBeforeTabId?: string; activate?: boolean; replacePreview?: boolean }
   ): void {
+    const replaced =
+      opts?.replacePreview && entry.isPreview ? this._previewEntryOfKind(entry.kind) : undefined;
+    const insertBeforeTabId = replaced?.tabId ?? opts?.insertBeforeTabId;
     this.entries.set(entry.tabId, entry);
     this._resources.set(entry.tabId, resource);
-    const insertIdx = opts?.insertBeforeTabId ? this.tabOrder.indexOf(opts.insertBeforeTabId) : -1;
+    const insertIdx = insertBeforeTabId ? this.tabOrder.indexOf(insertBeforeTabId) : -1;
     if (insertIdx === -1) {
       this.tabOrder.push(entry.tabId);
     } else {
       this.tabOrder.splice(insertIdx, 0, entry.tabId);
     }
+    if (replaced) this._removeTab(replaced.tabId, { recordHistory: false });
     if (opts?.activate ?? false) this.activeTabId = entry.tabId;
   }
 

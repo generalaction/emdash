@@ -77,12 +77,12 @@ export interface TabHandle {
   /**
    * Open a tab in the view that owns this handle.
    * `kind` selects the provider; `args` are the domain open-args (the "searchParams");
-   * `config` carries engine routing flags (target pane, preview, overrideState).
+   * `config` carries engine routing flags (target pane, preview).
    */
   open(
     kind: string,
     args: Record<string, unknown>,
-    config?: { target?: OpenTarget; preview?: boolean; overrideState?: boolean }
+    config?: { target?: OpenTarget; preview?: boolean }
   ): void;
 }
 
@@ -130,7 +130,7 @@ export interface TabProvider<
   /**
    * Stable identity for a tab, derived from its serializable state.
    * Used by the engine for: in-pane dedup, single-mount cross-pane focus,
-   * and list-selection queries (isOpen / isActive).
+   * and list-selection queries (isActive).
    * Must be pure and stable across state mutations that do not change identity.
    */
   resourceKey(state: S): string;

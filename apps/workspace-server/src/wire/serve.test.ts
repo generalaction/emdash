@@ -1,4 +1,5 @@
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { once } from 'node:events';
+import { mkdtemp, symlink, writeFile } from 'node:fs/promises';
 import { createConnection, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -62,6 +63,16 @@ describe.skipIf(process.platform === 'win32')('serveSocket', () => {
 
     await expect(connection.client.health(undefined)).resolves.toMatchObject({ status: 'ok' });
     connection.dispose();
+  });
+
+  it('rejects when the socket path cannot be bound', async () => {
+    const socketPath = await tempSocketPath();
+    // A dangling symlink is not seen as a stale socket, so listening itself fails.
+    await symlink(`${socketPath}.missing`, socketPath);
+
+    await expect(
+      serveSocket(createTestWorkspaceWireController(), { socketPath })
+    ).rejects.toMatchObject({ syscall: 'listen' });
   });
 
   it('unlinks the socket file on dispose', async () => {
@@ -130,23 +141,13 @@ async function connectToSocket(socketPath: string) {
   };
 }
 
-function connectToRawSocket(socketPath: string): Promise<Socket> {
-  return new Promise((resolve, reject) => {
-    const socket = createConnection(socketPath);
-    const cleanup = (): void => {
-      socket.off('connect', onConnect);
-      socket.off('error', onError);
-    };
-    const onConnect = (): void => {
-      cleanup();
-      resolve(socket);
-    };
-    const onError = (error: Error): void => {
-      cleanup();
-      socket.destroy();
-      reject(error);
-    };
-    socket.once('connect', onConnect);
-    socket.once('error', onError);
-  });
+async function connectToRawSocket(socketPath: string): Promise<Socket> {
+  const socket = createConnection(socketPath);
+  try {
+    await once(socket, 'connect');
+    return socket;
+  } catch (error) {
+    socket.destroy();
+    throw error;
+  }
 }

@@ -1,8 +1,8 @@
 import type { TerminalShellId } from '@emdash/core/primitives/terminal-shell/api';
-import { SettingsCard } from '@emdash/ui/react/patterns';
+import { SettingsCard, SettingsRow } from '@emdash/ui/react/patterns';
 import { Button, Combobox, SeparatedList, Select, Switch } from '@emdash/ui/react/primitives';
 import { ChevronsUpDownIcon, LoaderCircle, Minus, Plus } from 'lucide-react';
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useAppSettingsKey } from '@core/features/settings/api/browser/use-app-settings-key';
 import { useInstalledFonts } from '@core/features/settings/browser/use-installed-fonts';
 import {
@@ -16,7 +16,6 @@ import {
   TERMINAL_FONT_SIZE_MAX,
   TERMINAL_FONT_SIZE_MIN,
 } from '@core/primitives/terminals/api';
-import { SettingRow } from './SettingRow';
 
 type FontOption = {
   value: string;
@@ -70,16 +69,12 @@ const TerminalSettingsCard: React.FC = () => {
   const autoCopyOnSelection = terminal?.autoCopyOnSelection ?? false;
   const macOptionIsMeta = terminal?.macOptionIsMeta ?? false;
   const defaultShell = terminal?.defaultShell ?? 'system';
-  const selectedShell = useMemo(
-    () =>
-      localShellAvailability.find((entry) => entry.id === defaultShell) ?? {
-        id: defaultShell,
-        label: defaultShell === 'system' ? 'Loading...' : defaultShell,
-        isSystemDefault: false,
-        available: true,
-      },
-    [defaultShell, localShellAvailability]
-  );
+  const selectedShell = localShellAvailability.find((entry) => entry.id === defaultShell) ?? {
+    id: defaultShell,
+    label: defaultShell === 'system' ? 'Loading...' : defaultShell,
+    isSystemDefault: false,
+    available: true,
+  };
 
   const groups = useMemo<FontGroup[]>(() => {
     const popularSet = new Set(POPULAR_FONTS.map((f) => f.toLowerCase()));
@@ -125,62 +120,47 @@ const TerminalSettingsCard: React.FC = () => {
     return { value: fontFamily, label: fontFamily };
   }, [fontFamily, groups]);
 
-  const applyFont = useCallback(
-    (next: string) => {
-      const normalized = next.trim();
-      update({ fontFamily: normalized });
-      window.dispatchEvent(
-        new CustomEvent('terminal-font-changed', { detail: { fontFamily: normalized } })
-      );
-    },
-    [update]
-  );
+  const applyFont = (next: string) => {
+    const normalized = next.trim();
+    update({ fontFamily: normalized });
+    window.dispatchEvent(
+      new CustomEvent('terminal-font-changed', { detail: { fontFamily: normalized } })
+    );
+  };
 
-  const applyFontSize = useCallback(
-    (next: number) => {
-      const normalized = clampFontSize(next);
-      update({ fontSize: normalized });
-      window.dispatchEvent(
-        new CustomEvent('terminal-font-changed', { detail: { fontSize: normalized } })
-      );
-    },
-    [update]
-  );
+  const applyFontSize = (next: number) => {
+    const normalized = clampFontSize(next);
+    update({ fontSize: normalized });
+    window.dispatchEvent(
+      new CustomEvent('terminal-font-changed', { detail: { fontSize: normalized } })
+    );
+  };
 
-  const toggleAutoCopy = useCallback(
-    (next: boolean) => {
-      update({ autoCopyOnSelection: next });
-      window.dispatchEvent(
-        new CustomEvent('terminal-auto-copy-changed', { detail: { autoCopyOnSelection: next } })
-      );
-    },
-    [update]
-  );
+  const toggleAutoCopy = (next: boolean) => {
+    update({ autoCopyOnSelection: next });
+    window.dispatchEvent(
+      new CustomEvent('terminal-auto-copy-changed', { detail: { autoCopyOnSelection: next } })
+    );
+  };
 
-  const toggleMacOptionIsMeta = useCallback(
-    (next: boolean) => {
-      update({ macOptionIsMeta: next });
-      window.dispatchEvent(
-        new CustomEvent('terminal-mac-option-is-meta-changed', {
-          detail: { macOptionIsMeta: next },
-        })
-      );
-    },
-    [update]
-  );
+  const toggleMacOptionIsMeta = (next: boolean) => {
+    update({ macOptionIsMeta: next });
+    window.dispatchEvent(
+      new CustomEvent('terminal-mac-option-is-meta-changed', {
+        detail: { macOptionIsMeta: next },
+      })
+    );
+  };
 
-  const applyDefaultShell = useCallback(
-    (next: TerminalShellId) => {
-      update({ defaultShell: next });
-    },
-    [update]
-  );
+  const applyDefaultShell = (next: TerminalShellId) => {
+    update({ defaultShell: next });
+  };
 
   return (
     <SettingsCard>
       <SeparatedList gap="1rem">
-        <SettingRow
-          title="Default terminal shell"
+        <SettingsRow
+          label="Default terminal shell"
           description="Used for new local terminals. Remote terminals use the remote system shell."
           control={
             <Select.Root
@@ -208,8 +188,8 @@ const TerminalSettingsCard: React.FC = () => {
             </Select.Root>
           }
         />
-        <SettingRow
-          title="Terminal font"
+        <SettingsRow
+          label="Terminal font"
           description="Choose the font family for the terminal."
           control={
             <div className="w-[183px] flex-shrink-0">
@@ -292,8 +272,8 @@ const TerminalSettingsCard: React.FC = () => {
             </div>
           }
         />
-        <SettingRow
-          title="Terminal font size"
+        <SettingsRow
+          label="Terminal font size"
           description="Adjust the font size used by terminal sessions and CLI agents."
           control={
             <div className="flex h-9 w-[183px] flex-shrink-0 items-center justify-between rounded-md border border-border bg-background px-1 shadow-xs">
@@ -326,8 +306,8 @@ const TerminalSettingsCard: React.FC = () => {
             </div>
           }
         />
-        <SettingRow
-          title="Auto-copy selected text"
+        <SettingsRow
+          label="Auto-copy selected text"
           description="Automatically copy text to clipboard when you select it in the terminal."
           control={
             <Switch
@@ -338,8 +318,8 @@ const TerminalSettingsCard: React.FC = () => {
           }
         />
         {isMac ? (
-          <SettingRow
-            title="Use Option as Meta key"
+          <SettingsRow
+            label="Use Option as Meta key"
             description="Treat the Option key as the Meta key in the terminal."
             control={
               <Switch

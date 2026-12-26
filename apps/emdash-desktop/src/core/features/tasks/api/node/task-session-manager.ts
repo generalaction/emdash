@@ -1,5 +1,4 @@
-import { hostRefKey, type SerializedHostRef } from '@emdash/core/primitives/host/api';
-import { nativePathIdentityKey, type HostFileRef } from '@emdash/core/primitives/path/api';
+import type { HostFileRef } from '@emdash/core/primitives/path/api';
 import {
   runtimeResolveErrorAsError,
   type RuntimeBroker,
@@ -27,21 +26,14 @@ import { getTaskSessionLeafIds } from '@core/features/tasks/node/session-targets
 import type { WorkspaceIdentity } from '@core/features/workspaces/api/node/workspace-identity-service';
 import { HookCore, type Hookable } from '@core/primitives/hooks/api/hookable';
 import { makePtySessionId } from '@core/primitives/pty/api';
-import type { WorkspaceType as SharedWorkspaceType } from '@core/primitives/workspaces/api';
 import type { AppDb } from '@core/services/app-db/node/db';
 
 const TASK_TIMEOUT_MS = 600_000;
 
 export type ProvisionTaskError = { type: 'error'; message: string };
-export type TeardownTaskError =
+type TeardownTaskError =
   | { type: 'timeout'; message: string; timeout: number }
   | { type: 'error'; message: string };
-
-export type WorkspaceHint = {
-  id: string;
-  type: SharedWorkspaceType;
-  path?: string;
-};
 
 type TeardownMode = 'detach' | 'terminate';
 
@@ -72,18 +64,7 @@ export type TaskSessionManagerDependencies = {
 };
 
 export type TaskManagerHooks = {
-  'task:provisioned': (info: {
-    projectId: string;
-    taskId: string;
-    branchName: string | undefined;
-    workspaceId: string;
-    worktreeGitDir?: string;
-  }) => void | Promise<void>;
-  'task:torn-down': (info: {
-    projectId: string;
-    taskId: string;
-    workspaceId: string;
-  }) => void | Promise<void>;
+  'task:provisioned': (info: { projectId: string; taskId: string }) => void | Promise<void>;
 };
 
 /**
@@ -101,13 +82,7 @@ export type TaskManagerHooks = {
  */
 export type TaskTeardownMode = TeardownMode | 'archive';
 
-export async function executeTeardown(
-  _dependencies: TaskSessionManagerDependencies,
-  task: TaskProvider,
-  _workspaceId: string,
-  mode: TaskTeardownMode,
-  _runtimeWorkspace?: HostFileRef
-): Promise<void> {
+export async function executeTeardown(task: TaskProvider, mode: TaskTeardownMode): Promise<void> {
   if (mode === 'detach') {
     // Keep the tmux sessions and agent processes alive for a later remount.
     await task.conversations.detachAll();
@@ -188,7 +163,7 @@ export class TaskSessionManager {
   /**
    * Registers a fully-provisioned task into the lifecycle map.
    * Idempotent — if the task is already registered, returns immediately.
-   * Fires `task:provisioned` hook for telemetry, git watchers, PR sync.
+   * Fires `task:provisioned` hook for telemetry.
    */
   async registerTask(
     taskId: string,
@@ -211,9 +186,6 @@ export class TaskSessionManager {
     this._hooks.callHookBackground('task:provisioned', {
       projectId,
       taskId,
-      branchName: result.taskProvider.taskBranch,
-      workspaceId: result.persistData.workspaceId,
-      worktreeGitDir: result.persistData.worktreeGitDir,
     });
   }
 
@@ -251,43 +223,9 @@ export class TaskSessionManager {
     }
   }
 
-  async forceRemoveTask(taskId: string, reason?: unknown): Promise<void> {
-    await this._lifecycle.forceRemove(taskId, reason);
-  }
-
   async teardownAllForProject(projectId: string, mode: TeardownMode): Promise<void> {
     const taskIds = Array.from(this._tasksByProject.get(projectId) ?? []);
     await Promise.all(taskIds.map((id) => this.teardownTask(id, mode)));
-  }
-
-  async destroySessionsAt(hostRef: SerializedHostRef, workspacePath: string): Promise<void> {
-    const taskIds = [...this._tasksByProject.values()].flatMap((ids) => [...ids]);
-    const targetPathKey = nativePathIdentityKey(workspacePath);
-    let matchedIdentity: WorkspaceIdentity | undefined;
-    for (const taskId of taskIds) {
-      const stored = this._lifecycle.get(taskId);
-      if (!stored) continue;
-      const identity = await this.dependencies.workspaceIdentity.resolve(
-        stored.persistData.workspaceId
-      );
-      if (
-        !identity ||
-        nativePathIdentityKey(identity.path) !== targetPathKey ||
-        hostRefKey(identity.host) !== hostRef
-      )
-        continue;
-      matchedIdentity = identity;
-      await stored.taskProvider.conversations.destroyAll().catch((error) => {
-        log.warn('TaskManager: failed to destroy sessions before workspace operation', {
-          taskId,
-          error: String(error),
-        });
-      });
-      await this._lifecycle.forceRemove(taskId, 'workspace operation');
-    }
-    if (matchedIdentity) {
-      await this.dependencies.deactivateWorkspaceParticipants(matchedIdentity);
-    }
   }
 
   getTask(taskId: string): TaskProvider | undefined {
@@ -308,13 +246,7 @@ export class TaskSessionManager {
     mode: TaskTeardownMode
   ): Promise<Result<void, TeardownTaskError>> {
     try {
-      await executeTeardown(
-        this.dependencies,
-        taskProvider,
-        persistData.workspaceId,
-        mode,
-        runtimeWorkspace
-      );
+      await executeTeardown(taskProvider, mode);
       this.removeTaskFromProjectIndex(projectId, taskId);
       if (!this.hasOtherTaskForWorkspace(taskId, persistData.workspaceId)) {
         const identity = await this.dependencies.workspaceIdentity.resolve(persistData.workspaceId);
@@ -398,12 +330,6 @@ export class TaskSessionManager {
     if (!stored || !isRemovedState(change.current)) return;
 
     this.removeTaskFromProjectIndex(stored.projectId, change.key);
-
-    this._hooks.callHookBackground('task:torn-down', {
-      projectId: stored.projectId,
-      taskId: change.key,
-      workspaceId: stored.persistData.workspaceId,
-    });
   }
 
   private removeTaskFromProjectIndex(projectId: string, taskId: string): void {

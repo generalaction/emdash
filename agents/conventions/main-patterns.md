@@ -7,9 +7,9 @@ Each domain exposes a Wire contract in `src/core/features/<domain>/api/` and a c
 
 ```ts
 // src/core/features/tasks/node/wire-controller.ts
-export function createTasksWireController(): Controller {
+export function createTasksWireController(options: { service: TaskService }): Controller {
   return createController(tasksWireContract, {
-    createTask: (input) => taskOperations.createTask(input),
+    createTask: (input) => options.service.createTask(input),
     events: taskEvents,
   });
 }

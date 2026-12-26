@@ -3,10 +3,7 @@ import { provisionWorkspaceErrorToWorkspaceError } from '@core/features/workspac
 import type { DesktopControllerContext } from '@core/manifests/node/controllers';
 import { appOperations } from '@main/core/app/controller';
 import { terminalFileSources } from '@main/core/app/persist-terminal-attachment';
-import {
-  createDependencyManagerResolver,
-  ensureAgentDependenciesProbed,
-} from '@main/core/dependencies/dependency-managers';
+import { ensureAgentDependenciesProbed } from '@main/core/dependencies/dependency-managers';
 import { getTerminalColorEnv } from '@main/core/terminal-shell/color-env';
 import { withCompensation } from '@main/core/utils/compensation';
 import { getGitExecutable } from '@main/core/utils/exec';
@@ -47,14 +44,10 @@ export function createDesktopWireOptions(
 ): DesktopControllerOptions {
   const taskService = services.taskService;
   const github = services.github;
-  const getDependencyManager = createDependencyManagerResolver(runtimes.clients.hostDependencies);
   return {
     terminalFileSources,
     accountService: services.account,
-    agentDependencies: {
-      ensureAgentDependenciesProbed,
-      getDependencyManager,
-    },
+    agentDependencies: { ensureAgentDependenciesProbed },
     appSettings: database.appSettings,
     automations: services.automations,
     browserOperations,
@@ -86,7 +79,7 @@ export function createDesktopWireOptions(
       openIn: (input) => appOperations.openIn(input),
       checkInstalledApps: () => appOperations.checkInstalledApps(),
       checkLegacyMsiInstall: () => appOperations.checkLegacyMsiInstall(),
-      listInstalledFonts: (input) => appOperations.listInstalledFonts(input),
+      listInstalledFonts: () => appOperations.listInstalledFonts(),
       openSelectDirectoryDialog: (input) => appOperations.openSelectDirectoryDialog(input),
       openSelectAudioFileDialog: (input) => appOperations.openSelectAudioFileDialog(input),
       saveTextFile: (input) => appOperations.saveTextFile(input),

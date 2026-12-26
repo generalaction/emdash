@@ -1,4 +1,12 @@
-import { action, computed, makeObservable, observable, reaction, untracked } from 'mobx';
+import {
+  action,
+  computed,
+  makeObservable,
+  observable,
+  reaction,
+  runInAction,
+  untracked,
+} from 'mobx';
 import { PaneStore } from '@core/primitives/workbench-shell/browser/tabs/pane-store';
 import type { OpenTarget, TabViewContext } from './core/tab-provider';
 import type {
@@ -13,12 +21,10 @@ import type { PaneLayoutSnapshotMemento, TabGroupsSnapshot } from './persistence
 
 const MAX_PANE_COUNT = 8;
 
-type PreHydrationOpen = {
+type OpenRequest = {
   kind: string;
   args: Record<string, unknown>;
   config?: TabOpenOptions;
-  tabId?: string;
-  released: boolean;
 };
 
 export interface Pane<R extends TabRegistry = TabRegistry> {
@@ -37,7 +43,7 @@ export interface PaneDropDestination {
  * persists them through the shared layout storage, never through this store.
  *
  * Cross-pane concerns handled here:
- * - mount:'single' cardinality — at most one tab per dedupKey across ALL panes
+ * - mount:'single' cardinality — at most one tab per resourceKey across ALL panes
  * - Tab move (detachTab + adoptEntry) — resource survives unchanged, no lifecycle calls
  * - target routing — 'active', 'left', 'right', { paneId }
  */
@@ -53,11 +59,6 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
    */
   private readonly _isViewActiveBox = observable.box(false);
 
-  /** Expose as a plain getter for external consumers (e.g. tests, VM). */
-  get isViewActive(): boolean {
-    return this._isViewActiveBox.get();
-  }
-
   private readonly _registry: R;
   private readonly _ctx: TabViewContext;
   private readonly _snapshotMemento: PaneLayoutSnapshotMemento | undefined;
@@ -70,8 +71,10 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
   private _hydrationPromise: Promise<boolean> | null = null;
   private _hydrationComplete = false;
   private _disposed = false;
-  private readonly _preHydrationOpens: PreHydrationOpen[] = [];
-  private readonly _pendingOpens: PreHydrationOpen[] = [];
+  /** The last request for each tab opened before the restore, by tab id. */
+  private readonly _preHydrationOpens = new Map<string, OpenRequest>();
+  /** Requests that have no tab yet: queued while hydrating, or failed before the restore. */
+  private readonly _pendingOpens: OpenRequest[] = [];
 
   constructor(
     registry: R,
@@ -101,7 +104,6 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
     makeObservable(this, {
       groups: observable,
       activePaneId: observable,
-      isViewActive: computed,
       focusedPane: computed,
       canInsertPane: computed,
       splitRight: action,
@@ -283,11 +285,10 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
    * `kind` selects the provider; `args` are the domain open-args (the "searchParams");
    * `config` carries engine routing flags:
    *   preview      – open as a preview tab (replaced on next preview open)
-   *   overrideState – when single-mount hit, replace the existing tab's state
    *   target       – which pane to open into ('active' | 'left' | 'right' | {paneId})
    *
-   * For single-mount providers, scans all panes for an existing dedupKey match
-   * and focuses it (with optional state override) instead of opening a new tab.
+   * For single-mount providers, scans all panes for an existing resourceKey match
+   * and focuses it instead of opening a new tab.
    * When callers provide an explicit pane target, the existing tab is moved
    * there so drag/drop placement intent is preserved without reinitializing
    * the resource.
@@ -299,27 +300,30 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
   open(kind: string, args: Record<string, unknown>, config?: TabOpenOptions): void;
   open(kind: string, args: Record<string, unknown>, config?: TabOpenOptions): void {
     if (this._disposed) return;
-    const tracked = !this._hydrationComplete;
-    const request = tracked ? { kind, args, config, released: false } : undefined;
-    if (request) this._preHydrationOpens.push(request);
-    if (this._hydrating) {
-      if (request) this._pendingOpens.push(request);
-      return;
+    const request = { kind, args, config };
+    if (this._hydrating) this._pendingOpens.push(request);
+    else this._openRecorded(request);
+  }
+
+  private _openRecorded(request: OpenRequest): string | undefined {
+    try {
+      const tabId = this._openNow(request.kind, request.args, request.config);
+      if (tabId && !this._hydrationComplete) this._preHydrationOpens.set(tabId, request);
+      return tabId;
+    } catch (error) {
+      // Some tabs cannot open until the workspace is there: try again after the restore.
+      if (!this._hydrationComplete) this._pendingOpens.push(request);
+      throw error;
     }
-    this._openRecorded(request ?? { kind, args, config, released: true });
   }
 
-  private _openRecorded(request: PreHydrationOpen): void {
-    const before = this._tabIds();
-    this._openNow(request.kind, request.args, request.config);
-    request.released = true;
-    request.tabId =
-      [...this._tabIds()].find((id) => !before.has(id)) ?? this.focusedPane.resolvedActiveTabId;
-  }
-
-  private _openNow(kind: string, args: Record<string, unknown>, config?: TabOpenOptions): void {
+  /** Opens or focuses a tab now and returns its id, or undefined when nothing opened. */
+  private _openNow(
+    kind: string,
+    args: Record<string, unknown>,
+    config?: TabOpenOptions
+  ): string | undefined {
     const previewFlag = !!config?.preview;
-    const overrideStateFlag = !!config?.overrideState;
     const resolvedTarget: OpenTarget = config?.target ?? 'active';
     const explicitTargetPaneId =
       typeof resolvedTarget === 'object' && 'paneId' in resolvedTarget
@@ -328,7 +332,7 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
 
     if (!this._registry.has(kind)) {
       console.warn(`[PaneLayoutStore] Unknown tab kind: ${kind}`);
-      return;
+      return undefined;
     }
     const def = this._registry.get(kind) as AnyTabProvider;
 
@@ -336,7 +340,7 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
     const initialState: unknown = def.onBeforeOpen
       ? def.onBeforeOpen(args as never, this._ctx)
       : (args as unknown);
-    if (initialState === null) return; // aborted by onBeforeOpen
+    if (initialState === null) return undefined; // aborted by onBeforeOpen
 
     // Single-mount: check ALL panes for an existing resourceKey match.
     if ((def.mount ?? 'multi') === 'single') {
@@ -349,41 +353,26 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
             : undefined;
           if (explicitTargetGroup && explicitTargetGroup.paneId !== g.paneId) {
             if (!previewFlag) existing.isPreview = false;
-            if (overrideStateFlag) existing.state = initialState;
             this.moveTab(existing.tabId, g.paneId, explicitTargetGroup.paneId);
-            return;
+            return existing.tabId;
           }
 
           this.setActiveGroup(g.paneId);
           if (!previewFlag) existing.isPreview = false;
-          if (overrideStateFlag) existing.state = initialState;
           g.pane.setActiveTab(existing.tabId);
-          return;
+          return existing.tabId;
         }
       }
     }
 
     // Route to the target pane.
     const targetPane = this._resolveTargetPane(resolvedTarget);
-    targetPane.openWithState(kind, initialState, {
-      isPreview: previewFlag,
-      overrideState: overrideStateFlag,
-    });
-  }
-
-  /** Returns true if any pane has a tab of the given kind + resourceKey open. */
-  isOpen(kind: string, key: string): boolean {
-    return this.groups.some((g) => g.pane.hasOpenKey(kind, key));
+    return targetPane.openWithState(kind, initialState, { isPreview: previewFlag });
   }
 
   /** Returns true if the active tab in the focused pane matches kind + resourceKey. */
   isActiveInFocusedPane(kind: string, key: string): boolean {
     return this.focusedPane.activeMatches(kind, key);
-  }
-
-  /** Returns true if any pane's active tab matches kind + resourceKey. */
-  isActiveInAnyPane(kind: string, key: string): boolean {
-    return this.groups.some((g) => g.pane.activeMatches(kind, key));
   }
 
   get snapshot(): TabGroupsSnapshot {
@@ -396,20 +385,85 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
     };
   }
 
+  /** Replaces all panes. When a saved tab cannot be restored, throws and changes nothing. */
   restoreSnapshot(snapshot: TabGroupsSnapshot): void {
-    for (const group of this.groups) group.pane.dispose();
-    this.groups.splice(0, this.groups.length);
+    this._replacePanes(this._createSavedPanes(snapshot), snapshot);
+  }
 
-    for (const g of snapshot.groups) {
-      const pane = this._createPaneStore(g.groupId);
-      pane.restoreSnapshot(g.tabManager);
-      this.groups.push({ paneId: g.groupId, pane });
-      this._registerAutoClose(g.groupId, pane);
+  private _createSavedPanes(snapshot: TabGroupsSnapshot): Pane<R>[] {
+    const panes: Pane<R>[] = [];
+    try {
+      for (const g of snapshot.groups) {
+        const pane = this._createPaneStore();
+        panes.push({ paneId: g.groupId, pane });
+        pane.restoreSnapshot(g.tabManager);
+      }
+      return panes;
+    } catch (error) {
+      for (const { pane } of panes) pane.dispose();
+      throw error;
     }
+  }
+
+  private _replacePanes(panes: Pane<R>[], snapshot: TabGroupsSnapshot): void {
+    for (const group of this.groups) group.pane.dispose();
+    this.groups.splice(0, this.groups.length, ...panes);
+    for (const { paneId, pane } of panes) this._registerAutoClose(paneId, pane);
 
     this.activePaneId = snapshot.groups.some((g) => g.groupId === snapshot.activeGroupId)
       ? snapshot.activeGroupId
       : (snapshot.groups[0]?.groupId ?? this.activePaneId);
+  }
+
+  /**
+   * Restores the saved layout and keeps the tabs that are already open.
+   *
+   * A multi-mount tab is its own instance, so it moves over with its resource. A single-mount tab
+   * names a resource: it is opened again, which finds the saved tab for it and resolves state
+   * that was not known before (the workspace path, for example).
+   */
+  private _restoreAroundOpenTabs(snapshot: TabGroupsSnapshot): void {
+    const savedPanes = this._createSavedPanes(snapshot);
+    const activeTabId = this.focusedPane.resolvedActiveTabId;
+    const openTabs = [...this._preHydrationOpens].flatMap(([tabId, request]) => {
+      const pane = this.groups.find((group) => group.pane.entries.has(tabId))?.pane;
+      const entry = pane?.entries.get(tabId);
+      if (!pane || !entry) return []; // closed since
+      const single = this._registry.get(entry.kind).mount === 'single';
+      return [
+        {
+          tabId,
+          request: { ...request, config: { ...request.config, preview: entry.isPreview } },
+          detached: single ? undefined : pane.detachTab(tabId),
+        },
+      ];
+    });
+
+    this._replacePanes(savedPanes, snapshot);
+    // From here on a request is final: neither recorded nor retried.
+    this._hydrationComplete = true;
+
+    let restoredActiveTabId: string | undefined;
+    for (const { tabId, request, detached } of openTabs) {
+      let restoredTabId: string | undefined = tabId;
+      if (detached) {
+        this._resolveTargetPane(request.config.target ?? 'active').adoptEntry(
+          detached.entry,
+          detached.resource,
+          { activate: true, replacePreview: true }
+        );
+      } else {
+        restoredTabId = this._tryOpen(request);
+      }
+      if (tabId === activeTabId) restoredActiveTabId = restoredTabId;
+    }
+
+    if (!restoredActiveTabId) return;
+    for (const { paneId, pane } of this.groups) {
+      if (!pane.entries.has(restoredActiveTabId)) continue;
+      this.activePaneId = paneId;
+      pane.setActiveTab(restoredActiveTabId);
+    }
   }
 
   prepareHydration(): void {
@@ -431,47 +485,41 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
    * stored layout was applied. Awaiting the memento's `ready` makes restore
    * ordering a store guarantee: a hydrate() racing a slow memento hydration
    * waits for the stored value instead of silently skipping the restore.
+   *
+   * After a failure the open tabs stay as they are and a later call tries again.
    */
   async hydrate(): Promise<boolean> {
     if (this._hydrationPromise) return this._hydrationPromise;
     this.prepareHydration();
     this._hydrationPromise = (async () => {
-      let restored = false;
       try {
         const memento = this._snapshotMemento;
-        if (memento) {
-          await memento.ready;
-          if (!this._disposed && memento.hasStoredValue) {
-            const snapshot = memento.read();
-            if (snapshot.groups.length !== 0) {
-              this._dropClosedPreHydrationOpens();
-              this.restoreSnapshot(snapshot);
-              restored = true;
-            }
-          }
-        }
-        return restored;
+        if (memento) await memento.ready;
+        const stored = !this._disposed && memento?.hasStoredValue ? memento.read() : undefined;
+        const snapshot = stored?.groups.length ? stored : undefined;
+        if (snapshot) runInAction(() => this._restoreAroundOpenTabs(snapshot));
+        this._hydrationComplete = true;
+        this._preHydrationOpens.clear();
+        return snapshot !== undefined;
+      } catch (error) {
+        this._hydrationPromise = null;
+        throw error;
       } finally {
         this._hydrating = false;
-        if (!this._disposed) {
-          this._replayPreHydrationOpens(restored);
-          this._pendingOpens.length = 0;
-          this._preHydrationOpens.length = 0;
-          this._hydrationComplete = true;
-        } else {
-          this._pendingOpens.length = 0;
-          this._preHydrationOpens.length = 0;
-        }
+        this._replayPendingOpens();
       }
     })();
     return this._hydrationPromise;
   }
 
-  /** Starts persisting snapshot changes. Call after hydrate() so the baseline
-   * does not trigger a spurious save. */
+  /**
+   * Starts persisting snapshot changes. Call after hydrate() so the baseline
+   * does not trigger a spurious save. Does nothing before hydrate() has succeeded:
+   * saving then would replace the stored layout before it was ever restored.
+   */
   startPersistence(): void {
     const memento = this._snapshotMemento;
-    if (!memento) return;
+    if (!memento || !this._hydrationComplete) return;
     this._persistDisposer?.();
     this._persistDisposer = memento.autoPersist(() => {
       const snapshot = this.snapshot;
@@ -490,7 +538,7 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
     this._disposed = true;
     this._hydrating = false;
     this._pendingOpens.length = 0;
-    this._preHydrationOpens.length = 0;
+    this._preHydrationOpens.clear();
     this._activeTabDisposer();
     this.stopPersistence();
     for (const disposer of this._autoCloseDisposers.values()) {
@@ -504,38 +552,18 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
 
   private _replayPendingOpens(): void {
     const pending = this._pendingOpens.splice(0);
-    for (const request of pending) {
-      try {
-        this._openRecorded(request);
-      } catch (error) {
-        console.warn('[PaneLayoutStore] Failed to replay a tab open after hydration', error);
-      }
-    }
+    runInAction(() => {
+      for (const request of pending) this._tryOpen(request);
+    });
   }
 
-  private _replayPreHydrationOpens(restored: boolean): void {
-    for (const request of this._preHydrationOpens) {
-      if (!restored && request.released) continue;
-      try {
-        this._openRecorded(request);
-      } catch (error) {
-        console.warn('[PaneLayoutStore] Failed to replay a tab open after hydration', error);
-      }
+  private _tryOpen(request: OpenRequest): string | undefined {
+    try {
+      return this._openRecorded(request);
+    } catch (error) {
+      console.warn('[PaneLayoutStore] Failed to replay a tab open after hydration', error);
+      return undefined;
     }
-  }
-
-  private _dropClosedPreHydrationOpens(): void {
-    const openTabIds = this._tabIds();
-    for (let index = this._preHydrationOpens.length - 1; index >= 0; index--) {
-      const request = this._preHydrationOpens[index]!;
-      if (request.released && request.tabId && !openTabIds.has(request.tabId)) {
-        this._preHydrationOpens.splice(index, 1);
-      }
-    }
-  }
-
-  private _tabIds(): Set<string> {
-    return new Set(this.groups.flatMap(({ pane }) => pane.tabOrder));
   }
 
   /**
@@ -574,12 +602,12 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
 
   private _createPane(): Pane<R> {
     const paneId = crypto.randomUUID();
-    const pane = this._createPaneStore(paneId);
+    const pane = this._createPaneStore();
     this._registerAutoClose(paneId, pane);
     return { paneId, pane };
   }
 
-  private _createPaneStore(_paneId: string): PaneStore<R> {
+  private _createPaneStore(): PaneStore<R> {
     return new PaneStore<R>(this._registry, this._ctx, {
       layoutOpener: (kind, args, config) => this.open(kind, args, config),
       paneForTab: (id) => this.groups.find((group) => group.pane.entries.has(id))?.pane,

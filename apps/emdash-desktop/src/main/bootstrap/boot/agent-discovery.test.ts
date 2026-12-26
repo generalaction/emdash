@@ -46,7 +46,6 @@ it('serves concurrent agent reads during slow Windows discovery within the Wire 
   );
   const operations = createAgentOperations({
     ensureAgentDependenciesProbed,
-    getDependencyManager: async () => ok(dependencies.client),
     providerOverrideSettings: {
       getItemWithMeta: async () => ({ defaults: {}, overrides: {}, effective: {} }),
     } as never,

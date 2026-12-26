@@ -3,7 +3,6 @@ import { archiveTask } from './archiveTask';
 
 const mocks = vi.hoisted(() => ({
   capture: vi.fn(),
-  forceRemoveTask: vi.fn(),
   selectLimit: vi.fn(),
   teardownTask: vi.fn(),
   updateSet: vi.fn(),
@@ -23,7 +22,6 @@ const db = {
   }),
 } as never;
 const taskSessions = {
-  forceRemoveTask: mocks.forceRemoveTask,
   teardownTask: mocks.teardownTask,
 };
 
@@ -81,7 +79,12 @@ describe('archiveTask', () => {
 
       await archiveTask(db, taskSessions, 'project-1', 'task-1', { capture: mocks.capture });
 
-      expect(mocks.forceRemoveTask).not.toHaveBeenCalled();
+      expect(mocks.teardownTask).toHaveBeenCalledExactlyOnceWith(
+        'task-1',
+        'archive',
+        'workspace-1'
+      );
+      expect(mocks.updateSet).toHaveBeenCalledOnce();
     }
   );
 });

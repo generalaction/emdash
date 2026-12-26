@@ -161,4 +161,37 @@ describe('PromptEditor', () => {
 
     await waitFor(() => expect(queryCommands).toHaveBeenCalledWith('help'));
   });
+
+  it('shows a mention kind icon and inserts a chosen command by its name', async () => {
+    // jsdom has no layout; the popup scrolls its highlighted row into view.
+    Element.prototype.scrollIntoView ??= () => {};
+    const editorRef = createRef<PromptEditorRef>();
+    const { findByRole, getByTestId } = render(
+      <PromptEditor
+        ref={editorRef}
+        mentionProvider={{ search: async () => [{ id: 'i1', label: 'EMD-1', kind: 'issue' }] }}
+        queryCommands={async () => [{ id: 'c1', name: 'review', behavior: 'insert' }]}
+      />
+    );
+    await waitFor(() => expect(editorRef.current).not.toBeNull());
+    const editor = getByTestId('prompt-editor');
+    const openSuggestions = (text: string) => {
+      act(() => editorRef.current?.setText(text));
+      fireEvent.focus(editor);
+      const caret = document.createRange();
+      caret.selectNodeContents(editor.querySelector('p')!);
+      caret.collapse(false);
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(caret);
+      fireEvent(document, new Event('selectionchange'));
+    };
+
+    openSuggestions('@EMD');
+    const mention = await findByRole('option', { name: 'EMD-1' });
+    expect(mention.querySelector('.lucide-circle-dot')).not.toBeNull();
+
+    openSuggestions('/rev');
+    fireEvent.mouseDown(await findByRole('option', { name: '/review' }));
+    expect(editorRef.current?.getText()).toBe('/review ');
+  });
 });

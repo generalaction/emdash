@@ -117,25 +117,15 @@ export function createAgentsWireController(options: CreateAgentsWireControllerOp
       }),
     setUsedInstallation: ({ host, id, selection }) =>
       withHostResult(options.runtimes, host, (runtime) =>
-        agentOperations.setUsedInstallation(
-          id as DependencyId,
-          sshConnectionIdOf(host),
-          selection,
-          runtime.hostDependencies
-        )
+        agentOperations.setUsedInstallation(id as DependencyId, selection, runtime.hostDependencies)
       ),
     resolveInstallation: ({ host, id, selection }) =>
       withHostResult(options.runtimes, host, (runtime) =>
-        agentOperations.resolveInstallation(
-          id as DependencyId,
-          selection,
-          sshConnectionIdOf(host),
-          runtime.hostDependencies
-        )
+        agentOperations.resolveInstallation(id as DependencyId, selection, runtime.hostDependencies)
       ),
     probeAll: ({ host }) =>
       withHostRuntime(options.runtimes, host, (runtime) =>
-        agentOperations.probeAll(sshConnectionIdOf(host), runtime.hostDependencies)
+        agentOperations.probeAll(runtime.hostDependencies)
       ),
 
     auth: createAuthModelProvider(options.runtimes),

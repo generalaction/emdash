@@ -45,4 +45,20 @@ describe('LifecycleCell', () => {
     expect(order).toEqual(['interrupt', 'stop']);
     expect(cell.has()).toBe(false);
   });
+
+  it('passes the constant cell key on to observers', async () => {
+    const onStateChanged = vi.fn();
+    const cell = createLifecycleCell<void, { generation: number }, never>({
+      start: async () => ok({ generation: 1 }),
+      stop: async () => ok(),
+      onStateChanged,
+    });
+    const observer = vi.fn();
+    cell.onStateChanged(observer);
+
+    await cell.start();
+
+    expect(onStateChanged).toHaveBeenCalledWith(expect.objectContaining({ key: 'value' }));
+    expect(observer).toHaveBeenCalledWith(expect.objectContaining({ key: 'value' }));
+  });
 });

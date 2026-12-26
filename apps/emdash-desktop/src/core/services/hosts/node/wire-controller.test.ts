@@ -53,7 +53,7 @@ describe('Hosts Wire availability', () => {
       get: () => ({ connection: { pin } }),
     } as unknown as Hosts;
     const disconnect = vi.fn(async () => {
-      availability.suspend(host);
+      workers.suspend(host);
     });
     const wire = createTestWire(
       hostsContract,

@@ -23,7 +23,6 @@ export function isAttentionNotification(
 export interface AgentEvent {
   type: AgentEventType;
   source?: 'hook' | 'input';
-  ptyId?: string;
   providerId?: string;
   projectId: string;
   taskId: string;

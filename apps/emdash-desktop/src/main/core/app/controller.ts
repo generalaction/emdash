@@ -157,8 +157,8 @@ export const appOperations = {
   },
   checkInstalledApps: () => appService.checkInstalledApps(),
   checkLegacyMsiInstall: () => appService.checkLegacyMsiInstall(),
-  listInstalledFonts: async (args?: { refresh?: boolean }) => {
-    const { fonts, cached, error } = await appService.listInstalledFonts(args?.refresh);
+  listInstalledFonts: async () => {
+    const { fonts, cached, error } = await appService.listInstalledFonts();
     return { success: !error, fonts, cached, ...(error ? { error } : {}) };
   },
   openSelectDirectoryDialog: (args: { title: string; message: string; defaultPath?: string }) =>

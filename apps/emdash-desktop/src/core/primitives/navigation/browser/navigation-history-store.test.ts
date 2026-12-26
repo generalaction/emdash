@@ -198,40 +198,41 @@ describe('NavigationHistoryStore', () => {
   });
 
   it('keeps the current page whenever pruning removes a different page', () => {
+    const page = fc.constantFrom('A', 'B', 'C');
+    // Few pages, each repeated up to three times in a row, so that merging moves the cursor often.
+    const keysWithRepeats = fc
+      .array(fc.tuple(page, fc.integer({ min: 1, max: 3 })), { minLength: 1, maxLength: 10 })
+      .map((runs) => runs.flatMap(([key, count]) => Array<string>(count).fill(key)));
     fc.assert(
-      fc.property(
-        fc.array(fc.constantFrom('A', 'B', 'C', 'D', 'E'), { minLength: 1, maxLength: 20 }),
-        fc.nat(),
-        fc.constantFrom('A', 'B', 'C', 'D', 'E'),
-        (keys, rawIndex, removedKey) => {
-          const history = new NavigationHistoryStore();
-          const entries = keys.map((key) => entry(homeViewDef(), undefined, key));
-          const index = rawIndex % entries.length;
-          history.replace(entries, index);
-          const currentKey = history.current!.key;
+      fc.property(keysWithRepeats, fc.nat(), page, (keys, rawIndex, removedKey) => {
+        const history = new NavigationHistoryStore();
+        const entries = keys.map((key) => entry(homeViewDef(), undefined, key));
+        const index = rawIndex % entries.length;
+        history.replace(entries, index);
+        const currentKey = history.current!.key;
 
-          history.prune((item) => item.key === removedKey);
+        history.prune((item) => item.key === removedKey);
 
-          const survivingKeys: string[] = [];
-          for (const key of keys) {
-            if (key === removedKey || survivingKeys.at(-1) === key) continue;
-            survivingKeys.push(key);
-          }
-          expect(history.entries.map((entry) => entry.key)).toEqual(survivingKeys);
-
-          if (currentKey !== removedKey) {
-            expect(history.current?.key).toBe(currentKey);
-            return;
-          }
-
-          const nearestEarlier = keys
-            .slice(0, index)
-            .reverse()
-            .find((key) => key !== removedKey);
-          const nearestLater = keys.slice(index + 1).find((key) => key !== removedKey);
-          expect(history.current?.key).toBe(nearestEarlier ?? nearestLater);
+        const survivingKeys: string[] = [];
+        for (const key of keys) {
+          if (key === removedKey || survivingKeys.at(-1) === key) continue;
+          survivingKeys.push(key);
         }
-      )
+        expect(history.entries.map((entry) => entry.key)).toEqual(survivingKeys);
+
+        if (currentKey !== removedKey) {
+          expect(history.current?.key).toBe(currentKey);
+          return;
+        }
+
+        const nearestEarlier = keys
+          .slice(0, index)
+          .reverse()
+          .find((key) => key !== removedKey);
+        const nearestLater = keys.slice(index + 1).find((key) => key !== removedKey);
+        expect(history.current?.key).toBe(nearestEarlier ?? nearestLater);
+      }),
+      { numRuns: 500 }
     );
   });
 

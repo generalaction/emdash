@@ -9,7 +9,6 @@ import type {
 } from '@emdash/core/services/host-dependencies/node';
 import { hostDependenciesContract } from '@emdash/core/services/host-dependencies/node';
 import type { HostDependenciesContract } from '@emdash/core/services/host-dependencies/node';
-import { runtimeResolveErrorAsError } from '@emdash/core/services/runtime-broker/api';
 import type { AgentProviderId } from '@emdash/plugins/agents/types';
 import { err, ok, type Result } from '@emdash/shared';
 import type { ContractClient } from '@emdash/wire/rpc';
@@ -33,32 +32,25 @@ export type AgentOperationContext = {
 
 export function createAgentOperations(dependencies: {
   ensureAgentDependenciesProbed(manager: HostDependenciesClient): Promise<void>;
-  getDependencyManager(
-    connectionId?: string
-  ): Promise<Result<HostDependenciesClient, Parameters<typeof runtimeResolveErrorAsError>[0]>>;
   providerOverrideSettings: ProviderOverrideSettings;
 }) {
-  const { ensureAgentDependenciesProbed, getDependencyManager, providerOverrideSettings } =
-    dependencies;
+  const { ensureAgentDependenciesProbed, providerOverrideSettings } = dependencies;
   return {
-    list: async (connectionId?: string, manager?: HostDependenciesClient) => {
-      const mgr = await resolveDependencyManager(getDependencyManager, connectionId, manager);
-      const snapshot = await snapshotFor(mgr);
+    list: async (connectionId: string | undefined, manager: HostDependenciesClient) => {
+      const snapshot = await snapshotFor(manager);
       return buildAgentPayloads(providerOverrideSettings, snapshot, connectionId);
     },
 
-    get: async (id: string, connectionId?: string, manager?: HostDependenciesClient) => {
-      const mgr = await resolveDependencyManager(getDependencyManager, connectionId, manager);
-      const snapshot = await snapshotFor(mgr);
+    get: async (id: string, connectionId: string | undefined, manager: HostDependenciesClient) => {
+      const snapshot = await snapshotFor(manager);
       return buildAgentPayload(providerOverrideSettings, id, snapshot, connectionId);
     },
 
     listAgentInstallationStatus: async (
-      connectionId?: string,
-      manager?: HostDependenciesClient
+      connectionId: string | undefined,
+      manager: HostDependenciesClient
     ) => {
-      const mgr = await resolveDependencyManager(getDependencyManager, connectionId, manager);
-      const snapshot = await snapshotFor(mgr);
+      const snapshot = await snapshotFor(manager);
       return Object.values(snapshot.dependencies)
         .filter((view) => view.definition.category === 'agent')
         .map((view) => toAgentInstallationStatus(view.definition.id, connectionId, view));
@@ -66,24 +58,23 @@ export function createAgentOperations(dependencies: {
 
     update: async (
       id: AgentProviderId,
-      connectionId?: string,
-      method?: InstallMethod,
-      elevate?: boolean,
-      manager?: HostDependenciesClient,
+      connectionId: string | undefined,
+      method: InstallMethod | undefined,
+      elevate: boolean | undefined,
+      manager: HostDependenciesClient,
       context: AgentOperationContext = {}
     ) => {
-      const mgr = await resolveDependencyManager(getDependencyManager, connectionId, manager);
       const result = method
         ? await runLiveJob(
             hostDependenciesContract.runInstallCommand,
-            mgr.runInstallCommand,
+            manager.runInstallCommand,
             { id, method, elevate, commandKind: 'update' },
             context.progress,
             { signal: context.signal }
           )
         : await runLiveJob(
             hostDependenciesContract.runSelfUpdateCommand,
-            mgr.runSelfUpdateCommand,
+            manager.runSelfUpdateCommand,
             { id },
             context.progress,
             { signal: context.signal }
@@ -96,16 +87,15 @@ export function createAgentOperations(dependencies: {
 
     install: async (
       id: AgentProviderId,
-      connectionId?: string,
-      method?: InstallMethod,
-      elevate?: boolean,
-      manager?: HostDependenciesClient,
+      connectionId: string | undefined,
+      method: InstallMethod | undefined,
+      elevate: boolean | undefined,
+      manager: HostDependenciesClient,
       context: AgentOperationContext = {}
     ) => {
-      const mgr = await resolveDependencyManager(getDependencyManager, connectionId, manager);
       const result = await runLiveJob(
         hostDependenciesContract.runInstallCommand,
-        mgr.runInstallCommand,
+        manager.runInstallCommand,
         { id, method, elevate },
         context.progress,
         { signal: context.signal }
@@ -125,12 +115,10 @@ export function createAgentOperations(dependencies: {
 
     setUsedInstallation: async (
       id: DependencyId,
-      connectionId: string | undefined,
       selection: HostDependencySelection,
-      manager?: HostDependenciesClient
+      manager: HostDependenciesClient
     ): Promise<Result<void, HostDependencyError>> => {
-      const mgr = await resolveDependencyManager(getDependencyManager, connectionId, manager);
-      const result = await mgr.snapshot.mutate('setSelection', {
+      const result = await manager.snapshot.mutate('setSelection', {
         key: undefined,
         input: { id, selection },
       });
@@ -140,16 +128,13 @@ export function createAgentOperations(dependencies: {
     resolveInstallation: async (
       id: DependencyId,
       selection: HostDependencySelection | undefined,
-      connectionId?: string,
-      manager?: HostDependenciesClient
+      manager: HostDependenciesClient
     ) => {
-      const mgr = await resolveDependencyManager(getDependencyManager, connectionId, manager);
-      return mgr.resolver.resolve(selection === undefined ? { id } : { id, selection });
+      return manager.resolver.resolve(selection === undefined ? { id } : { id, selection });
     },
 
-    probeAll: async (connectionId?: string, manager?: HostDependenciesClient) => {
-      const mgr = await resolveDependencyManager(getDependencyManager, connectionId, manager);
-      await ensureAgentDependenciesProbed(mgr);
+    probeAll: async (manager: HostDependenciesClient) => {
+      await ensureAgentDependenciesProbed(manager);
     },
 
     listMetadata: async () => {
@@ -159,19 +144,6 @@ export function createAgentOperations(dependencies: {
 }
 
 export type AgentOperations = ReturnType<typeof createAgentOperations>;
-
-async function resolveDependencyManager(
-  getDependencyManager: (
-    connectionId?: string
-  ) => ReturnType<Parameters<typeof createAgentOperations>[0]['getDependencyManager']>,
-  connectionId?: string,
-  manager?: HostDependenciesClient
-): Promise<HostDependenciesClient> {
-  if (manager) return manager;
-  const result = await getDependencyManager(connectionId);
-  if (!result.success) throw runtimeResolveErrorAsError(result.error);
-  return result.data;
-}
 
 async function snapshotFor(manager: HostDependenciesClient): Promise<HostDependencySnapshot> {
   const snapshot = await manager.snapshot.state(undefined, 'current').snapshot();

@@ -60,7 +60,6 @@ describe('createAgentsWireController', () => {
       expect(resolveInstallation).toHaveBeenCalledWith(
         'claude',
         { kind: 'cli', command: 'wrapper' },
-        'ssh-1',
         hostDependencies
       );
       expect(
@@ -70,6 +69,11 @@ describe('createAgentsWireController', () => {
           selection: { kind: 'cli', command: 'wrapper' },
         })
       ).toEqual(err(failure));
+      expect(setUsedInstallation).toHaveBeenCalledWith(
+        'claude',
+        { kind: 'cli', command: 'wrapper' },
+        hostDependencies
+      );
     } finally {
       await wire.dispose();
     }
