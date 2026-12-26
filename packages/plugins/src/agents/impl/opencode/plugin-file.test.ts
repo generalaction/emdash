@@ -32,7 +32,10 @@ async function createEventHarness() {
 }
 
 type PluginModule = Awaited<ReturnType<typeof loadPlugin>>;
-type OpenCodeHooks = { event: (input: { event: unknown }) => Promise<void> };
+type OpenCodeHooks = {
+  event: (input: { event: unknown }) => Promise<void>;
+  dispose: () => Promise<void>;
+};
 
 // Mirrors applyPlugin() in OpenCode 1.3.4 through 1.19.x: a default export with an id
 // must provide server(), and the named exports are then ignored.
@@ -127,8 +130,27 @@ describe('OpenCode plugin hooks', () => {
     });
     void hook.event({ event: { type: 'session.idle', properties: { sessionID: 'ses_order' } } });
 
-    await vi.waitFor(() => expect(received).toHaveLength(4));
+    // OpenCode calls dispose() on shutdown, so queued hooks must be sent before it resolves.
+    await hook.dispose();
     expect(received).toEqual(['session', 'start', 'session', 'stop']);
+  });
+
+  it('does not hold up shutdown when Emdash does not respond', async () => {
+    const { fetchMock, plugin } = await stubHookEnv();
+    const [hook] = await loadWithV1Loader(plugin);
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockReturnValue(new Promise(() => {}));
+      void hook.event({ event: { type: 'session.idle', properties: { sessionID: 'ses_hung' } } });
+
+      const disposed = vi.fn();
+      void hook.dispose().then(disposed);
+      await vi.advanceTimersByTimeAsync(2000);
+
+      expect(disposed).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('ignores child sessions through default.server()', async () => {

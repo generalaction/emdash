@@ -14,7 +14,10 @@ let delivery = Promise.resolve();
 
 // OpenCode up to 1.3.3 calls the named export. Later 1.x releases call only
 // default.server(), and 2.x calls only default.setup().
-export const EmdashNotifications = async () => ({ event: handleOpenCodeEvent });
+export const EmdashNotifications = async () => ({
+  event: handleOpenCodeEvent,
+  dispose: flushDelivery,
+});
 
 export default {
   id: 'emdash-notifications',
@@ -62,6 +65,11 @@ async function handleOpenCodeEvent({ event }) {
     }
   });
   await delivery;
+}
+
+// Send the last stop before a one-shot run exits, without holding up shutdown.
+async function flushDelivery() {
+  await Promise.race([delivery, new Promise((resolve) => setTimeout(resolve, 2000))]);
 }
 
 function recordChildSession(event) {
