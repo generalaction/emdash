@@ -203,15 +203,17 @@ describe('MementoClient', () => {
       const failed = () => {
         throw new Error('database is locked');
       };
+      const answer = deferred<null>();
       vi.spyOn(setup.persistence, 'getRow')
         .mockImplementationOnce(failed)
-        .mockImplementation(() => new Promise(() => {}) as never);
+        .mockImplementation(() => answer.promise as never);
       const handle = setup.client.subject(subject).handle(drawerMemento);
 
       await handle.ready;
       handle.update(change);
       await expect(handle.flush()).rejects.toThrow('was not saved');
       await expect(handle.dispose()).rejects.toThrow('was not saved');
+      answer.resolve(null);
     }, 15_000);
 
     it('saves once the store confirms that nothing is stored', async () => {
