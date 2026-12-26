@@ -14,6 +14,10 @@ import { KILOCODE_PLUGIN_CONTENT } from './plugin-file';
 
 const KILOCODE_PLUGIN_PATH = 'plugin/emdash-notifications.js';
 
+// Kilo session ids match `^ses.*` (inherited from its OpenCode base). The guard keeps the Emdash
+// conversation id, which stands in until the plugin reports a native id, out of `--session`.
+const validateSessionId = (id: string) => id.startsWith('ses');
+
 export const plugin = definePlugin(
   {
     id: 'kilocode',
@@ -66,9 +70,16 @@ export const provider = registerPluginBehavior(plugin, {
       buildStandardCommand(ctx, {
         autoApproveFlag: '--auto',
         initialPromptFlag: '--prompt',
-        resumeFlag: '--continue',
+        // `kilo --session <id>` reopens that session; a bare `--continue` reopens the latest one
+        // of the folder, whichever conversation it belongs to.
+        resumeFlag: '--session',
+        sessionIdFlag: '--session',
+        sessionIdOnResumeOnly: true,
+        resumeWithoutSessionFlag: '--continue',
+        validateSessionId,
       }),
   },
+  sessions: { validateSessionId },
   plugins: createFileDropPlugin({
     resolveConfigRoot: homeConfigRoot('.kilo'),
     relativePath: KILOCODE_PLUGIN_PATH,

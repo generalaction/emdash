@@ -33,12 +33,33 @@ const PROVIDER_SESSION_ID_REQUIRED_FOR_RESUME = new Set([
   'prime-agent',
 ]);
 
+type LatestSessionResume = {
+  /** Where the provider looks for the latest session: the folder, or every folder of the host. */
+  scope: 'folder' | 'host';
+  /** Whether a native id, once captured, is resumed by name instead of the latest session. */
+  resumesNativeId: boolean;
+};
+
 /**
- * Without a native session id these resume the latest session in the folder (`--continue`), which
- * may be another conversation's. Do not add a provider that never captures a native id, or whose
- * resume ignores it: beside a sibling it would start empty on every reopen.
+ * Providers whose resume reopens the latest session (`--continue`) when it cannot name one. That
+ * session may be another conversation's, so beside one the resume starts fresh instead.
+ *
+ * Kilo Code, MiMo Code and OpenCode report a native id and resume it by name; only until then are
+ * they guarded. The others never name a session (Emdash captures no id of theirs), so beside a
+ * sibling they start empty on every reopen: the price of never opening the sibling's session in
+ * this conversation. Alone they resume as before. Continue's `--resume` reopens the latest session
+ * of the host whatever its folder, so every other Continue conversation of the host is a sibling.
  */
-const PROVIDER_CONTINUES_LATEST_SESSION = new Set(['opencode', 'mimocode']);
+const PROVIDER_CONTINUES_LATEST_SESSION = new Map<string, LatestSessionResume>([
+  ['bob', { scope: 'folder', resumesNativeId: false }],
+  ['continue', { scope: 'host', resumesNativeId: false }],
+  ['devin', { scope: 'folder', resumesNativeId: false }],
+  ['hermes', { scope: 'folder', resumesNativeId: false }],
+  ['kilocode', { scope: 'folder', resumesNativeId: true }],
+  ['letta', { scope: 'folder', resumesNativeId: false }],
+  ['mimocode', { scope: 'folder', resumesNativeId: true }],
+  ['opencode', { scope: 'folder', resumesNativeId: true }],
+]);
 
 export type TuiConversationProviderOptions = {
   host: HostRef;
@@ -98,12 +119,13 @@ export class TuiConversationProvider implements ConversationProvider {
     initialPrompt,
   }: EnsureConversationSessionRequest): Promise<EnsureConversationSessionResult> {
     let agentSession = resolveAgentSession(conversation, mode);
+    const latestSession = PROVIDER_CONTINUES_LATEST_SESSION.get(conversation.providerId);
     if (
       agentSession.isResuming &&
+      latestSession &&
       // The conversation's own id stands in for a native one that was never captured.
-      agentSession.sessionId === conversation.id &&
-      PROVIDER_CONTINUES_LATEST_SESSION.has(conversation.providerId) &&
-      (await this.hasSiblingInFolder(conversation))
+      (agentSession.sessionId === conversation.id || !latestSession.resumesNativeId) &&
+      (await this.hasSibling(conversation, latestSession.scope))
     ) {
       // The latest session may be the sibling's.
       agentSession = { sessionId: conversation.id, isResuming: false };
@@ -145,14 +167,19 @@ export class TuiConversationProvider implements ConversationProvider {
   }
 
   /**
-   * Another live conversation of the provider in the folder this one runs in. Conversations of
-   * archived tasks count too: their session can still be the latest one in the folder.
+   * Another live conversation of the provider on this host: in the folder this one runs in, or in
+   * any folder when the provider's latest session is the host's. Conversations of archived tasks
+   * count too: their session can still be the latest one.
    */
-  private async hasSiblingInFolder({ id, providerId }: Conversation): Promise<boolean> {
+  private async hasSibling(
+    { id, providerId }: Conversation,
+    scope: LatestSessionResume['scope']
+  ): Promise<boolean> {
     const onThisHost =
       this.host.type === 'remote'
         ? eq(conversations.sshConnectionId, this.host.id)
-        : isNull(conversations.sshConnectionId);
+        : // Rows of a deleted machine stay remote but lose their connection: they are not local.
+          and(eq(conversations.location, 'local'), isNull(conversations.sshConnectionId));
     const siblings = await this.dependencies.db
       .select({ id: conversations.id })
       .from(conversations)
@@ -162,7 +189,7 @@ export class TuiConversationProvider implements ConversationProvider {
           ne(conversations.id, id),
           liveConversations(),
           or(
-            and(eq(conversations.cwd, this.taskPath), onThisHost),
+            scope === 'host' ? onThisHost : and(eq(conversations.cwd, this.taskPath), onThisHost),
             // Rows without a recorded folder: a task's conversations share its folder and host. The
             // row's own host is not checked, as v1.2.0 to v1.2.6 imported remote ones as local.
             and(isNull(conversations.cwd), eq(conversations.taskId, this.taskId))
