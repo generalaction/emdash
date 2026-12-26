@@ -89,6 +89,7 @@ export class WorkspacePlacementResolver {
       ),
       homeDirectory,
       pathProfile: homeResult.data.profile,
+      projectPath: project.path,
     });
     if (resolved.provenance.kind === 'broken-setting') {
       log.warn('Configured worktree root is unusable; degrading to the next layer', {
