@@ -36,8 +36,9 @@ const UNPAIRED_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBF
  *   the resolver does not know, gets the plain POSIX form.
  * - csh (csh, tcsh): single-quoted runs with `'` and `\` between them; inside a run `!` is
  *   written `\!` and a newline `\` + newline, which csh reads as `!` and a newline.
- * - powershell: single quotes, doubling every character PowerShell accepts as a single
- *   quote (`'` and U+2018-U+201B); an argument that is exactly `--%` is refused.
+ * - powershell: bare when only plain ASCII characters, otherwise single quotes, doubling every
+ *   character PowerShell accepts as a single quote (`'` and U+2018-U+201B); an argument that is
+ *   exactly `--%` is refused.
  *
  * Throws {@link UnquotableShellArgumentError} for NUL and unpaired surrogates, and for csh
  * also for characters beyond the Basic Multilingual Plane; callers then use
@@ -270,12 +271,18 @@ function assertWindowsCmdLine(value: string): void {
   }
 }
 
+// A word starting with `-` and holding a `.` or `:` is not plain: PowerShell passes a bare `-a.b`
+// on as the two arguments `-a` and `.b`, and after a bare `--` also `-a:b` as `-a:` and `b`.
+const PLAIN_POWERSHELL_ARGUMENT = /^(?!-.*[.:])[a-zA-Z0-9._:/\\=+!-]+$/u;
+// Every character PowerShell reads as a single quote; a doubled one stands for itself.
+const POWERSHELL_SINGLE_QUOTES = /['\u2018-\u201b]/gu;
+
 function quotePowerShellArg(value: string): string {
-  // PowerShell drops a native-command argument that is exactly `--%`, quoted or not.
+  // PowerShell drops a native-command argument that is exactly `--%`, quoted or not. Spellings
+  // with other dashes (U+2013-U+2015) are ordinary arguments.
   if (value === '--%') throw new UnquotableShellArgumentError('powershell');
-  if (value.length === 0) return "''";
-  // `~` (home), `--%` (stop parsing), `@` (splat), `#` (comment) and the globs `*` and `?`
-  // are special when bare.
-  if (!/[\s'`"$;&|<>(){}[\],@#~%*?\u2018-\u201b]/u.test(value)) return value;
-  return `'${value.replace(/['\u2018-\u201b]/gu, (quote) => quote + quote)}'`;
+  // PowerShell also reads typographic quotes, dashes and spaces as syntax, so only known ASCII
+  // characters stay bare.
+  if (PLAIN_POWERSHELL_ARGUMENT.test(value)) return value;
+  return `'${value.replace(POWERSHELL_SINGLE_QUOTES, (quote) => quote + quote)}'`;
 }
