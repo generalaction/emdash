@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { toChildProcessLaunch } from '#primitives/exec/node';
+import { createChildProcessTreeTerminator, toChildProcessLaunch } from '#primitives/exec/node';
 import {
   normalizeSignal,
   type PtyExitInfo,
@@ -42,6 +42,11 @@ export class ChildProcessPtySpawner implements PtySpawner {
       write: () => undefined,
       resize: () => undefined,
       kill: () => {
+        // On Windows, ending only the shell leaves the script's own processes running.
+        if (process.platform === 'win32') {
+          void createChildProcessTreeTerminator(child).terminate('SIGKILL');
+          return;
+        }
         try {
           child.kill('SIGTERM');
         } catch {}
