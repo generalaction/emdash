@@ -1162,6 +1162,27 @@ describe('GitCheckout', () => {
     }
   });
 
+  it('unstages everything in a checkout that has a file called HEAD', async () => {
+    const { repo, checkout, cleanup } = await makeCheckout();
+    try {
+      await writeFile(path.join(repo, 'HEAD'), 'ref: refs/heads/main\n', 'utf8');
+      await execFileAsync('git', ['add', 'HEAD'], { cwd: repo });
+      await execFileAsync('git', ['commit', '-m', 'add HEAD'], { cwd: repo });
+      await writeFile(path.join(repo, 'tracked.txt'), 'staged\n', 'utf8');
+      await execFileAsync('git', ['add', 'tracked.txt'], { cwd: repo });
+
+      expect(await checkout.unstageAll()).toEqual({ success: true, data: undefined });
+
+      // Nothing is staged, and neither committed file was dropped from the index.
+      expect(okStatus(await checkout.getStatus()).entries).toEqual({
+        'tracked.txt': expect.objectContaining({ index: 'unmodified', worktree: 'modified' }),
+      });
+      await expect(readFile(path.join(repo, 'tracked.txt'), 'utf8')).resolves.toBe('staged\n');
+    } finally {
+      await cleanup();
+    }
+  });
+
   // `[id].tsx` (a Next.js dynamic route) is also a pathspec glob that matches `i.tsx`.
   describe.skipIf(process.platform === 'win32')('file names with glob characters', () => {
     async function makeGlobCheckout() {

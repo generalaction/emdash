@@ -132,16 +132,9 @@ export class GitCheckout {
   }
 
   async unstageAll(): Promise<Result<void, GitCommandError>> {
-    return this.commandMutation(async () => {
-      try {
-        await this.exec.exec(['reset', 'HEAD']);
-      } catch (error) {
-        if (!checkoutFailures.isUnbornHead(error)) throw error;
-        await this.exec.exec(['rm', '-r', '--cached', '--', '.']).catch((rmError) => {
-          if (!checkoutFailures.isPathNotMatched(rmError)) throw rmError;
-        });
-      }
-    });
+    // Without a revision Git resets the index to HEAD, or empties it before the first commit.
+    // Naming HEAD fails before the first commit and wherever a file is also called HEAD.
+    return this.commandMutation(() => this.exec.exec(['reset']));
   }
 
   async revert(paths: string[]): Promise<Result<void, GitCommandError>> {
