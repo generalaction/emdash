@@ -2,14 +2,19 @@ import { err, ok, toSerializedError, type Result } from '@emdash/shared';
 import {
   SESSION_EXPIRED_MESSAGE,
   type AccountAuthServerError,
+  type AccountFeedbackSendError,
   type AccountLinkStartError,
   type AccountProviderTokenReadError,
   unknownErrorMessage,
 } from '../account-errors';
+import type { FeedbackSubmission } from '../account-types';
 import { ACCOUNT_CONFIG } from '../config';
+import { feedbackRequestError, feedbackResponseError } from './feedback-response';
 
 /** Renewal runs on credential reads; the server may wait up to 10s for an account lock. */
 const PROVIDER_TOKEN_TIMEOUT_MS = 30_000;
+/** The server may take up to 30s to deliver feedback. */
+const FEEDBACK_TIMEOUT_MS = 35_000;
 
 export class AccountAuthServerClient {
   async startAccountLink(
@@ -129,6 +134,38 @@ export class AccountAuthServerClient {
         message: 'Invalid provider token response',
         cause: toSerializedError(error),
       });
+    }
+  }
+
+  async submitFeedback(
+    sessionToken: string,
+    feedback: FeedbackSubmission
+  ): Promise<Result<void, AccountFeedbackSendError>> {
+    const { baseUrl } = ACCOUNT_CONFIG.authServer;
+    const body = new FormData();
+    body.append('content', feedback.content);
+    feedback.files.forEach((file, index) => {
+      const blob = new Blob([file.bytes.slice().buffer], {
+        type: file.mimeType || 'application/octet-stream',
+      });
+      body.append(`file${index}`, blob, file.filename);
+    });
+
+    try {
+      const response = await fetch(`${baseUrl}/api/v1/feedback`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${sessionToken}` },
+        body,
+        signal: AbortSignal.timeout(FEEDBACK_TIMEOUT_MS),
+      });
+      if (response.status === 401) {
+        return err({ type: 'session_expired', message: SESSION_EXPIRED_MESSAGE });
+      }
+      const payload: unknown = await response.json().catch(() => null);
+      const failure = feedbackResponseError(response.status, payload);
+      return failure ? err(failure) : ok();
+    } catch (error) {
+      return err(feedbackRequestError(error));
     }
   }
 

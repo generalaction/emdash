@@ -32,6 +32,13 @@ export type AccountRenewProviderTokenError =
   | AccountNotSignedInError
   | AccountSessionPersistenceError;
 
+export type AccountFeedbackSendError = AccountFeedbackFailedError | AccountSessionExpiredError;
+
+export type AccountSubmitFeedbackError =
+  | AccountFeedbackSendError
+  | AccountNotSignedInError
+  | AccountSessionPersistenceError;
+
 export type AccountSessionPersistenceError = {
   type: 'session_persistence_failed';
   message: string;
@@ -65,6 +72,15 @@ export type AccountAuthServerError = {
   status?: number;
   message: string;
   cause?: SerializedError;
+};
+
+export type AccountFeedbackFailedError = {
+  type: 'feedback_failed';
+  status?: number;
+  /** The auth server's error code, or why no usable response arrived. */
+  reason?: string;
+  /** Shown to the user. */
+  message: string;
 };
 
 export type AccountInvalidAuthResponseError = {

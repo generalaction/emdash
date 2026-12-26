@@ -1,6 +1,6 @@
 // Exhaustive over the desktop host contract: the host operations that boot wires into the
 // Wire gateway implement every procedure of `desktopHostContract`, and each forwards to the
-// app operation of the same name.
+// app operation of the same name (`submitFeedback` goes to the account service instead).
 //
 // The operations object is typed as `DesktopHostControllerOperations`, but its entries are
 // optional to TypeScript once spread into the controller, so a missing entry still compiles
@@ -101,7 +101,17 @@ const procedures = Object.entries(desktopHostContract as Record<string, { kind?:
   .map(([name]) => name);
 
 describe('desktop host operations wiring (exhaustive over the contract)', () => {
-  const options = createDesktopWireOptions({} as never, { github: {} } as never, {} as never);
+  const account = {
+    submitFeedback: async () => {
+      calls.push('submitFeedback');
+      return { success: true };
+    },
+  };
+  const options = createDesktopWireOptions(
+    {} as never,
+    { account, github: {} } as never,
+    {} as never
+  );
   const operations = options.hostOperations as unknown as Record<
     string,
     (input: unknown) => unknown
@@ -112,7 +122,7 @@ describe('desktop host operations wiring (exhaustive over the contract)', () => 
     expect(procedures.length).toBeGreaterThan(10);
   });
 
-  it.each(procedures)('%s is wired to the app operation of the same name', async (name) => {
+  it.each(procedures)('%s is wired to the operation of the same name', async (name) => {
     expect(typeof operations[name]).toBe('function');
     calls.length = 0;
     await operations[name]!({ url: 'https://example.test', ref: {}, text: '', filePath: '' });

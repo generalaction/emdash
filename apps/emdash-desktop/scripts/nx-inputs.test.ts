@@ -82,7 +82,6 @@ describe('Nx dependency inputs', () => {
       'VITE_POSTHOG_KEY',
       'VITE_POSTHOG_HOST',
       'VITE_BUILD',
-      'VITE_FEEDBACK_RELAY_URL',
       'VITE_WAITLIST_API_URL',
       'VITE_LOG_LEVEL',
     ]) {

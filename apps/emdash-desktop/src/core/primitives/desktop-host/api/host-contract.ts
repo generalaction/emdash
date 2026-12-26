@@ -74,6 +74,14 @@ type OptionalPathResult =
   | { success: true; path: string | undefined }
   | { success: false; error: string };
 
+/** `error` is shown to the user. */
+export type SubmitFeedbackResult =
+  | { success: true }
+  | { success: false; error: string; signInRequired: boolean };
+
+/** Longer than the 35s the main process waits for the server, so its result always arrives. */
+const SUBMIT_FEEDBACK_CALL_TIMEOUT_MS = 60_000;
+
 export const desktopHostDomain = 'host' as const;
 
 export const desktopHostContract = defineContract({
@@ -193,7 +201,8 @@ export const desktopHostContract = defineContract({
         })
       ),
     }),
-    output: z.custom<ActionResult>(),
+    output: z.custom<SubmitFeedbackResult>(),
+    callTimeoutMs: SUBMIT_FEEDBACK_CALL_TIMEOUT_MS,
   }),
   events: eventStream({ key: z.void(), event: z.custom<DesktopHostEvent>() }),
 });

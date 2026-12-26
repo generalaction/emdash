@@ -1,11 +1,13 @@
 import { useToast } from '@emdash/ui/react/primitives';
+import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useState } from 'react';
+import { ACCOUNT_SESSION_KEY } from '@core/features/account/api/browser/useAccount';
 import { getHostClient } from '@core/primitives/desktop-host/browser/host-client';
 import { log } from '@core/primitives/logging/browser/logger';
+import { feedbackLimitError } from './feedback-limits';
 import { FEEDBACK_EMAIL_SCHEMA } from './schemas/feedback-email';
 
-const FEEDBACK_MAX_FILES = 10;
-const FEEDBACK_MAX_PAYLOAD_BYTES = 8 * 1024 * 1024;
+const SEND_FAILED_MESSAGE = 'Unable to send feedback. Please try again.';
 
 interface FeedbackSubmitOptions {
   githubLogin?: string | null;
@@ -71,6 +73,7 @@ export function useFeedbackSubmit({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [contactEmailError, setContactEmailError] = useState<string | null>(null);
   const { toast } = useToast();
+  const queryClient = useQueryClient();
 
   const clearError = useCallback(() => {
     setErrorMessage(null);
@@ -111,23 +114,6 @@ export function useFeedbackSubmit({
         }
       }
 
-      const files = diagnosticLog ? [...attachments, diagnosticLog] : attachments;
-
-      if (files.length > FEEDBACK_MAX_FILES) {
-        setErrorMessage(
-          `Too many attachments (max ${FEEDBACK_MAX_FILES}). Remove some and try again.`
-        );
-        setSubmitting(false);
-        return;
-      }
-
-      const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
-      if (totalBytes > FEEDBACK_MAX_PAYLOAD_BYTES) {
-        setErrorMessage('Attachments exceed the 8 MB total limit. Remove some and try again.');
-        setSubmitting(false);
-        return;
-      }
-
       const content = buildFeedbackContent({
         feedback: trimmedFeedback,
         contactEmail: trimmedContactEmail,
@@ -137,7 +123,15 @@ export function useFeedbackSubmit({
         includeDiagnosticLogs: Boolean(diagnosticLog),
       });
 
+      const limitError = feedbackLimitError(content, attachments, diagnosticLog);
+      if (limitError) {
+        setErrorMessage(limitError);
+        setSubmitting(false);
+        return;
+      }
+
       try {
+        const files = diagnosticLog ? [...attachments, diagnosticLog] : attachments;
         const payloadFiles = await Promise.all(
           files.map(async (file) => ({
             filename: file.name,
@@ -153,20 +147,34 @@ export function useFeedbackSubmit({
           files: payloadFiles,
         });
         if (!result.success) {
-          throw new Error(result.error ?? 'Feedback submission failed');
+          setErrorMessage(result.error);
+          toast.error('Failed to send feedback', { description: result.error });
+          if (result.signInRequired) {
+            await queryClient.invalidateQueries({ queryKey: [...ACCOUNT_SESSION_KEY] });
+          }
+          return;
         }
 
         onSuccess();
         toast('Feedback sent', { description: 'Thanks for your feedback!' });
       } catch (error) {
         log.error('Failed to submit feedback:', error);
-        setErrorMessage('Unable to send feedback. Please try again.');
-        toast.error('Failed to send feedback', { description: 'Please try again.' });
+        setErrorMessage(SEND_FAILED_MESSAGE);
+        toast.error('Failed to send feedback', { description: SEND_FAILED_MESSAGE });
       } finally {
         setSubmitting(false);
       }
     },
-    [appVersion, contactEmail, feedbackDetails, githubLogin, onSuccess, platformDisplayName, toast]
+    [
+      appVersion,
+      contactEmail,
+      feedbackDetails,
+      githubLogin,
+      onSuccess,
+      platformDisplayName,
+      queryClient,
+      toast,
+    ]
   );
 
   return {
@@ -177,6 +185,7 @@ export function useFeedbackSubmit({
     submitting,
     errorMessage,
     contactEmailError,
+    setErrorMessage,
     clearError,
     clearContactEmailError,
     handleSubmit,
