@@ -3,6 +3,7 @@ import {
   canDoubleQuoteInWindowsShells,
   formatCommandLine,
   formatPowerShellBatchCommandLine,
+  formatPowerShellNativeCommandLine,
   formatWindowsBatchCommandLine,
   quoteArg,
   quotePowerShellString,
@@ -125,6 +126,32 @@ describe('quoteArg', () => {
     expect(() => formatPowerShellBatchCommandLine({ command, args: ['line\nbreak'] }, cmd)).toThrow(
       'Windows cmd arguments cannot contain carriage returns or line feeds'
     );
+  });
+
+  it('starts a native executable with the line it reads from PowerShell', () => {
+    const command = "C:\\it's here\\agent.exe";
+    const script = (rest: string) =>
+      "$PSNativeCommandArgumentPassing = 'Legacy'\n$LASTEXITCODE = 1\n" +
+      `& 'C:\\it''s here\\agent.exe'${rest}\nif (!$?) { exit $LASTEXITCODE }`;
+    expect(
+      formatPowerShellNativeCommandLine({
+        command,
+        args: ['run', '', 'a b\\', 'a"b c', "it's \u2019", 'one\ntwo'],
+      })
+    ).toBe(script(` '--%' 'run "" "a b\\\\" "a\\"b c" "it''s \u2019\u2019" "one\ntwo"'`));
+    // The text between two percent signs always holds a quote, so it names no variable.
+    expect(formatPowerShellNativeCommandLine({ command, args: ['%PATH%', '--%', '5\\%'] })).toBe(
+      script(` '--%' '""%"PATH"%"" "--"%"" "5\\\\"%""'`)
+    );
+    expect(formatPowerShellNativeCommandLine({ command, args: [] })).toBe(script(''));
+    for (const value of ['a\0b', 'a\ud800b']) {
+      expect(() => formatPowerShellNativeCommandLine({ command, args: [value] })).toThrow(
+        UnquotableShellArgumentError
+      );
+      expect(() => formatPowerShellNativeCommandLine({ command: value, args: [] })).toThrow(
+        UnquotableShellArgumentError
+      );
+    }
   });
 
   it('preserves percent arguments under cmd expansion', () => {
