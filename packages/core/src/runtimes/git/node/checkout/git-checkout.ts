@@ -113,9 +113,18 @@ export class GitCheckout {
 
   async unstage(paths: string[]): Promise<Result<void, GitCommandError>> {
     if (paths.length === 0) return ok(undefined);
-    return this.commandMutation(() =>
-      this.exec.exec([LITERAL_PATHSPECS, 'reset', 'HEAD', '--', ...this.toRelativePaths(paths)])
-    );
+    return this.commandMutation(async () => {
+      const relativePaths = this.toRelativePaths(paths);
+      const renamedFrom = await this.getStagedRenameSources(relativePaths);
+      await this.exec.exec([
+        LITERAL_PATHSPECS,
+        'reset',
+        'HEAD',
+        '--',
+        ...relativePaths,
+        ...renamedFrom,
+      ]);
+    });
   }
 
   async stageAll(): Promise<Result<void, GitCommandError>> {
@@ -367,6 +376,28 @@ export class GitCheckout {
   private async getIndexedPaths(paths: string[]): Promise<string[]> {
     const { stdout } = await this.exec.exec([LITERAL_PATHSPECS, 'ls-files', '-z', '--', ...paths]);
     return [...new Set(stdout.split('\0').filter(Boolean))];
+  }
+
+  /**
+   * The old names of staged renames to `paths`. A rename is one staged change under its new
+   * name; unstaging only that name leaves the deletion of the old one staged.
+   */
+  private async getStagedRenameSources(paths: string[]): Promise<string[]> {
+    const { stdout } = await this.exec.exec([
+      'diff',
+      '--cached',
+      '--name-status',
+      '--diff-filter=R',
+      '-z',
+    ]);
+    const requested = new Set(paths);
+    const sources: string[] = [];
+    // Each rename is three records: the score, the old name and the new name.
+    const records = stdout.split('\0');
+    for (let i = 0; i + 2 < records.length; i += 3) {
+      if (requested.has(records[i + 2]!)) sources.push(records[i + 1]!);
+    }
+    return sources;
   }
 
   /** Paths whose deletion is staged while a file is still there. */
