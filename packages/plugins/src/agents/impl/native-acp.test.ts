@@ -37,6 +37,7 @@ const nativeAcpProviders: Array<{
   { id: 'goose', args: ['acp'] },
   { id: 'grok', args: ['agent', 'stdio'] },
   { id: 'hermes', args: ['acp'] },
+  { id: 'jcode', args: ['acp'] },
   { id: 'junie', args: ['--acp=true'] },
   { id: 'kilocode', args: ['acp'] },
   { id: 'kimi', args: ['acp'] },
