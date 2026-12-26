@@ -234,7 +234,7 @@ describe('workspace registry activation lifecycle', () => {
   });
 
   it('a hanging teardown is cut off at the time-box and deactivation still succeeds', async () => {
-    await makeWorkspace('hanging', { teardown: 'sleep 30' });
+    await makeWorkspace('hanging', { teardown: waitForFileCommand('never') });
     const activated = await wire.client.activateWorkspace({ workspaceId: 'ws-hanging' });
     expect(activated.success).toBe(true);
 
@@ -253,7 +253,10 @@ describe('workspace registry activation lifecycle', () => {
   it.each([
     { outcome: 'succeeded', command: 'echo attempt >> teardown-log' },
     { outcome: 'failed', command: 'echo attempt >> teardown-log && exit 9' },
-    { outcome: 'failed', command: 'echo attempt >> teardown-log && sleep 30' },
+    {
+      outcome: 'failed',
+      command: `echo attempt >> teardown-log && ${waitForFileCommand('never')}`,
+    },
   ])(
     'persists a $outcome teardown before returning and only repeats after reactivation',
     async ({ outcome, command }) => {
@@ -699,7 +702,7 @@ describe('workspace registry activation lifecycle', () => {
   });
 
   it('deactivation stops an in-flight run script and its step settles as cancelled', async () => {
-    await makeWorkspace('stopped', { run: 'sleep 30' });
+    await makeWorkspace('stopped', { run: waitForFileCommand('never') });
 
     expect((await wire.client.activateWorkspace({ workspaceId: 'ws-stopped' })).success).toBe(true);
     await eventually(async () => {
