@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,6 +12,7 @@ import { hostAbsolutePathFromNative } from './native-paths';
 import { fileSearchStore, type FileSearchDb } from './storage/store';
 import { NoopWatchService } from './testing/watch';
 
+const hasRipgrep = spawnSync('rg', ['--version'], { stdio: 'ignore' }).status === 0;
 const cleanups: Array<() => void | Promise<void>> = [];
 
 afterEach(async () => {
@@ -103,7 +105,7 @@ describe('FileSearchRuntime', () => {
     await lease.release();
   });
 
-  it('uses default content exclusions when no exclusions are supplied', async () => {
+  it.skipIf(!hasRipgrep)('uses default content exclusions without own patterns', async () => {
     const rootPath = await createRoot();
     await mkdir(path.join(rootPath, 'node_modules', 'pkg'), { recursive: true });
     await writeFile(path.join(rootPath, 'node_modules', 'pkg', 'hidden.ts'), 'VALUE\n');
