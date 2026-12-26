@@ -9,10 +9,10 @@ import { z } from 'zod';
 import type { GitDubiousOwnership } from '#primitives/git/api';
 import {
   hostAbsolutePathSchema,
-  portableRelativePathSchema,
   type HostAbsolutePath,
   type PortableRelativePath,
 } from '#primitives/path/api';
+import { gitFilePathSchema } from '#runtimes/git/api/checkout/schemas';
 
 const messageError = <Type extends string>(type: Type) =>
   z.object({ type: z.literal(type), message: z.string() });
@@ -57,7 +57,7 @@ export const remoteNotFoundErrorSchema = z.object({
 export const conflictErrorSchema = z.object({
   type: z.literal('conflict'),
   message: z.string(),
-  conflictedFiles: z.array(portableRelativePathSchema).optional(),
+  conflictedFiles: z.array(gitFilePathSchema).optional(),
 });
 export const targetExistsErrorSchema = z.object({
   type: z.literal('target_exists'),

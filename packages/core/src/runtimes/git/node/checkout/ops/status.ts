@@ -1,9 +1,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Logger } from '@emdash/shared/logger';
-import { parsePortableRelativePath, type PortableRelativePath } from '#primitives/path/api';
+import type { PortableRelativePath } from '#primitives/path/api';
 import {
   MAX_STATUS_FILES,
+  parseGitFilePath,
   StatusParser,
   type CheckoutOperation,
   type CheckoutStatusState,
@@ -133,7 +134,7 @@ async function attachUntrackedStats(
 }
 
 function toPortablePath(filePath: string): PortableRelativePath {
-  const parsed = parsePortableRelativePath(filePath);
+  const parsed = parseGitFilePath(filePath);
   if (!parsed.success || !parsed.data) {
     throw new Error(parsed.success ? 'Git returned an empty file path' : parsed.error.message);
   }

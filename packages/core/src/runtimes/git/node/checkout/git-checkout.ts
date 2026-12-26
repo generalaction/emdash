@@ -2,10 +2,11 @@ import path from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
 import type { Logger } from '@emdash/shared/logger';
 import { blobSourceFromBytes, type BlobSource } from '@emdash/wire/rpc';
-import { parsePortableRelativePath, type PortableRelativePath } from '#primitives/path/api';
+import type { PortableRelativePath } from '#primitives/path/api';
 import {
   gitErr,
   localBranchRefSchema,
+  parseGitFilePath,
   type BlameResult,
   type CheckoutHeadState,
   type CheckoutStatusState,
@@ -433,7 +434,7 @@ export class GitCheckout {
   }
 
   private toRelativePath(filePath: string): PortableRelativePath {
-    const parsed = parsePortableRelativePath(filePath);
+    const parsed = parseGitFilePath(filePath);
     if (!parsed.success || !parsed.data || (path.sep === '\\' && parsed.data.includes('\\'))) {
       throw new InvalidCheckoutPathError(filePath);
     }
