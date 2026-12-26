@@ -187,6 +187,7 @@ export async function createWorkspaceServerRuntimeHost(
           userEnv: userShellEnv,
         },
         intentsFilePath: paths.acpIntentsFile,
+        hostSettingsPath: paths.hostSettingsFile,
       })
     )
   );
@@ -225,6 +226,7 @@ export async function createWorkspaceServerRuntimeHost(
           gitCredentialChannels,
         },
         intentsFilePath: paths.tuiAgentsIntentsFile,
+        hostSettingsPath: paths.hostSettingsFile,
       })
     )
   );

@@ -138,6 +138,27 @@ describe('host settings contract', () => {
     expect(onDisk).toEqual({ shellSetup: 'new', futureSetting: { nested: 1 } });
   });
 
+  it('keeps agentEnvPassthrough in the file without exposing it to clients', async () => {
+    const names = ['LINEAR_PAT'];
+    await fs.mkdir(path.dirname(settingsPath), { recursive: true });
+    await fs.writeFile(settingsPath, JSON.stringify({ agentEnvPassthrough: names }), 'utf8');
+
+    // A client that saves other settings cannot see, change or drop the host-local key.
+    const input = { tmux: true, agentEnvPassthrough: ['OTHER_TOKEN'] };
+    expect(await wire.client.update(input)).toEqual({
+      success: true,
+      data: { settings: { tmux: true }, parseError: false },
+    });
+    expect(await wire.client.get()).toEqual({
+      success: true,
+      data: { settings: { tmux: true }, parseError: false },
+    });
+    expect(await currentState()).toEqual({ settings: { tmux: true }, parseError: false });
+
+    const onDisk = JSON.parse(await fs.readFile(settingsPath, 'utf8')) as Record<string, unknown>;
+    expect(onDisk).toEqual({ agentEnvPassthrough: names, tmux: true });
+  });
+
   it('an out-of-band file edit shows up in the live model without a verb call', async () => {
     await fs.mkdir(path.dirname(settingsPath), { recursive: true });
     await fs.writeFile(settingsPath, JSON.stringify({ worktreeRoot: '/external' }), 'utf8');

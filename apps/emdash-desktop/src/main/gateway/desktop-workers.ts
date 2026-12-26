@@ -264,6 +264,7 @@ function startDesktopWorkersWithHost(
     })
   );
   const conversationsReady = timedReady('conversations', conversationsWorker.ready());
+  const hostSettingsPath = join(app.getPath('userData'), 'host-settings.json');
   const acpStart = conversationsReady.then(async (conversations) => {
     const worker = host.create(
       ...acpWorkerSpec({
@@ -278,6 +279,7 @@ function startDesktopWorkersWithHost(
           userEnv: userShellEnv,
         },
         intentsFilePath: sessionIntentFilePaths().acp,
+        hostSettingsPath,
       })
     );
     return { client: await worker.ready(), worker };
@@ -370,7 +372,7 @@ function startDesktopWorkersWithHost(
     ...hostSettingsWorkerSpec({
       executable: desktopWorkerPath('host-settings'),
       env: process.env,
-      settingsPath: join(app.getPath('userData'), 'host-settings.json'),
+      settingsPath: hostSettingsPath,
     })
   );
   const hostSettingsReady = timedReady('host-settings', hostSettingsWorker.ready());
@@ -458,6 +460,7 @@ function startDesktopWorkersWithHost(
             gitCredentialChannels,
           },
           intentsFilePath: sessionIntentFilePaths().tuiAgents,
+          hostSettingsPath,
         })
       );
       return { client: await worker.ready(), worker };

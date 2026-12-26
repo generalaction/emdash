@@ -13,6 +13,7 @@ describe('acpWorkerSpec', () => {
       env,
       dependencies: {} as AcpWorkerSpecInput['dependencies'],
       intentsFilePath: '/data/acp-intents.json',
+      hostSettingsPath: '/data/host-settings.json',
     });
     expect(component.id).toBe('acp');
     expect(options.name).toBe('acp');
@@ -22,6 +23,7 @@ describe('acpWorkerSpec', () => {
     expect(options.supervision).toBeUndefined();
     expect(component.configSchema.parse(options.config)).toEqual({
       intentsFilePath: '/data/acp-intents.json',
+      hostSettingsPath: '/data/host-settings.json',
       lifecycle: {
         session: { kind: 'idle-after', outputMs: SESSION_IDLE_MS },
         connectionIdleTtlMs: ACP_CONNECTION_IDLE_TTL_MS,

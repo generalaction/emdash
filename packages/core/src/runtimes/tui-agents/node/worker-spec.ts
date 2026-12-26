@@ -19,6 +19,8 @@ export type TuiAgentsWorkerSpecInput = {
   logger?: Logger;
   dependencies: ProvidedWireComponentRequirements<TuiAgentsComponent['requirements']>;
   intentsFilePath: string;
+  /** Absolute path of the host's settings JSON file. */
+  hostSettingsPath: string;
 };
 
 /**
@@ -42,6 +44,7 @@ export function tuiAgentsWorkerSpec(
       dependencies: input.dependencies,
       config: {
         intentsFilePath: input.intentsFilePath,
+        hostSettingsPath: input.hostSettingsPath,
         lifecycle: {
           session: { kind: 'always' },
         },
