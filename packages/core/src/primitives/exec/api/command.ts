@@ -26,6 +26,10 @@ export class UnquotableShellArgumentError extends Error {
 
 const UNPAIRED_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
+function isUnspawnable(value: string): boolean {
+  return value.includes('\0') || UNPAIRED_SURROGATE.test(value);
+}
+
 /**
  * Quotes one argument so that the given shell family hands it to the program unchanged.
  *
@@ -45,7 +49,7 @@ const UNPAIRED_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBF
  * {@link formatPosixTrampoline}.
  */
 export function quoteArg(value: string, family: ShellFamily, shell?: string): string {
-  if (value.includes('\0') || UNPAIRED_SURROGATE.test(value)) {
+  if (isUnspawnable(value)) {
     throw new UnquotableShellArgumentError(family);
   }
   switch (family) {
@@ -105,6 +109,33 @@ export function formatPowerShellBatchCommandLine(
   return [
     "$PSNativeCommandArgumentPassing = 'Legacy'",
     `& ${quotePowerShellString(cmdExecutable)} /e:ON /v:OFF /d /c ${quotePowerShellString(spaced)}`,
+  ].join('\n');
+}
+
+/**
+ * Formats a native executable and arguments for a PowerShell script, which ends with the
+ * executable's exit code when it fails, or with 1 when it does not start.
+ *
+ * In `Legacy` mode, the only one Windows PowerShell has, PowerShell drops empty arguments, does not
+ * escape double quotes, and counts escaped ones when it decides whether to add its own. After an
+ * argument that is exactly `--%`, quoted or not, it only expands `%NAME%`, so the whole line the
+ * executable reads follows as one string.
+ */
+export function formatPowerShellNativeCommandLine(
+  command: Pick<Command, 'command' | 'args'>
+): string {
+  if ([command.command, ...command.args].some(isUnspawnable)) {
+    throw new UnquotableShellArgumentError('powershell');
+  }
+  const words = ['&', quotePowerShellString(command.command)];
+  if (command.args.length > 0) {
+    words.push("'--%'", quotePowerShellString(command.args.map(quoteVerbatimArg).join(' ')));
+  }
+  return [
+    "$PSNativeCommandArgumentPassing = 'Legacy'",
+    '$LASTEXITCODE = 1',
+    words.join(' '),
+    'if (!$?) { exit $LASTEXITCODE }',
   ].join('\n');
 }
 
@@ -244,8 +275,18 @@ function quoteCmdArg(value: string): string {
     .replace(/[\^&|<>()!"]/g, (character) => `^${character}`);
 }
 
+/** Each `%` stands between quoted parts: a name with a quote in it is no variable's. */
+function quoteVerbatimArg(value: string): string {
+  if (!value.includes('%')) return quoteWindowsArg(value);
+  return value.split('%').map(doubleQuoteWindowsArg).join('%');
+}
+
 function quoteWindowsArg(value: string): string {
-  if (value.length > 0 && !/[\s"]/u.test(value)) return value;
+  return value.length > 0 && !/[\s"]/u.test(value) ? value : doubleQuoteWindowsArg(value);
+}
+
+/** `value` in double quotes, escaped the way Windows programs split their command line. */
+function doubleQuoteWindowsArg(value: string): string {
   let line = '"';
   let backslashes = 0;
   for (const character of value) {
@@ -301,7 +342,7 @@ function quoteWindowsBatchArg(value: string, lineHasPercent: boolean): string {
 }
 
 function assertWindowsCmdLine(value: string): void {
-  if (value.includes('\0') || UNPAIRED_SURROGATE.test(value)) {
+  if (isUnspawnable(value)) {
     throw new UnquotableShellArgumentError('windows-cmd');
   }
   if (value.includes('\r') || value.includes('\n')) {

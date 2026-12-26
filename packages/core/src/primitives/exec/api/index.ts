@@ -4,6 +4,7 @@ export {
   CommandTooLongError,
   formatCommandLine,
   formatPowerShellBatchCommandLine,
+  formatPowerShellNativeCommandLine,
   formatWindowsBatchCommandLine,
   formatWindowsCmdSetupCommandLine,
   formatPosixTrampoline,

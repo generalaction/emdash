@@ -2,6 +2,7 @@ import {
   assertFitsOneArgument,
   formatCommandLine,
   formatPowerShellBatchCommandLine,
+  formatPowerShellNativeCommandLine,
   formatWindowsBatchCommandLine,
   formatWindowsCmdSetupCommandLine,
   formatPosixTrampoline,
@@ -294,22 +295,20 @@ function resolveWindowsSpawn(
       command: found ? (planned.resolvedExecutable ?? command) : command,
       args,
     };
+    const nativeCommand =
+      found && planned.invocation.kind === 'argv'
+        ? { command: planned.invocation.executable, args: [...planned.invocation.argv] }
+        : undefined;
     const plannedCommandLine =
       family === 'windows-cmd'
-        ? found && planned.invocation.kind === 'argv'
-          ? formatWindowsCmdSetupCommandLine({
-              command: planned.invocation.executable,
-              args: [...planned.invocation.argv],
-            })
+        ? nativeCommand
+          ? formatWindowsCmdSetupCommandLine(nativeCommand)
           : formatWindowsBatchCommandLine(batchCommand)
         : family === 'powershell' && planned.invocation.kind === 'windows-command-line'
           ? formatPowerShellBatchCommandLine(batchCommand, planned.invocation.executable)
-          : found && planned.invocation.kind === 'argv'
-            ? formatCommandLine(
-                { command: planned.invocation.executable, args: [...planned.invocation.argv] },
-                family
-              )
-            : formatCommandLine(batchCommand, family);
+          : family === 'powershell' && nativeCommand
+            ? formatPowerShellNativeCommandLine(nativeCommand)
+            : formatCommandLine(nativeCommand ?? batchCommand, family);
     const batchFile = family === 'windows-cmd';
     return windowsShellLineSpawn({
       commandLine: combineShellSetup(intent.shellSetup, plannedCommandLine, family),
