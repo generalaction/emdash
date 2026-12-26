@@ -286,4 +286,17 @@ describe('host settings contract', () => {
       worktreeRoot: '/w',
     });
   });
+
+  it('keeps the other settings of a file that starts with a byte order mark', async () => {
+    await fs.mkdir(path.dirname(settingsPath), { recursive: true });
+    await fs.writeFile(settingsPath, `\uFEFF${JSON.stringify({ shellSetup: 'setup' })}`, 'utf8');
+
+    const result = await wire.client.update({ tmux: true });
+    expect(result.success).toBe(true);
+    expect(await keptAsideFiles()).toEqual([]);
+    expect(JSON.parse(await fs.readFile(settingsPath, 'utf8'))).toEqual({
+      shellSetup: 'setup',
+      tmux: true,
+    });
+  });
 });

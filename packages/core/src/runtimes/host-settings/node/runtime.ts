@@ -144,7 +144,7 @@ export class HostSettingsRuntime {
       throw error;
     }
     try {
-      const parsed: unknown = JSON.parse(bytes.toString('utf8'));
+      const parsed: unknown = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, ''));
       if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
         return { raw: parsed as Record<string, unknown> };
       }

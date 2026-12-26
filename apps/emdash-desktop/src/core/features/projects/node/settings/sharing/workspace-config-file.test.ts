@@ -105,6 +105,15 @@ describe('writing .emdash.json on a host', () => {
       });
     });
 
+    it('merges into a file that starts with a byte order mark', async () => {
+      await fs.writeFile(configPath, `\uFEFF${OTHER_EDIT}`);
+      expect(await share()).toMatchObject({ success: true });
+      expect(JSON.parse((await content())!)).toEqual({
+        preservePatterns: ['other-edit'],
+        scripts: { setup: 'pnpm install' },
+      });
+    });
+
     it('keeps a file created since the check', async () => {
       before.upload = otherEdit;
       expect(await share()).toMatchObject(failed('already-exists'));

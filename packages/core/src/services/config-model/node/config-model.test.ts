@@ -35,6 +35,13 @@ describe('readConfigFile', () => {
     expect(entry).toEqual({ data: { value: 'x' }, parseError: false });
   });
 
+  it('parses a file that starts with a byte order mark', async () => {
+    const file = path.join(dir, 'config.json');
+    await writeFile(file, `\uFEFF${JSON.stringify({ value: 'x' })}`);
+    const entry = await readConfigFile(file, parse);
+    expect(entry).toEqual({ data: { value: 'x' }, parseError: false });
+  });
+
   it('flags a present-but-broken file as a parse error with the lenient default', async () => {
     const file = path.join(dir, 'config.json');
     await writeFile(file, '{nope');
