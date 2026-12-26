@@ -196,10 +196,13 @@ describe('session cleanup on a host that answers', () => {
     expect(host.calls).toEqual(allCalls);
   });
 
-  it('does not ask a runtime again once a call to it timed out', async () => {
+  it.each([
+    ['timed out', new WireError('TIMEOUT', 'Wire call timed out')],
+    ['lost its connection', new WireError('DISCONNECTED', 'Wire transport disconnected')],
+  ])('does not ask a runtime again once a call to it %s', async (_name, failure) => {
     const host = recordingHost({
       kill: () => {
-        throw new WireError('TIMEOUT', 'Wire call timed out');
+        throw failure;
       },
     });
 
@@ -210,11 +213,11 @@ describe('session cleanup on a host that answers', () => {
       everything
     );
 
-    await expect(killing).rejects.toThrow('terminal terminal-1: Wire call timed out');
+    await expect(killing).rejects.toThrow(`terminal terminal-1: ${failure.message}`);
     expect(host.calls).toEqual(['tui:tui-1', 'tui:tui-2', 'terminal:terminal-1']);
   });
 
-  it('asks nothing more of a host whose connection is lost', async () => {
+  it('asks the terminals runtime after the TUI runtime lost its connection', async () => {
     const host = recordingHost({
       deleteTui: () => {
         throw new WireError('DISCONNECTED', 'Wire transport disconnected');
@@ -228,8 +231,8 @@ describe('session cleanup on a host that answers', () => {
       everything
     );
 
-    await expect(killing).rejects.toSatisfy(isRuntimeResolveError);
-    expect(host.calls).toEqual(['tui:tui-1']);
+    await expect(killing).rejects.not.toSatisfy(isRuntimeResolveError);
+    expect(host.calls).toEqual(['tui:tui-1', ...allCalls.slice(4)]);
   });
 
   it('reports a host whose client cannot be resolved as unreachable', async () => {

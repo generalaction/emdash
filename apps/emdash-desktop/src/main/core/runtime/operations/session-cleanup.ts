@@ -143,8 +143,8 @@ export async function resolveLifecycleSessionTargets(
 }
 
 /**
- * Ends the task's ACP sessions. Rejects with a `RuntimeResolveError` when the host cannot be
- * reached, and with the collected failures when a session did not end.
+ * Ends the task's ACP sessions. Rejects with a `RuntimeResolveError` when the host's client
+ * cannot be resolved, and with the collected failures when a session did not end.
  */
 export async function killLifecycleAcpSessions(
   dependencies: SessionCleanupDependencies,
@@ -155,7 +155,7 @@ export async function killLifecycleAcpSessions(
   const host = parseHostRef(operation.hostRef);
   const client = await reachHost(host, () => dependencies.getAcpRuntimeClient(host));
   const failures: string[] = [];
-  await endEach(host, failures, 'ACP conversation', targets.acpConversationIds, (id) =>
+  await endEach(failures, 'ACP conversation', targets.acpConversationIds, (id) =>
     client.terminate({ conversationId: id })
   );
   throwFailures(failures);
@@ -164,7 +164,7 @@ export async function killLifecycleAcpSessions(
 /**
  * Ends the task's TUI agents, terminals and tmux sessions. A session that does not end does
  * not stop the rest or the tmux kill; the collected failures are thrown at the end. Rejects
- * with a `RuntimeResolveError` when the host cannot be reached.
+ * with a `RuntimeResolveError` when a client of the host cannot be resolved.
  */
 export async function killLifecycleTerminalSessions(
   dependencies: SessionCleanupDependencies,
@@ -176,7 +176,7 @@ export async function killLifecycleTerminalSessions(
   const failures: string[] = [];
   if (targets.tuiConversationIds.length > 0) {
     const tui = await reachHost(host, () => dependencies.getTuiAgentsRuntimeClient(host));
-    await endEach(host, failures, 'TUI conversation', targets.tuiConversationIds, (id) =>
+    await endEach(failures, 'TUI conversation', targets.tuiConversationIds, (id) =>
       tui.delete({ conversationId: id })
     );
   }
@@ -190,12 +190,12 @@ export async function killLifecycleTerminalSessions(
     let answering = true;
     if (workspacePath) {
       const workspace = hostFileRefFromNativePath(workspacePath, sshConnectionIdOf(host));
-      answering = await endEach(host, failures, 'terminal', targets.terminalSessionIds, (id) =>
+      answering = await endEach(failures, 'terminal', targets.terminalSessionIds, (id) =>
         terminalClient.kill({ key: { workspace, id } })
       );
     }
     if (answering && targets.tmuxSessionIdentities.length > 0) {
-      await endEach(host, failures, 'tmux sessions of task', [operation.taskId], () =>
+      await endEach(failures, 'tmux sessions of task', [operation.taskId], () =>
         terminalClient.killTmuxSessions({
           sessionIdentities: targets.tmuxSessionIdentities,
           workspaceLabel: workspacePath ? workspaceLabel(workspacePath) : undefined,
@@ -211,23 +211,19 @@ async function reachHost<T>(host: HostRef, resolve: () => Promise<T>): Promise<T
   try {
     return await resolve();
   } catch (error) {
-    throw hostUnreachable(host, error);
+    if (isRuntimeResolveError(error)) throw error;
+    throw runtimeResolveErrorAsError(runtimeHostUnavailable(host, errorMessage(error)));
   }
-}
-
-function hostUnreachable(host: HostRef, cause: unknown): unknown {
-  if (isRuntimeResolveError(cause)) return cause;
-  return runtimeResolveErrorAsError(runtimeHostUnavailable(host, errorMessage(cause)));
 }
 
 /**
  * Ends each session in turn and collects the ones that did not end; one that does not end
- * does not stop the rest. A lost connection rejects as an unreachable host. A call that times
- * out means the runtime is not answering: it is not asked again, since each further call
- * would wait out its own deadline, and the result is false.
+ * does not stop the rest. A call that times out, or whose connection is lost, means the
+ * runtime is not answering: it is not asked again, since each further call would fail or wait
+ * out its own deadline, and the result is false. The other runtimes of the host are still
+ * asked: on this computer each one is a worker of its own.
  */
 async function endEach(
-  host: HostRef,
   failures: string[],
   kind: string,
   ids: readonly string[],
@@ -240,9 +236,8 @@ async function endEach(
         failures.push(`${kind} ${id}: ${errorMessage(result.error)}`);
       }
     } catch (error) {
-      if (hasWireCode(error, 'DISCONNECTED')) throw hostUnreachable(host, error);
       failures.push(`${kind} ${id}: ${errorMessage(error)}`);
-      if (hasWireCode(error, 'TIMEOUT')) return false;
+      if (hasWireCode(error, 'DISCONNECTED') || hasWireCode(error, 'TIMEOUT')) return false;
     }
   }
   return true;

@@ -8,6 +8,7 @@
  */
 import { hostRef, type HostRef } from '@emdash/core/primitives/host/api';
 import type { Logger } from '@emdash/shared/logger';
+import { WireError } from '@emdash/wire/rpc';
 import { openFixture } from '@tooling/utils/db';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -133,8 +134,26 @@ describe('deleteProject ends the deleted project’s sessions in workspaces it k
     ).resolves.toBeUndefined();
   });
 
-  it('ends a task’s TUI, terminal and tmux sessions when its ACP session does not end', async () => {
-    fixture.sqlite.exec(`
+  it.each([
+    [
+      'does not end',
+      async () => ({
+        success: false as const,
+        error: { type: 'terminate-failed', message: 'agent did not stop' },
+      }),
+      ['acp:acp-a', 'acp:acp-b'],
+    ],
+    [
+      'loses its worker',
+      async () => {
+        throw new WireError('DISCONNECTED', 'Wire transport disconnected');
+      },
+      ['acp:acp-a'],
+    ],
+  ])(
+    'ends a task’s TUI, terminal and tmux sessions when its ACP session %s',
+    async (_name, terminate, asked) => {
+      fixture.sqlite.exec(`
       INSERT INTO workspaces (id, type, kind, location, path) VALUES ('root', 'local', 'repository', 'local', '/repo');
       INSERT INTO projects (id, name, repository_workspace_id) VALUES ('a', 'A', 'root');
       INSERT INTO tasks (id, project_id, name, status, workspace_id) VALUES
@@ -143,37 +162,31 @@ describe('deleteProject ends the deleted project’s sessions in workspaces it k
       INSERT INTO conversations (id, title, project_id, task_id, type) VALUES
         ('acp-a', 'c', 'a', 'ta', 'acp'), ('acp-b', 'c', 'a', 'ta', 'acp'), ('tui-a', 'c', 'a', 'ta', 'pty');
     `);
-    const killed: string[] = [];
+      const killed: string[] = [];
 
-    const result = await deleteProject(
-      deletionDependencies({
-        runtimesFor: () =>
-          recordingRuntimes(killed, {
-            terminate: async () => ({
-              success: false as const,
-              error: { type: 'terminate-failed', message: 'agent did not stop' },
-            }),
-          }),
-        invalidate: async () => {},
-        deleteWorktree: vi.fn(async () => ok),
-      }),
-      'a'
-    );
+      const result = await deleteProject(
+        deletionDependencies({
+          runtimesFor: () => recordingRuntimes(killed, { terminate }),
+          invalidate: async () => {},
+          deleteWorktree: vi.fn(async () => ok),
+        }),
+        'a'
+      );
 
-    expect(result.success).toBe(true);
-    expect(killed).toEqual(
-      expect.arrayContaining([
-        'acp:acp-a',
-        'acp:acp-b',
-        'tui:tui-a',
-        'tmux:repo:a:ta:term-a',
-        'tmux:repo:a:ta:tui-a',
-      ])
-    );
-    expect(
-      killed.some((entry) => entry.startsWith('terminal:') && entry.endsWith(':a:ta:term-a'))
-    ).toBe(true);
-  });
+      expect(result.success).toBe(true);
+      expect(killed).toEqual(
+        expect.arrayContaining([
+          ...asked,
+          'tui:tui-a',
+          'tmux:repo:a:ta:term-a',
+          'tmux:repo:a:ta:tui-a',
+        ])
+      );
+      expect(
+        killed.some((entry) => entry.startsWith('terminal:') && entry.endsWith(':a:ta:term-a'))
+      ).toBe(true);
+    }
+  );
 
   it('kills tmux sessions of unopened tasks on the project host once the attachment is gone', async () => {
     seedUnopenedSshTask();

@@ -71,7 +71,7 @@ export async function killTaskSessions(
         await sessionCleanup.killAcp(db, scope, targets);
       } catch (error) {
         if (isRuntimeResolveError(error)) throw error;
-        // The host was reached, so its terminals and tmux sessions can still be ended.
+        // The host's client was resolved, so its terminals and tmux sessions can still be ended.
         log.warn('killTaskSessions: could not end every ACP session', {
           taskId: task.id,
           error: String(error),
