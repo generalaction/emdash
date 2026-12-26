@@ -1,6 +1,7 @@
 import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { deferred } from '@emdash/shared/testing';
 import type Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { StoreHandle } from '#primitives/sqlite-store/api';
@@ -84,6 +85,58 @@ describe('FileSearchRuntime', () => {
     });
     expect(watcher.watchCount).toBe(0);
   });
+
+  it('applies a root-specific exclusion policy to path search', async () => {
+    const rootPath = await createRoot();
+    await mkdir(path.join(rootPath, 'generated'));
+    await writeFile(path.join(rootPath, 'generated', 'hidden.ts'), 'VALUE\n');
+    await writeFile(path.join(rootPath, 'keep.ts'), 'VALUE\n');
+    const runtime = createRuntime();
+    const root = hostAbsolutePathFromNative(rootPath);
+    const lease = await acquireSearchableRoot(runtime, { root, exclusions: ['generated'] });
+
+    await expect(runtime.searchPaths({ root, query: '.ts', kinds: ['file'] })).resolves.toEqual({
+      success: true,
+      data: { hits: [{ path: 'keep.ts', kind: 'file' }] },
+    });
+
+    await lease.release();
+  });
+
+  it('uses default content exclusions when no exclusions are supplied', async () => {
+    const rootPath = await createRoot();
+    await mkdir(path.join(rootPath, 'node_modules', 'pkg'), { recursive: true });
+    await writeFile(path.join(rootPath, 'node_modules', 'pkg', 'hidden.ts'), 'VALUE\n');
+    await writeFile(path.join(rootPath, 'keep.ts'), 'VALUE\n');
+    const runtime = createRuntime();
+    const root = hostAbsolutePathFromNative(rootPath);
+    const lease = await acquireSearchableRoot(runtime, { root });
+
+    await expect(
+      runtime.searchContent(
+        { root, query: 'VALUE' },
+        { signal: new AbortController().signal, onProgress: () => {} }
+      )
+    ).resolves.toEqual({
+      success: true,
+      data: {
+        files: [
+          {
+            path: 'keep.ts',
+            matches: [
+              expect.objectContaining({
+                lineNumber: 1,
+                previewText: 'VALUE',
+              }),
+            ],
+          },
+        ],
+        complete: true,
+      },
+    });
+
+    await lease.release();
+  });
 });
 
 class CountingWatchService extends NoopWatchService {
@@ -112,4 +165,31 @@ async function createRoot(): Promise<string> {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'emdash-file-search-runtime-'));
   cleanups.push(() => rm(directory, { recursive: true, force: true }));
   return realpath(directory);
+}
+
+async function acquireSearchableRoot(
+  runtime: FileSearchRuntime,
+  key: Parameters<FileSearchRuntime['activeRoots']['acquireState']>[0]
+) {
+  const lease = runtime.activeRoots.acquireState(key, 'status');
+  const source = await lease.ready();
+  const isSearchable = async (): Promise<boolean> => {
+    const snapshot = await source.snapshot();
+    const data = snapshot.data as { phase: string; availability?: string };
+    return data.phase === 'active' && data.availability === 'searchable';
+  };
+  if (await isSearchable()) return lease;
+
+  const reached = deferred<void>();
+  const unsubscribe = await source.subscribe(() => {
+    void isSearchable().then((searchable) => {
+      if (searchable) reached.resolve();
+    }, reached.reject);
+  });
+  try {
+    await reached.promise;
+    return lease;
+  } finally {
+    await unsubscribe();
+  }
 }
