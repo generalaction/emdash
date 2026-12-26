@@ -1,8 +1,8 @@
 import { ok } from '@emdash/shared';
 import { deferred } from '@emdash/shared/testing';
-import { cell, flushStateTurn, type RemoteModel } from '@emdash/wire/state';
+import { cell, flushStateTurn, type Cell, type RemoteModel } from '@emdash/wire/state';
 import { reaction } from 'mobx';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import type { ProjectAttachmentState, projectsWireContract } from '@core/features/projects/api';
 import { ProjectContext as BrowserProjectContext } from '@core/features/projects/browser/stores/project-context';
 import type { ProjectScopedStoreContext } from '@core/features/projects/contributions/project-stores';
@@ -32,13 +32,13 @@ const ProjectContext = {
 };
 
 function availabilityModel(
-  state: HostAvailabilityState | ReturnType<typeof cell<HostAvailabilityState>> = {
+  state: HostAvailabilityState | Cell<HostAvailabilityState | undefined> = {
     kind: 'ready',
     generation: 1,
   },
   onRelease: () => void = () => {}
 ): RemoteModel<typeof hostsContract.availability> {
-  const availability = 'set' in state ? state : cell(state);
+  const availability = 'set' in state ? state : cell<HostAvailabilityState | undefined>(state);
   const member = {
     states: { state: availability },
     mutations: {},
@@ -51,12 +51,12 @@ function availabilityModel(
 }
 
 function attachmentModel(
-  state: ProjectAttachmentState | ReturnType<typeof cell<ProjectAttachmentState>> = {
+  state: ProjectAttachmentState | Cell<ProjectAttachmentState | undefined> = {
     kind: 'absent',
   },
   onRelease: () => void = () => {}
 ): RemoteModel<typeof projectsWireContract.attachments> {
-  const attachment = 'set' in state ? state : cell(state);
+  const attachment = 'set' in state ? state : cell<ProjectAttachmentState | undefined>(state);
   const member = {
     states: { state: attachment },
     mutations: {},
@@ -66,6 +66,13 @@ function attachmentModel(
     peekMember: vi.fn(() => member),
     dispose: vi.fn(async () => {}),
   }) as unknown as RemoteModel<typeof projectsWireContract.attachments>;
+}
+
+/** A remote state cell as `remote()` creates it: no value until the first wire snapshot. */
+function unhydratedCell<T>(): Cell<T | undefined> {
+  const state = cell<T | undefined>(undefined);
+  state.set(undefined, { status: 'loading', notify: false });
+  return state;
 }
 
 function localProjectRecord() {
@@ -481,6 +488,112 @@ describe('ProjectContext', () => {
       kind: 'degraded',
       situation: 'attaching',
       recovery: 'automatic',
+    });
+  });
+
+  describe('before the remote states hydrate', () => {
+    const attaching = {
+      kind: 'degraded',
+      situation: 'attaching',
+      recovery: 'automatic',
+    };
+    let consoleError: MockInstance<typeof console.error>;
+
+    beforeEach(() => {
+      // Wire state reports a throwing observer here instead of rethrowing it.
+      consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      consoleError.mockRestore();
+    });
+
+    it('tracks an attachment from unhydrated through attaching to attached', async () => {
+      const context = await hydrateReady();
+      const attachment = unhydratedCell<ProjectAttachmentState>();
+      const onProjectMissing = vi.fn();
+
+      context.trackHostAccess(
+        availabilityModel({ kind: 'ready', generation: 2 }),
+        attachmentModel(attachment),
+        undefined,
+        onProjectMissing
+      );
+      expect(consoleError).not.toHaveBeenCalled();
+      expect(context.host.state).toEqual(attaching);
+      expect(context.host.requireLive()).toMatchObject({
+        success: false,
+        error: { type: 'attachment-unavailable', phase: 'waiting' },
+      });
+
+      attachment.set({ kind: 'attaching', hostGeneration: 2, attemptId: 'attempt-1' });
+      flushStateTurn();
+      expect(context.host.state).toEqual(attaching);
+
+      attachment.set({ kind: 'attached', establishedHostGeneration: 2 });
+      flushStateTurn();
+      expect(context.host.state).toEqual({ kind: 'ready', hostGeneration: 2 });
+      expect(onProjectMissing).not.toHaveBeenCalled();
+      expect(consoleError).not.toHaveBeenCalled();
+    });
+
+    it('reports a missing Project once when it is the first hydrated attachment', async () => {
+      const context = await hydrateReady();
+      const attachment = unhydratedCell<ProjectAttachmentState>();
+      const onProjectMissing = vi.fn();
+
+      context.trackHostAccess(
+        availabilityModel({ kind: 'ready', generation: 2 }),
+        attachmentModel(attachment),
+        undefined,
+        onProjectMissing
+      );
+      expect(onProjectMissing).not.toHaveBeenCalled();
+
+      for (const attemptedHostGeneration of [2, 3]) {
+        attachment.set({
+          kind: 'absent',
+          lastFailure: { type: 'project-missing', projectId: 'project-id' },
+          attemptedHostGeneration,
+        });
+        flushStateTurn();
+      }
+
+      expect(onProjectMissing).toHaveBeenCalledOnce();
+      expect(context.host.state).toEqual(attaching);
+      expect(consoleError).not.toHaveBeenCalled();
+    });
+
+    it('stays unhydrated when the attachment subscription fails before its first value', async () => {
+      const context = await hydrateReady();
+      const attachment = unhydratedCell<ProjectAttachmentState>();
+
+      context.trackHostAccess(availabilityModel(), attachmentModel(attachment));
+      attachment.set(undefined, { status: 'error', error: new Error('connection lost') });
+      flushStateTurn();
+
+      expect(context.host.state).toEqual(attaching);
+      expect(consoleError).not.toHaveBeenCalled();
+    });
+
+    it('treats unhydrated availability as offline until it arrives', async () => {
+      const context = await hydrateReady();
+      const availability = unhydratedCell<HostAvailabilityState>();
+
+      context.trackHostAccess(
+        availabilityModel(availability),
+        attachmentModel({ kind: 'attached', establishedHostGeneration: 2 })
+      );
+      expect(context.host.state).toEqual({
+        kind: 'degraded',
+        situation: 'offline',
+        recovery: 'automatic',
+      });
+
+      availability.set({ kind: 'ready', generation: 2 });
+      flushStateTurn();
+      expect(context.host.state).toEqual({ kind: 'ready', hostGeneration: 2 });
+      expect(consoleError).not.toHaveBeenCalled();
     });
   });
 });
