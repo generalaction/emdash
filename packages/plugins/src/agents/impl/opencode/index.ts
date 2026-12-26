@@ -124,6 +124,7 @@ export const provider = registerPluginBehavior(plugin, {
         sessionIdOnResumeOnly: true,
         resumeWithoutSessionFlag: '--continue',
         validateSessionId,
+        sessionDbEnv: 'OPENCODE_DB',
       }),
   },
   sessions: { validateSessionId },

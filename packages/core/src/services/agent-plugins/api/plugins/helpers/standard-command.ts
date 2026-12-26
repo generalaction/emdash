@@ -1,3 +1,5 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { formatCommandLine, quoteArg } from '#primitives/exec/api';
 import type {
   AgentCommand,
@@ -65,11 +67,25 @@ export type StandardCommandSpec = {
    * Supports both '--flag value' and '--flag=value' forms via appendFlagValue.
    */
   modelFlag?: string;
+  /**
+   * Env var used to point the provider at a per-session database file, e.g.
+   * 'OPENCODE_DB'. When set and ctx.sessionId is present, the env var is set to
+   * `<sessionDbBase>/<sessionId>.db`, isolating this session's database from
+   * concurrent sessions that share the provider's default database. Only the
+   * database path is overridden: credentials and config stay in the provider's
+   * shared data/config directories.
+   */
+  sessionDbEnv?: string;
+  /**
+   * Base directory for per-session database files. Defaults to the provider's
+   * data directory (see defaultSessionDbBase).
+   */
+  sessionDbBase?: string;
 };
 
 /**
  * Build a standard AgentCommand from a CommandContext, applying the spec's flag patterns.
- * Handles: defaultArgs, resume/session flags, auto-approve, and prompt delivery.
+ * Handles: defaultArgs, resume/session flags, auto-approve, prompt delivery, and per-session database.
  */
 export function buildStandardCommand(ctx: CommandContext, spec: StandardCommandSpec): AgentCommand {
   const args: string[] = [];
@@ -122,6 +138,15 @@ export function buildStandardCommand(ctx: CommandContext, spec: StandardCommandS
     } else if (spec.newConversationFlag) {
       args.push(spec.newConversationFlag);
     }
+  }
+
+  // Per-session database — isolate this session's database file so concurrent
+  // sessions do not contend on the provider's shared database. The path is
+  // derived deterministically from the emdash sessionId, so a conversation
+  // created under this scheme resumes against the same database file.
+  if (spec.sessionDbEnv && ctx.sessionId) {
+    const base = spec.sessionDbBase ?? defaultSessionDbBase();
+    env[spec.sessionDbEnv] = join(base, `${ctx.sessionId}.db`);
   }
 
   // Auto-approve
@@ -186,6 +211,21 @@ export function promptArguments(
   // A positional prompt, or one after a `--` flag, follows the end of options.
   if (last === undefined || last === '--') return [...flagArgs.slice(0, -1), '--', prompt];
   return [...flagArgs.slice(0, -1), `${last}=${prompt}`];
+}
+
+/**
+ * Default per-session database directory: the provider data directory
+ * ($XDG_DATA_HOME/opencode, or ~/.local/share/opencode), resolved in code.
+ * Resolving here — rather than passing a literal '$HOME/...' argument —
+ * ensures the path is expanded regardless of how the command is launched
+ * (direct spawn vs shell-quoted).
+ */
+function defaultSessionDbBase(): string {
+  const xdgDataHome = process.env.XDG_DATA_HOME;
+  if (xdgDataHome) {
+    return join(xdgDataHome, 'opencode');
+  }
+  return join(homedir(), '.local', 'share', 'opencode');
 }
 
 function splitFlag(flag: string): string[] {
