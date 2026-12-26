@@ -34,11 +34,20 @@ const PROFILE_DATABASE_NAMES = [
   'workspace-registry.db',
 ];
 
+/**
+ * Path helpers for the platform being reset, which is not always the host:
+ * the tests resolve Windows targets on POSIX hosts and the reverse.
+ */
+function pathApi(platform: NodeJS.Platform): typeof path {
+  return platform === 'win32' ? path.win32 : path.posix;
+}
+
 /** Mirrors the app's sibling-path derivation (see file-search/database-path.ts). */
-function siblingPath(appDbPath: string, suffix: string): string {
-  const extension = path.extname(appDbPath);
-  const basename = path.basename(appDbPath, extension);
-  return path.join(path.dirname(appDbPath), `${basename}${suffix}${extension || '.db'}`);
+function siblingPath(appDbPath: string, suffix: string, platform: NodeJS.Platform): string {
+  const api = pathApi(platform);
+  const extension = api.extname(appDbPath);
+  const basename = api.basename(appDbPath, extension);
+  return api.join(api.dirname(appDbPath), `${basename}${suffix}${extension || '.db'}`);
 }
 
 function withSidecars(files: string[]): string[] {
@@ -46,23 +55,20 @@ function withSidecars(files: string[]): string[] {
 }
 
 function configuredUserDataDir(options: DbResetOptions): string {
+  const api = pathApi(options.platform);
   const dirName = 'emdash-dev';
   switch (options.platform) {
     case 'darwin':
-      return path.join(options.home, 'Library', 'Application Support', dirName);
+      return api.join(options.home, 'Library', 'Application Support', dirName);
     case 'win32':
-      return path.join(options.appData ?? path.join(options.home, 'AppData', 'Roaming'), dirName);
+      return api.join(options.appData ?? api.join(options.home, 'AppData', 'Roaming'), dirName);
     default:
-      return path.join(options.xdgConfigHome ?? path.join(options.home, '.config'), dirName);
+      return api.join(options.xdgConfigHome ?? api.join(options.home, '.config'), dirName);
   }
 }
 
 function defaultUserDataDir(options: DbResetOptions): string {
   return options.userDataDir ?? configuredUserDataDir(options);
-}
-
-function pathApi(platform: NodeJS.Platform): typeof path {
-  return platform === 'win32' ? path.win32 : path.posix;
 }
 
 function canonicalPath(filePath: string, platform: NodeJS.Platform): string | undefined {
@@ -139,7 +145,9 @@ export function resolveDbResetTargets(options: DbResetOptions): string[] {
   if (options.dbFile) {
     const family = [
       options.dbFile,
-      ...SIBLING_SUFFIXES.map((suffix) => siblingPath(options.dbFile as string, suffix)),
+      ...SIBLING_SUFFIXES.map((suffix) =>
+        siblingPath(options.dbFile as string, suffix, options.platform)
+      ),
     ];
     return withSidecars(family);
   }
@@ -152,7 +160,9 @@ export function resolveDbResetTargets(options: DbResetOptions): string[] {
 export function runDbReset(
   options: DbResetOptions & { force?: boolean; isProduction?: boolean }
 ): string[] {
-  const dir = options.dbFile ? path.dirname(options.dbFile) : defaultUserDataDir(options);
+  const dir = options.dbFile
+    ? pathApi(options.platform).dirname(options.dbFile)
+    : defaultUserDataDir(options);
   const targets = resolveDbResetTargets(options);
   if (!options.force) {
     const defaultDirs = [
@@ -177,7 +187,11 @@ export function runDbReset(
   return targets;
 }
 
-type PathIdentity = { dev: number; ino: number };
+/**
+ * Kept as bigint: NTFS file IDs use all 64 bits, so the default Number fields
+ * round them and can report two different files as the same one.
+ */
+type PathIdentity = { dev: bigint; ino: bigint };
 type InspectedPath = { canonical: string; identity?: PathIdentity; exists?: boolean };
 
 function sameIdentity(left: InspectedPath, right: InspectedPath): boolean {
@@ -199,7 +213,7 @@ function inspectPath(
   if (!canonical) throw new Error(`Unable to verify the database path safely: ${filePath}`);
   if (platform !== process.platform) return { canonical };
   try {
-    const info = statSync(filePath);
+    const info = statSync(filePath, { bigint: true });
     if (kind === 'directory' && !info.isDirectory()) {
       throw new Error(`Unable to verify the database directory safely: ${filePath}`);
     }
@@ -272,13 +286,13 @@ export function main(): void {
       platform: process.platform,
       home: os.homedir(),
       userInfoHome: os.userInfo().homedir,
-      appData: process.env.APPDATA,
+      appData: process.env.APPDATA?.trim() || undefined,
       userDataDir: process.env.EMDASH_USER_DATA_DIR?.trim() || undefined,
       xdgConfigHome: process.env.XDG_CONFIG_HOME?.trim() || undefined,
     };
     const targets = runDbReset({ ...options, force: process.argv.includes('--force') });
-    const scope = process.env.EMDASH_DB_FILE
-      ? `EMDASH_DB_FILE family at ${process.env.EMDASH_DB_FILE}`
+    const scope = options.dbFile
+      ? `EMDASH_DB_FILE family at ${options.dbFile}`
       : `userData directory ${path.dirname(targets[0] ?? defaultUserDataDir(options))}`;
     console.log(`db:reset: removed the ${scope} (${targets.length} paths checked).`);
   } catch (error) {
@@ -287,6 +301,21 @@ export function main(): void {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+/**
+ * Node resolves the entry module through symlinks and junctions, and Windows
+ * keeps whichever drive-letter casing the command used, so the two spellings
+ * are compared as canonical paths rather than as strings.
+ */
+function isEntryPoint(): boolean {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  const self = fileURLToPath(import.meta.url);
+  const resolved = path.resolve(entry);
+  if (resolved === self) return true;
+  const canonicalEntry = comparePath(resolved, process.platform);
+  return canonicalEntry !== undefined && canonicalEntry === comparePath(self, process.platform);
+}
+
+if (isEntryPoint()) {
   main();
 }
