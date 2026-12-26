@@ -123,6 +123,7 @@ vi.mock('@core/primitives/mementos/browser', async (importOriginal) => ({
 const bootstrap = vi.fn();
 const markSeen = vi.fn();
 const deleteHostRecord = vi.fn(async (): Promise<Result<void, { type: string }>> => ok(undefined));
+const killTmuxSessions = vi.fn(async (_input: { sessionIdentities: string[] }) => {});
 let listGate: Promise<void> | undefined;
 const contract = defineContract({
   events: conversationsContract.events,
@@ -148,6 +149,7 @@ function testWire() {
             ok({
               acp: { terminate: async () => {} },
               tuiAgents: { delete: async () => {} },
+              terminals: { killTmuxSessions },
               conversations: { delete: deleteHostRecord },
             }),
         },
@@ -462,6 +464,10 @@ describe('device-local task membership over Wire', () => {
         expect(pane.tabOrder).toHaveLength(1);
       }
       expect(deleteHostRecord).toHaveBeenCalledOnce();
+      // The chat's tmux session, if it has one the host's runtime does not know, ends by identity.
+      expect(killTmuxSessions).toHaveBeenCalledExactlyOnceWith({
+        sessionIdentities: ['p:a:chat'],
+      });
       expect(markSeen).not.toHaveBeenCalled();
     }
   );

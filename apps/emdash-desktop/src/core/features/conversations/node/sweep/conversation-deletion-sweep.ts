@@ -1,6 +1,7 @@
 import type { HostRef } from '@emdash/core/primitives/host/api';
 import { and, isNotNull } from 'drizzle-orm';
 import {
+  conversationTmuxSessionIdentity,
   executeConversationRemoval,
   type ConversationRemovalBroker,
 } from '@core/features/conversations/api/node/operations/conversation-removal';
@@ -71,7 +72,12 @@ export function createConversationDeletionSweepKind(options: {
       if (!row || tombstone === null) return 'ok';
       // Identity-keyed removal: the verb targets the frozen record UUID, so an absent
       // id is a no-op success and an already-gone conversation converges silently.
-      return executeConversationRemoval(runtimes, host, tombstone.targetRecordId);
+      return executeConversationRemoval(
+        runtimes,
+        host,
+        tombstone.targetRecordId,
+        conversationTmuxSessionIdentity(row)
+      );
     },
 
     async confirmGone(_host, id) {

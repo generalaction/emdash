@@ -58,6 +58,7 @@ describe('conversation deletion sweep (integration)', () => {
                 terminate: hostVerbs.terminateAcp,
               },
               tuiAgents: { delete: hostVerbs.deleteTui },
+              terminals: { killTmuxSessions: async () => ok(undefined) },
               conversations: { delete: hostVerbs.deleteRecord },
             })
           : err({ type: 'host-unreachable', message: 'offline' }),

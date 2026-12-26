@@ -2,7 +2,9 @@ import type { HostRef } from '@emdash/core/primitives/host/api';
 import type { Result } from '@emdash/shared';
 import { createConversationRegistry } from '@core/features/conversations/api/node/registry';
 import type { ConversationDeletionTombstone } from '@core/primitives/conversations/api';
+import { makePtySessionId } from '@core/primitives/pty/api';
 import type { AppDb, DrizzleTx } from '@core/services/app-db/node/db';
+import type { ConversationRow } from '@core/services/app-db/node/schema';
 
 /**
  * Conversation removal for the reconcile sweep era (ADR 0006, operation-log
@@ -40,6 +42,7 @@ export type ConversationRemovalBroker = {
           terminate(input: { conversationId: string }): Promise<unknown>;
         };
         tuiAgents: { delete(input: { conversationId: string }): Promise<unknown> };
+        terminals: { killTmuxSessions(input: { sessionIdentities: string[] }): Promise<unknown> };
         conversations: {
           delete(input: {
             conversationId: string;
@@ -92,7 +95,8 @@ export function tombstoneConversationForRemoval(
 export async function executeConversationRemoval(
   runtimes: ConversationRemovalBroker,
   host: HostRef,
-  conversationId: string
+  conversationId: string,
+  tmuxSessionIdentity?: string
 ): Promise<ConversationRemovalOutcome> {
   const client = await runtimes.client(host);
   if (!client.success) return 'unreachable';
@@ -110,11 +114,32 @@ export async function executeConversationRemoval(
   } catch {
     // Swallowed by design; see comment above.
   }
+  if (tmuxSessionIdentity) {
+    // The TUI runtime ends the tmux session of an agent it has started or resumed in this run.
+    // One it does not know, because the agent's client had exited before a restart, say, is
+    // still running, and is ended by the identity stored on it.
+    try {
+      await client.data.terminals.killTmuxSessions({ sessionIdentities: [tmuxSessionIdentity] });
+    } catch {
+      // Swallowed by design; see comment above.
+    }
+  }
 
   const deleted = await client.data.conversations.delete({ conversationId });
   if (!deleted.success) return { failed: deleteVerbFailure(deleted.error) };
 
   return 'ok';
+}
+
+/**
+ * The identity on the tmux session of a conversation's TUI agent: `<project>:<task>:<conversation>`.
+ * A conversation that no longer belongs to a task has none that can be told from its row.
+ */
+export function conversationTmuxSessionIdentity(
+  row: Pick<ConversationRow, 'id' | 'projectId' | 'taskId'>
+): string | undefined {
+  if (row.projectId === null || row.taskId === null) return undefined;
+  return makePtySessionId(row.projectId, row.taskId, row.id);
 }
 
 /**
