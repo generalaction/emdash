@@ -44,8 +44,13 @@ describe('ACP initial queue persistence', () => {
           await Promise.all([starting, stopping]);
           expect(h.agent.prompt).not.toHaveBeenCalled();
           if (operation === 'terminate') expect(intents.snapshot()).toEqual([]);
-          else
-            expect(intents.snapshot()[0]?.payload).toMatchObject({ initialQueueConsumed: success });
+          else {
+            // Nothing was sent, so the next start still has the first prompts to send.
+            expect(intents.snapshot()[0]).toMatchObject({
+              status: 'suspended',
+              payload: { initialQueueConsumed: false, unstarted: true },
+            });
+          }
         } finally {
           finish.resolve();
           await starting;
@@ -54,6 +59,50 @@ describe('ACP initial queue persistence', () => {
       }
     );
   }
+
+  it.each(['same worker', 'restarted worker'] as const)(
+    'sends the first prompts on the next start after Stop during their save (%s)',
+    async (retry) => {
+      const intents = createMemorySessionIntentStore();
+      const h = makeAcpHarness({ intents });
+      let runtime = new AcpRuntime(h.deps);
+      const entered = deferred<void>();
+      const finish = deferred<void>();
+      const originalSave = intents.saveActive.bind(intents);
+      const save = vi.spyOn(intents, 'saveActive').mockImplementation(async (intent) => {
+        if ((intent.payload as { initialQueueConsumed: boolean }).initialQueueConsumed) {
+          entered.resolve();
+          await finish.promise;
+        }
+        return originalSave(intent);
+      });
+      try {
+        const starting = runtime.startSession(input, 'resume');
+        await entered.promise;
+        const stopping = runtime.stopSession(input.conversationId);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        finish.resolve();
+        await Promise.all([starting, stopping]);
+        save.mockRestore();
+        if (retry === 'restarted worker') {
+          await runtime.dispose();
+          runtime = new AcpRuntime(h.deps);
+          await runtime.reconcile();
+        }
+
+        expect((await runtime.startSession(input, 'resume')).success).toBe(true);
+        await vi.waitFor(() => expect(h.agent.prompt).toHaveBeenCalledTimes(2));
+        expect(h.agent.prompt.mock.calls.map(([request]) => request.prompt[0])).toEqual([
+          { type: 'text', text: 'first' },
+          { type: 'text', text: 'second' },
+        ]);
+        expect(intents.snapshot()[0]?.payload).toMatchObject({ initialQueueConsumed: true });
+      } finally {
+        finish.resolve();
+        await runtime.dispose();
+      }
+    }
+  );
 
   for (const retry of ['same worker', 'restarted worker'] as const) {
     it.each(['provider creation', 'pointer write', 'dispatch write'] as const)(
