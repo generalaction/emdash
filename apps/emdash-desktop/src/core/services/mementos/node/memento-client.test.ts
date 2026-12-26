@@ -188,7 +188,9 @@ describe('MementoClient', () => {
       await expect(handle.flush()).rejects.toThrow('was not saved');
       reads.mockRestore();
       await expect(handle.flush()).rejects.toThrow('was not saved');
-      expect(setup.persistence.snapshot()).toEqual([expect.objectContaining({ data: stored.data })]);
+      expect(setup.persistence.snapshot()).toEqual([
+        expect.objectContaining({ data: stored.data }),
+      ]);
 
       await handle.reset();
       handle.update(change);
@@ -196,13 +198,15 @@ describe('MementoClient', () => {
       expect(JSON.parse(setup.persistence.snapshot()[0]!.data)).toEqual(change);
     });
 
-    it('becomes ready, and refuses to save, when the store is gone after the failure', async () => {
+    it('becomes ready, and refuses to save, when the store stops answering', async () => {
       const setup = await createSetup(cleanups);
-      const reads = await failReads(setup);
+      const failed = () => {
+        throw new Error('database is locked');
+      };
+      vi.spyOn(setup.persistence, 'getRow')
+        .mockImplementationOnce(failed)
+        .mockImplementation(() => new Promise(() => {}) as never);
       const handle = setup.client.subject(subject).handle(drawerMemento);
-      await waitFor(() => reads.mock.calls.length > 0);
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      await setup.wire.dispose();
 
       await handle.ready;
       handle.update(change);
