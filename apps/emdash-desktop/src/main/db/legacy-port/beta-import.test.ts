@@ -272,12 +272,12 @@ describe('importing the v1 beta database', () => {
   }
 
   function expectSignInPreserved(): void {
-    expect(fixture.sqlite.prepare('SELECT key, secret FROM app_secrets ORDER BY key').all()).toEqual(
-      [
-        { key: 'emdash-account-token', secret: 'destination-token' },
-        { key: 'emdash-github-token', secret: 'destination-github-token' },
-      ]
-    );
+    expect(
+      fixture.sqlite.prepare('SELECT key, secret FROM app_secrets ORDER BY key').all()
+    ).toEqual([
+      { key: 'emdash-account-token', secret: 'destination-token' },
+      { key: 'emdash-github-token', secret: 'destination-github-token' },
+    ]);
     expect(
       fixture.sqlite
         .prepare(
@@ -341,9 +341,9 @@ describe('importing the v1 beta database', () => {
         'beta-shared-terminal',
       ]);
       expect(ids(fixture.sqlite, 'ssh_connections')).toEqual(['beta-ssh']);
-      expect(fixture.sqlite.prepare('SELECT project_id FROM project_remotes').pluck().all()).toEqual(
-        ['beta-clone']
-      );
+      expect(
+        fixture.sqlite.prepare('SELECT project_id FROM project_remotes').pluck().all()
+      ).toEqual(['beta-clone']);
       expect(fixture.sqlite.prepare('SELECT key, value FROM app_settings').all()).toEqual([
         { key: 'theme', value: '"dark"' },
       ]);
@@ -448,9 +448,7 @@ describe('importing the v1 beta database', () => {
         'beta-shared-terminal',
       ]);
       expect(ids(fixture.sqlite, 'ssh_connections')).toEqual(['beta-ssh']);
-      expect(
-        fixture.sqlite.prepare('SELECT count(*) FROM conversations').pluck().get()
-      ).toBe(4);
+      expect(fixture.sqlite.prepare('SELECT count(*) FROM conversations').pluck().get()).toBe(4);
       expectSignInPreserved();
       expectSoundDatabase(fixture.sqlite);
     });
@@ -481,9 +479,9 @@ describe('importing the v1 beta database', () => {
         'v0-shared-task',
       ]);
       expect(ids(fixture.sqlite, 'terminals')).toEqual(['beta-local-terminal']);
-      expect(fixture.sqlite.prepare('SELECT project_id FROM project_remotes').pluck().all()).toEqual(
-        []
-      );
+      expect(
+        fixture.sqlite.prepare('SELECT project_id FROM project_remotes').pluck().all()
+      ).toEqual([]);
       // The replaced beta projects leave no folder behind, and the shared one has one owner.
       expect(
         fixture.sqlite

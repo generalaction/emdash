@@ -5,12 +5,7 @@ import { copySqliteDatabase } from '@main/db/database-file';
 import { initializeDatabase } from '@main/db/initialize';
 import { log } from '@main/lib/logger';
 import { clearDestinationDataPreservingSignIn } from './reset';
-import {
-  columnsForTable,
-  quoteIdentifier,
-  quoteSqliteString,
-  tableExists,
-} from './sqlite-utils';
+import { columnsForTable, quoteIdentifier, quoteSqliteString, tableExists } from './sqlite-utils';
 
 const COPY_TABLE_ORDER = [
   'app_settings',
