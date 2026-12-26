@@ -5,6 +5,7 @@ import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PortableRelativePath } from '#primitives/path/api';
 import type { StoreHandle } from '#primitives/sqlite-store/api';
+import type { PathIndexPatch } from '../path/index/path-index-store';
 import { relativePath as relative } from '../testing/paths';
 import { SqliteFileSearchStore } from './sqlite-file-search-store';
 import { fileSearchStore, type FileSearchDb } from './store';
@@ -308,10 +309,151 @@ describe('SqliteFileSearchStore', () => {
       hits: [{ path: 'Foo/b.ts', kind: 'file' }],
     });
   });
+
+  it('deletes the other letter-case spellings of a path and their subtrees', () => {
+    const store = createStore();
+    const root = store.upsertRoot({ rootKey: 'root-key', rootPath: '/workspace' }).root;
+    publish(store, root.id, [
+      { path: relative('src'), kind: 'directory' },
+      { path: relative('src/Foo'), kind: 'directory' },
+      { path: relative('src/Foo/Bar/a.ts'), kind: 'file' },
+      { path: relative('src/FOO'), kind: 'directory' },
+      { path: relative('src/fOO/b.ts'), kind: 'file' },
+      { path: relative('src/foo'), kind: 'directory' },
+      { path: relative('src/foo/Bar/a.ts'), kind: 'file' },
+      { path: relative('src/Foo.ts'), kind: 'file' },
+      { path: relative('src/Foobar/c.ts'), kind: 'file' },
+      { path: relative('src/Fo'), kind: 'file' },
+      { path: relative('Src/Foo/d.ts'), kind: 'file' },
+      { path: relative('lib/Foo/e.ts'), kind: 'file' },
+    ]);
+
+    store.applyPublishedPatches(root.id, [
+      { kind: 'delete-case-variants', path: relative('src/foo') },
+    ]);
+
+    expect(paths(store)).toEqual([
+      'Src/Foo/d.ts',
+      'lib/Foo/e.ts',
+      'src',
+      'src/Fo',
+      'src/Foo.ts',
+      'src/Foobar/c.ts',
+      'src/foo',
+      'src/foo/Bar/a.ts',
+    ]);
+  });
+
+  it.each([
+    ['old name then new name', ['delete-old', 'new']],
+    ['new name then old name', ['new', 'delete-old']],
+    ['new name only', ['new']],
+  ] as const)('leaves one spelling after a letter-case rename reported as %s', (_title, order) => {
+    const store = createStore();
+    const root = store.upsertRoot({ rootKey: 'root-key', rootPath: '/workspace' }).root;
+    publish(store, root.id, [
+      { path: relative('Foo'), kind: 'directory' },
+      { path: relative('Foo/a.ts'), kind: 'file' },
+      { path: relative('Notes.md'), kind: 'file' },
+    ]);
+    const renamed: Record<(typeof order)[number], PathIndexPatch[]> = {
+      'delete-old': [
+        { kind: 'delete-subtree', path: relative('Foo') },
+        { kind: 'delete-subtree', path: relative('Notes.md') },
+      ],
+      new: [
+        { kind: 'delete-case-variants', path: relative('foo') },
+        {
+          kind: 'replace-subtree',
+          path: relative('foo'),
+          entries: [
+            { path: relative('foo'), kind: 'directory' },
+            { path: relative('foo/a.ts'), kind: 'file' },
+          ],
+        },
+        { kind: 'delete-case-variants', path: relative('notes.md') },
+        { kind: 'upsert', entry: { path: relative('notes.md'), kind: 'file' } },
+      ],
+    };
+
+    store.applyPublishedPatches(
+      root.id,
+      order.flatMap((part) => renamed[part])
+    );
+
+    expect(paths(store)).toEqual(['foo', 'foo/a.ts', 'notes.md']);
+    expect(paths(store, 'foo')).toEqual(['foo', 'foo/a.ts']);
+  });
+
+  it('deletes letter-case spellings from the generation a build publishes', () => {
+    const store = createStore();
+    const root = store.upsertRoot({ rootKey: 'root-key', rootPath: '/workspace' }).root;
+    const build = store.beginBuild(root.id);
+    build.append([
+      { path: relative('Foo'), kind: 'directory' },
+      { path: relative('Foo/a.ts'), kind: 'file' },
+    ]);
+
+    build.publish([
+      { kind: 'delete-case-variants', path: relative('foo') },
+      { kind: 'upsert', entry: { path: relative('foo'), kind: 'directory' } },
+    ]);
+
+    expect(paths(store)).toEqual(['foo']);
+  });
+
+  it('deletes spellings that use another form of a letter with more than two', () => {
+    const store = createStore();
+    const root = store.upsertRoot({ rootKey: 'root-key', rootPath: '/workspace' }).root;
+    publish(store, root.id, [
+      { path: relative('ΟΔΟΣ.ts'), kind: 'file' },
+      { path: relative('οδοσ.ts'), kind: 'file' },
+      { path: relative('κοσμος.ts'), kind: 'file' },
+      { path: relative('ISI.ts'), kind: 'file' },
+      { path: relative('isi.ts'), kind: 'file' },
+    ]);
+
+    store.applyPublishedPatches(root.id, [
+      { kind: 'delete-case-variants', path: relative('οδος.ts') },
+      { kind: 'delete-case-variants', path: relative('ΚΟΣΜΟΣ.ts') },
+      // The dotless letter is not the dotted one, so neither of the two rows above is a spelling.
+      { kind: 'delete-case-variants', path: relative('ısı.ts') },
+    ]);
+
+    expect(paths(store)).toEqual(['ISI.ts', 'isi.ts']);
+  });
+
+  it('keeps every row when no other spelling of the path is indexed', () => {
+    const store = createStore();
+    const root = store.upsertRoot({ rootKey: 'root-key', rootPath: '/workspace' }).root;
+    publish(store, root.id, [
+      { path: relative('2024'), kind: 'directory' },
+      { path: relative('2024/a.ts'), kind: 'file' },
+      { path: relative('Ünïcode.ts'), kind: 'file' },
+      { path: relative('ünïcode.ts'), kind: 'file' },
+    ]);
+
+    store.applyPublishedPatches(root.id, [
+      { kind: 'delete-case-variants', path: relative('2024') },
+      { kind: 'delete-case-variants', path: relative('missing.ts') },
+    ]);
+    expect(paths(store)).toEqual(['2024', '2024/a.ts', 'Ünïcode.ts', 'ünïcode.ts']);
+
+    store.applyPublishedPatches(root.id, [
+      { kind: 'delete-case-variants', path: relative('ünïcode.ts') },
+    ]);
+    expect(paths(store)).toEqual(['2024', '2024/a.ts', 'ünïcode.ts']);
+  });
 });
 
 function createStore(): SqliteFileSearchStore {
   return createStoreWithHandle().store;
+}
+
+/** Indexed paths matching `query`, in code-unit order. */
+function paths(store: SqliteFileSearchStore, query = ''): string[] {
+  const result = store.searchPaths('root-key', query, ['file', 'directory'], 50);
+  return result.kind === 'ready' ? result.hits.map((hit) => hit.path).sort() : [];
 }
 
 function createFileStore() {

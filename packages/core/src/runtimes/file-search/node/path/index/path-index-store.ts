@@ -9,6 +9,11 @@ export type PathIndexEntry = Readonly<{
 export type PathIndexPatch =
   | Readonly<{ kind: 'upsert'; entry: PathIndexEntry }>
   | Readonly<{ kind: 'delete-subtree'; path: PortableRelativePath }>
+  /**
+   * Deletes every other subtree whose path differs from `path` only in the letter case of its last
+   * segment. For a path whose directory ignores letter case, where those spellings are stale.
+   */
+  | Readonly<{ kind: 'delete-case-variants'; path: PortableRelativePath }>
   | Readonly<{
       kind: 'replace-subtree';
       path: PortableRelativePath;

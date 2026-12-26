@@ -1,12 +1,17 @@
-import { mkdir, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, rename, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SEARCH_EXCLUDE, ExclusionPolicy } from '#primitives/exclusion-policy/api';
 import { ROOT_RELATIVE_PATH } from '#primitives/path/api';
-import { relativePath as relative, createTempRoots } from '../../testing/paths';
+import {
+  createTempRoots,
+  relativePath as relative,
+  tempDirectoryIgnoresLetterCase,
+} from '../../testing/paths';
 import { NodePathScanner } from './scanner';
 
 const createRoot = createTempRoots('emdash-file-search-scanner-');
+const ignoresLetterCase = tempDirectoryIgnoresLetterCase();
 
 describe('NodePathScanner', () => {
   it('scans files and directories while pruning excluded segments', async () => {
@@ -52,6 +57,63 @@ describe('NodePathScanner', () => {
       expect(await scan(root, relative('directory-link/child.ts'))).toEqual([]);
     }
   );
+
+  it.runIf(ignoresLetterCase)(
+    'spells a renamed folder and file as the disk stores them, whichever name is scanned',
+    async () => {
+      const root = await createRoot();
+      await mkdir(path.join(root, 'src', 'Foo', 'Bar'), { recursive: true });
+      await writeFile(path.join(root, 'src', 'Foo', 'Bar', 'a.ts'), 'a');
+      await writeFile(path.join(root, 'Readme.md'), 'readme');
+      await rename(path.join(root, 'src', 'Foo'), path.join(root, 'src', 'foo'));
+      await rename(path.join(root, 'Readme.md'), path.join(root, 'README.md'));
+
+      const folder = [
+        { path: 'src/foo', kind: 'directory' },
+        { path: 'src/foo/Bar', kind: 'directory' },
+        { path: 'src/foo/Bar/a.ts', kind: 'file' },
+      ];
+      expect(await scan(root, relative('src/Foo'))).toEqual(folder);
+      expect(await scan(root, relative('src/foo'))).toEqual(folder);
+      expect(await scan(root, relative('SRC/FOO/bar/A.ts'))).toEqual([
+        { path: 'src/foo/Bar/a.ts', kind: 'file' },
+      ]);
+      expect(await scan(root, relative('Readme.md'))).toEqual([
+        { path: 'README.md', kind: 'file' },
+      ]);
+    }
+  );
+
+  it.runIf(ignoresLetterCase && process.platform !== 'win32')(
+    'spells a renamed symlink as the disk stores it',
+    async () => {
+      const root = await createRoot();
+      await writeFile(path.join(root, 'target.ts'), 'target');
+      await symlink('target.ts', path.join(root, 'Link'));
+      await rename(path.join(root, 'Link'), path.join(root, 'link'));
+
+      expect(await scan(root, relative('Link'))).toEqual([{ path: 'link', kind: 'file' }]);
+      expect(await scan(root, relative('link'))).toEqual([{ path: 'link', kind: 'file' }]);
+    }
+  );
+
+  it.skipIf(ignoresLetterCase)('keeps entries that differ only in letter case apart', async () => {
+    const root = await createRoot();
+    await mkdir(path.join(root, 'Foo'));
+    await mkdir(path.join(root, 'foo'));
+    await writeFile(path.join(root, 'Foo', 'a.ts'), 'a');
+    await writeFile(path.join(root, 'foo', 'b.ts'), 'b');
+
+    expect(await scan(root, relative('Foo'))).toEqual([
+      { path: 'Foo', kind: 'directory' },
+      { path: 'Foo/a.ts', kind: 'file' },
+    ]);
+    expect(await scan(root, relative('foo'))).toEqual([
+      { path: 'foo', kind: 'directory' },
+      { path: 'foo/b.ts', kind: 'file' },
+    ]);
+    expect(await scan(root, relative('FOO'))).toEqual([]);
+  });
 });
 
 async function scan(root: string, relativeRoot: ReturnType<typeof relative>) {

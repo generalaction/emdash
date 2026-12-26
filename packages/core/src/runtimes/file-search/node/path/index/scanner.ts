@@ -7,7 +7,11 @@ import {
   portableRelativePathParts,
   type PortableRelativePath,
 } from '#primitives/path/api';
-import { containsNativePath, sameNativePath } from '../../native-paths';
+import {
+  containsNativePath,
+  portableRelativePathFromNative,
+  sameNativePath,
+} from '../../native-paths';
 import type { PathIndexEntry } from './path-index-store';
 
 export type PathScanOptions = Readonly<{
@@ -15,7 +19,10 @@ export type PathScanOptions = Readonly<{
   exclusions: ExclusionMatcher;
 }>;
 
-/** Traversal port for full-root and subtree scans. */
+/**
+ * Traversal port for full-root and subtree scans. A subtree scan yields `relativeRoot` first and
+ * spells every path as the disk stores it, which is not always how the caller spelled it.
+ */
 export interface PathScanner {
   scan(
     rootPath: string,
@@ -32,14 +39,15 @@ export class NodePathScanner implements PathScanner {
     options: PathScanOptions
   ): AsyncIterable<PathIndexEntry> {
     throwIfAborted(options.signal, 'Path scan cancelled');
-    if (relativeRoot !== '' && (await hasSymlinkAncestor(rootPath, relativeRoot))) return;
-
-    const absoluteRoot = path.join(rootPath, ...portableRelativePathParts(relativeRoot));
     if (relativeRoot === '') {
-      yield* this.scanDirectoryChildren(rootPath, relativeRoot, absoluteRoot, options, true);
+      yield* this.scanDirectoryChildren(rootPath, relativeRoot, rootPath, options, true);
       return;
     }
-    yield* this.scanEntry(rootPath, relativeRoot, absoluteRoot, options);
+
+    const stored = await storedSpelling(rootPath, relativeRoot);
+    if (stored === null) return;
+    const absolutePath = path.join(rootPath, ...portableRelativePathParts(stored));
+    yield* this.scanEntry(rootPath, stored, absolutePath, options);
   }
 
   private async *scanEntry(
@@ -125,6 +133,40 @@ async function classifySafeSymlink(
     if (isSkippableEntryError(error)) return null;
     throw error;
   }
+}
+
+/**
+ * How the disk spells `relativePath`. A host that ignores letter case finds an entry under
+ * spellings it does not store, such as the old name of a folder renamed from `Foo` to `foo`.
+ * Null when nothing is there or a symlink lies on the way to it.
+ */
+async function storedSpelling(
+  rootPath: string,
+  relativePath: PortableRelativePath
+): Promise<PortableRelativePath | null> {
+  if (await hasSymlinkAncestor(rootPath, relativePath)) return null;
+  const requested = path.join(rootPath, ...portableRelativePathParts(relativePath));
+  try {
+    // realpath answers with stored names. It follows a symlink, so that name comes from a listing.
+    const stored = (await lstat(requested)).isSymbolicLink()
+      ? await storedSymlinkPath(requested)
+      : await realpath(requested);
+    return portableRelativePathFromNative(rootPath, stored) ?? relativePath;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null;
+    // Something is there but cannot be resolved; the scan decides whether to skip it.
+    return relativePath;
+  }
+}
+
+async function storedSymlinkPath(requested: string): Promise<string> {
+  const directory = await realpath(path.dirname(requested));
+  const name = path.basename(requested);
+  const names = await readdir(directory);
+  if (names.includes(name)) return path.join(directory, name);
+  const respelled = names.filter((other) => other.toLowerCase() === name.toLowerCase());
+  return path.join(directory, respelled.length === 1 ? respelled[0] : name);
 }
 
 async function hasSymlinkAncestor(
