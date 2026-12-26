@@ -36,6 +36,6 @@ describe('buildUserShellEnvSeed', () => {
 
 describe('stringEnv', () => {
   it('drops undefined process environment values', () => {
-    expect(stringEnv({ PRESENT: 'yes', MISSING: undefined })).toEqual({ PRESENT: 'yes' });
+    expect(stringEnv({ PRESENT: 'yes', MISSING: undefined })).toStrictEqual({ PRESENT: 'yes' });
   });
 });
