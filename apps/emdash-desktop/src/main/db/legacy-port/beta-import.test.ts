@@ -9,9 +9,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openFixture, type FixtureDb } from '@tooling/utils/db';
 import Database from 'better-sqlite3';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as schema from '@core/services/app-db/node/schema';
 import { initializeDatabase } from '@main/db/initialize';
+import { resetAppDbForTests, setAppDb } from '@main/db/instance';
 import journal from '@root/drizzle/meta/_journal.json';
+import { legacyPortOperations } from './controller';
 import { deleteProjectsById } from './destination-cleanup';
 import { gitRemoteIdentityKeys, localProjectIdentityKey } from './legacy-source/project-identity';
 import { runLegacyPort, type LegacyPortStatus, type RunLegacyPortOptions } from './service';
@@ -21,6 +25,11 @@ const migrationSql = import.meta.glob('@root/drizzle/*.sql', {
   import: 'default',
   eager: true,
 }) as Record<string, string>;
+
+const electron = vi.hoisted(() => ({ userData: '' }));
+
+// The controller reads the profile directory from Electron.
+vi.mock('electron', () => ({ app: { getPath: () => electron.userData } }));
 
 const LAST_BETA_MIGRATION = '0006_bumpy_gamma_corps';
 const SHARED_PATH = '/home/robin/shared';
@@ -520,6 +529,43 @@ describe('importing the v1 beta database', () => {
     expect(fixture.sqlite.prepare('SELECT count(*) FROM app_secrets').pluck().get()).toBe(3);
     expect(readdirSync(directory)).toEqual(['emdash3.db']);
     expectSoundDatabase(fixture.sqlite);
+  });
+});
+
+describe('previewing the v1 beta database', () => {
+  let fixture: FixtureDb;
+  let directory: string;
+
+  beforeEach(async () => {
+    fixture = await openFixture('empty');
+    directory = mkdtempSync(join(tmpdir(), 'emdash-beta-preview-'));
+    electron.userData = directory;
+    setAppDb({ db: drizzle(fixture.sqlite, { schema }), sqlite: fixture.sqlite, close: () => {} });
+  });
+
+  afterEach(() => {
+    resetAppDbForTests();
+    fixture.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  it('counts beta projects and reports the v0 projects they conflict with', async () => {
+    seedBetaDatabase(directory);
+    seedV0Database(directory);
+
+    const preview = await legacyPortOperations.getPreview();
+
+    expect(preview.sources).toEqual({
+      v0: { available: true, projects: 3, tasks: 3 },
+      v1Beta: { available: true, projects: 4, tasks: 5 },
+    });
+    expect(
+      preview.conflicts.map(({ identityKey, v0, v1Beta }) => [identityKey, v0.id, v1Beta.id])
+    ).toEqual([
+      [localProjectIdentityKey(SHARED_PATH), 'v0-shared', 'beta-shared'],
+      [gitRemoteIdentityKeys(WIDGETS_REMOTE)[0], 'v0-clone', 'beta-clone'],
+    ]);
+    expect(readdirSync(directory).sort()).toEqual(['emdash.db', 'emdash3.db']);
   });
 });
 
