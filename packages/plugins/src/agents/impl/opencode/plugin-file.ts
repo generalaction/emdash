@@ -8,10 +8,20 @@ export const OPENCODE_PLUGIN_CONTENT = `\
 const settledSessions = new Set();
 const childSessions = new Set();
 
-export const EmdashNotifications = async () => ({ event: handleOpenCodeEvent });
+// OpenCode 1.x does not wait for event handlers. Queue the requests so a late
+// start cannot arrive after its stop and leave the task marked as working.
+let delivery = Promise.resolve();
+
+// OpenCode up to 1.3.3 calls the named export. Later 1.x releases call only
+// default.server(), and 2.x calls only default.setup().
+export const EmdashNotifications = async () => ({
+  event: handleOpenCodeEvent,
+  dispose: flushDelivery,
+});
 
 export default {
   id: 'emdash-notifications',
+  server: EmdashNotifications,
   setup: ({ event }) => {
     const controller = new AbortController();
 
@@ -44,13 +54,27 @@ async function handleOpenCodeEvent({ event }) {
     return;
   }
   const payload = toEmdashPayload(event, sessionId ?? ptyId);
-  if (sessionId) {
-    await postToEmdash({ port, token, ptyId, type: 'session', body: { sessionId } });
-  }
+  if (!sessionId && !payload) return;
 
-  if (!payload) return;
+  delivery = delivery.then(async () => {
+    if (sessionId) {
+      await postToEmdash({ port, token, ptyId, type: 'session', body: { sessionId } });
+    }
+    if (payload) {
+      await postToEmdash({ port, token, ptyId, type: payload.type, body: payload.body });
+    }
+  });
+  await delivery;
+}
 
-  await postToEmdash({ port, token, ptyId, type: payload.type, body: payload.body });
+// Send the last stop before a one-shot run exits, without holding up shutdown.
+async function flushDelivery() {
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(resolve, 2000);
+  });
+  await Promise.race([delivery, timeout]);
+  clearTimeout(timer);
 }
 
 function recordChildSession(event) {

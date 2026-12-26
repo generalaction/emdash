@@ -31,6 +31,43 @@ async function createEventHarness() {
   return { fetchMock, send: v1.event };
 }
 
+type PluginModule = Awaited<ReturnType<typeof loadPlugin>>;
+type OpenCodeHooks = {
+  event: (input: { event: unknown }) => Promise<void>;
+  dispose: () => Promise<void>;
+};
+
+// Mirrors applyPlugin() in OpenCode 1.3.4 through 1.19.x: a default export with an id
+// must provide server(), and the named exports are then ignored.
+async function loadWithV1Loader(plugin: PluginModule): Promise<OpenCodeHooks[]> {
+  const definition = plugin.default;
+  if ('id' in definition || 'server' in definition) {
+    if (typeof definition.server !== 'function') {
+      throw new TypeError('Plugin must default export an object with server()');
+    }
+    return [await definition.server({ directory: '/repo' }, undefined)];
+  }
+  const hooks: OpenCodeHooks[] = [];
+  for (const entry of new Set(Object.values(plugin))) {
+    hooks.push(await (entry as (input: unknown) => Promise<OpenCodeHooks>)({ directory: '/repo' }));
+  }
+  return hooks;
+}
+
+// Mirrors OpenCode up to 1.3.3: every export is called in name order, and hooks
+// registered before a failing export stay registered.
+async function loadWithLegacyLoader(plugin: PluginModule): Promise<OpenCodeHooks[]> {
+  const hooks: OpenCodeHooks[] = [];
+  try {
+    for (const entry of new Set(Object.values(plugin))) {
+      hooks.push(await (entry as (input: unknown) => Promise<OpenCodeHooks>)({}));
+    }
+  } catch {
+    // OpenCode reports the failing export and continues.
+  }
+  return hooks;
+}
+
 function idleEvents(sessionID: string) {
   return [
     { type: 'session.status', properties: { sessionID, status: { type: 'idle' } } },
@@ -52,6 +89,94 @@ describe('OpenCode plugin hooks', () => {
     expect(written).toEqual(['plugins/emdash-notifications.js']);
     const content = await fs.read('plugins/emdash-notifications.js');
     expect(content).toContain("id: 'emdash-notifications'");
+  });
+
+  it.each([
+    ['1.3.4 and later', loadWithV1Loader],
+    ['1.3.3 and earlier', loadWithLegacyLoader],
+  ])('delivers each event once through the OpenCode %s loader', async (_versions, load) => {
+    const { fetchMock, plugin } = await stubHookEnv();
+    const hooks = await load(plugin);
+    const events = [
+      { type: 'session.status', properties: { sessionID: 'ses_v1', status: { type: 'busy' } } },
+      ...idleEvents('ses_v1'),
+    ];
+
+    for (const event of events) {
+      for (const hook of hooks) await hook.event({ event });
+    }
+
+    expect(hooks).toHaveLength(1);
+    expect(hookTypes(fetchMock)).toEqual(['session', 'start', 'session', 'stop', 'session']);
+  });
+
+  it('keeps hooks in order when OpenCode does not wait for the event handler', async () => {
+    const { fetchMock, plugin } = await stubHookEnv();
+    const received: string[] = [];
+    let delay = 20;
+    fetchMock.mockImplementation(async (_url: string, init: RequestInit) => {
+      // Each request is faster than the one before it, so parallel requests would overtake.
+      await new Promise((resolve) => setTimeout(resolve, (delay -= 5)));
+      received.push(new Headers(init.headers).get('X-Emdash-Event-Type') ?? '');
+      return new Response();
+    });
+    const [hook] = await loadWithV1Loader(plugin);
+
+    void hook.event({
+      event: {
+        type: 'session.status',
+        properties: { sessionID: 'ses_order', status: { type: 'busy' } },
+      },
+    });
+    void hook.event({ event: { type: 'session.idle', properties: { sessionID: 'ses_order' } } });
+
+    // OpenCode calls dispose() on shutdown, so queued hooks must be sent before it resolves.
+    await hook.dispose();
+    expect(received).toEqual(['session', 'start', 'session', 'stop']);
+  });
+
+  it('does not hold up shutdown when Emdash does not respond', async () => {
+    const { fetchMock, plugin } = await stubHookEnv();
+    const [hook] = await loadWithV1Loader(plugin);
+    vi.useFakeTimers();
+    try {
+      await hook.dispose();
+      expect(vi.getTimerCount()).toBe(0);
+
+      fetchMock.mockReturnValue(new Promise(() => {}));
+      void hook.event({ event: { type: 'session.idle', properties: { sessionID: 'ses_hung' } } });
+
+      const disposed = vi.fn();
+      void hook.dispose().then(disposed);
+      await vi.advanceTimersByTimeAsync(2000);
+
+      expect(disposed).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores child sessions through default.server()', async () => {
+    const { fetchMock, plugin } = await stubHookEnv();
+    const [hook] = await loadWithV1Loader(plugin);
+
+    await hook.event({
+      event: {
+        type: 'session.created',
+        properties: { sessionID: 'ses_child', info: { id: 'ses_child', parentID: 'ses_parent' } },
+      },
+    });
+    await hook.event({
+      event: {
+        type: 'session.status',
+        properties: { sessionID: 'ses_child', status: { type: 'busy' } },
+      },
+    });
+    for (const event of idleEvents('ses_child')) await hook.event({ event });
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    for (const event of idleEvents('ses_parent')) await hook.event({ event });
+    expect(hookTypes(fetchMock)).toEqual(['session', 'stop', 'session']);
   });
 
   it('maps session.status busy/idle for custom OpenAI-compatible providers', async () => {
