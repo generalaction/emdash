@@ -1,8 +1,9 @@
-import { rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { copySqliteDatabase } from '@main/db/database-file';
 import { initializeDatabase } from '@main/db/initialize';
+import { log } from '@main/lib/logger';
 import { clearDestinationDataPreservingSignIn } from './reset';
 import {
   columnsForTable,
@@ -58,14 +59,6 @@ export function copyAttachedBetaDatabaseIntoDestination(sqlite: Database.Databas
   copyAttachedBetaTables(sqlite);
 }
 
-const MIGRATED_BETA_COPY_FILENAME = 'emdash3.db.import-tmp';
-
-function removeMigratedBetaCopy(migratedPath: string): void {
-  for (const suffix of ['', '-wal', '-shm', '-journal']) {
-    rmSync(`${migratedPath}${suffix}`, { force: true });
-  }
-}
-
 /**
  * Runs `action` with a throwaway copy of the beta database brought to the current schema.
  *
@@ -80,10 +73,11 @@ export async function withMigratedBetaDatabase<T>(
   workingDirectory: string,
   action: (migratedBetaDatabasePath: string) => T
 ): Promise<T> {
-  const migratedPath = join(workingDirectory, MIGRATED_BETA_COPY_FILENAME);
-  removeMigratedBetaCopy(migratedPath);
+  // A directory of its own, so overlapping callers never share a copy or its WAL files.
+  const copyDirectory = mkdtempSync(join(workingDirectory, 'emdash3-import-'));
 
   try {
+    const migratedPath = join(copyDirectory, 'emdash3.db');
     copySqliteDatabase(betaDatabasePath, migratedPath);
     const migrated = new Database(migratedPath, { fileMustExist: true });
     try {
@@ -93,7 +87,15 @@ export async function withMigratedBetaDatabase<T>(
     }
     return action(migratedPath);
   } finally {
-    removeMigratedBetaCopy(migratedPath);
+    try {
+      rmSync(copyDirectory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch (error) {
+      // The import has already committed or rolled back: a leftover copy must not fail it.
+      log.warn('legacy-port: failed to remove the migrated beta copy', {
+        copyDirectory,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 }
 
