@@ -1085,6 +1085,16 @@ describe('workspace registry contract', () => {
       success: true,
       data: { lastCreateOutcome: { status: 'succeeded' } },
     });
+
+    // Teardown deletes the repositories: let the background push and fetch finish first.
+    await eventually(async () => {
+      const records = await listRecords();
+      for (const step of ['push-branch', 'fetch-refs']) {
+        expect(lifecycleStep(records['ws-ordered-git-setup'], step)).toMatchObject({
+          status: expect.stringMatching(/succeeded|skipped/),
+        });
+      }
+    });
   });
 
   it('an interrupted creation reads as started with no overlay and retries to success', async () => {
