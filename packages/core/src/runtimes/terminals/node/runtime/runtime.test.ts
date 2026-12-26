@@ -29,7 +29,7 @@ import {
   mapContainer,
   type LeakCheckContainer,
 } from '#services/session-lifecycle/node/testing';
-import { TerminalsRuntime } from './runtime';
+import { TerminalsRuntime, TMUX_LAUNCH_TIMEOUT_MS } from './runtime';
 
 function posixShellProfile(overrides: Partial<ResolvedShellProfile> = {}): ResolvedShellProfile {
   return {
@@ -127,6 +127,196 @@ describe('TerminalsRuntime', () => {
     expect(runtime.sendInput(key, 'still alive?')).toMatchObject({
       success: false,
       error: { type: 'not-found' },
+    });
+  });
+
+  it('kills a terminal whose start has not registered its session yet', async () => {
+    const spawner = new FakePtySpawner();
+    const scope = createScope({ label: 'test-terminals-kill-before-registration' });
+    const runtime = new TerminalsRuntime({ spawner, scope, userEnv: async () => testUserEnv() });
+    const key = { workspace: testWorkspace(), id: 'terminal-1' };
+
+    const starting = runtime.start({ key, spec: { cwd: '/repo', env: {} } });
+    const killing = runtime.kill(key);
+
+    await expect(starting).resolves.toMatchObject({ success: true });
+    await expect(killing).resolves.toMatchObject({ success: true });
+    expect(spawner.processes).toHaveLength(1);
+    expect(spawner.processes[0]!.killCount).toBe(1);
+    expect(await sessions(runtime)).toEqual({});
+    await scope.dispose();
+  });
+
+  describe.skipIf(process.platform === 'win32')('tmux session teardown', () => {
+    function tmuxHarness(
+      options: {
+        spawner?: FakePtySpawner;
+        clock?: ReturnType<typeof createManualClock>;
+        userEnv?: () => Promise<Record<string, string>>;
+      } = {}
+    ) {
+      const tmux = fakeTmuxServer();
+      const spawner = options.spawner ?? new FakePtySpawner();
+      const scope = createScope({ label: 'test-terminals-tmux-teardown' });
+      const logger = { ...noopLogger, warn: vi.fn() };
+      const runtime = new TerminalsRuntime({
+        spawner,
+        scope,
+        logger,
+        userEnv: options.userEnv ?? (async () => testUserEnv()),
+        createExecutionContext: () => tmux.exec,
+        ...(options.clock ? { clock: options.clock } : {}),
+      });
+      const workspace = testWorkspace();
+      const key = { workspace, id: 'terminal-1' };
+      const sessionName = makeTmuxSessionName(`${workspaceKey(workspace)}:terminal-1`, 'repo');
+      const start = () => runtime.start({ key, spec: { cwd: '/repo', env: {}, tmux: true } });
+      return { tmux, spawner, scope, logger, runtime, key, sessionName, start };
+    }
+
+    it('waits for a starting tmux client to attach before it ends the session', async () => {
+      const { tmux, spawner, scope, runtime, key, sessionName, start } = tmuxHarness();
+      await start();
+      const client = spawner.processes[0]!;
+
+      // The launcher has not created the session yet: looking for it now finds nothing.
+      const killing = runtime.kill(key);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(tmux.listCount()).toBe(1);
+      expect(client.killCount).toBe(0);
+
+      tmux.sessions.add(sessionName);
+      client.emitData('attached');
+
+      await expect(killing).resolves.toMatchObject({ success: true });
+      expect(tmux.killed).toEqual([sessionName]);
+      expect(tmux.sessions.size).toBe(0);
+      expect(client.killCount).toBe(1);
+      expectNoSessionResidue(`${workspaceKey(key.workspace)}:${key.id}`, leakContainers(runtime));
+      await scope.dispose();
+    });
+
+    it('ends the session of a tmux client that exited before it attached', async () => {
+      const { tmux, spawner, scope, runtime, key, sessionName, start } = tmuxHarness();
+      await start();
+
+      const killing = runtime.kill(key);
+      tmux.sessions.add(sessionName);
+      spawner.processes[0]!.emitExit({ exitCode: 1, signal: null });
+
+      await expect(killing).resolves.toMatchObject({ success: true });
+      expect(tmux.killed).toEqual([sessionName]);
+      await scope.dispose();
+    });
+
+    it('stops waiting for a tmux client that never attaches', async () => {
+      const clock = createManualClock(0);
+      const { tmux, spawner, scope, logger, runtime, key, sessionName, start } = tmuxHarness({
+        clock,
+      });
+      await start();
+      tmux.sessions.add(sessionName);
+
+      const killing = runtime.kill(key);
+      // The kill starts its wait a few turns after it is requested.
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(spawner.processes[0]!.killCount).toBe(0);
+      await clock.advanceBy(TMUX_LAUNCH_TIMEOUT_MS);
+
+      await expect(killing).resolves.toMatchObject({ success: true });
+      expect(tmux.killed).toEqual([sessionName]);
+      expect(spawner.processes[0]!.killCount).toBe(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        'terminals: tmux client did not attach before its terminal was killed',
+        expect.anything()
+      );
+      await scope.dispose();
+    });
+
+    it('does not wait for a tmux client that has attached', async () => {
+      const clock = createManualClock(0);
+      const { tmux, spawner, scope, runtime, key, sessionName, start } = tmuxHarness({ clock });
+      await start();
+      tmux.sessions.add(sessionName);
+      spawner.processes[0]!.emitData('attached');
+
+      // The manual clock never advances, so a kill that waited would not settle.
+      await expect(runtime.kill(key)).resolves.toMatchObject({ success: true });
+      expect(tmux.killed).toEqual([sessionName]);
+      await scope.dispose();
+    });
+
+    it('ends the tmux session of a terminal whose start failed while the kill waited', async () => {
+      const spawner = new FakePtySpawner();
+      spawner.failWith = new Error('spawn failed');
+      const entered = deferred<void>();
+      const release = deferred<void>();
+      const { tmux, scope, runtime, key, sessionName, start } = tmuxHarness({
+        spawner,
+        userEnv: async () => {
+          entered.resolve();
+          await release.promise;
+          return testUserEnv();
+        },
+      });
+      // Left by an earlier run of the app, which detaches without ending the session.
+      tmux.sessions.add(sessionName);
+
+      const starting = start();
+      await entered.promise;
+      const killing = runtime.kill(key);
+      release.resolve();
+
+      await expect(starting).resolves.toMatchObject({ success: false });
+      await expect(killing).resolves.toMatchObject({ success: true });
+      expect(tmux.killed).toEqual([sessionName]);
+      await scope.dispose();
+    });
+
+    it('keeps the tmux session of a terminal whose start fails', async () => {
+      const spawner = new FakePtySpawner();
+      spawner.failWith = new Error('spawn failed');
+      const { tmux, scope, sessionName, start } = tmuxHarness({ spawner });
+      tmux.sessions.add(sessionName);
+
+      await expect(start()).resolves.toMatchObject({ success: false });
+
+      expect(tmux.killed).toEqual([]);
+      await scope.dispose();
+    });
+
+    it.each(['attached', 'starting'])(
+      'keeps the tmux session when the runtime closes with the client %s',
+      async (state) => {
+        const { tmux, spawner, scope, sessionName, start } = tmuxHarness();
+        await start();
+        tmux.sessions.add(sessionName);
+        if (state === 'attached') spawner.processes[0]!.emitData('attached');
+
+        await scope.dispose();
+
+        expect(spawner.processes[0]!.killCount).toBe(1);
+        expect(tmux.killed).toEqual([]);
+        expect([...tmux.sessions]).toEqual([sessionName]);
+      }
+    );
+
+    it('attaches a restarted terminal to the session its client left', async () => {
+      const { tmux, spawner, scope, runtime, key, sessionName, start } = tmuxHarness();
+      await start();
+      tmux.sessions.add(sessionName);
+      spawner.processes[0]!.emitData('attached');
+      // A detach ends the client, not the session.
+      spawner.processes[0]!.emitExit({ exitCode: 0, signal: null });
+
+      await expect(start()).resolves.toMatchObject({ success: true });
+
+      expect(spawner.processes).toHaveLength(2);
+      expect(tmux.killed).toEqual([]);
+      spawner.processes[1]!.emitData('attached');
+      await expect(runtime.kill(key)).resolves.toMatchObject({ success: true });
+      expect(tmux.killed).toEqual([sessionName]);
+      await scope.dispose();
     });
   });
 
@@ -608,6 +798,7 @@ describe('TerminalsRuntime', () => {
         await start('channel-1');
         expect(spawner.processes).toHaveLength(2);
         expect(released).toEqual([]);
+        spawner.processes[1]!.emitData('attached');
 
         await runtime.kill(key);
         expect(released).toEqual(['channel-1']);
@@ -1016,12 +1207,35 @@ function fakeExec(): IExecutionContext & { exec: ReturnType<typeof vi.fn> } {
   };
 }
 
+/** A tmux server reduced to the sessions it holds; `exec` answers list and kill commands. */
+function fakeTmuxServer() {
+  const sessions = new Set<string>();
+  const killed: string[] = [];
+  let lists = 0;
+  const exec = fakeExec();
+  exec.exec.mockImplementation(async (_command: string, args: string[]) => {
+    if (args[0] === 'list-sessions') {
+      lists += 1;
+      return { stdout: [...sessions].map((name) => `${name}\t42\t\n`).join(''), stderr: '' };
+    }
+    if (args[0] === 'kill-session') {
+      const name = String(args[2]).slice(1);
+      if (!sessions.delete(name)) throw new Error(`can't find session: ${name}`);
+      killed.push(name);
+    }
+    return { stdout: '', stderr: '' };
+  });
+  return { exec, sessions, killed, listCount: () => lists };
+}
+
 type RuntimeInternals = {
   gitCredentialChannels: { held: Map<string, unknown> };
   logs: Map<string, unknown>;
   sessionKeys: Map<string, unknown>;
   interactiveConfigs: Map<string, unknown>;
   startCounts: Map<string, unknown>;
+  pendingStarts: Map<string, unknown>;
+  tmuxLaunches: Map<string, unknown>;
   previewTracker: { has(key: string): boolean };
   registry: { get(key: string): unknown };
 };
@@ -1035,6 +1249,8 @@ function leakContainers(runtime: TerminalsRuntime): LeakCheckContainer[] {
     mapContainer('sessionKeys', internals.sessionKeys),
     mapContainer('interactiveConfigs', internals.interactiveConfigs),
     mapContainer('startCounts', internals.startCounts),
+    mapContainer('pendingStarts', internals.pendingStarts),
+    mapContainer('tmuxLaunches', internals.tmuxLaunches),
     { name: 'previewTracker', has: (key) => internals.previewTracker.has(key) },
     { name: 'ptyRegistry', has: (key) => internals.registry.get(key) !== undefined },
   ];

@@ -8,6 +8,7 @@
  */
 import { hostRef, type HostRef } from '@emdash/core/primitives/host/api';
 import type { Logger } from '@emdash/shared/logger';
+import { WireError } from '@emdash/wire/rpc';
 import { openFixture } from '@tooling/utils/db';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -17,9 +18,8 @@ import {
 import { killTaskSessions } from '@core/features/tasks/api/node/task-session-cleanup';
 import type { MementosRuntimeClient } from '@core/services/runtime-broker/api/clients';
 import {
+  createLifecycleSessionCleanup,
   killLifecycleAcpSessions,
-  killLifecycleTerminalSessions,
-  resolveLifecycleSessionTargets,
   type SessionCleanupDependencies,
 } from '@main/core/runtime/operations/session-cleanup';
 import { provenanceConfig } from './project-delete.test-helper';
@@ -134,6 +134,60 @@ describe('deleteProject ends the deleted project’s sessions in workspaces it k
     ).resolves.toBeUndefined();
   });
 
+  it.each([
+    [
+      'does not end',
+      async () => ({
+        success: false as const,
+        error: { type: 'terminate-failed', message: 'agent did not stop' },
+      }),
+      ['acp:acp-a', 'acp:acp-b'],
+    ],
+    [
+      'loses its worker',
+      async () => {
+        throw new WireError('DISCONNECTED', 'Wire transport disconnected');
+      },
+      ['acp:acp-a'],
+    ],
+  ])(
+    'ends a task’s TUI, terminal and tmux sessions when its ACP session %s',
+    async (_name, terminate, asked) => {
+      fixture.sqlite.exec(`
+      INSERT INTO workspaces (id, type, kind, location, path) VALUES ('root', 'local', 'repository', 'local', '/repo');
+      INSERT INTO projects (id, name, repository_workspace_id) VALUES ('a', 'A', 'root');
+      INSERT INTO tasks (id, project_id, name, status, workspace_id) VALUES
+        ('ta', 'a', 'task', 'in_progress', 'root');
+      INSERT INTO terminals (id, project_id, task_id, name) VALUES ('term-a', 'a', 'ta', 't');
+      INSERT INTO conversations (id, title, project_id, task_id, type) VALUES
+        ('acp-a', 'c', 'a', 'ta', 'acp'), ('acp-b', 'c', 'a', 'ta', 'acp'), ('tui-a', 'c', 'a', 'ta', 'pty');
+    `);
+      const killed: string[] = [];
+
+      const result = await deleteProject(
+        deletionDependencies({
+          runtimesFor: () => recordingRuntimes(killed, { terminate }),
+          invalidate: async () => {},
+          deleteWorktree: vi.fn(async () => ok),
+        }),
+        'a'
+      );
+
+      expect(result.success).toBe(true);
+      expect(killed).toEqual(
+        expect.arrayContaining([
+          ...asked,
+          'tui:tui-a',
+          'tmux:repo:a:ta:term-a',
+          'tmux:repo:a:ta:tui-a',
+        ])
+      );
+      expect(
+        killed.some((entry) => entry.startsWith('terminal:') && entry.endsWith(':a:ta:term-a'))
+      ).toBe(true);
+    }
+  );
+
   it('kills tmux sessions of unopened tasks on the project host once the attachment is gone', async () => {
     seedUnopenedSshTask();
     const local: string[] = [];
@@ -227,11 +281,10 @@ describe('deleteProject ends the deleted project’s sessions in workspaces it k
     invalidate: ProjectDeletionDependencies['projects']['invalidate'];
     deleteWorktree: () => Promise<typeof ok>;
   }): ProjectDeletionDependencies {
-    const sessions: SessionCleanupDependencies = {
-      getAcpRuntimeClient: async (host) => options.runtimesFor(host).acp as never,
-      getTuiAgentsRuntimeClient: async (host) => options.runtimesFor(host).tuiAgents as never,
-      getTerminalsRuntimeClient: async (host) => options.runtimesFor(host).terminals as never,
-    };
+    // The session cleanup the app wires up, over a broker that hands out the recording clients.
+    const sessionCleanup = createLifecycleSessionCleanup({
+      client: async (host: HostRef) => ({ success: true, data: options.runtimesFor(host) }),
+    } as never);
     return {
       db: fixture.db,
       runtimes: {
@@ -258,12 +311,7 @@ describe('deleteProject ends the deleted project’s sessions in workspaces it k
       },
       projects: { invalidate: options.invalidate },
       pullRequests: { deleteProjectData: async () => {} },
-      sessionCleanup: {
-        resolve: (db, scope) => resolveLifecycleSessionTargets(db, scope),
-        killAcp: (_db, scope, targets) => killLifecycleAcpSessions(sessions, scope, targets),
-        killTerminals: (_db, scope, context, targets) =>
-          killLifecycleTerminalSessions(sessions, scope, context, targets),
-      },
+      sessionCleanup,
       telemetry: { capture: vi.fn() },
     };
   }
@@ -272,12 +320,12 @@ describe('deleteProject ends the deleted project’s sessions in workspaces it k
 const ok = { success: true as const, data: undefined };
 
 /** Session runtimes of one host that write down what they were asked to kill. */
-function recordingRuntimes(killed: string[]) {
+function recordingRuntimes(killed: string[], answers: { terminate?: () => Promise<unknown> } = {}) {
   return {
     acp: {
       terminate: async ({ conversationId }: { conversationId: string }) => {
         killed.push(`acp:${conversationId}`);
-        return ok;
+        return (await answers.terminate?.()) ?? ok;
       },
     },
     tuiAgents: {

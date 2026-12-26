@@ -1,7 +1,7 @@
 import { err, ok, type Result } from '@emdash/shared';
 import { createScope, KeyedMutex, type Scope } from '@emdash/shared/concurrency';
 import { noopLogger, type Logger } from '@emdash/shared/logger';
-import { systemClock, type Clock } from '@emdash/shared/scheduling';
+import { systemClock, type Clock, type TimerHandle } from '@emdash/shared/scheduling';
 import { LiveLogSource } from '@emdash/wire/live';
 import { type LeasedLiveModelProvider, type LiveSource } from '@emdash/wire/rpc';
 import { cell, expose, peek, type Cell } from '@emdash/wire/state';
@@ -40,6 +40,7 @@ import {
   resolveTmuxSession,
   resolveLocalPtySpawn,
   PtyRegistry,
+  type PtyProcess,
   type PtySession,
   type PtySpawner,
   workspaceLabel,
@@ -57,6 +58,12 @@ import type { UserShellEnv } from '#services/shell-env/api';
 
 const DEFAULT_COLS = 80;
 const DEFAULT_ROWS = 24;
+/**
+ * How long a kill waits for a starting tmux client to attach. The launcher creates its session
+ * in a subshell that ignores signals, so ending the client before it attaches leaves a session
+ * that appears only after the kill has looked for it.
+ */
+export const TMUX_LAUNCH_TIMEOUT_MS = 5_000;
 
 type SessionsCell = Cell<Record<string, TerminalSessionState>>;
 type DevServersCell = Cell<Record<string, TerminalDevServer>>;
@@ -111,6 +118,10 @@ export class TerminalsRuntime {
   >;
   private readonly gitCredentialChannels: SessionGitCredentialChannels;
   private readonly startMutex = new KeyedMutex();
+  /** Specs of the starts requested but not finished, by session key; a kill waits for them. */
+  private readonly pendingStarts = new Map<string, StartTerminalSpec[]>();
+  /** Tmux clients that have neither attached to their session nor exited, by session key. */
+  private readonly tmuxLaunches = new Map<string, Promise<void>>();
 
   constructor(options: TerminalsRuntimeOptions) {
     this.registry = new PtyRegistry(options.spawner, {
@@ -164,6 +175,12 @@ export class TerminalsRuntime {
         },
         { name: 'git-credential-channel', run: (key) => this.gitCredentialChannels.release(key) },
         {
+          name: 'tmux-launch',
+          run: (key) => {
+            this.tmuxLaunches.delete(key);
+          },
+        },
+        {
           name: 'output-log',
           run: (key) => {
             this.logs.delete(key);
@@ -197,9 +214,18 @@ export class TerminalsRuntime {
     // Hydrates can overlap; one start at a time decides whether to attach or spawn, so a
     // second spawn never replaces the shell the first just started.
     const sessionKey = sessionKeyFor(input.key);
-    return this.gitCredentialChannels.handIn(input.spec.gitCredentials, () =>
-      this.startMutex.runExclusive(sessionKey, () => this.startExclusive(sessionKey, input))
-    );
+    const pending = this.pendingStarts.get(sessionKey) ?? [];
+    this.pendingStarts.set(sessionKey, [...pending, input.spec]);
+    return this.gitCredentialChannels
+      .handIn(input.spec.gitCredentials, () =>
+        this.startMutex.runExclusive(sessionKey, () => this.startExclusive(sessionKey, input))
+      )
+      .finally(() => {
+        const remaining = [...(this.pendingStarts.get(sessionKey) ?? [])];
+        remaining.splice(remaining.indexOf(input.spec), 1);
+        if (remaining.length > 0) this.pendingStarts.set(sessionKey, remaining);
+        else this.pendingStarts.delete(sessionKey);
+      });
   }
 
   private async startExclusive(
@@ -300,10 +326,16 @@ export class TerminalsRuntime {
 
   async kill(key: TerminalKey): Promise<Result<void, TerminalNotFoundError>> {
     const sessionKey = sessionKeyFor(key);
-    if (!this.sessionKeys.has(sessionKey)) {
+    // A start that has not registered its session yet still spawns it, so the kill queues
+    // behind that start instead of reporting the terminal as missing. A start that fails
+    // forgets its spec, which still tells the kill where the terminal's tmux session is.
+    const racedStart = this.pendingStarts.get(sessionKey)?.at(-1);
+    if (!this.sessionKeys.has(sessionKey) && !racedStart) {
       return err({ type: 'not-found', message: `Terminal session '${key.id}' is not running` });
     }
-    await this.startMutex.runExclusive(sessionKey, () => this.killSession(sessionKey, 'user'));
+    await this.startMutex.runExclusive(sessionKey, () =>
+      this.killSession(sessionKey, 'user', racedStart)
+    );
     return ok(undefined);
   }
 
@@ -347,8 +379,14 @@ export class TerminalsRuntime {
    * NOT come here — exited entries are retained with scrollback until close,
    * restart, or workspace deactivation.
    */
-  private async killSession(sessionKey: string, cause: DeactivationCause): Promise<void> {
-    await this.killTmuxForSession(sessionKey);
+  private async killSession(
+    sessionKey: string,
+    cause: DeactivationCause,
+    racedStart?: StartTerminalSpec
+  ): Promise<void> {
+    const launch = this.tmuxLaunches.get(sessionKey);
+    if (launch) await this.tmuxLaunchSettled(sessionKey, launch);
+    await this.killTmuxForSession(sessionKey, racedStart);
     await this.lifecycle.evict(sessionKey, { cause });
   }
 
@@ -408,6 +446,9 @@ export class TerminalsRuntime {
       {
         output: log,
         tmux: tmuxBacked,
+        onProcess: (process) => {
+          if (tmuxBacked) this.trackTmuxLaunch(sessionKey, process);
+        },
         onData: (chunk) => {
           this.lifecycle.recordOutput(sessionKey);
           this.previewTracker.sourceFor(key).emitData(chunk);
@@ -450,8 +491,41 @@ export class TerminalsRuntime {
     });
   }
 
-  private async killTmuxForSession(sessionKey: string): Promise<void> {
-    const config = this.interactiveConfigs.get(sessionKey);
+  /**
+   * A tmux client prints nothing until it attaches, and exits when its launcher fails, so
+   * its first output or its exit marks the end of the launch.
+   */
+  private trackTmuxLaunch(sessionKey: string, process: PtyProcess): void {
+    const launch = new Promise<void>((resolve) => {
+      process.onData(() => resolve());
+      process.onExit(() => resolve());
+    });
+    this.tmuxLaunches.set(sessionKey, launch);
+    void launch.then(() => {
+      if (this.tmuxLaunches.get(sessionKey) === launch) this.tmuxLaunches.delete(sessionKey);
+    });
+  }
+
+  /** Resolves once the session's tmux client has attached or exited, or the wait runs out. */
+  private async tmuxLaunchSettled(sessionKey: string, launch: Promise<void>): Promise<void> {
+    let timer: TimerHandle | undefined;
+    const timedOut = new Promise<boolean>((resolve) => {
+      timer = this.clock.schedule(TMUX_LAUNCH_TIMEOUT_MS, () => resolve(true), { unref: true });
+    });
+    const expired = await Promise.race([launch.then(() => false), timedOut]);
+    timer?.dispose();
+    if (expired) {
+      this.logger.warn('terminals: tmux client did not attach before its terminal was killed', {
+        sessionKey,
+      });
+    }
+  }
+
+  private async killTmuxForSession(
+    sessionKey: string,
+    racedStart?: StartTerminalSpec
+  ): Promise<void> {
+    const config = this.interactiveConfigs.get(sessionKey) ?? racedStart;
     if (!config?.tmux || process.platform === 'win32') return;
     await this.withExecutionContext(async (exec) => {
       const resolved = await resolveTmuxSession(exec, {

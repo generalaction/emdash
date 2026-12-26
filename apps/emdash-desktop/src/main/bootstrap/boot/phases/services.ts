@@ -89,7 +89,6 @@ import { repositoryRouter } from '@core/features/repository/api/node/repository-
 import { createGitLabRepositoryService } from '@core/features/repository/node/gitlab-repository-service';
 import { createSearchService } from '@core/features/search/node/search-service';
 import { TaskService } from '@core/features/tasks/api/node/task-service';
-import type { TaskSessionCleanup } from '@core/features/tasks/api/node/task-session-cleanup';
 import { TaskSessionLaunchContextResolver } from '@core/features/tasks/api/node/task-session-launch-context';
 import { TaskSessionManager } from '@core/features/tasks/api/node/task-session-manager';
 import { installAutomationTelemetry } from '@core/features/telemetry/node/automation-telemetry';
@@ -146,12 +145,7 @@ import { GitRepositoryFetchService } from '@main/core/git/repository/fetch-servi
 import { GitRepositoryService } from '@main/core/git/repository/service';
 import { providerAccountRegistry } from '@main/core/provider-accounts/provider-account-registry-instance';
 import { ensureAbsoluteDir } from '@main/core/runtime/files-helpers';
-import {
-  killLifecycleAcpSessions,
-  killLifecycleTerminalSessions,
-  resolveLifecycleSessionTargets,
-  type SessionCleanupDependencies,
-} from '@main/core/runtime/operations/session-cleanup';
+import { createLifecycleSessionCleanup } from '@main/core/runtime/operations/session-cleanup';
 import { sweepSessionHygiene } from '@main/core/runtime/operations/session-hygiene';
 import { createDesktopSessionIntentStores } from '@main/core/runtime/session-intent-stores';
 import { executeOAuthFlow } from '@main/core/shared/oauth-flow';
@@ -402,23 +396,7 @@ export async function bootServices(
       tuiConversationDependencies
     );
   const workspaceCreations = new WorkspaceCreations();
-  const getHostRuntimeClient = async (host: HostRef) => {
-    const runtime = await runtimes.client(host);
-    if (!runtime.success) throw new Error(runtime.error.message);
-    return runtime.data;
-  };
-  const sessionCleanupDependencies: SessionCleanupDependencies = {
-    getAcpRuntimeClient: async (host) => (await getHostRuntimeClient(host)).acp,
-    getTerminalsRuntimeClient: async (host) => (await getHostRuntimeClient(host)).terminals,
-    getTuiAgentsRuntimeClient: async (host) => (await getHostRuntimeClient(host)).tuiAgents,
-  };
-  const lifecycleSessions: TaskSessionCleanup = {
-    resolve: (database, scope) => resolveLifecycleSessionTargets(database, scope),
-    killAcp: (_database, scope, targets) =>
-      killLifecycleAcpSessions(sessionCleanupDependencies, scope, targets),
-    killTerminals: (_database, scope, context, targets) =>
-      killLifecycleTerminalSessions(sessionCleanupDependencies, scope, context, targets),
-  };
+  const lifecycleSessions = createLifecycleSessionCleanup(runtimes);
   // Legacy consumers still read raw SSH reachability. Task/workspace mutations use
   // ProjectAttachmentManager.requireAttached instead.
   const hostIsReachable = createHostReachabilityProbe(infrastructure.ssh.manager);
