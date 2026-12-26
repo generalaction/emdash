@@ -8,7 +8,7 @@ import {
 
 /*
  * Law of preview detection from terminal output: for every loopback dev-server URL u (http or
- * https; localhost, 127.0.0.1, 0.0.0.0 or [::1]; any port; a path whose brackets are balanced;
+ * https; localhost, 127.0.0.1, 0.0.0.0, [::1] or [::]; any port; a path whose brackets are balanced;
  * an optional query) printed with text before it and followed by any run of sentence
  * punctuation and unmatched closing brackets (`.`, `,`, `)`, `]`, quotes, ...), the detector
  * reports exactly one server: u's protocol, host and port, and u's own path and query. This
@@ -29,7 +29,8 @@ const host = fc.constantFrom(
   { text: 'localhost', reported: 'localhost' as const },
   { text: '127.0.0.1', reported: '127.0.0.1' as const },
   { text: '0.0.0.0', reported: '127.0.0.1' as const },
-  { text: '[::1]', reported: '::1' as const }
+  { text: '[::1]', reported: '::1' as const },
+  { text: '[::]', reported: '::1' as const }
 );
 const pathPart = fc.oneof(
   word,

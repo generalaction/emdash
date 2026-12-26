@@ -209,7 +209,7 @@ function parsePreviewUrl(raw: string): DetectedPreviewUrl | null {
 function normalizeHost(host: string): DirectPreviewServerHost | null {
   if (host === 'localhost') return 'localhost';
   if (host === '127.0.0.1' || host === '0.0.0.0') return '127.0.0.1';
-  if (host === '[::1]') return '::1';
+  if (host === '[::1]' || host === '[::]') return '::1';
   return null;
 }
 
