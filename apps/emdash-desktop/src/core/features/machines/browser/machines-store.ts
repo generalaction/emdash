@@ -168,11 +168,16 @@ export class MachinesStore {
 
   async deleteConnection(id: string): Promise<void> {
     await this.withMutation(async () => {
-      await (await this.getMachinesClient()).deleteMachine({ id });
-      const currentConnections = this.connectionsResource.data ?? [];
-      this.connectionsResource.setValue(
-        currentConnections.filter((connection) => connection.id !== id)
-      );
+      const client = await this.getMachinesClient();
+      try {
+        await client.deleteMachine({ id });
+      } catch (error) {
+        // The machine may already be gone: credential cleanup runs after its row is deleted.
+        const machines = await client.getMachines(undefined).catch(() => undefined);
+        if (machines && !machines.some((machine) => machine.id === id)) this.dropConnection(id);
+        throw error;
+      }
+      this.dropConnection(id);
     });
   }
 
@@ -237,6 +242,11 @@ export class MachinesStore {
   private async ensureConnectionsModel(): Promise<void> {
     await this.start();
     if (!this.modelReady) throw new Error('SSH connections model is not ready');
+  }
+
+  private dropConnection(id: string): void {
+    const current = this.connectionsResource.data ?? [];
+    this.connectionsResource.setValue(current.filter((connection) => connection.id !== id));
   }
 
   private upsertConnection(savedConnection: SshConfig): SshConfig[] {
