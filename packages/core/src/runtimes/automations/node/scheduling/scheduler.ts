@@ -6,12 +6,7 @@ import {
   type AutomationDeployment,
   type AutomationId,
 } from '../../api/deployment';
-import type {
-  AutomationRun,
-  AutomationRunError,
-  AutomationRunId,
-  AutomationRunStatus,
-} from '../../api/run';
+import type { AutomationRun, AutomationRunError, AutomationRunId } from '../../api/run';
 import type { AutomationDeploymentStore } from '../persistence/deployment-store';
 import type { AutomationRunStore } from '../persistence/run-store';
 import type { AutomationRunExecutor } from '../runs/executor';
@@ -155,9 +150,10 @@ export class AutomationScheduler {
   }
 
   private recoverInterruptedRuns(): void {
-    const inFlight: AutomationRunStatus[] = ['provisioning_workspace', 'starting_session'];
-    this.runStore.quarantineDamagedRuns(inFlight);
-    const stuckRuns = this.runStore.listRunsInStatuses(inFlight);
+    const stuckRuns = this.runStore.listRunsEndingDamaged([
+      'provisioning_workspace',
+      'starting_session',
+    ]);
     const now = this.clock.now();
     for (const run of stuckRuns) this.transitions.markInterrupted(run, now);
   }
@@ -183,9 +179,7 @@ export class AutomationScheduler {
   }
 
   private reconcilePendingRuns(now: number): void {
-    const pending: AutomationRunStatus[] = ['scheduled', 'queued'];
-    this.runStore.quarantineDamagedRuns(pending);
-    for (const run of this.runStore.listRunsInStatuses(pending)) {
+    for (const run of this.runStore.listRunsEndingDamaged(['scheduled', 'queued'])) {
       const deployment = this.deploymentStore.getDeployment(run.automationId);
       if (!deployment) {
         this.skipWithoutDeployment(run, now);

@@ -33,7 +33,7 @@ const DAMAGED_SKIP_PAGE_SIZE = 200;
 /**
  * A run row whose payload cannot be read never throws: reads skip it and log it once, and limited
  * lists look past it so it cannot hide the readable rows behind it. Reads leave the row alone;
- * `quarantineDamagedRuns` and `transitionRun` end it.
+ * `listRunsEndingDamaged` and `transitionRun` end it.
  */
 export class AutomationRunStore {
   private readonly reportedDamage = new Set<AutomationRunId>();
@@ -144,21 +144,15 @@ export class AutomationRunStore {
   }
 
   /**
-   * Ends every run in `statuses` whose payload cannot be read. Left active, such a run would hold
-   * its automation's only scheduled slot, or stay queued or in flight, for good. Only the status
-   * column changes: the payload is kept as it was found.
+   * Lists the runs in `statuses` like `listRunsInStatuses`, and ends those that cannot be read.
+   * Left active, such a run would hold its automation's only scheduled slot, or stay queued or in
+   * flight, for good. Only the status column changes: the payload is kept as it was found.
    */
-  quarantineDamagedRuns(statuses: AutomationRunStatus[]): void {
-    if (statuses.length === 0) return;
-    this.handle.transaction(() => {
-      const rows = this.handle.db
-        .select(runRowColumns)
-        .from(automationRuns)
-        .where(inArray(automationRuns.status, statuses))
-        .all();
-      for (const row of rows) {
-        if (!this.readRow(row)) this.quarantine(row);
-      }
+  listRunsEndingDamaged(statuses: AutomationRunStatus[]): AutomationRun[] {
+    return this.selectRunsInStatuses(statuses).flatMap((row) => {
+      const run = this.readRow(row);
+      if (!run) this.quarantine(row);
+      return run ?? [];
     });
   }
 
@@ -208,14 +202,17 @@ export class AutomationRunStore {
   }
 
   listRunsInStatuses(statuses: AutomationRunStatus[]): AutomationRun[] {
+    return this.selectRunsInStatuses(statuses).flatMap((row) => this.readRow(row) ?? []);
+  }
+
+  private selectRunsInStatuses(statuses: AutomationRunStatus[]): RunRow[] {
     if (statuses.length === 0) return [];
     return this.handle.db
       .select(runRowColumns)
       .from(automationRuns)
       .where(inArray(automationRuns.status, statuses))
       .orderBy(automationRuns.seq)
-      .all()
-      .flatMap((row) => this.readRow(row) ?? []);
+      .all();
   }
 
   listChangedRuns(input: {
