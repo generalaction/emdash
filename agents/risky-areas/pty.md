@@ -54,6 +54,10 @@
   (`terminalSessionIdentity`), a TUI agent's is the bare `<project>:<task>:<conversation>`.
   Cleanup that must reach sessions the runtime has not started passes both to
   `killTmuxSessions`. Identities are stored on running sessions: do not change their format.
+- after a restart a runtime knows no session until it is opened again, so `kill`, `stop` and
+  `delete` by key end nothing of it. Every path that ends a session for good (delete a terminal,
+  a conversation, a task or a project; archive a task) also ends its tmux session by identity,
+  naming only the leaves it removes. Detach ends no session, also when it fails.
 - confirm renderer event flow if hook/plugin payload or agent status behavior changes
 - a Git credential channel handed in with a start request belongs to the session runtime from
   the moment the request arrives, queued or not: hold it for the session that spawns with it,
