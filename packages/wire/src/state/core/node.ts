@@ -21,9 +21,16 @@ export type Revision = {
   mutationIds?: readonly string[];
 };
 
+/**
+ * Type-only carrier for a node's value type; never assigned at runtime. The value type is wrapped
+ * because inferring `T` from a bare optional `T` property strips `undefined`, which would type an
+ * unhydrated `RemoteState` value as always present.
+ */
+type StateValueCarrier<T> = { readonly value: T };
+
 export type Readable<T> = {
   readonly __stateNode: StateNode<unknown>;
-  readonly __stateValue?: T;
+  readonly __stateValue?: StateValueCarrier<T>;
 };
 
 export type StateInstrumentation = {
@@ -55,7 +62,7 @@ let currentCollector: Collector | undefined;
 export abstract class StateNode<T> {
   readonly id = `state:${nextNodeId++}`;
   readonly __stateNode: StateNode<unknown> = this as unknown as StateNode<unknown>;
-  readonly __stateValue?: T;
+  readonly __stateValue?: StateValueCarrier<T>;
 
   protected snapshotValue: Snapshot<T>;
   protected observers = new Set<Observer<T>>();

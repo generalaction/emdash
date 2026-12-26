@@ -240,9 +240,8 @@ export class ProjectContext implements ProjectContextApi {
         { scope: accessScope, immediate: true }
       );
       let projectMissingReported = false;
-      // `undefined` until the first wire snapshot arrives. Inference drops it from `RemoteState`,
-      // so the type argument is explicit.
-      observeReadableInAction<ProjectAttachmentState | undefined>(
+      // `undefined` until the first wire snapshot arrives.
+      observeReadableInAction(
         attachment,
         (snapshot) => {
           if (
