@@ -73,6 +73,12 @@ import type { AcpRuntimeDeps, AcpStartInput, SendPromptInput } from './types';
 
 const DEFAULT_ACTIVATION_DRAIN_TIMEOUT_MS = 5_000;
 
+/**
+ * How long a requested option change may take, with the options reapplied after it. Shorter than
+ * the 30 s after which Wire callers give up, so they learn what happened.
+ */
+const OPTION_CHANGE_TIMEOUT_MS = 25_000;
+
 export type AcpWakeFailure = {
   kind: 'wake-failed';
   error: AcpStartError;
@@ -124,6 +130,13 @@ export class SessionManager {
   private readonly listProjector: SessionsListProjector;
   private readonly materializer: SessionMaterializer;
   private initialReconcilePromise: Promise<void> | null = null;
+  /** For each reconcile in flight, the conversations deleted since it read the stored intents. */
+  private readonly reconciles = new Set<Set<string>>();
+  private readonly deletions = new Map<string, Promise<Result<void, AcpTerminateError>>>();
+  /** Reconcile's rewrites of stored intents: a delete or start waits for them. */
+  private readonly sanitizations = new Map<string, Promise<void>>();
+  /** Starts and attaches still waiting to run, which a delete cancels. */
+  private readonly waitingStarts = new Set<{ conversationId: string; deleted: boolean }>();
 
   constructor(
     private readonly deps: AcpRuntimeDeps & { logger: Logger },
@@ -210,19 +223,19 @@ export class SessionManager {
   }
 
   async attach(input: AcpStartInput): Promise<Result<{ sessionId: string | null }, AcpStartError>> {
-    await this.waitForInitialReconcile();
-    await this.retained.get(input.conversationId)?.waitForEviction();
-    const existing = this.getOrRestoreHandle(input.conversationId);
-    const entry =
-      existing ??
-      this.createHandle(input, {
-        suspended: true,
-        consumed: input.sessionId !== null || !input.initialQueue?.length,
-        everMaterialized: input.sessionId !== null,
-      });
-    if (existing) entry.refreshDescriptor(input);
-    entry.saveIntent();
-    return ok({ sessionId: entry.descriptor.sessionId });
+    return this.openConversation(input.conversationId, () => {
+      const existing = this.getOrRestoreHandle(input.conversationId);
+      const entry =
+        existing ??
+        this.createHandle(input, {
+          suspended: true,
+          consumed: input.sessionId !== null || !input.initialQueue?.length,
+          everMaterialized: input.sessionId !== null,
+        });
+      if (existing) entry.refreshDescriptor(input);
+      entry.saveIntent();
+      return { sessionId: entry.descriptor.sessionId };
+    });
   }
 
   async startSession(
@@ -236,24 +249,25 @@ export class SessionManager {
       AcpStartError
     >
   > {
-    await this.waitForInitialReconcile();
-    await this.retained.get(input.conversationId)?.waitForEviction();
-    const existing = this.retained.get(input.conversationId);
-    const restored = existing ? null : this.getOrRestoreHandle(input.conversationId);
-    const entry =
-      existing ??
-      restored ??
-      this.createHandle(input, {
-        suspended: false,
-        everMaterialized: input.sessionId !== null,
-      });
-    if (restored || (!entry.initialQueueConsumed && !entry.descriptor.initialQueue?.length)) {
-      entry.refreshDescriptor(input);
-    }
-    if (entry.descriptor.sessionId) entry.saveIntent();
-    this.lifecycle.recordInput(input.conversationId);
-
-    return this.activateEntry(entry, !existing, mode);
+    const opened = await this.openConversation(input.conversationId, () => {
+      const existing = this.retained.get(input.conversationId);
+      const restored = existing ? null : this.getOrRestoreHandle(input.conversationId);
+      const entry =
+        existing ??
+        restored ??
+        this.createHandle(input, {
+          suspended: false,
+          everMaterialized: input.sessionId !== null,
+        });
+      if (restored || (!entry.initialQueueConsumed && !entry.descriptor.initialQueue?.length)) {
+        entry.refreshDescriptor(input);
+      }
+      if (entry.descriptor.sessionId) entry.saveIntent();
+      this.lifecycle.recordInput(input.conversationId);
+      return { entry, created: !existing };
+    });
+    if (!opened.success) return opened;
+    return this.activateEntry(opened.data.entry, opened.data.created, mode);
   }
 
   private async activateEntry(
@@ -524,6 +538,8 @@ export class SessionManager {
 
   async stop(conversationId: string, cause = 'user'): Promise<Result<void, never>> {
     const ending = this.retained.get(conversationId);
+    // Marking the intent suspended now could write it back after the delete removed it.
+    if (!ending && this.deletions.has(conversationId)) return ok();
     const record = cause === 'session-gone' ? ending?.currentRecord() : ending?.readyRecord();
     if (ending && record && (cause === 'process-exited' || cause === 'session-gone')) {
       // The prompt in flight is known unsent only once its request fails: wait for the pipe to
@@ -541,7 +557,22 @@ export class SessionManager {
     return ok();
   }
 
-  async kill(conversationId: string): Promise<Result<void, AcpTerminateError>> {
+  kill(conversationId: string): Promise<Result<void, AcpTerminateError>> {
+    for (const start of this.waitingStarts) {
+      if (start.conversationId === conversationId) start.deleted = true;
+    }
+    const pending = this.deletions.get(conversationId);
+    if (pending) return pending;
+    const deletion = this.deleteConversation(conversationId).finally(() =>
+      this.deletions.delete(conversationId)
+    );
+    this.deletions.set(conversationId, deletion);
+    return deletion;
+  }
+
+  private async deleteConversation(
+    conversationId: string
+  ): Promise<Result<void, AcpTerminateError>> {
     const entry = this.retained.get(conversationId);
     if (entry) {
       this.removeSuspendedIntentEntry(conversationId);
@@ -554,16 +585,20 @@ export class SessionManager {
         this.lifecycle.evict(conversationId, { cause: 'user', intent: 'remove' })
       );
       await entry.forceRemove('conversation killed');
+      await this.settleIntentWrites(conversationId);
       this.removeHandle(entry);
+      this.forgetDeleted(conversationId);
       return ok();
     }
 
-    const indexed = this.suspendedIntents.get(conversationId);
+    // Until reconcile has finished, a stored conversation may not be indexed yet.
+    const stored = this.suspendedIntents.has(conversationId) || this.reconciles.size > 0;
     await this.lifecycle.evict(conversationId, {
       cause: 'user',
-      intent: indexed ? 'keep' : 'remove',
+      intent: stored ? 'keep' : 'remove',
     });
-    if (indexed) {
+    await this.settleIntentWrites(conversationId);
+    if (stored) {
       try {
         const removed = await this.deps.intents.remove(conversationId);
         if (!removed.success) {
@@ -584,11 +619,20 @@ export class SessionManager {
         return acpErr.intentPersistenceFailed(conversationId, toSerializedError(error));
       }
     }
-    if (indexed && this.suspendedIntents.get(conversationId) === indexed) {
-      this.suspendedIntents.delete(conversationId);
-      this.listProjector.removeSuspendedIntent(conversationId);
-    }
+    this.forgetDeleted(conversationId);
     return ok();
+  }
+
+  /** Called once the intent is gone: no reconcile that read it earlier may bring it back. */
+  private forgetDeleted(conversationId: string): void {
+    for (const deleted of this.reconciles) deleted.add(conversationId);
+    this.removeSuspendedIntentEntry(conversationId);
+  }
+
+  /** Waits for the writes already queued for this conversation's intent. */
+  private async settleIntentWrites(conversationId: string): Promise<void> {
+    await this.sanitizations.get(conversationId);
+    await this.lifecycle.persistIntent(conversationId, () => null);
   }
 
   resolvePermission(
@@ -609,31 +653,37 @@ export class SessionManager {
     configId: string,
     value: string | boolean
   ): Promise<Result<AcpSetOptionResult, AcpSetOptionError | AcpWakeFailure>> {
+    // Counted from the request, so time spent waiting behind other changes is part of it.
+    const deadline = this.clock.now() + OPTION_CHANGE_TIMEOUT_MS;
     const entry = this.retained.get(conversationId);
     if (!entry) return acpErr.conversationNotFound(conversationId);
     await entry.waitForEviction();
     if (!entry.isCurrent()) return acpErr.conversationNotFound(conversationId);
     const reapplyFailures: AcpSetOptionResult['reapplyFailures'] = [];
     if (entry.state === 'active') {
-      const result = await entry.use(async (record) => {
-        const result = await record.cell.setOption(configId, value);
-        if (!result.success) return result;
-        if (!entry.isCurrent()) return acpErr.conversationNotFound(conversationId);
-        entry.updateOption(configId, value);
-        entry.saveIntent();
-        for (const [id, desired] of Object.entries(entry.descriptor.options ?? {})) {
-          if (id === configId) continue;
-          const option = record.cell.config.options?.find((item) => item.id === id);
-          if (!option || !acceptsProviderValue(option, desired)) {
-            record.clearedOptions = { ...record.clearedOptions, [id]: desired };
-            entry.updateOption(id, null);
-          } else if (option.currentValue !== desired) {
-            const applied = await record.cell.setOption(id, desired);
-            if (!applied.success) reapplyFailures.push({ configId: id, error: applied.error });
+      const result = await entry.trackOptionChange(() =>
+        entry.use(async (record) => {
+          const change = (id: string, to: string | boolean) =>
+            record.cell.setOption(id, to, entry.optionLimits(deadline - this.clock.now()));
+          const result = await change(configId, value);
+          if (!entry.isCurrent()) return acpErr.conversationNotFound(conversationId);
+          if (!result.success) return result;
+          entry.updateOption(configId, value);
+          entry.saveIntent();
+          for (const [id, desired] of Object.entries(entry.descriptor.options ?? {})) {
+            if (id === configId) continue;
+            const option = record.cell.config.options?.find((item) => item.id === id);
+            if (!option || !acceptsProviderValue(option, desired)) {
+              record.clearedOptions = { ...record.clearedOptions, [id]: desired };
+              entry.updateOption(id, null);
+            } else if (option.currentValue !== desired) {
+              const applied = await change(id, desired);
+              if (!applied.success) reapplyFailures.push({ configId: id, error: applied.error });
+            }
           }
-        }
-        return result;
-      });
+          return result;
+        })
+      );
       if (!result.success) {
         if (isUnambiguousStartError(result.error)) return this.mapWakeError(result.error);
         return result as Result<AcpSetOptionResult, AcpSetOptionError>;
@@ -826,6 +876,16 @@ export class SessionManager {
   }
 
   private async reconcileNow(): Promise<void> {
+    const deleted = new Set<string>();
+    this.reconciles.add(deleted);
+    try {
+      await this.restoreSuspendedIntents(deleted);
+    } finally {
+      this.reconciles.delete(deleted);
+    }
+  }
+
+  private async restoreSuspendedIntents(deleted: ReadonlySet<string>): Promise<void> {
     const listed = await this.deps.intents.list();
     if (listed.success) {
       const suspended = new Map<string, SuspendedIntentEntry>();
@@ -834,10 +894,12 @@ export class SessionManager {
         const indexed = this.parseIntent(intent);
         if (!indexed) continue;
         suspended.set(intent.conversationId, indexed);
-        await this.sanitizeIntent(intent, indexed);
+        await this.sanitizeListedIntent(intent, indexed, deleted);
       }
       this.suspendedIntents.clear();
       for (const [conversationId, entry] of suspended) {
+        // The list is as old as the first read: skip what was deleted or opened since.
+        if (deleted.has(conversationId) || this.retained.has(conversationId)) continue;
         this.suspendedIntents.set(conversationId, entry);
       }
       this.listProjector.replaceSuspendedIntents(
@@ -852,6 +914,31 @@ export class SessionManager {
 
   private waitForInitialReconcile(): Promise<void> {
     return this.initialReconcilePromise?.catch(() => {}) ?? Promise.resolve();
+  }
+
+  /**
+   * Runs `open`, which gets or creates the handle, once what must finish before it has finished.
+   * Fails if a delete came first; a delete from then on finds the handle.
+   */
+  private async openConversation<T>(
+    conversationId: string,
+    open: () => T
+  ): Promise<Result<T, AcpStartError>> {
+    const start = { conversationId, deleted: this.deletions.has(conversationId) };
+    this.waitingStarts.add(start);
+    try {
+      await this.waitForInitialReconcile();
+      while (!start.deleted) {
+        const pending =
+          this.sanitizations.get(conversationId) ??
+          this.retained.get(conversationId)?.pendingEviction();
+        if (!pending) return ok(open());
+        await pending;
+      }
+      return acpErr.invalidState('ACP conversation was deleted while starting');
+    } finally {
+      this.waitingStarts.delete(start);
+    }
   }
 
   /** Deterministic lifecycle sweep seam used by runtime tests. */
@@ -895,7 +982,8 @@ export class SessionManager {
         state.isGenerating ||
         state.pendingPermissions.length > 0 ||
         state.queuedPrompts.length > 0 ||
-        state.backgroundAgentCount > 0,
+        state.backgroundAgentCount > 0 ||
+        record.conversation.isChangingOption,
     };
   }
 
@@ -1036,6 +1124,29 @@ export class SessionManager {
 
   private activeIntentPayload(conversationId: string) {
     return this.retained.get(conversationId)?.intentPayload() ?? null;
+  }
+
+  /** Rewrites a listed intent unless the conversation was deleted or opened since it was read. */
+  private async sanitizeListedIntent(
+    intent: SessionIntent,
+    indexed: SuspendedIntentEntry,
+    deleted: ReadonlySet<string>
+  ): Promise<void> {
+    const { conversationId } = intent;
+    // Another reconcile may be writing it.
+    while (this.sanitizations.has(conversationId)) await this.sanitizations.get(conversationId);
+    if (
+      deleted.has(conversationId) ||
+      this.deletions.has(conversationId) ||
+      this.retained.has(conversationId)
+    ) {
+      return;
+    }
+    const write = this.sanitizeIntent(intent, indexed).finally(() =>
+      this.sanitizations.delete(conversationId)
+    );
+    this.sanitizations.set(conversationId, write);
+    await write;
   }
 
   private async sanitizeIntent(

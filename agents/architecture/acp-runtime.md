@@ -402,6 +402,11 @@ trusted fresh descriptor and publishes the retained presentation. Terminating an
 deletes its intent without starting a provider. Legacy or over-broad intents are parsed through a
 restricted migration and rewritten in the safe schema.
 
+A conversation can be deleted or opened while reconcile runs, so the intents it read may be out of
+date. It neither indexes nor rewrites a conversation deleted or opened since the read. A delete waits
+for a rewrite already in progress before it removes the intent, and cancels an `attach` or
+`startSession` that is still waiting for reconcile.
+
 `startSession` and `sendPrompt` materialize a suspended activation.
 Mode, model, and effort changes update desired state and persist without waking when suspended or
 materializing; the latest revision is applied after load and before the first queued prompt. Other
@@ -446,11 +451,17 @@ new connection. Cancellation still starts promptly before waiting for closure an
 
 Materialization is server-side and coalesced by the handle's lifecycle cell. A prompt submitted
 while materializing joins that activation and dispatches once after the latest desired configuration
-has been applied. Active mode and config changes use shorter leases. Eviction, termination, and runtime
-disposal abort pending materialization and interrupt the cell and provider session before waiting
-for leases, then continue after a bounded drain timeout if a provider does not settle. Process-close
-callbacks carry a connection generation so a stale process cannot suspend sessions on its
-replacement.
+has been applied. Eviction, termination, and runtime disposal abort pending materialization and
+interrupt the cell and provider session before waiting for leases, then continue after a bounded
+drain timeout if a provider does not settle. Process-close callbacks carry a connection generation
+so a stale process cannot suspend sessions on its replacement.
+
+An active option change runs in the lifecycle cell's queue, so later prompts wait for it, and so does
+teardown. The agent may never answer one, so every `session/set_config_option` call has a time limit:
+a requested change and the options reapplied after it share one that ends before Wire callers give up.
+Stop and eviction give an unanswered call the drain timeout and then end it; delete and disposal end
+it at once. An ended or timed-out change fails with `set_config_failed` and is not saved. If the agent
+answers a timed-out change later, the live session shows the configuration it reports.
 
 Provider close acknowledgement is part of teardown. The conversation handle retains a close barrier
 across a bounded timeout; subsequent activation attempts must wait for that same close, retry a
