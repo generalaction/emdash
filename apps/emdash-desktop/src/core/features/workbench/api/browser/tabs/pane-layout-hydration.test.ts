@@ -1,9 +1,11 @@
 import fc from 'fast-check';
-import { comparer, reaction, type IReactionDisposer } from 'mobx';
+import { comparer, getObserverTree, reaction, type IReactionDisposer } from 'mobx';
 import { describe, expect, it, vi } from 'vitest';
 import type { TabEntry } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
 import { createTabRegistry } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider-registry';
+import { paneDropTargetId } from '@core/primitives/workbench-shell/browser/tabs/pane-drop-target';
 import { PaneLayoutStore } from '@core/primitives/workbench-shell/browser/tabs/pane-layout-store';
+import type { PaneStore } from '@core/primitives/workbench-shell/browser/tabs/pane-store';
 import type {
   PaneLayoutSnapshotDocument,
   PaneLayoutSnapshotMemento,
@@ -18,6 +20,8 @@ type Failure = 'memento' | 'saved tab';
 class Memento implements PaneLayoutSnapshotMemento {
   ready!: Promise<void>;
   hasStoredValue: boolean;
+  /** `autoPersist` reactions that have not been disposed. */
+  persisting = 0;
   resolve!: () => void;
   reject!: (error: Error) => void;
 
@@ -38,7 +42,7 @@ class Memento implements PaneLayoutSnapshotMemento {
   }
 
   autoPersist(read: () => PaneLayoutSnapshotDocument): IReactionDisposer {
-    return reaction(
+    const dispose = reaction(
       read,
       (value) => {
         this.value = value;
@@ -46,6 +50,14 @@ class Memento implements PaneLayoutSnapshotMemento {
       },
       { equals: comparer.structural }
     );
+    this.persisting += 1;
+    return Object.assign(
+      () => {
+        this.persisting -= 1;
+        dispose();
+      },
+      { [Symbol.dispose]: dispose }
+    ) as IReactionDisposer;
   }
 }
 
@@ -101,11 +113,12 @@ function harness(savedTabs?: SavedTab[]) {
     }
   );
   const onActiveTabChange = vi.fn();
+  const onPaneDestroyed = vi.fn();
   const layout = new PaneLayoutStore(
     createTabRegistry([provider('single'), provider('multi')]),
     { viewId: 'view' },
     memento,
-    { onActiveTabChange }
+    { onActiveTabChange, onPaneDestroyed }
   );
   const entries = () =>
     layout.groups.flatMap(({ pane }) => pane.tabOrder.map((id) => pane.entries.get(id)!));
@@ -115,6 +128,7 @@ function harness(savedTabs?: SavedTab[]) {
     created,
     live,
     onActiveTabChange,
+    onPaneDestroyed,
     entries,
     names: () => entries().map((entry) => (entry.state as State).name),
     /** Runs one restore that fails: the memento does, or the last saved tab. */
@@ -565,5 +579,185 @@ it('keeps every tab exactly once for any steps before the restore (property)', a
       expect(h.live).toEqual([]);
     }),
     { numRuns: 500 }
+  );
+});
+
+type Harness = ReturnType<typeof harness>;
+
+/** Whether a reaction still watches the tabs of this pane. */
+const isWatched = (pane: PaneStore) => !!getObserverTree(pane, 'tabOrder').observers?.length;
+
+const twoPanes: PaneLayoutSnapshotDocument = {
+  version: '2',
+  groups: ['left', 'right'].map((groupId) => ({
+    groupId,
+    tabManager: {
+      tabs: [
+        {
+          kind: 'multi',
+          tabId: `tab-${groupId}`,
+          isPreview: false,
+          name: groupId,
+          session: `session-${groupId}`,
+        },
+      ],
+      activeTabId: `tab-${groupId}`,
+    },
+  })),
+  activeGroupId: 'left',
+};
+
+/** Every call that can create, replace or release panes, tabs and reactions. */
+const layoutCalls = {
+  open: ({ layout }) => layout.open('multi', { name: 'opened' }),
+  openRight: ({ layout }) => layout.open('single', { name: 'opened' }, { target: 'right' }),
+  openPreview: ({ layout }) => layout.open('multi', { name: 'opened' }, { preview: true }),
+  closeTab: ({ layout }) => layout.focusedPane.closeActiveTab(),
+  reopenClosedTab: ({ layout }) => layout.focusedPane.reopenClosedTab(),
+  splitRight: ({ layout }) => layout.splitRight(),
+  insertPane: ({ layout }) => layout.insertPane(layout.activePaneId, 'left'),
+  closePane: ({ layout }) => layout.closePane(layout.activePaneId),
+  dropOnSplit: ({ layout }) =>
+    layout.materializeDropDestination(
+      paneDropTargetId({ kind: 'split', paneId: layout.activePaneId, side: 'right' })
+    ),
+  dragToSplit: ({ layout }) =>
+    layout.handleDragEnd(
+      layout.focusedPane.resolvedActiveTabId ?? '',
+      paneDropTargetId({ kind: 'split', paneId: layout.groups[0]!.paneId, side: 'left' })
+    ),
+  setViewActive: ({ layout }) => layout.setViewActive(true),
+  restoreSnapshot: ({ layout }) => layout.restoreSnapshot(twoPanes),
+  prepareHydration: ({ layout }) => layout.prepareHydration(),
+  releasePendingOpens: ({ layout }) => layout.releasePendingOpens(),
+  hydrate: ({ layout }) => void layout.hydrate(),
+  mementoReady: ({ memento }) => memento.resolve(),
+  startPersistence: ({ layout }) => layout.startPersistence(),
+  stopPersistence: ({ layout }) => layout.stopPersistence(),
+  dispose: ({ layout }) => layout.dispose(),
+} satisfies Record<string, (h: Harness) => unknown>;
+type LayoutCall = keyof typeof layoutCalls;
+const layoutCallNames = Object.keys(layoutCalls) as LayoutCall[];
+
+describe('after dispose', () => {
+  it.each(layoutCallNames)('%s creates and releases nothing', async (call) => {
+    const h = harness([{ kind: 'multi', name: 'saved' }]);
+    await h.restore();
+    h.layout.open('multi', { name: 'closed' });
+    h.layout.focusedPane.closeActiveTab();
+    h.layout.open('multi', { name: 'opened' });
+    h.layout.open('single', { name: 'right' }, { target: 'right' });
+    h.layout.open('multi', { name: 'right' });
+    h.onPaneDestroyed.mockClear();
+    h.layout.dispose();
+    expect(h.live).toEqual([]);
+    const { created } = h;
+    const createdBefore = [...created];
+    const panes = h.layout.groups.map(({ pane }) => pane);
+
+    layoutCalls[call](h);
+    await Promise.resolve();
+
+    expect(h.live).toEqual([]);
+    expect(created).toEqual(createdBefore);
+    expect(h.layout.groups.map(({ pane }) => pane)).toEqual(panes);
+    expect(panes.filter(isWatched)).toEqual([]);
+    expect(h.memento.persisting).toBe(0);
+    expect(h.onPaneDestroyed).not.toHaveBeenCalled();
+  });
+
+  it.each(['before', 'during'] as const)(
+    'neither restores nor persists when disposed %s hydrate()',
+    async (moment) => {
+      const h = harness([{ kind: 'multi', name: 'saved' }]);
+      const stored = h.memento.read();
+      if (moment === 'before') h.layout.dispose();
+      const hydrated = h.layout.hydrate();
+      if (moment === 'during') h.layout.dispose();
+      h.memento.resolve();
+
+      await expect(hydrated).resolves.toBe(false);
+      h.layout.startPersistence();
+
+      expect(h.live).toEqual([]);
+      expect(h.memento.persisting).toBe(0);
+      expect(h.memento.read()).toBe(stored);
+    }
+  );
+});
+
+describe('replaced panes', () => {
+  it.each(['restoreSnapshot', 'hydrate'] as const)('are no longer watched after %s', async (by) => {
+    const h = harness([{ kind: 'multi', name: 'saved' }]);
+    h.layout.open('multi', { name: 'left' });
+    h.layout.open('multi', { name: 'right' }, { target: 'right' });
+    const replaced = h.layout.groups.map(({ pane }) => pane);
+    expect(replaced.filter(isWatched)).toHaveLength(2);
+
+    if (by === 'hydrate') await h.restore();
+    else h.layout.restoreSnapshot(twoPanes);
+
+    expect(replaced.filter(isWatched)).toEqual([]);
+    h.layout.dispose();
+    expect(h.live).toEqual([]);
+  });
+
+  it('cannot close the restored pane that has the same id', () => {
+    const h = harness();
+    h.layout.restoreSnapshot(twoPanes);
+    const replaced = h.layout.groups[1]!.pane;
+    h.layout.restoreSnapshot(twoPanes);
+
+    replaced.closeTab('tab-right');
+
+    expect(h.layout.groups.map(({ paneId }) => paneId)).toEqual(['left', 'right']);
+    expect(h.live).toEqual(['session-left', 'session-right']);
+    // The restored pane itself still closes with its last tab.
+    h.layout.groups[1]!.pane.closeTab('tab-right');
+    expect(h.layout.groups.map(({ paneId }) => paneId)).toEqual(['left']);
+    h.layout.dispose();
+    expect(h.live).toEqual([]);
+  });
+
+  it('stay in place and still close with their last tab when the restore fails', async () => {
+    const h = harness([{ kind: 'multi', name: 'broken' }]);
+    h.layout.open('multi', { name: 'left' });
+    h.layout.open('multi', { name: 'right' }, { target: 'right' });
+    const [left, right] = h.layout.groups.map(({ pane }) => pane);
+
+    await h.failRestore('saved tab');
+
+    expect(h.layout.groups.map(({ pane }) => pane)).toEqual([left, right]);
+    right!.closeActiveTab();
+    expect(h.layout.groups.map(({ pane }) => pane)).toEqual([left]);
+    expect(h.live).toEqual(['multi-1']);
+    h.layout.dispose();
+  });
+});
+
+/**
+ * Law: for any calls before and after dispose(), only the panes of the layout are ever watched,
+ * and from dispose() on no tab, pane reaction or persistence is live.
+ */
+it('leaves nothing live after dispose for any calls around it (property)', async () => {
+  const callsArb = fc.array(fc.constantFrom(...layoutCallNames), { maxLength: 12 });
+  await fc.assert(
+    fc.asyncProperty(callsArb, callsArb, async (before, after) => {
+      const h = harness([{ kind: 'multi', name: 'saved' }]);
+      const seen = new Set<PaneStore>();
+      let disposed = false;
+      for (const call of [...before, 'dispose' as const, ...after]) {
+        layoutCalls[call](h);
+        for (let i = 0; i < 5; i += 1) await Promise.resolve();
+        disposed ||= call === 'dispose';
+        const current = h.layout.groups.map(({ pane }) => pane);
+        for (const pane of current) seen.add(pane);
+        const mayWatch = disposed ? [] : current;
+        expect([...seen].filter((pane) => isWatched(pane) && !mayWatch.includes(pane))).toEqual([]);
+        if (!disposed) continue;
+        expect(h.live).toEqual([]);
+        expect(h.memento.persisting).toBe(0);
+      }
+    })
   );
 });

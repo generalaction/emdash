@@ -102,6 +102,43 @@ describe('user close lifecycle', () => {
   );
 });
 
+describe('after dispose', () => {
+  it('releases a tab once when its close is confirmed after dispose', async () => {
+    let confirm: (value: boolean) => void = () => {};
+    const confirmation = new Promise<boolean>((resolve) => {
+      confirm = resolve;
+    });
+    const { pane, resources, tabId } = setup(() => confirmation);
+    pane.requestCloseTab(tabId);
+    pane.dispose();
+    confirm(true);
+    await confirmation;
+    expect(resources[0].dispose).toHaveBeenCalledOnce();
+    expect(resources[0].onClose).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['dispose', (pane: PaneStore) => pane.dispose()],
+    [
+      'retargetEntry',
+      (pane: PaneStore) => pane.retargetEntry(pane.tabOrder[0], { state: { id: 'renamed' } }),
+    ],
+    ['reopenClosedTab', (pane: PaneStore) => pane.reopenClosedTab()],
+    ['openWithState', (pane: PaneStore) => pane.openWithState('test', { id: 'late' })],
+    ['restoreSnapshot', (pane: PaneStore) => pane.restoreSnapshot(pane.snapshot)],
+  ])('%s neither creates a resource nor releases one again', (_name, call) => {
+    const { pane, resources } = setup();
+    pane.open('test', { id: 'second' });
+    pane.closeTab(pane.activeTabId!);
+    pane.dispose();
+
+    call(pane);
+
+    expect(resources).toHaveLength(2);
+    for (const resource of resources) expect(resource.dispose).toHaveBeenCalledOnce();
+  });
+});
+
 describe('reopen closed tab', () => {
   function fileRegistry() {
     const init = vi.fn<(path: string) => void>();
