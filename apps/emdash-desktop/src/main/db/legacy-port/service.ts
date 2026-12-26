@@ -11,7 +11,6 @@ import { getAppDb, getSqlite } from '@main/db/instance';
 import { log } from '../../lib/logger';
 import {
   copyAttachedBetaDatabaseIntoDestination,
-  importBetaDatabaseIntoDestination,
   withBetaDatabaseAttached,
   withMigratedBetaDatabase,
 } from './beta-import';
@@ -135,7 +134,13 @@ async function runLegacyPortExclusive(
     const betaPath = resolveExistingBetaDatabasePath(userDataPath);
     if (hasBetaDatabaseFile(userDataPath)) {
       await withMigratedBetaDatabase(betaPath, userDataPath, (migratedBetaPath) =>
-        importBetaDatabaseIntoDestination(appTarget.sqlite, migratedBetaPath)
+        withBetaDatabaseAttached(appTarget.sqlite, migratedBetaPath, () =>
+          importAtomically(appTarget.sqlite, () => {
+            copyAttachedBetaDatabaseIntoDestination(appTarget.sqlite);
+            // Beta tasks predate task workspaces: bind them as an import with v0 does.
+            ensureImportedTaskWorkspaces(appTarget.db);
+          })
+        )
       );
     } else {
       log.warn('legacy-port: v1-beta source selected but emdash3.db was not found', { betaPath });

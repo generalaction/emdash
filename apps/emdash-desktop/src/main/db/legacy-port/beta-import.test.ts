@@ -185,6 +185,28 @@ const betaRemoteFolder: ProjectFolder = {
   path: '/srv/beta-remote',
 };
 
+type TaskFolder = { id: string; kind: string | null; path: string | null };
+
+function taskFolders(sqlite: Database.Database, projectPrefix: string): TaskFolder[] {
+  return sqlite
+    .prepare(
+      `SELECT tasks.id, workspaces.kind, workspaces.path FROM tasks
+       LEFT JOIN workspaces ON workspaces.id = tasks.workspace_id
+       WHERE tasks.project_id LIKE ? ORDER BY tasks.id`
+    )
+    .all(`${projectPrefix}%`) as TaskFolder[];
+}
+
+// Beta tasks recorded a branch but no folder: a task without its own branch works in the
+// project folder, the others get a worktree row the app has yet to locate.
+const betaTaskFolders: TaskFolder[] = [
+  { id: 'beta-clone-task', kind: 'worktree', path: null },
+  { id: 'beta-local-direct', kind: 'repository', path: '/home/robin/beta-local' },
+  { id: 'beta-local-task', kind: 'worktree', path: null },
+  { id: 'beta-remote-task', kind: 'worktree', path: null },
+  { id: 'beta-shared-task', kind: 'worktree', path: null },
+];
+
 function ids(sqlite: Database.Database, table: string): string[] {
   return sqlite.prepare(`SELECT id FROM ${table} ORDER BY id`).pluck().all() as string[];
 }
@@ -282,13 +304,7 @@ describe('importing the v1 beta database', () => {
         betaRemoteFolder,
         localFolder('beta-shared', SHARED_PATH),
       ]);
-      expect(ids(fixture.sqlite, 'tasks')).toEqual([
-        'beta-clone-task',
-        'beta-local-direct',
-        'beta-local-task',
-        'beta-remote-task',
-        'beta-shared-task',
-      ]);
+      expect(taskFolders(fixture.sqlite, 'beta-')).toEqual(betaTaskFolders);
       expect(
         fixture.sqlite
           .prepare(
@@ -342,21 +358,24 @@ describe('importing the v1 beta database', () => {
 
       await importLegacy({ sources: ['v1-beta'] });
 
-      // Migration 0032 stamps the repository rows it creates with the current time.
-      const columns: Record<string, string> = {
-        ssh_connections: '*',
-        workspaces: 'id, type, kind, location, ssh_connection_id, parent_id, path, config',
-        projects: '*',
-        project_remotes: '*',
-        tasks: '*',
-        conversations: '*',
-        terminals: '*',
-      };
+      // Migration 0032 stamps the repository rows it creates with the current time, and the
+      // import binds each task to a workspace, which the upgrade leaves unset.
+      const queries = [
+        'SELECT * FROM ssh_connections ORDER BY id',
+        `SELECT id, type, kind, location, ssh_connection_id, parent_id, path, config
+         FROM workspaces WHERE kind = 'repository' ORDER BY id`,
+        'SELECT * FROM projects ORDER BY id',
+        'SELECT * FROM project_remotes ORDER BY project_id, remote_name',
+        `SELECT id, project_id, name, status, source_branch, task_branch, linked_issue,
+                archived_at, created_at, updated_at, last_interacted_at, status_changed_at,
+                is_pinned, type, automation_run_id, deleted_at
+         FROM tasks ORDER BY id`,
+        'SELECT * FROM conversations ORDER BY id',
+        'SELECT * FROM terminals ORDER BY id',
+      ];
       try {
-        for (const [table, selection] of Object.entries(columns)) {
-          const rows = (sqlite: Database.Database) =>
-            sqlite.prepare(`SELECT ${selection} FROM ${table} ORDER BY 1, 2`).all();
-          expect(rows(fixture.sqlite), table).toEqual(rows(upgraded));
+        for (const query of queries) {
+          expect(fixture.sqlite.prepare(query).all(), query).toEqual(upgraded.prepare(query).all());
         }
       } finally {
         upgraded.close();
@@ -420,28 +439,10 @@ describe('importing the v1 beta database', () => {
         localFolder('beta-shared', SHARED_PATH),
         localFolder('v0-only', '/home/robin/v0-only'),
       ]);
-      expect(ids(fixture.sqlite, 'tasks')).toEqual([
-        'beta-clone-task',
-        'beta-local-direct',
-        'beta-local-task',
-        'beta-remote-task',
-        'beta-shared-task',
-        'v0-only-task',
+      expect(taskFolders(fixture.sqlite, 'beta-')).toEqual(betaTaskFolders);
+      expect(taskFolders(fixture.sqlite, 'v0-')).toEqual([
+        { id: 'v0-only-task', kind: 'worktree', path: '/home/robin/worktrees/v0-only' },
       ]);
-      // A beta task without its own branch works in the project folder.
-      expect(
-        fixture.sqlite
-          .prepare(
-            `SELECT workspaces.path FROM tasks
-             INNER JOIN workspaces ON workspaces.id = tasks.workspace_id
-             WHERE tasks.id = 'beta-local-direct'`
-          )
-          .pluck()
-          .get()
-      ).toBe('/home/robin/beta-local');
-      expect(
-        fixture.sqlite.prepare('SELECT count(*) FROM tasks WHERE workspace_id IS NULL').pluck().get()
-      ).toBe(0);
       expect(ids(fixture.sqlite, 'terminals')).toEqual([
         'beta-local-terminal',
         'beta-shared-terminal',

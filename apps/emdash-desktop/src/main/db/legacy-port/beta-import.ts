@@ -10,7 +10,6 @@ import {
   quoteIdentifier,
   quoteSqliteString,
   tableExists,
-  withForeignKeysDisabled,
 } from './sqlite-utils';
 
 const COPY_TABLE_ORDER = [
@@ -111,21 +110,4 @@ export function withBetaDatabaseAttached<T>(
   } finally {
     sqlite.exec('DETACH DATABASE beta');
   }
-}
-
-export function importBetaDatabaseIntoDestination(
-  sqlite: Database.Database,
-  betaDatabasePath: string
-): void {
-  withForeignKeysDisabled(sqlite, () => {
-    sqlite.exec(`ATTACH DATABASE ${quoteSqliteString(betaDatabasePath)} AS beta`);
-
-    try {
-      sqlite.transaction(() => {
-        copyAttachedBetaTables(sqlite);
-      })();
-    } finally {
-      sqlite.exec('DETACH DATABASE beta');
-    }
-  });
 }
