@@ -397,7 +397,8 @@ export class PullRequestsRegistration implements Disposable {
         })
       );
     } finally {
-      await this.cancelUnreferenced(previousUrls.filter((url) => !repositoryUrls.includes(url)));
+      const repositoryUrlSet = new Set(repositoryUrls);
+      await this.cancelUnreferenced(previousUrls.filter((url) => !repositoryUrlSet.has(url)));
     }
   }
 
@@ -623,7 +624,10 @@ export class PullRequestsRegistration implements Disposable {
   }
 
   private isReferenced(repositoryUrl: string): boolean {
-    return [...this.projectRepositoryUrls.values()].some((urls) => urls.includes(repositoryUrl));
+    for (const urls of this.projectRepositoryUrls.values()) {
+      if (urls.includes(repositoryUrl)) return true;
+    }
+    return false;
   }
 }
 
