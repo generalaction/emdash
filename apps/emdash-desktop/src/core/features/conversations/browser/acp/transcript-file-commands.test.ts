@@ -28,6 +28,11 @@ describe('classifyTranscriptLink', () => {
     ['README.md:42', 'README.md', 42],
     ['src/app.ts#L42', 'src/app.ts', 42],
     ['src/app.ts#L42C7', 'src/app.ts', 42],
+    ['src/app.ts:42-51', 'src/app.ts', 42],
+    ['README.md:42-51', 'README.md', 42],
+    ['src/app.ts#L42-L51', 'src/app.ts', 42],
+    ['src/app.ts#L42-51', 'src/app.ts', 42],
+    ['src/app.ts#L42C7-L51C3', 'src/app.ts', 42],
   ])('retains the line in the file href %s', (href, path, line) => {
     expect(classifyTranscriptLink(href)).toEqual({ kind: 'workspace-file', path, line });
   });
