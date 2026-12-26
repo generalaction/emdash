@@ -11,7 +11,7 @@ describe('createRipgrepContentSearchArgs', () => {
   it('uses literal case-insensitive JSON search, hard exclusions, and an argument boundary', () => {
     const args = createRipgrepContentSearchArgs(
       {
-        root: hostAbsolutePathFromNative('/workspace'),
+        root: hostAbsolutePathFromNative(path.resolve('/workspace')),
         rootPath: '/workspace',
         searchPath: path.join('/workspace', 'src', 'nested'),
         query: '-needle',
@@ -39,7 +39,7 @@ describe('createRipgrepContentSearchArgs', () => {
     expect(
       createRipgrepContentSearchArgs(
         {
-          root: hostAbsolutePathFromNative('/tmp/workspace'),
+          root: hostAbsolutePathFromNative(path.resolve('/tmp/workspace')),
           rootPath: '/tmp/workspace',
           searchPath: '/tmp/workspace',
           query: 'needle',
@@ -51,7 +51,7 @@ describe('createRipgrepContentSearchArgs', () => {
     expect(() =>
       createRipgrepContentSearchArgs(
         {
-          root: hostAbsolutePathFromNative('/workspace'),
+          root: hostAbsolutePathFromNative(path.resolve('/workspace')),
           rootPath: '/workspace',
           searchPath: '/outside',
           query: 'needle',
@@ -65,7 +65,7 @@ describe('createRipgrepContentSearchArgs', () => {
   it('compiles the supplied domain exclusions instead of maintaining a second list', () => {
     const args = createRipgrepContentSearchArgs(
       {
-        root: hostAbsolutePathFromNative('/workspace'),
+        root: hostAbsolutePathFromNative(path.resolve('/workspace')),
         rootPath: '/workspace',
         searchPath: '/workspace',
         query: 'needle',
