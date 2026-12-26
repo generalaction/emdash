@@ -122,6 +122,10 @@ describe('TuiAgentsRuntime launch contract', () => {
     await expect(
       runtime.resumeSession({ ...input('linux', 'hello'), sessionId: 'provider-session' })
     ).resolves.toEqual(ok({ outcome: 'resumed' }));
+    await runtime.stopSession('conversation-1');
+    await expect(runtime.resumeSession(input('linux', 'hello'))).resolves.toEqual(
+      ok({ outcome: 'fresh-fallback' })
+    );
     await runtime.dispose();
   });
 
