@@ -57,10 +57,11 @@ export function formatServerAddress(url: string): string {
   }
 }
 
-function formatServerTitle(url: string): string {
+export function formatServerTitle(url: string): string {
   const address = formatServerAddress(url);
   if (address.startsWith('localhost:')) return `Port ${address.slice('localhost:'.length)}`;
   if (address.startsWith('127.0.0.1:')) return `Port ${address.slice('127.0.0.1:'.length)}`;
+  if (address.startsWith('[::1]:')) return `Port ${address.slice('[::1]:'.length)}`;
   return address;
 }
 
@@ -70,7 +71,7 @@ function isLocalUrl(url: string): boolean {
     return (
       parsed.hostname === 'localhost' ||
       parsed.hostname === '127.0.0.1' ||
-      parsed.hostname === '::1' ||
+      parsed.hostname === '[::1]' ||
       parsed.hostname.endsWith('.localhost')
     );
   } catch {
