@@ -30,9 +30,11 @@ function uriFor(path: string, host: HostRef = LOCAL_HOST_REF): ResourceUri {
 describe('editorBufferDatabasePath', () => {
   it('keeps the buffer store beside and scoped to the app database', () => {
     expect(editorBufferDatabasePath('/tmp/emdash-scratch.db')).toBe(
-      '/tmp/emdash-scratch-editor-buffers.db'
+      join('/tmp', 'emdash-scratch-editor-buffers.db')
     );
-    expect(editorBufferDatabasePath('/tmp/scratch')).toBe('/tmp/scratch-editor-buffers.db');
+    expect(editorBufferDatabasePath('/tmp/scratch')).toBe(
+      join('/tmp', 'scratch-editor-buffers.db')
+    );
   });
 });
 
