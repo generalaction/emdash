@@ -579,6 +579,7 @@ export class ConversationHandle {
   /**
    * Takes back `commitInitialQueue` for a start that ended before sending anything, so the next
    * start sends the first prompts. A lost session already returned them to the composer.
+   * Only a stopped start gets here, so the intent is written suspended.
    */
   async restoreInitialQueue(record: SessionRecord, unstarted: boolean): Promise<void> {
     if (!this.isEpochCurrent(record.epoch) || !this.initialQueueConsumed) return;
@@ -586,7 +587,7 @@ export class ConversationHandle {
     this.initialQueueConsumed = false;
     this.unstarted = unstarted;
     for (let attempt = 0; attempt < PROMPTS_WRITE_ATTEMPTS; attempt += 1) {
-      if ((await this.deps.saveIntent()).success) return;
+      if ((await this.deps.saveIntent('user')).success) return;
     }
   }
 

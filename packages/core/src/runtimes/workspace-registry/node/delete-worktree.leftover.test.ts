@@ -7,6 +7,7 @@ import {
   executeDeleteWorktree,
   isCreatedByRegistry,
   leftoverRemovalRefusal,
+  replacedWorktreeRefusal,
   type DeleteWorktreeExecution,
 } from './delete-worktree';
 import { createRegistryGitContext } from './git-context';
@@ -159,6 +160,39 @@ describe('deleting a worktree left behind by a failed removal', () => {
       expect(await exists(worktree)).toBe(true);
     }
   );
+});
+
+describe('a record without an admin name whose path leads through a link', () => {
+  async function linkedPool() {
+    git(repo, 'worktree', 'add', '-b', 'branch-wt', path.join(root, 'pool', 'wt'), 'main');
+    git(repo, 'worktree', 'add', '-b', 'sibling', path.join(root, 'other', 'wt'), 'main');
+    return path.join(root, 'pool', 'wt');
+  }
+
+  it('refuses a sibling reached through a replaced parent directory', async () => {
+    const worktree = await linkedPool();
+    await fs.rm(path.join(root, 'pool'), { recursive: true });
+    await fs.symlink(path.join(root, 'other'), path.join(root, 'pool'), 'junction');
+
+    expect(
+      await executeDeleteWorktree(execution(worktree, { createdBranch: 'branch-wt' }))
+    ).toMatchObject({ status: 'failed', class: 'terminal' });
+    expect(await exists(path.join(root, 'other', 'wt', 'README.md'))).toBe(true);
+  });
+
+  it('removes its own worktree through a linked parent, by recorded path or created branch', async () => {
+    const worktree = await linkedPool();
+    await fs.rename(path.join(root, 'pool'), path.join(root, 'moved'));
+    await fs.symlink(path.join(root, 'moved'), path.join(root, 'pool'), 'junction');
+    expect(await replacedWorktreeRefusal(execution(worktree))).toBeNull();
+
+    git(repo, 'worktree', 'repair', path.join(root, 'moved', 'wt'));
+    expect(await replacedWorktreeRefusal(execution(worktree))).toContain('a link');
+    expect(
+      await executeDeleteWorktree(execution(worktree, { createdBranch: 'branch-wt' }))
+    ).toEqual({ status: 'succeeded' });
+    expect(await exists(path.join(root, 'moved', 'wt'))).toBe(false);
+  });
 });
 
 describe('leftover refusals', () => {

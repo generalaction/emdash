@@ -586,6 +586,7 @@ export class WorkspaceRegistryRuntime {
         git: this.gitContext,
         worktreePath: current.path,
         gitAdminName: current.gitAdminName,
+        createdBranch: current.creation?.branch,
       });
       if (replaced !== null) {
         return err(
@@ -607,6 +608,7 @@ export class WorkspaceRegistryRuntime {
           : null,
         createdByRegistry: isCreatedByRegistry(current),
         gitAdminName: current.gitAdminName,
+        createdBranch: current.creation?.branch,
         otherWorkspacePaths: this.store
           .list()
           .flatMap((other) => (other.id === current.id ? [] : [other.path])),

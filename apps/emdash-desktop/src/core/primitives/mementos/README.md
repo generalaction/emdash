@@ -348,7 +348,7 @@ is logged without preventing the mementos worker from starting.
 
 ## Failed loads
 
-When a stored value cannot be read, the client tries again for about two seconds and then lets the
+When a stored value cannot be read, the client tries again for a few seconds and then lets the
 UI continue with the default. That handle never saves over the value it could not show: `flush()`
 rejects until the store confirms that nothing is stored. Reopening the subject loads it again.
 

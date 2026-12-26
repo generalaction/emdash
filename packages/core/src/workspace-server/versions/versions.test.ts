@@ -70,11 +70,11 @@ describe('negotiateProtocol', () => {
   describe('uses PROTOCOL_VERSION default for serverProtocolVersion', () => {
     it('accepts the current protocol version without a second argument', () => {
       const result = negotiateProtocol(PROTOCOL_VERSION);
-      expect(result).toEqual({ compatible: true, agreedVersion: '13.7.0', agreedMinor: 7 });
+      expect(result).toEqual({ compatible: true, agreedVersion: '13.8.0', agreedMinor: 8 });
     });
 
     it('rejects the previous protocol major with upgrade-client', () => {
-      expect(PROTOCOL_VERSION).toBe('13.7.0');
+      expect(PROTOCOL_VERSION).toBe('13.8.0');
       expect(negotiateProtocol('12.4.0')).toEqual({
         compatible: false,
         action: 'upgrade-client',

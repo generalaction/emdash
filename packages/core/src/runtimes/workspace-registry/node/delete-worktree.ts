@@ -20,6 +20,8 @@ export type DeleteWorktreeExecution = {
   createdByRegistry: boolean;
   /** The record's git admin name, when the registry has observed it. */
   gitAdminName?: string | null;
+  /** The branch the registry created the worktree with, when it did. */
+  createdBranch?: string | null;
   /** Every other registered workspace path, and the other repositories, on this host. */
   otherWorkspacePaths?: readonly string[];
   otherRepositoryPaths?: readonly string[];
@@ -54,18 +56,26 @@ export type DeleteWorktreeExecutionResult =
  * Why the worktree now at a record's path must not be treated as that record's, or null when it
  * may be. A path that came to pass through a link can lead to a sibling worktree, which the
  * repository check accepts; the admin name git keeps for each worktree tells the two apart.
+ * A record that never learned its admin name is matched by the path git recorded for the
+ * worktree, or by the created branch still checked out there.
  * Checked before the teardown script runs there as well as before the removal.
  */
 export async function replacedWorktreeRefusal(
-  execution: Pick<DeleteWorktreeExecution, 'git' | 'worktreePath' | 'gitAdminName'>
+  execution: Pick<
+    DeleteWorktreeExecution,
+    'git' | 'worktreePath' | 'gitAdminName' | 'createdBranch'
+  >
 ): Promise<string | null> {
   const target = execution.worktreePath;
   const real = await realpathSafe(target);
   if (nativePathIdentityKey(real) === nativePathIdentityKey(target)) return null;
+  const found = await worktreeAt(execution.git, target);
   const same =
-    execution.gitAdminName != null
-      ? (await adminNameAt(execution.git, target)) === execution.gitAdminName
-      : !(await fs.lstat(target)).isSymbolicLink();
+    found !== null &&
+    (execution.gitAdminName != null
+      ? found.adminName === execution.gitAdminName
+      : nativePathIdentityKey(found.recordedPath) === nativePathIdentityKey(target) ||
+        (execution.createdBranch != null && found.branch === execution.createdBranch));
   if (same) return null;
   return (
     `Refusing to remove ${target}: it now leads through a link to ${real}, which is not the ` +
@@ -73,12 +83,22 @@ export async function replacedWorktreeRefusal(
   );
 }
 
-async function adminNameAt(git: RegistryGitContext, target: string): Promise<string | null> {
+async function worktreeAt(
+  git: RegistryGitContext,
+  target: string
+): Promise<{ adminName: string; recordedPath: string; branch: string } | null> {
   try {
-    const { stdout } = await git
-      .exec(target)
-      .exec(['rev-parse', '--path-format=absolute', '--git-dir']);
-    return path.basename(stdout.trim());
+    const exec = git.exec(target);
+    const adminDir = (
+      await exec.exec(['rev-parse', '--path-format=absolute', '--git-dir'])
+    ).stdout.trim();
+    // Names the worktree's .git file; relative to the admin entry with worktree.useRelativePaths.
+    const dotGit = (await fs.readFile(path.join(adminDir, 'gitdir'), 'utf8')).trim();
+    return {
+      adminName: path.basename(adminDir),
+      recordedPath: path.dirname(path.resolve(adminDir, dotGit)),
+      branch: (await exec.exec(['branch', '--show-current'])).stdout.trim(),
+    };
   } catch {
     return null;
   }

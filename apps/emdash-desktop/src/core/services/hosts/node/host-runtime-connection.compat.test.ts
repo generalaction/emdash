@@ -384,3 +384,53 @@ it('refuses calls that would run team commands on 13.6 and leaves everything els
     await scope.dispose();
   }
 });
+
+it.each([
+  { version: '13.7.0', sent: { workspaceId: 'w', deleteBranch: false } },
+  { version: '13.8.0', sent: { workspaceId: 'w', deleteBranch: true, branch: 'task/a' } },
+])('asks a $version Host to delete a branch only if it picks the right one', async (peer) => {
+  const scope = createScope();
+  const received = vi.fn();
+  const contract = defineContract({
+    initialize: workspaceWireContract.initialize,
+    workspaceRegistry: defineContract({
+      deleteWorktree: workspaceWireContract.workspaceRegistry.deleteWorktree,
+    }),
+  });
+  const connection = new HostRuntimeConnection({
+    ...connectionOptions,
+    scope,
+    open: async () => {
+      const { left, right } = memoryTransportPair();
+      scope.add(
+        serve(
+          right,
+          createController(contract, {
+            initialize: initializeAs(peer.version),
+            workspaceRegistry: {
+              deleteWorktree: (input) => {
+                received(input);
+                return ok(undefined);
+              },
+            },
+          })
+        )
+      );
+      return left;
+    },
+  });
+  try {
+    await connection.establish(
+      { kind: 'ssh', sshConnectionId: 'test', socketPath: '/test' },
+      scope.signal
+    );
+    await connection.client.workspaceRegistry.deleteWorktree({
+      workspaceId: 'w',
+      deleteBranch: true,
+      branch: 'task/a',
+    });
+    expect(received).toHaveBeenCalledExactlyOnceWith(peer.sent);
+  } finally {
+    await scope.dispose();
+  }
+});

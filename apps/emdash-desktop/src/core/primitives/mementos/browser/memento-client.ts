@@ -1,5 +1,5 @@
 import { createScope, type Scope } from '@emdash/shared/concurrency';
-import { systemClock } from '@emdash/shared/scheduling';
+import { runWithTimeout, systemClock } from '@emdash/shared/scheduling';
 import type { ContractClient } from '@emdash/wire/rpc';
 import {
   observe,
@@ -54,6 +54,8 @@ type MementoUpdater<TValue> = TValue | ((current: TValue) => TValue);
 
 /** Waits before reading a stored value again after a failed load. */
 const LOAD_RETRY_DELAYS_MS = [100, 400, 1_500];
+/** Wire keeps retrying while the store is gone; nobody may wait for that. */
+const RELOAD_TIMEOUT_MS = 1_000;
 
 export interface MementoHandle<TValue> {
   readonly value: TValue;
@@ -341,7 +343,10 @@ class PersistentMementoModel {
 
   /** Reads the stored row again; it stays unloaded when that fails. */
   async reload(): Promise<void> {
-    await this.member.states.value.refresh().catch(() => {});
+    await runWithTimeout(() => this.member.states.value.refresh(), {
+      timeoutMs: RELOAD_TIMEOUT_MS,
+      signal: this.scope.signal,
+    }).catch(() => {});
     if (!this.scope.disposed) this.syncFromView();
   }
 

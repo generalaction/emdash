@@ -341,7 +341,8 @@ Minors in protocol 13, and what each introduced:
   same host's registry already gated.
 - **13.8** adds optional `branch` to `workspaceRegistry.deleteWorktree`: the branch the desktop
   created the worktree with, for records that do not store it. A 13.8 server deletes only the branch
-  the worktree was created with; older servers ignore the field and delete whichever is checked out.
+  the worktree was created with. Older servers delete whichever is checked out, so against them the
+  desktop removes the worktree and keeps every branch.
 
 A server below 13.3 ignores the optional environment fields and cannot serve the two 13.3
 procedures; against it the Settings → MCP list fails to load. The first release with protocol 13

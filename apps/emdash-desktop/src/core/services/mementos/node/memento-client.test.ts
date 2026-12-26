@@ -196,6 +196,20 @@ describe('MementoClient', () => {
       expect(JSON.parse(setup.persistence.snapshot()[0]!.data)).toEqual(change);
     });
 
+    it('becomes ready, and refuses to save, when the store is gone after the failure', async () => {
+      const setup = await createSetup(cleanups);
+      const reads = await failReads(setup);
+      const handle = setup.client.subject(subject).handle(drawerMemento);
+      await waitFor(() => reads.mock.calls.length > 0);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await setup.wire.dispose();
+
+      await handle.ready;
+      handle.update(change);
+      await expect(handle.flush()).rejects.toThrow('was not saved');
+      await expect(handle.dispose()).rejects.toThrow('was not saved');
+    }, 15_000);
+
     it('saves once the store confirms that nothing is stored', async () => {
       const setup = await createSetup(cleanups);
       const reads = await failReads(setup);
