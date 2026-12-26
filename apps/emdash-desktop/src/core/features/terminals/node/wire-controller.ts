@@ -5,6 +5,8 @@ import type {
   TerminalShellAvailability,
   TerminalShellId,
 } from '@emdash/core/primitives/terminal-shell/api';
+import { terminalSessionIdentity } from '@emdash/core/runtimes/terminals/api';
+import { workspaceLabel } from '@emdash/core/services/pty/api';
 import { err, ok, type Result } from '@emdash/shared';
 import type { Logger } from '@emdash/shared/logger';
 import { type LiveSource } from '@emdash/wire/rpc';
@@ -226,13 +228,9 @@ async function deleteTerminal(
     );
 
   if (workspaceId) {
-    await withTerminalRuntime(
-      options,
-      {
-        workspaceId,
-        terminalId: makePtySessionId(projectId, taskId, terminalId),
-      },
-      (client, key) => client.kill({ key })
+    const sessionId = makePtySessionId(projectId, taskId, terminalId);
+    await withWorkspaceRuntime(options, workspaceId, (client, identity) =>
+      endTerminalSession(client.terminals, toTerminalKey(identity, sessionId), identity.path)
     ).catch(() => {});
   }
 
@@ -242,6 +240,25 @@ async function deleteTerminal(
     task_id: taskId,
   });
   return ok(undefined);
+}
+
+/**
+ * Ends a terminal whose row is gone. The runtime only knows the terminals it has started in this
+ * run; one from before a restart can still have its tmux session, which nothing would reach
+ * again. That session is ended by the identity stored on it: the workspace-qualified one, or the
+ * bare id of an older terminal. Both name this terminal alone.
+ */
+async function endTerminalSession(
+  client: HostRuntimesClient['terminals'],
+  key: TerminalKey,
+  workspacePath: string
+): Promise<Result<void, TerminalError>> {
+  const killed = await client.kill({ key });
+  if (killed.success) return killed;
+  return client.killTmuxSessions({
+    sessionIdentities: [terminalSessionIdentity(key), key.id],
+    workspaceLabel: workspaceLabel(workspacePath),
+  });
 }
 
 async function renameTerminal(
