@@ -5,6 +5,7 @@ import { observer } from 'mobx-react-lite';
 import type * as monaco from 'monaco-editor';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ContentStatus } from '@core/features/editor/api/browser/open-file-store/open-file-store';
+import { decodeMarkdownResourcePath } from '@core/features/editor/api/browser/renderers/markdown-resource-path';
 import { resolveWorkspaceResourcePath } from '@core/features/editor/api/browser/renderers/workspace-resource-path';
 import { createWorkspaceResourceReader } from '@core/features/editor/api/browser/renderers/workspace-resource-read';
 import {
@@ -175,7 +176,7 @@ export const DiffContentPreview = observer(function DiffContentPreview({
     const target = resolveWorkspaceResourcePath({
       workspacePath,
       containingFilePath,
-      resourcePath: href,
+      resourcePath: decodeMarkdownResourcePath(href),
     });
     if (!target) return false;
     pane.open('file', { path: target }, { preview: false });
@@ -210,7 +211,7 @@ export const DiffContentPreview = observer(function DiffContentPreview({
     const imagePath = resolveWorkspaceResourcePath({
       workspacePath,
       containingFilePath,
-      resourcePath: src,
+      resourcePath: decodeMarkdownResourcePath(src),
     });
     return imagePath ? reader.readImage(imagePath) : null;
   };
