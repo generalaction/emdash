@@ -21,7 +21,13 @@ import {
 import { WorkspaceRegistryRuntime } from '#runtimes/workspace-registry/node/runtime';
 import { approveCurrentTeamConfig } from '#runtimes/workspace-registry/node/team-config-test-support';
 import { LocalAttachmentStore } from '#services/attachments/node/local-attachment-store';
-import { git, makeRepo, readRecords, TEST_USER_ENV } from '../registry-test-support';
+import {
+  git,
+  makeRepo,
+  readRecords,
+  readScriptOutput,
+  TEST_USER_ENV,
+} from '../registry-test-support';
 import { createWorkspaceRegistryController } from './controller';
 
 // Contract-seam tests for deleteWorktree (ADR 0005): one call that deactivates
@@ -105,7 +111,7 @@ describe('workspace registry deleteWorktree', () => {
     expect(deleted).toEqual({ success: true, data: undefined });
 
     expect(killedPaths).toContain(worktree.path);
-    await expect(fs.readFile(path.join(root, 'teardown-log'), 'utf8')).resolves.toBe('teardown\n');
+    await expect(readScriptOutput(path.join(root, 'teardown-log'))).resolves.toBe('teardown\n');
     await expect(fs.stat(worktree.path)).rejects.toThrow();
     expect(git(repoPath, 'worktree', 'list')).not.toContain('active');
     expect((await listRecords())['wt-active']).toBeUndefined();
@@ -325,9 +331,7 @@ describe('workspace registry deleteWorktree', () => {
         expect((await wire.client.deactivateWorkspace({ workspaceId: 'wt-cold' })).success).toBe(
           true
         );
-        await expect(fs.readFile(path.join(root, 'teardown-log'), 'utf8')).resolves.toBe(
-          'teardown\n'
-        );
+        await expect(readScriptOutput(path.join(root, 'teardown-log'))).resolves.toBe('teardown\n');
         rebuildRuntime();
       }
       expect(
@@ -337,9 +341,7 @@ describe('workspace registry deleteWorktree', () => {
         data: undefined,
       });
       await expect(fs.stat(worktree.path)).rejects.toThrow();
-      await expect(fs.readFile(path.join(root, 'teardown-log'), 'utf8')).resolves.toBe(
-        'teardown\n'
-      );
+      await expect(readScriptOutput(path.join(root, 'teardown-log'))).resolves.toBe('teardown\n');
     }
   );
 
@@ -347,7 +349,7 @@ describe('workspace registry deleteWorktree', () => {
     const repoPath = await makeRepo(root, 'repo');
     await fs.writeFile(
       path.join(repoPath, '.emdash.json'),
-      JSON.stringify({ scripts: { teardown: 'echo attempted >> ../teardown-log; exit 9' } })
+      JSON.stringify({ scripts: { teardown: 'echo attempted >> ../teardown-log && exit 9' } })
     );
     await wire.client.createWorkspace({ workspaceId: 'ws-repo', path: repoPath });
     await approveCurrentTeamConfig(wire.client, 'ws-repo');
@@ -365,7 +367,7 @@ describe('workspace registry deleteWorktree', () => {
     expect(
       (await wire.client.deleteWorktree({ workspaceId: worktree.id, deleteBranch: false })).success
     ).toBe(true);
-    await expect(fs.readFile(path.join(root, 'teardown-log'), 'utf8')).resolves.toBe('attempted\n');
+    await expect(readScriptOutput(path.join(root, 'teardown-log'))).resolves.toBe('attempted\n');
   });
 
   it('removes an already vanished worktree without trying to run a script there', async () => {
@@ -466,7 +468,7 @@ describe('workspace registry deleteWorktree', () => {
     const repoPath = await makeRepo(root, 'repo');
     await fs.writeFile(
       path.join(repoPath, '.emdash.json'),
-      JSON.stringify({ scripts: { teardown: 'echo torn down >&2; exit 9' } })
+      JSON.stringify({ scripts: { teardown: 'echo torn down >&2 && exit 9' } })
     );
     await wire.client.createWorkspace({ workspaceId: 'ws-repo', path: repoPath });
     await approveCurrentTeamConfig(wire.client, 'ws-repo');
@@ -538,7 +540,7 @@ describe('workspace registry deleteWorktree', () => {
     expect(deleted).toEqual({ success: true, data: undefined });
 
     expect(killedPaths).toContain(repoPath);
-    await expect(fs.readFile(path.join(root, 'repo-teardown-log'), 'utf8')).resolves.toBe(
+    await expect(readScriptOutput(path.join(root, 'repo-teardown-log'))).resolves.toBe(
       'teardown\n'
     );
     // Unregister never touches the artifact.

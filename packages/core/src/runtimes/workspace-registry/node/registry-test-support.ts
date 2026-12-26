@@ -41,6 +41,24 @@ export async function exists(filePath: string): Promise<boolean> {
   );
 }
 
+/** Script output, without the spaces and carriage return that `echo` leaves in `cmd`. */
+export async function readScriptOutput(filePath: string): Promise<string> {
+  return (await fs.readFile(filePath, 'utf8')).replace(/ *\r\n/g, '\n');
+}
+
+/**
+ * A script command, valid in `sh` and `cmd`, that ends once `file` exists in its directory. It
+ * fails after 30 seconds, so a failed test leaves no process behind.
+ */
+export function waitForFileCommand(file: string): string {
+  return `node -e "setTimeout(process.exit, 30000, 1); setInterval(() => require('fs').existsSync('${file}') && process.exit(), 20)"`;
+}
+
+/** A shell setup, valid in the shell scripts run in, that sets one variable. */
+export function exportCommand(name: string, value: string): string {
+  return process.platform === 'win32' ? `set "${name}=${value}"` : `export ${name}=${value}`;
+}
+
 export async function eventually(
   assertion: () => void | Promise<void>,
   timeoutMs = 10_000
