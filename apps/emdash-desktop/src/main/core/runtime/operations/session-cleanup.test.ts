@@ -1,4 +1,9 @@
-import { formatHostRef, hostRef, type HostRef } from '@emdash/core/primitives/host/api';
+import {
+  formatHostRef,
+  hostRef,
+  LOCAL_HOST_REF,
+  type HostRef,
+} from '@emdash/core/primitives/host/api';
 import {
   isRuntimeResolveError,
   runtimeHostUnavailable,
@@ -33,6 +38,7 @@ describe('session cleanup runtime routing', () => {
     const remoteAcpTerminate = vi.fn(async () => ({ success: true as const }));
     const remoteTuiDelete = vi.fn(async () => ({ success: true as const }));
     const remoteTerminalKill = vi.fn(async () => ({ success: true as const }));
+    const remoteKillTmux = vi.fn(async () => ({ success: true as const }));
     const getAcpRuntimeClient = vi.fn(async (host: ReturnType<typeof hostRef>) => {
       expect(host).toEqual(hostRef('remote', 'conn1'));
       return { terminate: remoteAcpTerminate } as never;
@@ -43,7 +49,7 @@ describe('session cleanup runtime routing', () => {
     });
     const getTerminalsRuntimeClient = vi.fn(async (host: ReturnType<typeof hostRef>) => {
       expect(host).toEqual(hostRef('remote', 'conn1'));
-      return { kill: remoteTerminalKill } as never;
+      return { kill: remoteTerminalKill, killTmuxSessions: remoteKillTmux } as never;
     });
     const dependencies = {
       getAcpRuntimeClient,
@@ -65,6 +71,7 @@ describe('session cleanup runtime routing', () => {
     expect(remoteAcpTerminate).toHaveBeenCalledWith({ conversationId: 'conversation-1' });
     expect(remoteTuiDelete).toHaveBeenCalledWith({ conversationId: 'conversation-2' });
     expect(remoteTerminalKill).toHaveBeenCalledOnce();
+    expect(remoteKillTmux).toHaveBeenCalledOnce();
   });
 });
 
@@ -128,7 +135,12 @@ const allCalls = [
   'tui:tui-2',
   'terminal:terminal-1',
   'terminal:terminal-2',
-  'tmux:project-1:task-1:terminal-1,project-1:task-1:tui-1',
+  `tmux:${[
+    'project-1:task-1:terminal-1',
+    'project-1:task-1:tui-1',
+    'v1\0remote:conn1\0posix:/workspace/task:terminal-1',
+    'v1\0remote:conn1\0posix:/workspace/task:terminal-2',
+  ].join(',')}`,
 ];
 
 describe('session cleanup on a host that answers', () => {
@@ -246,6 +258,53 @@ describe('session cleanup on a host that answers', () => {
 
     await expect(killing).rejects.toSatisfy(isRuntimeResolveError);
     await expect(killing).rejects.toThrow('SSH host is offline');
+  });
+});
+
+describe('tmux sessions of terminals the runtime has not started', () => {
+  const legacy = 'project-1:task-1:terminal-1';
+  const agent = 'project-1:task-1:tui-1';
+  const terminalTargets: LifecycleSessionTargets = {
+    acpConversationIds: [],
+    tuiConversationIds: [],
+    terminalSessionIds: [legacy],
+    tmuxSessionIdentities: [legacy, agent],
+  };
+
+  async function killTmuxInput(hostReference: HostRef, scope: { workspacePath?: string }) {
+    const killTmuxSessions = vi.fn(async (_input: unknown) => ok);
+    const dependencies = {
+      getTerminalsRuntimeClient: async () => ({
+        kill: async () => ({ success: false, error: { type: 'not-found', message: 'gone' } }),
+        killTmuxSessions,
+      }),
+    } as unknown as SessionCleanupDependencies;
+    await killLifecycleTerminalSessions(
+      dependencies,
+      { ...operation, hostRef: formatHostRef(hostReference) },
+      scope,
+      terminalTargets
+    );
+    expect(killTmuxSessions).toHaveBeenCalledOnce();
+    return killTmuxSessions.mock.calls[0]![0];
+  }
+
+  it.each([
+    ['local', LOCAL_HOST_REF, 'local:local'],
+    ['SSH', hostRef('remote', 'conn1'), 'remote:conn1'],
+  ])('asks a %s host for their workspace-qualified identity', async (_name, host, key) => {
+    await expect(killTmuxInput(host, { workspacePath: '/workspace/task' })).resolves.toEqual({
+      // Agents and older terminals are known by the bare id; only terminals are qualified.
+      sessionIdentities: [legacy, agent, `v1\0${key}\0posix:/workspace/task:${legacy}`],
+      workspaceLabel: 'task',
+    });
+  });
+
+  it('asks for the bare ids alone when the workspace is not known', async () => {
+    await expect(killTmuxInput(LOCAL_HOST_REF, {})).resolves.toEqual({
+      sessionIdentities: [legacy, agent],
+      workspaceLabel: undefined,
+    });
   });
 });
 

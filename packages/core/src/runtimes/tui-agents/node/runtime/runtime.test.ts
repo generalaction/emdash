@@ -30,7 +30,7 @@ import {
   type LeakCheckContainer,
 } from '#services/session-lifecycle/node/testing';
 import type { PromptSpillResult } from './prompt-spill';
-import { TuiAgentsRuntime } from './runtime';
+import { TMUX_LAUNCH_TIMEOUT_MS, TuiAgentsRuntime } from './runtime';
 
 function createRuntime(
   options: {
@@ -132,6 +132,199 @@ function startInput(overrides: Partial<TuiAgentStartInput> = {}): TuiAgentStartI
   };
 }
 
+/** Holds the first spawn open until `release` resolves; later spawns resolve at once. */
+function holdFirstSpawn(spawner: FakePtySpawner) {
+  const release = deferred<void>();
+  const entered = deferred<void>();
+  const original = spawner.spawn.bind(spawner);
+  let calls = 0;
+  (spawner as PtySpawner).spawn = async (spec) => {
+    calls += 1;
+    if (calls > 1) return original(spec);
+    entered.resolve();
+    await release.promise;
+    return original(spec);
+  };
+  return { release, entered };
+}
+
+/** A tmux server reduced to the sessions it holds; `exec` answers list and kill commands. */
+function fakeTmuxServer() {
+  const sessions = new Set<string>();
+  const killed: string[] = [];
+  let lists = 0;
+  const exec = vi.fn(async (_command: string, args?: string[]) => {
+    if (args?.[0] === 'list-sessions') {
+      lists += 1;
+      return { stdout: [...sessions].map((name) => `${name}\t42\t\n`).join(''), stderr: '' };
+    }
+    if (args?.[0] === 'kill-session') {
+      const name = String(args[2]).slice(1);
+      if (!sessions.delete(name)) throw new Error(`can't find session: ${name}`);
+      killed.push(name);
+    }
+    return { stdout: '', stderr: '' };
+  });
+  return { exec, sessions, killed, listCount: () => lists };
+}
+
+describe('TuiAgentsRuntime ending a session whose tmux client is starting', () => {
+  const identity = 'project:task:conversation-1';
+  const sessionName = makeTmuxSessionName(identity, 'workspace');
+  const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+  function tmuxRuntime(options: Parameters<typeof createRuntime>[0] = {}) {
+    const tmux = fakeTmuxServer();
+    const warn = vi.fn();
+    const created = createRuntime({
+      ...options,
+      exec: { exec: tmux.exec },
+      logger: { ...noopLogger, warn },
+    });
+    const start = () => created.runtime.startSession(startInput({ tmux: { identity } }));
+    return { ...created, tmux, warn, start };
+  }
+
+  const endings = [
+    ['delete', (runtime: TuiAgentsRuntime) => runtime.deleteSession('conversation-1')],
+    ['kill', (runtime: TuiAgentsRuntime) => runtime.killSession('conversation-1')],
+    ['stop', (runtime: TuiAgentsRuntime) => runtime.stopSession('conversation-1')],
+    [
+      'workspace deactivation',
+      (runtime: TuiAgentsRuntime) =>
+        runtime.deactivateSession('conversation-1', 'workspace-deactivated'),
+    ],
+  ] as const;
+
+  it.each(endings)('waits for the client to attach on a %s', async (_name, end) => {
+    const { runtime, spawner, tmux, start } = tmuxRuntime();
+    await start();
+    const client = spawner.processes[0]!;
+
+    // The launcher has not created the session yet: looking for it now finds nothing.
+    const ending = end(runtime);
+    await turn();
+    expect(tmux.listCount()).toBe(1);
+    expect(client.killCount).toBe(0);
+
+    tmux.sessions.add(sessionName);
+    client.emitData('attached');
+
+    await expect(ending).resolves.toEqual(ok(undefined));
+    await vi.waitFor(() => expect(tmux.killed).toEqual([sessionName]));
+    expect(client.killCount).toBe(1);
+    await runtime.deleteSession('conversation-1');
+    expectNoSessionResidue('conversation-1', leakContainers(runtime));
+    await runtime.dispose();
+  });
+
+  it.each(endings)('ends the session of a client still being spawned on a %s', async (_n, end) => {
+    const { runtime, spawner, tmux, start } = tmuxRuntime();
+    const spawn = holdFirstSpawn(spawner);
+    const starting = start();
+    await spawn.entered.promise;
+
+    const ending = end(runtime);
+    await turn();
+    spawn.release.resolve();
+    await vi.waitFor(() => expect(spawner.processes).toHaveLength(1));
+    await turn();
+    const client = spawner.processes[0]!;
+    expect(client.killCount).toBe(0);
+    tmux.sessions.add(sessionName);
+    client.emitData('attached');
+
+    await expect(starting).resolves.toMatchObject({ success: false });
+    await expect(ending).resolves.toEqual(ok(undefined));
+    await vi.waitFor(() => expect(tmux.killed).toEqual([sessionName]));
+    expect(client.killCount).toBe(1);
+    await runtime.dispose();
+  });
+
+  it('ends the session of a client that exited before it attached', async () => {
+    const { runtime, spawner, tmux, start } = tmuxRuntime();
+    await start();
+
+    const deleting = runtime.deleteSession('conversation-1');
+    tmux.sessions.add(sessionName);
+    spawner.processes[0]!.emitExit({ exitCode: 1, signal: null });
+
+    await deleting;
+    expect(tmux.killed).toEqual([sessionName]);
+    await runtime.dispose();
+  });
+
+  it('stops waiting for a client that never attaches', async () => {
+    const clock = createManualClock(0);
+    const { runtime, spawner, tmux, warn, start } = tmuxRuntime({ clock });
+    await start();
+    tmux.sessions.add(sessionName);
+
+    const deleting = runtime.deleteSession('conversation-1');
+    await turn();
+    expect(spawner.processes[0]!.killCount).toBe(0);
+    await clock.advanceBy(TMUX_LAUNCH_TIMEOUT_MS);
+
+    await deleting;
+    expect(tmux.killed).toEqual([sessionName]);
+    expect(spawner.processes[0]!.killCount).toBe(1);
+    expect(warn).toHaveBeenCalledWith(
+      'TuiAgentsRuntime: tmux client did not attach before its session ended',
+      { conversationId: 'conversation-1' }
+    );
+    expectNoSessionResidue('conversation-1', leakContainers(runtime));
+    await runtime.dispose();
+  });
+
+  it('starts again only once the stopped launch has ended its session', async () => {
+    const { runtime, spawner, tmux, start } = tmuxRuntime();
+    await start();
+    await runtime.stopSession('conversation-1');
+    const restarting = start();
+    await turn();
+    expect(spawner.processes).toHaveLength(1);
+
+    tmux.sessions.add(sessionName);
+    spawner.processes[0]!.emitData('attached');
+
+    await expect(restarting).resolves.toEqual(ok({ outcome: 'started' }));
+    expect(tmux.killed).toEqual([sessionName]);
+    expect(spawner.processes).toHaveLength(2);
+    expect(spawner.processes[1]!.killCount).toBe(0);
+    await runtime.dispose();
+  });
+
+  it('keeps the session of a launch that fails to spawn, and ends it on delete', async () => {
+    const { runtime, spawner, tmux, start } = tmuxRuntime({ clock: createManualClock(0) });
+    // Left by an earlier run of the app, which detaches without ending the session.
+    tmux.sessions.add(sessionName);
+    spawner.failWith = new Error('spawn failed');
+
+    await expect(start()).resolves.toMatchObject({ success: false });
+    expect(tmux.killed).toEqual([]);
+
+    // The manual clock never advances, so a delete that waited for the client would hang.
+    await runtime.deleteSession('conversation-1');
+    expect(tmux.killed).toEqual([sessionName]);
+    await runtime.dispose();
+  });
+
+  it.each(['attached', 'starting'])(
+    'keeps the session when the runtime closes with the client %s',
+    async (state) => {
+      const { runtime, spawner, tmux, start } = tmuxRuntime({ clock: createManualClock(0) });
+      await start();
+      tmux.sessions.add(sessionName);
+      if (state === 'attached') spawner.processes[0]!.emitData('attached');
+
+      await runtime.dispose();
+
+      expect(spawner.processes[0]!.killCount).toBe(1);
+      expect(tmux.killed).toEqual([]);
+    }
+  );
+});
+
 describe('TuiAgentsRuntime', () => {
   it('logs a tmux listing failure while stopping a session', async () => {
     const warn = vi.fn();
@@ -139,11 +332,12 @@ describe('TuiAgentsRuntime', () => {
       .fn()
       .mockResolvedValueOnce({ stdout: '', stderr: '' })
       .mockRejectedValueOnce(Object.assign(new Error('permission denied'), { code: 'EACCES' }));
-    const { runtime } = createRuntime({
+    const { runtime, spawner } = createRuntime({
       exec: { exec },
       logger: { ...noopLogger, warn },
     });
     await runtime.startSession(startInput({ tmux: { identity: 'conversation-1' } }));
+    spawner.processes[0]!.emitData('attached');
 
     await expect(runtime.stopSession('conversation-1')).resolves.toMatchObject({ success: true });
     expect(warn).toHaveBeenCalledWith(
@@ -754,6 +948,7 @@ describe('TuiAgentsRuntime', () => {
     const { runtime, spawner } = createRuntime({ exec: { exec } });
 
     await runtime.startSession(startInput({ tmux: { identity } }));
+    spawner.processes[0]!.emitData('attached');
     await runtime.stopSession('conversation-1');
 
     expect(spawner.processes[0]!.killCount).toBeGreaterThan(0);
@@ -764,6 +959,7 @@ describe('TuiAgentsRuntime', () => {
     });
 
     await runtime.startSession(startInput({ tmux: { identity } }));
+    spawner.processes[1]!.emitData('attached');
     exec.mockClear();
     await runtime.deleteSession('conversation-1');
     await vi.waitFor(() =>
@@ -1025,6 +1221,7 @@ describe('TuiAgentsRuntime', () => {
     const { runtime, spawner } = createRuntime({ intents });
 
     await runtime.startSession(startInput({ tmux: { identity: 'project:task:conversation-1' } }));
+    spawner.processes[0]!.emitData('attached');
     await vi.waitFor(() => expect(intents.snapshot()).toHaveLength(1));
 
     await runtime.killSession('conversation-1');
@@ -1235,6 +1432,7 @@ describe('TuiAgentsRuntime', () => {
       try {
         await attachView(runtime);
         await runtime.startSession(startInput({ tmux, cols: 138, rows: 81 }));
+        spawner.processes[0]!.emitData('attached');
         tmuxList.arm();
         const killing = runtime.killSession('conversation-1');
         await tmuxList.entered.promise;
@@ -1399,9 +1597,10 @@ describe('TuiAgentsRuntime', () => {
 
     it('forgets a size sent while a delete was still cleaning up', async () => {
       const tmuxList = gatedTmuxListSessions();
-      const { runtime } = createRuntime({ exec: { exec: tmuxList.exec } });
+      const { runtime, spawner } = createRuntime({ exec: { exec: tmuxList.exec } });
       try {
         await runtime.startSession(startInput({ tmux: { identity: 'proj:task:conversation-1' } }));
+        spawner.processes[0]!.emitData('attached');
         tmuxList.arm();
         const deleting = runtime.deleteSession('conversation-1');
         await tmuxList.entered.promise;
@@ -1580,6 +1779,7 @@ describe('TuiAgentsRuntime git credential channels', () => {
     await runtime.startSession(withChannel('channel-1', { tmux }));
     expect(spawner.processes).toHaveLength(2);
     expect(released).toEqual([]);
+    spawner.processes[1]!.emitData('attached');
 
     await runtime.deleteSession('conversation-1');
     expect(released).toEqual(['channel-1']);
@@ -1719,6 +1919,7 @@ type RuntimeInternals = {
   unexpectedRespawns: Map<string, unknown>;
   evictions: Map<string, unknown>;
   stopTeardowns: Map<string, unknown>;
+  tmuxLaunches: Map<string, unknown>;
   queuedLaunches: Map<string, unknown>;
   promptSpills: Map<string, unknown>;
   viewSizes: Map<string, unknown>;
@@ -1732,22 +1933,6 @@ describe('TuiAgentsRuntime launches racing an eviction', () => {
       channel: { port: 4000, nonce },
       hosts: ['github.com'],
     };
-  }
-
-  /** Holds the first spawn open until `release` resolves; later spawns resolve at once. */
-  function holdFirstSpawn(spawner: FakePtySpawner) {
-    const release = deferred<void>();
-    const entered = deferred<void>();
-    const original = spawner.spawn.bind(spawner);
-    let calls = 0;
-    (spawner as PtySpawner).spawn = async (spec) => {
-      calls += 1;
-      if (calls > 1) return original(spec);
-      entered.resolve();
-      await release.promise;
-      return original(spec);
-    };
-    return { release, entered };
   }
 
   it('keeps a restart alive when the eviction it queued behind is still in a slow tmux step', async () => {
@@ -1766,10 +1951,13 @@ describe('TuiAgentsRuntime launches racing an eviction', () => {
     await spawnA.entered.promise;
     tmuxList.arm();
     const evictA = runtime.deleteSession('conversation-1');
-    await tmuxList.entered.promise;
     const startB = runtime.startSession(startInput({ tmux, gitCredentials: channel('cred-B') }));
 
+    // The eviction looks for the tmux session once the client it is ending has attached.
     spawnA.release.resolve();
+    await vi.waitFor(() => expect(spawner.processes).toHaveLength(1));
+    spawner.processes[0]!.emitData('attached');
+    await tmuxList.entered.promise;
     expect((await startA).success).toBe(false);
     tmuxList.release.resolve();
     await evictA;
@@ -1983,6 +2171,7 @@ describe('TuiAgentsRuntime launches racing an eviction', () => {
     try {
       const tmux = { identity: 'proj:task:conversation-1' };
       await runtime.startSession(startInput({ tmux }));
+      spawner.processes[0]!.emitData('attached');
       hang = true;
       await runtime.stopSession('conversation-1');
       hang = false;
@@ -2118,6 +2307,7 @@ function leakContainers(runtime: TuiAgentsRuntime): LeakCheckContainer[] {
     mapContainer('unexpectedRespawns', internals.unexpectedRespawns),
     mapContainer('evictions', internals.evictions),
     mapContainer('stopTeardowns', internals.stopTeardowns),
+    mapContainer('tmuxLaunches', internals.tmuxLaunches),
     mapContainer('queuedLaunches', internals.queuedLaunches),
     mapContainer('promptSpills', internals.promptSpills),
     mapContainer('viewSizes', internals.viewSizes),

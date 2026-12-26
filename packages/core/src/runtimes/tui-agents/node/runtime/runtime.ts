@@ -54,6 +54,7 @@ import {
   resolveTmuxSession,
   tmuxIdentityActivityKey,
   type PtyExitInfo,
+  type PtyProcess,
   type PtySession,
   type PtySpawnSpec,
   workspaceLabel,
@@ -98,6 +99,12 @@ function isTerminalDimension(value: number): boolean {
 }
 const BUSY_OUTPUT_WINDOW_MS = 60_000;
 const PROMPT_SPILL_CLEANUP_TIMEOUT_MS = 5_000;
+/**
+ * How long ending a session waits for its starting tmux client to attach. The launcher creates
+ * the tmux session in a subshell that ignores signals, so ending the client before it attaches
+ * leaves a session that appears only after the teardown has looked for it.
+ */
+export const TMUX_LAUNCH_TIMEOUT_MS = 5_000;
 
 type TuiAgentSession = {
   output: LiveLogSource;
@@ -123,6 +130,8 @@ export class TuiAgentsRuntime {
   private readonly evictions = new Map<string, Promise<void>>();
   /** tmux kills started by `stopSession` that have not finished, by key. */
   private readonly stopTeardowns = new Map<string, Promise<void>>();
+  /** Tmux clients being spawned, or that have neither attached nor exited, by key. */
+  private readonly tmuxLaunches = new Map<string, Promise<void>>();
   /** Keys whose launch has claimed a generation and not yet finished. */
   private readonly launching = new Set<string>();
   /** Starts and resumes waiting for the key's launch mutex. */
@@ -256,7 +265,13 @@ export class TuiAgentsRuntime {
             this.unexpectedRespawns.delete(key);
           },
         },
-        { name: 'tmux-session', run: (key) => this.killTmuxForConfig(this.configs.get(key)) },
+        {
+          name: 'tmux-session',
+          run: async (key) => {
+            await this.tmuxLaunchSettled(key);
+            await this.killTmuxForConfig(this.configs.get(key));
+          },
+        },
         {
           name: 'pty-registry',
           run: (key) => {
@@ -450,14 +465,22 @@ export class TuiAgentsRuntime {
     const config = this.configs.get(conversationId);
     if (config) this.configs.set(conversationId, { ...config, intent: 'stopped' });
     this.unexpectedRespawns.delete(conversationId);
-    const killing = this.killTmuxForConfig(config);
+    // A starting tmux client is left to attach first: ended now, its launcher could still
+    // create the session after the kill has looked for it.
+    const launching = this.tmuxLaunches.has(conversationId);
+    const killing = launching
+      ? this.tmuxLaunchSettled(conversationId).then(() => {
+          this.registry.dispose(conversationId);
+          return this.killTmuxForConfig(config);
+        })
+      : this.killTmuxForConfig(config);
     killing.catch((error: unknown) => {
       this.deps.logger.warn('TuiAgentsRuntime: tmux kill failed', {
         conversationId,
         error: String(error),
       });
     });
-    this.registry.dispose(conversationId);
+    if (!launching) this.registry.dispose(conversationId);
     const active = this.sessions.get(conversationId);
     if (active) active.pty = null;
     this.markExited(conversationId, null);
@@ -783,7 +806,10 @@ export class TuiAgentsRuntime {
       return this.cancelledSpawn(config.input.conversationId);
     }
     const spawnSize = this.viewSizes.get(config.input.conversationId) ?? config.input;
-    const pty: PtySession = await this.registry.create(
+    const tmuxLaunch = config.input.tmux
+      ? this.trackTmuxLaunch(config.input.conversationId)
+      : undefined;
+    const creating = this.registry.create(
       config.input.conversationId,
       {
         invocation: spawnSpec.invocation,
@@ -795,7 +821,8 @@ export class TuiAgentsRuntime {
       {
         output: session.output,
         tmux: Boolean(config.input.tmux),
-        onProcess: () => {
+        onProcess: (process) => {
+          tmuxLaunch?.spawned(process);
           // Reset only after spawn succeeds, before new output is observed.
           // Reattaching a surviving process never enters spawnInto.
           // An untouched log holds nothing a client must drop (#3498).
@@ -867,8 +894,12 @@ export class TuiAgentsRuntime {
         },
       }
     );
+    creating.catch(() => tmuxLaunch?.end());
+    const pty: PtySession = await creating;
 
     if (!this.isCurrentGeneration(config.input.conversationId, generation)) {
+      // What cancelled this launch ends the tmux session once the client has attached.
+      await this.tmuxLaunchSettled(config.input.conversationId);
       // Dispose (not just kill) so the late PTY is unregistered and its exit and output
       // can never reach a session started after it was replaced.
       if (this.registry.get(config.input.conversationId) === pty) {
@@ -1099,6 +1130,55 @@ export class TuiAgentsRuntime {
       }
     });
     this.stopTeardowns.set(conversationId, run);
+  }
+
+  /**
+   * Tracks a tmux client from before its spawn until it attaches or exits: it prints nothing
+   * until it attaches, and exits when its launcher fails. `end` is for a spawn that failed.
+   */
+  private trackTmuxLaunch(conversationId: string): {
+    spawned: (process: PtyProcess) => void;
+    end: () => void;
+  } {
+    let resolve = () => {};
+    const launch = new Promise<void>((settle) => {
+      resolve = settle;
+    });
+    this.tmuxLaunches.set(conversationId, launch);
+    const end = () => {
+      if (this.tmuxLaunches.get(conversationId) === launch) {
+        this.tmuxLaunches.delete(conversationId);
+      }
+      resolve();
+    };
+    return {
+      spawned: (process) => {
+        process.onData(end);
+        process.onExit(end);
+      },
+      end,
+    };
+  }
+
+  /** Resolves once the key's tmux client has attached or exited, or the wait runs out. */
+  private async tmuxLaunchSettled(conversationId: string): Promise<void> {
+    const launch = this.tmuxLaunches.get(conversationId);
+    if (!launch) return;
+    const waiting = new AbortController();
+    const timedOut = this.clock
+      .sleep(TMUX_LAUNCH_TIMEOUT_MS, { signal: waiting.signal, unref: true })
+      .then(
+        () => true,
+        () => false
+      );
+    const expired = await Promise.race([launch.then(() => false), timedOut]);
+    waiting.abort();
+    // Another waiter may have given up on the launch already, and reported it.
+    if (!expired || this.tmuxLaunches.get(conversationId) !== launch) return;
+    this.tmuxLaunches.delete(conversationId);
+    this.deps.logger.warn('TuiAgentsRuntime: tmux client did not attach before its session ended', {
+      conversationId,
+    });
   }
 
   /**

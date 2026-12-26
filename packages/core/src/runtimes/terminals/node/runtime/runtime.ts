@@ -6,7 +6,6 @@ import { LiveLogSource } from '@emdash/wire/live';
 import { type LeasedLiveModelProvider, type LiveSource } from '@emdash/wire/rpc';
 import { cell, expose, peek, type Cell } from '@emdash/wire/state';
 import type { IExecutionContext } from '#primitives/exec/api';
-import { resourceKeyFromFileRef } from '#primitives/path/api';
 import type {
   ResolvedShellProfile,
   TerminalShellAvailability,
@@ -15,6 +14,7 @@ import type {
 } from '#primitives/terminal-shell/api';
 import {
   terminalsContract,
+  terminalSessionIdentity,
   type KillTmuxSessionsInput,
   type ShellAvailabilityFailedError,
   type StartTerminalInput,
@@ -141,7 +141,7 @@ export class TerminalsRuntime {
       list: this.devServersList,
       portProbe: options.portProbe,
       now: () => this.clock.now(),
-      keyId: (key) => sessionKeyFor(key),
+      keyId: (key) => terminalSessionIdentity(key),
       record: (key, server, detectedAt) => ({
         key,
         protocol: server.protocol,
@@ -213,7 +213,7 @@ export class TerminalsRuntime {
   start(input: StartTerminalInput): Promise<Result<void, TerminalStartFailedError>> {
     // Hydrates can overlap; one start at a time decides whether to attach or spawn, so a
     // second spawn never replaces the shell the first just started.
-    const sessionKey = sessionKeyFor(input.key);
+    const sessionKey = terminalSessionIdentity(input.key);
     const pending = this.pendingStarts.get(sessionKey) ?? [];
     this.pendingStarts.set(sessionKey, [...pending, input.spec]);
     return this.gitCredentialChannels
@@ -285,7 +285,7 @@ export class TerminalsRuntime {
 
   outputLog(key: TerminalKey): LiveSource {
     const source = this.logFor(key);
-    const sessionKey = sessionKeyFor(key);
+    const sessionKey = terminalSessionIdentity(key);
     return {
       snapshot: () => source.snapshot(),
       subscribe: (cb) => {
@@ -300,7 +300,7 @@ export class TerminalsRuntime {
   }
 
   sendInput(key: TerminalKey, data: string): Result<void, TerminalNotFoundError> {
-    const sessionKey = sessionKeyFor(key);
+    const sessionKey = terminalSessionIdentity(key);
     if (!this.registry.write(sessionKey, data)) {
       return err({ type: 'not-found', message: `Terminal session '${key.id}' is not running` });
     }
@@ -309,7 +309,7 @@ export class TerminalsRuntime {
   }
 
   resize(key: TerminalKey, cols: number, rows: number): Result<void, TerminalNotFoundError> {
-    const sessionKey = sessionKeyFor(key);
+    const sessionKey = terminalSessionIdentity(key);
     if (!this.registry.resize(sessionKey, cols, rows)) {
       return err({ type: 'not-found', message: `Terminal session '${key.id}' is not running` });
     }
@@ -325,7 +325,7 @@ export class TerminalsRuntime {
   }
 
   async kill(key: TerminalKey): Promise<Result<void, TerminalNotFoundError>> {
-    const sessionKey = sessionKeyFor(key);
+    const sessionKey = terminalSessionIdentity(key);
     // A start that has not registered its session yet still spawns it, so the kill queues
     // behind that start instead of reporting the terminal as missing. A start that fails
     // forgets its spec, which still tells the kill where the terminal's tmux session is.
@@ -556,7 +556,7 @@ export class TerminalsRuntime {
   }
 
   private logFor(key: TerminalKey): LiveLogSource {
-    const id = sessionKeyFor(key);
+    const id = terminalSessionIdentity(key);
     let log = this.logs.get(id);
     if (!log) {
       log = new LiveLogSource();
@@ -636,10 +636,6 @@ export class TerminalsRuntime {
   private removeSessionListEntry(sessionKey: string): void {
     this.sessionsList.update((previous) => omitKey(previous, sessionKey));
   }
-}
-
-function sessionKeyFor(key: TerminalKey): string {
-  return `${resourceKeyFromFileRef(key.workspace)}:${key.id}`;
 }
 
 function omitKey<T>(record: Record<string, T>, key: string): Record<string, T> {
