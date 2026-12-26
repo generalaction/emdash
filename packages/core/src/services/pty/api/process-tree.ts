@@ -51,15 +51,6 @@ export function parseProcessTable(output: string): ProcessInfo[] {
 }
 
 /**
- * Parse the output of `ps -o pid=,ppid=` into (pid, ppid) pairs.
- * Lines that do not start with two integers are skipped, so the parser is
- * tolerant of a stray header row or platform formatting quirks.
- */
-export function parsePidPpidPairs(output: string): PidPpidPair[] {
-  return parseProcessTable(output).map(({ pid, ppid }) => ({ pid, ppid }));
-}
-
-/**
  * Given a process-table snapshot and a set of root pids, return every
  * transitive descendant process (excluding the roots themselves). Cycle-safe.
  */
@@ -89,14 +80,6 @@ export function collectDescendantProcesses<T extends PidPpidPair>(
     }
   }
   return descendants;
-}
-
-/**
- * Given a process-table snapshot and a set of root pids, return every
- * transitive descendant pid (excluding the roots themselves). Cycle-safe.
- */
-export function collectDescendantPids(pairs: PidPpidPair[], roots: number[]): number[] {
-  return collectDescendantProcesses(pairs, roots).map(({ pid }) => pid);
 }
 
 function snapshotLocalProcesses(

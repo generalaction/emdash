@@ -24,9 +24,7 @@ export function SettingsCard({ children, className }: SettingsCardProps) {
         className
       )}
     >
-      <div data-slot="settings-card-body" className={styles.body}>
-        {children}
-      </div>
+      {children}
     </div>
   );
 }

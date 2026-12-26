@@ -38,15 +38,6 @@ export const plugin = definePlugin(
           },
         ],
       },
-      updates: {
-        kind: 'supported',
-        releaseSource: {
-          kind: 'none',
-        },
-        update: {
-          kind: 'package-manager',
-        },
-      },
     },
     prompt: {
       // `-q/--query` seeds an interactive session on a TTY; `-Q/--quiet` or

@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { app, BrowserWindow, nativeTheme, screen } from 'electron';
 import devIcon from '@/assets/images/emdash/emdash-dev.png?asset';
-import { desktopHostEvents } from '@core/features/workbench/node';
+import { desktopHostEvents } from '@core/features/workbench/node/event-host';
 import { PRODUCT_NAME } from '@core/primitives/app-identity/api/app-identity';
 import type { Theme } from '@core/primitives/app-settings/api';
 import { recordWindowVisible } from '@main/bootstrap/core/boot-report';
@@ -268,7 +268,6 @@ export function createMainWindow(): BrowserWindow {
     });
   });
 
-  // Cleanup reference on close
   mainWindow.on('closed', () => {
     mainWindow = null;
   });

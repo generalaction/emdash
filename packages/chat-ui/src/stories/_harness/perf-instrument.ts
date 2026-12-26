@@ -1,26 +1,12 @@
 /**
  * Perf instrumentation utilities for chat-ui scroll performance profiling.
  *
- * Three complementary counters:
+ * Two complementary counters:
  *   1. rAF frame-time distribution — avg/p50/p95/max ms during a scripted scroll sweep.
  *   2. MutationObserver DOM node-churn count — proves slot-pool removes create/destroy.
- *   3. Row component-creation counter — a module-level increment for Row() calls.
  *
- * Usage: see perf.stories.tsx.
+ * Usage: see stories/perf/.
  */
-
-// ── Row creation counter ──────────────────────────────────────────────────────
-// Row() increments this on every component instantiation.
-let rowCreations = 0;
-export function bumpRowCreations(): void {
-  rowCreations++;
-}
-export function getRowCreations(): number {
-  return rowCreations;
-}
-export function resetRowCreations(): void {
-  rowCreations = 0;
-}
 
 // ── Frame-time recorder ───────────────────────────────────────────────────────
 
@@ -32,7 +18,7 @@ export type FrameStats = {
   maxMs: number;
 };
 
-function frameStats(deltas: number[]): FrameStats {
+export function frameStats(deltas: number[]): FrameStats {
   if (deltas.length === 0) return { count: 0, avgMs: 0, p50Ms: 0, p95Ms: 0, maxMs: 0 };
   const sorted = [...deltas].sort((a, b) => a - b);
   const avg = sorted.reduce((s, x) => s + x, 0) / sorted.length;
@@ -122,7 +108,6 @@ export type PerfResult = {
   label: string;
   frames: FrameStats;
   churn: ChurnStats;
-  rowCreationsDuringRun: number;
 };
 
 export async function runPerfSweep(
@@ -130,8 +115,6 @@ export async function runPerfSweep(
   scrollEl: HTMLElement,
   durationMs = 2000
 ): Promise<PerfResult> {
-  const before = getRowCreations();
   const { frames, churn } = await sweepScroll(scrollEl, durationMs);
-  const after = getRowCreations();
-  return { label, frames, churn, rowCreationsDuringRun: after - before };
+  return { label, frames, churn };
 }

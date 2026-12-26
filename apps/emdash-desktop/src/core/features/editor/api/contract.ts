@@ -25,12 +25,4 @@ export const editorContract = defineContract({
     input: editorBufferKeySchema,
     output: z.object({ content: z.string(), baseEtag: z.string().optional() }).nullable(),
   }),
-  // Recovery enumeration: `root` scopes to buffers under that root ResourceUri
-  // prefix; omitting it lists every buffer, including files outside any root.
-  listBuffers: procedure({
-    input: z.object({ root: resourceUriSchema.optional() }),
-    output: z.array(z.object({ uri: resourceUriSchema, content: z.string() })),
-  }),
 });
-
-export type EditorContract = typeof editorContract;

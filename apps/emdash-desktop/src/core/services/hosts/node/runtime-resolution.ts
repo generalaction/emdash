@@ -9,7 +9,8 @@ import {
 import { SshConnectionNotFoundError } from '@core/primitives/ssh/api';
 import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
 import type { HostPreparingPhase } from '../api';
-import { WorkspaceServerProtocolError, WorkspaceServerProvisionError } from './workspace-server';
+import { WorkspaceServerProtocolError } from './workspace-server/connect/protocol';
+import { WorkspaceServerProvisionError } from './workspace-server/provision/provisioner';
 
 export function translateHostPreparationError(
   host: HostRef,

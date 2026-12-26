@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildUserShellEnvSeed } from './user-env';
+import { buildUserShellEnvSeed, stringEnv } from './user-env';
 
 describe('buildUserShellEnvSeed', () => {
   it('keeps user/session values and removes host runtime controls', () => {
@@ -31,5 +31,11 @@ describe('buildUserShellEnvSeed', () => {
       NX_NO_CLOUD: 'true',
       PNPM_HOME: '/home/test/.local/share/pnpm',
     });
+  });
+});
+
+describe('stringEnv', () => {
+  it('drops undefined process environment values', () => {
+    expect(stringEnv({ PRESENT: 'yes', MISSING: undefined })).toStrictEqual({ PRESENT: 'yes' });
   });
 });

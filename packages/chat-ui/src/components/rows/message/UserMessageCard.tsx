@@ -2,10 +2,11 @@ import { useCommands } from '@components/contexts/CommandsContext';
 import { useTurnState } from '@components/contexts/TurnStateContext';
 import { BlockStackView } from '@components/primitives/BlockStackView';
 import { clipTrackedHeight, isCardAnimating } from '@components/primitives/card-clip';
-import { IconStop, ImageOffIcon } from '@components/primitives/icons';
+import { IconStop } from '@components/primitives/icons/IconStop';
+import { ImageOffIcon } from '@components/primitives/icons/ImageOffIcon';
+import { layoutBlockStack } from '@components/rows/markdown/block-stack';
 import type { StackLayout } from '@core/compose';
 import type { Measured, RenderCtx } from '@core/define';
-import { layoutBlockStack } from '@core/layout/block-stack';
 import { blockPlainText } from '@core/markdown/plain-text';
 import { pxTokens } from '@styles/px-tokens';
 import { assignInlineVars } from '@vanilla-extract/dynamic';
@@ -169,6 +170,3 @@ function AttachmentThumb(props: { attachment: ChatImageAttachment; itemId: strin
     </Show>
   );
 }
-
-export { userInnerWidth };
-export type { MessageVars };

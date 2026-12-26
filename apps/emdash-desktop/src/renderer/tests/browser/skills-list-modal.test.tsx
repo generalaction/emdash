@@ -77,8 +77,6 @@ describe('SkillsList details modal', () => {
       catalog,
       isLoading: false,
       isRefreshing: false,
-      searchQuery: '',
-      filteredSkills: [skill],
       installedSkills: [skill],
       recommendedSkills: [],
       skillShSearchSkills: [],
@@ -101,7 +99,7 @@ describe('SkillsList details modal', () => {
 
     await act(async () => card!.click());
 
-    expect(modalStore.activeModalId).toBe('skillDetailModal');
-    expect(modalStore.activeModalArgs?.skill).toEqual(skill);
+    expect(modalStore.topEntry?.id).toBe('skillDetailModal');
+    expect(modalStore.topEntry?.args.skill).toEqual(skill);
   });
 });

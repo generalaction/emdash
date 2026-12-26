@@ -11,7 +11,7 @@ import {
   relativeSegmentsFromAbsolute,
   type HostAbsolutePath,
 } from '#primitives/path/api';
-import { defaultGitExecFactory, type GitExecFactory } from '#services/exec/node/git-exec';
+import { createNonInteractiveGitExec, type GitExecFactory } from '#services/exec/node/git-exec';
 import type { MeasureUsageError } from '../api/errors';
 import { resolvePreservedEntries } from './preserve-patterns';
 
@@ -195,7 +195,7 @@ function artifactPath(root: HostAbsolutePath, artifact: string): HostAbsolutePat
 async function listIgnoredRoots(
   options: WorkspaceArtifactsOptions
 ): Promise<Result<string[], WorkspaceArtifactsError>> {
-  const createGitExec = options.createGitExec ?? defaultGitExecFactory;
+  const createGitExec = options.createGitExec ?? createNonInteractiveGitExec;
   let stdout: string;
   try {
     const result = await createGitExec(options.workspacePath).exec(

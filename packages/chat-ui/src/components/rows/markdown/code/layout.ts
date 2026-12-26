@@ -1,10 +1,6 @@
 /**
  * layoutCode — pure geometry for a CodeBlock.
  *
- * Moved here from core/layout/layout-code.ts so that layout constants,
- * CSS vars, and the renderer live in the same folder.
- *
- * Constants come from ./metrics (single source of truth).
  * Typography (line height) comes from the FontConfig passed in.
  */
 

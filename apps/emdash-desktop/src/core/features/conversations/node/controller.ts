@@ -11,8 +11,6 @@ import { createConversation } from './createConversation';
 import { dehydrateConversation } from './dehydrateConversation';
 import { deleteHostConversation } from './delete-host-conversation';
 import { deleteConversation } from './deleteConversation';
-import { getConversations } from './getConversations';
-import { getConversationsForProject } from './getConversationsForProject';
 import { getConversationsForTask } from './getConversationsForTask';
 import { hydrateConversation } from './hydrateConversation';
 import { linkConversationToTask } from './link-conversation-to-task';
@@ -31,7 +29,6 @@ export function createConversationOperations(dependencies: {
 }) {
   const { db, telemetry, withCompensation } = dependencies;
   return {
-    getConversations: () => getConversations(db),
     createConversation: (params: Parameters<typeof createConversation>[0]) =>
       createConversation(params, {
         db,
@@ -73,7 +70,6 @@ export function createConversationOperations(dependencies: {
       ),
     getConversationsForTask: (projectId: string, taskId: string) =>
       getConversationsForTask(db, projectId, taskId),
-    getConversationsForProject: (projectId: string) => getConversationsForProject(db, projectId),
     markConversationSeen: (conversationId: string) => markConversationSeen(db, conversationId),
     listHostConversations: (scope: Parameters<typeof listHostConversations>[1]) =>
       listHostConversations(db, scope),

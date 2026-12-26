@@ -9,7 +9,6 @@ import { browserTabProvider } from './browser-tab-provider';
 const browser = vi.hoisted(() => ({
   unregisterSession: vi.fn(async (_args: { browserId: string }) => {}),
   removeSession: vi.fn(),
-  clearBrowser: vi.fn(),
 }));
 vi.mock('@core/features/browser/api/browser/client', () => ({
   getBrowserClient: async () => ({
@@ -23,9 +22,6 @@ vi.mock('@core/features/browser/api/browser/browser-session-store', () => ({
     restoreSession: vi.fn(),
     removeSession: browser.removeSession,
   },
-}));
-vi.mock('@core/features/browser/api/browser/browser-diagnostics-store', () => ({
-  browserDiagnosticsStore: { clearBrowser: browser.clearBrowser },
 }));
 vi.mock('@core/features/browser/browser/browser-pane', () => ({ BrowserPane: () => null }));
 vi.mock('./browser-tab-item', () => ({
@@ -52,7 +48,6 @@ describe('browser tabs', () => {
 
     expect(browser.unregisterSession.mock.calls).toEqual([[{ browserId: 'b1' }]]);
     expect(browser.removeSession).toHaveBeenCalledTimes(1);
-    expect(browser.clearBrowser).toHaveBeenCalledTimes(1);
     pane.dispose();
   });
 

@@ -1,8 +1,7 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import { z } from 'zod';
 import { defineLayout, slot } from '@core/primitives/layouts/api';
-import { defineViewScope } from '@core/primitives/view-scopes/api';
-import { defineView, type ViewLocation, type ViewParams } from './define-view';
+import { defineView, type ViewParams } from './define-view';
 
 const layout = defineLayout({
   id: 'test',
@@ -30,7 +29,7 @@ describe('defineView', () => {
     expect(view.telemetryEvent).toBe('project_viewed');
   });
 
-  it('deeply freezes ref params and the traits collection', () => {
+  it('deeply freezes ref params', () => {
     const view = defineView({
       id: 'library',
       params: z.object({
@@ -39,14 +38,12 @@ describe('defineView', () => {
         }),
       }),
       layout,
-      traits: ['library'],
     });
 
     const ref = view({ selection: { tabs: ['skills'] } });
 
     expect(Object.isFrozen(ref.params.selection)).toBe(true);
     expect(Object.isFrozen(ref.params.selection.tabs)).toBe(true);
-    expect(Object.isFrozen(view.traits)).toBe(true);
   });
 
   it('rejects invalid params', () => {
@@ -97,27 +94,6 @@ describe('defineView', () => {
     expect(view({ taskId: 'task-2' }).key).toBe('task:task-2');
   });
 
-  it('preserves a scope projection typed against view params', () => {
-    const taskScope = defineViewScope({
-      id: 'view.task',
-      params: z.object({ taskId: z.string() }),
-      commands: [],
-      activation: 'logical',
-      key: ({ taskId }) => taskId,
-    });
-    const view = defineView({
-      id: 'task',
-      params: z.object({ projectId: z.string(), taskId: z.string() }),
-      layout,
-      scope: ({ taskId }) => taskScope({ taskId }),
-    });
-
-    expect(view.scope?.({ projectId: 'project-1', taskId: 'task-1' })).toMatchObject({
-      scopeId: 'view.task',
-      params: { taskId: 'task-1' },
-    });
-  });
-
   it('safely rehydrates valid params and strips unknown keys', () => {
     const view = defineView({
       id: 'project',
@@ -149,7 +125,7 @@ describe('defineView', () => {
     expect(view.safeRef(null)).toBeUndefined();
   });
 
-  it('derives param and location values from a definition', () => {
+  it('derives param values from a definition', () => {
     const view = defineView({
       id: 'task',
       params: z.object({ taskId: z.string() }),
@@ -159,15 +135,8 @@ describe('defineView', () => {
         key: ({ tabId }) => tabId,
       },
     });
-    const viewWithoutLocation = defineView({
-      id: 'home',
-      params: z.object({}),
-      layout,
-    });
 
     expectTypeOf<ViewParams<typeof view>>().toEqualTypeOf<{ taskId: string }>();
-    expectTypeOf<ViewLocation<typeof view>>().toEqualTypeOf<{ tabId: string }>();
-    expectTypeOf<ViewLocation<typeof viewWithoutLocation>>().toEqualTypeOf<never>();
   });
 
   it('rejects an empty view id', () => {

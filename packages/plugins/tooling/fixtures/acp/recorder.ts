@@ -4,7 +4,7 @@
  * Every raw `SessionUpdate` notification and client-side action (prompt, permission,
  * fs, terminal, config/mode change) is recorded verbatim in arrival order with a
  * monotonic sequence number and a wall-clock timestamp. The resulting log is the
- * canonical fixture format consumed by AcpSessionParser snapshot tests.
+ * canonical fixture format consumed by AcpTranscriptParser snapshot tests.
  *
  * The recorder is deliberately dumb: it stores raw data and makes no assertions
  * about shape. Tests that import the fixture may cast/validate as needed.
@@ -137,10 +137,8 @@ export interface TranscriptMeta {
   cwd: string;
   sessionId: string;
   generatedAt: string;
-  agentCapabilities: unknown;
   initialModes: unknown;
   initialConfigOptions: unknown;
-  initialAvailableCommands: unknown;
 }
 
 export class Recorder {

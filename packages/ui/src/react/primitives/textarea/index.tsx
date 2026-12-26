@@ -1,10 +1,10 @@
-import { inputVariants } from '@styles/recipes/input';
 import { cx } from '@styles/utilities/cx';
 import * as React from 'react';
 // Relative type import: the dts emitter rewrites `@styles/*` type imports to a
 // dangling relative path, silently degrading the variant prop types.
-import type { InputVariantProps } from '../../../styles/recipes/input';
+import type { InputVariantProps } from '../../../styles/recipes/input.css';
 import { textareaOverride } from './textarea.css';
+import { inputVariants } from '@styles/recipes/input.css';
 
 export interface TextareaProps extends React.ComponentProps<'textarea'> {
   /** Match the visual size token from inputVariants (height constraint is dropped for auto-grow). */

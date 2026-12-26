@@ -17,7 +17,7 @@ describe('resolveTerminalPanelActiveItem', () => {
     expect(
       resolveTerminalPanelActiveItem({
         requestedActiveItem: { kind: 'terminal', id: 'terminal-2' },
-        activeTerminalId: 'terminal-2',
+        activeTerminalId: 'terminal-1',
         terminalIds: ['terminal-1', 'terminal-2'],
         scriptIds: ['script-lifecycle-run'],
       })

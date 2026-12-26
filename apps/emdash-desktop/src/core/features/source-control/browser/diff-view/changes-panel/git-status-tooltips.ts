@@ -15,11 +15,10 @@ export function getPublishTooltipText({
 }: {
   isPublishing: boolean;
   headDisplay: string | null;
-  headKind: 'branch' | 'detached' | 'unborn';
+  headKind: 'branch' | 'unborn';
   shouldOfferAddRemote: boolean;
 }): string {
   if (isPublishing) return 'Publishing...';
-  if (headKind === 'detached') return 'Cannot publish: HEAD is detached';
   if (headKind === 'unborn') return 'Create an initial commit first';
   if (!headDisplay) return 'Create an initial commit first';
   if (shouldOfferAddRemote) return 'Create or link a remote, then publish this branch';

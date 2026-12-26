@@ -38,19 +38,6 @@ const ScrollContainer = React.forwardRef<HTMLDivElement, ScrollContainerProps>(
     { maxHeight, padding, topFade = true, size, className, viewportClassName, style, children },
     ref
   ) {
-    const resolvedMaxHeight =
-      maxHeight === undefined
-        ? undefined
-        : typeof maxHeight === 'number'
-          ? `${maxHeight}px`
-          : maxHeight;
-
-    // maxHeight targets the scrollable viewport div (not the outer wrapper) so that
-    // the viewport is genuinely height-constrained and overflow: auto kicks in.
-    const viewportStyle: React.CSSProperties | undefined = resolvedMaxHeight
-      ? { maxHeight: resolvedMaxHeight }
-      : undefined;
-
     return (
       <ScrollFade
         ref={ref}
@@ -58,7 +45,9 @@ const ScrollContainer = React.forwardRef<HTMLDivElement, ScrollContainerProps>(
         padding={padding}
         className={className}
         viewportClassName={cx(!topFade && 'sf-no-top', viewportClassName)}
-        viewportStyle={viewportStyle}
+        // maxHeight targets the scrollable viewport div (not the outer wrapper) so that
+        // the viewport is genuinely height-constrained and overflow: auto kicks in.
+        viewportStyle={{ maxHeight }}
         style={style}
       >
         {children}

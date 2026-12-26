@@ -10,13 +10,7 @@ import {
   type WatchEvent,
   type WatchOptions,
 } from '#services/fs-watch/api';
-import {
-  DEFAULT_ACTIVE_SCAN_DEBOUNCE_MS,
-  DEFAULT_SCAN_DEBOUNCE_MS,
-  WorkspaceScanScheduler,
-  type ScanRequest,
-  type ScanTarget,
-} from './scheduler';
+import { WorkspaceScanScheduler, type ScanRequest, type ScanTarget } from './scheduler';
 
 // Unit tests at the scheduler's public seam: fs events (via a fake watch service) and
 // scan targets go in; coalesced scan requests come out. The scheduler never writes the
@@ -127,18 +121,8 @@ function worktreeTarget(
   };
 }
 
-async function eventually(assertion: () => void, timeoutMs = 3_000): Promise<void> {
-  const started = Date.now();
-  for (;;) {
-    try {
-      assertion();
-      return;
-    } catch (error) {
-      if (Date.now() - started > timeoutMs) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-  }
-}
+const eventually = (assertion: () => void) =>
+  vi.waitFor(assertion, { timeout: 3_000, interval: 10 });
 
 type Harness = {
   watcher: FakeWatchService;
@@ -479,11 +463,6 @@ describe('WorkspaceScanScheduler', () => {
     } finally {
       await scheduler.dispose();
     }
-  });
-
-  it('defaults the active debounce to 1 s and the idle debounce to 2 s', () => {
-    expect(DEFAULT_SCAN_DEBOUNCE_MS).toBe(2_000);
-    expect(DEFAULT_ACTIVE_SCAN_DEBOUNCE_MS).toBe(1_000);
   });
 
   it('worktree admin changes trigger repository reconciliation (adoption path)', async () => {

@@ -1,7 +1,6 @@
 import type { Scope } from '@emdash/shared/concurrency';
 import {
   retrySchedules,
-  systemClock,
   waitWithSignal,
   type Clock,
   type RetrySchedule,
@@ -34,7 +33,7 @@ type WatchSupervisorOptions = Readonly<{
   runWatchStart: RunLimited;
   retrySchedule?: RetrySchedule;
   degradedPollMs?: number;
-  clock?: Clock;
+  clock: Clock;
   onEvents(events: WatchEvent[]): void;
   onRefresh(): void;
   onAttached(): Promise<void>;
@@ -52,17 +51,9 @@ export class WatchSupervisor {
   private currentHandle: WatchHandle | undefined;
   private pollingStarted = false;
 
-  private get clock(): Clock {
-    return this.options.clock ?? systemClock;
-  }
-
   constructor(private readonly options: WatchSupervisorOptions) {
     options.scope.add(() => this.currentHandle?.release());
     this.startAttachmentLoop();
-  }
-
-  get health(): WatchSupervisorHealth {
-    return peek(this.state);
   }
 
   get healthChanges(): Readable<WatchSupervisorHealth> {
@@ -95,7 +86,7 @@ export class WatchSupervisor {
       this.startDegradedPolling();
       const delayMs = schedule.delayFor(attempt);
       if (delayMs === undefined) return;
-      await this.clock.sleep(delayMs, { signal });
+      await this.options.clock.sleep(delayMs, { signal });
     }
   }
 
@@ -142,7 +133,7 @@ export class WatchSupervisor {
     let pollMs = this.options.degradedPollMs ?? DEGRADED_POLL_MS;
     const run = this.options.scope.run('watch-degraded-poll', async (signal) => {
       while (peek(this.state) === 'degraded') {
-        await this.clock.sleep(pollMs, { signal });
+        await this.options.clock.sleep(pollMs, { signal });
         if (peek(this.state) !== 'degraded') return;
         this.options.onRefresh();
         pollMs = Math.min(pollMs * 2, Math.max(pollMs, DEGRADED_POLL_MAX_MS));

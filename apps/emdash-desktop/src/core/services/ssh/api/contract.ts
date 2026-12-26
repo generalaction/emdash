@@ -3,7 +3,6 @@ import { z } from 'zod';
 import type { ConnectionTestResult, SshConfig, SshConfigHost } from '@core/primitives/ssh/api';
 
 const voidInput = z.void();
-const connectionInput = z.object({ connectionId: z.string() });
 const connectionStateSchema = z.enum([
   'connecting',
   'connected',
@@ -34,9 +33,6 @@ export const sshContract = defineContract({
       runtime: liveState({ data: connectionRuntimeSchema }),
     },
   }),
-  connect: procedure({ input: connectionInput, output: connectionStateSchema }),
-  ensureConnected: procedure({ input: connectionInput, output: connectionStateSchema }),
-  disconnect: procedure({ input: connectionInput, output: z.void() }),
   getSshConfigHosts: procedure({
     input: voidInput,
     output: z.array(z.custom<SshConfigHost>()),

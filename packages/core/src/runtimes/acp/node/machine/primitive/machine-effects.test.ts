@@ -26,10 +26,10 @@ describe('createMachineEffectDriver', () => {
   it('queues reentrant effects without recursive delivery', () => {
     const seen: string[] = [];
     const driver = createMachineEffectDriver<Effect>({
-      interpret(effect, context) {
+      interpret(effect) {
         seen.push(effect.value);
         if (effect.type === 'enqueue') {
-          context.run([
+          driver.run([
             { type: 'record', value: `${effect.value}:child-1` },
             { type: 'record', value: `${effect.value}:child-2` },
           ]);
@@ -70,9 +70,9 @@ describe('createMachineEffectDriver', () => {
   it('emits one drain summary for nested work', () => {
     const drains = vi.fn();
     const driver = createMachineEffectDriver<Effect>({
-      interpret(effect, context) {
+      interpret(effect) {
         if (effect.type === 'enqueue') {
-          context.run([{ type: 'record', value: 'child' }]);
+          driver.run([{ type: 'record', value: 'child' }]);
         }
       },
       onDrain: drains,
@@ -92,10 +92,10 @@ describe('createMachineEffectDriver', () => {
   it('drops queued effects after disposal', () => {
     const seen: string[] = [];
     const driver = createMachineEffectDriver<Effect>({
-      interpret(effect, context) {
+      interpret(effect) {
         seen.push(effect.value);
         if (effect.type === 'enqueue') {
-          context.run([{ type: 'record', value: 'child' }]);
+          driver.run([{ type: 'record', value: 'child' }]);
           driver.dispose();
         }
       },

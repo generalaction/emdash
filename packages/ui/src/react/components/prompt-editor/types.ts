@@ -3,18 +3,18 @@
  * Keep imports type-only so consuming these types does not load the editor bundle.
  */
 
+import type { MentionKind } from '@emdash/shared/markdown';
 import type { ReactNode } from 'react';
 import type { PromptEditorModel } from './prompt-editor-model';
 
 // ── Mention items (@ trigger) ─────────────────────────────────────────────────
 
-export type MentionKind = 'file' | 'issue' | 'symbol' | 'custom';
-
 export interface MentionItem {
   /** Stable unique identifier (e.g. a file path or issue identifier). */
   id: string;
   /**
-   * Serialization label — written as `@label` in clipboard / plain-text output.
+   * Serialization target — file and issue mentions are written as
+   * `@[name](label)`, other kinds as `@label`.
    * Typically the full path for files.
    */
   label: string;
@@ -37,8 +37,6 @@ export interface MentionItem {
   icon?: ReactNode;
   /** Optional secondary description shown in the popup row. */
   description?: string;
-  /** When provided, selecting this item inserts raw text instead of a mention node. */
-  insertText?: string;
   /** Host-controlled resolving state for mention pills. Not included in plain-text serialization. */
   pending?: boolean;
 }
@@ -106,11 +104,9 @@ export interface PromptEditorRef {
   prependMention(item: MentionItem): void;
   /** Remove all mention nodes with the given id. */
   removeMention(id: string): void;
-  /** Update the pending state for mention nodes with the given id. */
-  setMentionPending(id: string, pending: boolean): void;
 }
 
-export type PromptSubmitShortcut = 'enter' | 'mod-enter' | 'none';
+export type PromptSubmitShortcut = 'enter' | 'mod-enter';
 
 export interface PromptEditorProps {
   /** Owner-managed editing model, retained across view unmounts. Mutually exclusive with value. */
@@ -141,8 +137,6 @@ export interface PromptEditorProps {
   allowEmptySubmit?: boolean;
   /** Called when the user submits with the configured shortcut. */
   onSubmit?: (text: string) => void;
-  /** Called after a mention node is inserted. Raw insertText entries do not trigger this. */
-  onMentionInsert?: (item: MentionItem) => void;
   /**
    * Controlled mention metadata used to restore serialized @labels as rich inline nodes.
    * Entries absent from the serialized value are ignored.

@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { describe, it } from 'vitest';
-import { createOutboundScheduler, type OutboundDropEvent } from './outbound-scheduler';
+import { createOutboundScheduler } from './outbound-scheduler';
 import type { WireMessage, WireOutbound } from './protocol';
 
 /**
@@ -64,8 +64,6 @@ class World {
   budget = 0;
   readonly drains = new Set<() => void>();
   readonly posted: Posted[] = [];
-  readonly written: Array<{ index?: number; lane?: string; kind: string }> = [];
-  readonly drops: OutboundDropEvent[] = [];
   readonly needGap = new Set<string>();
   /** Lanes whose drop still owes the client a gap frame (one gap answers any number of drops). */
   readonly gapsOwed = new Set<string>();
@@ -96,7 +94,6 @@ class World {
     ...OPTIONS,
     clock: { now: () => this.now },
     onDrop: (event) => {
-      this.drops.push(event);
       if (event.reason === 'age' && event.bytes <= OPTIONS.minAgeDropBytes) {
         this.violation ??= new Error(`age drop of a ${event.bytes}-byte backlog in ${event.lane}`);
       }
@@ -121,7 +118,6 @@ class World {
       }
       this.gapsOwed.delete(message['topic']);
       this.needGap.delete(message['topic']);
-      this.written.push({ kind, lane: message['topic'] });
       return;
     }
     // An indexed frame must be one that was posted, to the same lane, as the same kind.
@@ -139,7 +135,6 @@ class World {
       throw new Error(`${lane}: update ${index} written after a drop with no gap before it`);
     }
     if (lane && kind === 'topic-gap') this.needGap.delete(lane);
-    this.written.push({ index, lane, kind });
   }
 
   post(lane: LaneKey | undefined, kind: string, size: number): void {

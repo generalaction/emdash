@@ -1,9 +1,9 @@
 import { ok } from '@emdash/shared';
 import { createScope } from '@emdash/shared/concurrency';
-import { createManualClock } from '@emdash/shared/testing';
+import { createManualClock, deferred } from '@emdash/shared/testing';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import { z } from 'zod';
-import { liveModel, liveState, mutation, type LiveModelDef } from '../../api';
+import { liveModel, liveState, mutation, type LiveModelDef } from '../../rpc';
 import { cell, derived, family, flushStateTurn, revisionOf, snapshot } from '../core';
 import { query } from '../query';
 import { settleAsync } from '../testing';
@@ -764,14 +764,3 @@ describe('state expose bridge', () => {
     }
   });
 });
-
-function deferred<T>(): {
-  promise: Promise<T>;
-  resolve(value: T): void;
-} {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((resolvePromise) => {
-    resolve = resolvePromise;
-  });
-  return { promise, resolve };
-}

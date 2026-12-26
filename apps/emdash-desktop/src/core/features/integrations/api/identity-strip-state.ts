@@ -16,8 +16,6 @@ export type IdentityStripView<Account extends ProviderAccountSummary> =
       account: Account;
       /** `set` for an override or explicit pin, `inferred` for the silent default. */
       provenance: Provenance;
-      /** True when the account was chosen in the popover for this action. */
-      isActionOverride: boolean;
     }
   /** Explicit `{ kind: 'none' }` — quiet intent, not an error. */
   | { kind: 'disabled'; message: string }
@@ -39,7 +37,6 @@ export function identityStripView<Account extends ProviderAccountSummary>(
       kind: 'account',
       account: override,
       provenance: { kind: 'set' },
-      isActionOverride: true,
     };
   }
   if (resolved.value) {
@@ -47,7 +44,6 @@ export function identityStripView<Account extends ProviderAccountSummary>(
       kind: 'account',
       account: resolved.value,
       provenance: resolved.provenance,
-      isActionOverride: false,
     };
   }
   const state = providerAccountReportingState(

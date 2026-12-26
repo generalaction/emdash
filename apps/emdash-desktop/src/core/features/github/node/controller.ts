@@ -2,6 +2,7 @@ import { Result } from '@emdash/shared';
 import type { Logger } from '@emdash/shared/logger';
 import type { GitHubRepositoryService } from '@core/features/github/node/services/repo-service';
 import type { GitHubImportCliAccountsResponse } from '@core/primitives/github/api';
+import type { ActionResult, CreateRepositoryResult, OwnersResult } from '../api/contract';
 import type {
   GitHubCliAccountImportService,
   GitHubCliImportError,
@@ -48,59 +49,29 @@ export function createGithubOperations(dependencies: {
         return { success: false, error: 'Failed to import GitHub CLI accounts' };
       }),
 
-    // -- Repositories --------------------------------------------------------
-
-    getOwners: (
-      accountId?: string
-    ): Promise<
-      | { success: true; owners: Awaited<ReturnType<typeof repoService.getOwners>> }
-      | { success: false; error: string }
-    > =>
-      Result.tryAsync<
-        | { success: true; owners: Awaited<ReturnType<typeof repoService.getOwners>> }
-        | { success: false; error: string }
-      >(async () => {
+    getOwners: (accountId?: string): Promise<OwnersResult> =>
+      Result.tryAsync<OwnersResult>(async () => {
         const owners = await repoService.getOwners({ accountId });
         return { success: true, owners };
       }).unwrapOrElse((error) => {
         logger.error('Failed to get owners', { error });
-        return { success: false, error: error.message ?? 'Failed to get owners' };
+        return { success: false, error: error.message };
       }),
 
     createRepository: (params: {
       name: string;
       owner: string;
       description?: string;
-      isPrivate?: boolean;
-      visibility?: 'public' | 'private';
+      isPrivate: boolean;
       accountId?: string | null;
       initializeWithReadme?: boolean;
-    }): Promise<
-      | {
-          success: true;
-          repoUrl: string;
-          cloneUrl: string;
-          nameWithOwner: string;
-          defaultBranch: string;
-        }
-      | { success: false; error: string }
-    > =>
-      Result.tryAsync<
-        | {
-            success: true;
-            repoUrl: string;
-            cloneUrl: string;
-            nameWithOwner: string;
-            defaultBranch: string;
-          }
-        | { success: false; error: string }
-      >(async () => {
-        const isPrivate = params.isPrivate ?? params.visibility === 'private';
+    }): Promise<CreateRepositoryResult> =>
+      Result.tryAsync<CreateRepositoryResult>(async () => {
         const repoInfo = await repoService.createRepository({
           name: params.name,
           owner: params.owner,
           description: params.description,
-          isPrivate,
+          isPrivate: params.isPrivate,
           initializeWithReadme: params.initializeWithReadme,
           authContext: { accountId: params.accountId ?? undefined },
         });
@@ -113,22 +84,22 @@ export function createGithubOperations(dependencies: {
         };
       }).unwrapOrElse((error) => {
         logger.error('Failed to create repository', { error });
-        return { success: false, error: error.message ?? 'Failed to create repository' };
+        return { success: false, error: error.message };
       }),
 
     deleteRepository: (params: {
       owner: string;
       name: string;
       accountId?: string | null;
-    }): Promise<{ success: true } | { success: false; error: string }> =>
-      Result.tryAsync<{ success: true } | { success: false; error: string }>(async () => {
+    }): Promise<ActionResult> =>
+      Result.tryAsync<ActionResult>(async () => {
         await repoService.deleteRepository(params.owner, params.name, {
           accountId: params.accountId ?? undefined,
         });
         return { success: true };
       }).unwrapOrElse((error) => {
         logger.error('Failed to delete repository', { error });
-        return { success: false, error: error.message ?? 'Failed to delete repository' };
+        return { success: false, error: error.message };
       }),
   };
 }

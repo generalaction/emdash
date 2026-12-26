@@ -1,6 +1,5 @@
 import type { AgentProviderId } from '@emdash/plugins/agents/types';
 import { agentSupportsAcp, type AgentPayload } from '@core/primitives/agents/api';
-import { getAgentInstallActionState } from './agent-install';
 
 export type AgentDisableReason = (
   agent: Pick<AgentPayload, 'id' | 'name' | 'capabilities'>
@@ -26,7 +25,6 @@ export function buildAgentGroups(
   agents: readonly Pick<AgentPayload, 'id' | 'name' | 'capabilities'>[],
   installedAgents: string[],
   assumedInstalledAgents: string[] = [],
-  installingAgents: ReadonlySet<AgentProviderId> = new Set(),
   getDisabledReason?: AgentDisableReason
 ): AgentGroup[] {
   const allAgentIds = agents.map((agent) => agent.id as AgentProviderId);
@@ -49,7 +47,7 @@ export function buildAgentGroups(
   };
 
   const installedOptions: AgentOption[] = allAgentIds
-    .filter((id) => installedSet.has(id) && !installingAgents.has(id))
+    .filter((id) => installedSet.has(id))
     .map((id) => {
       const reason = disabledReason(id);
       return {
@@ -64,7 +62,7 @@ export function buildAgentGroups(
     });
 
   const notInstalledOptions: AgentOption[] = allAgentIds
-    .filter((id) => !installedSet.has(id) || installingAgents.has(id))
+    .filter((id) => !installedSet.has(id))
     .map((id) => ({
       value: id,
       label: resolveName(id),
@@ -80,30 +78,9 @@ export function buildAgentGroups(
   ].filter((group) => group.items.length > 0);
 }
 
-export function canInstallAgentOption(item: AgentOption, allowInstall: boolean): boolean {
-  return allowInstall && item.canInstall;
-}
-
 export function getAssumedInstalledAgents(
   value: AgentProviderId | null,
   dependencyData: Record<string, unknown> | null
 ): AgentProviderId[] {
   return value && dependencyData?.[value] === undefined ? [value] : [];
-}
-
-export function isComboboxOptionDisabled(item: AgentOption): boolean {
-  return item.disabled;
-}
-
-export function getInstallButtonState(
-  item: AgentOption,
-  allowInstall: boolean,
-  installingAgents: ReadonlySet<AgentProviderId>
-): { render: boolean; disabled: boolean; installing: boolean; label: string } {
-  return getAgentInstallActionState({
-    agentName: item.label,
-    canInstall: allowInstall && item.canInstall,
-    isInstalled: !item.canInstall,
-    isInstalling: installingAgents.has(item.agentId),
-  });
 }

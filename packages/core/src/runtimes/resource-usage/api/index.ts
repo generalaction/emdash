@@ -5,7 +5,6 @@ export {
 export {
   resourceUsageErrorSchema,
   sampleFailedErrorSchema,
-  type ResourceUsageError,
 } from '#runtimes/resource-usage/api/errors';
 export {
   resourceUsageSampleSchema,

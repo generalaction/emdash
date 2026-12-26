@@ -6,7 +6,6 @@ import type {
   HostDependencySnapshot,
   HostDependencyView,
 } from '@emdash/core/services/host-dependencies/node';
-import type { AgentProviderId } from '@emdash/plugins/agents/types';
 import { getPlugin, listPlugins } from '@core/features/agents/api/node/plugin-registry';
 import type {
   AgentInstallationStatus,
@@ -30,13 +29,10 @@ function buildMetadata(provider: CLIAgentPluginProvider): AgentMetadata {
       acp: capabilities.acp,
       auth: buildAuthDescriptor(provider),
       models: capabilities.models,
-      effort: capabilities.effort,
       prompt: capabilities.prompt,
       sessions: capabilities.sessions,
       autoApprove: capabilities.autoApprove,
       hooks: capabilities.hooks,
-      mcp: capabilities.mcp,
-      plugins: capabilities.plugins,
       trust: capabilities.trust,
     },
     installDocs: capabilities.hostDependency.installDocs ?? null,
@@ -62,14 +58,13 @@ function buildAuthDescriptor(provider: CLIAgentPluginProvider): AgentAuthDescrip
   };
 }
 
-async function buildOne(
+export async function buildAgentPayload(
   providerSettings: ProviderOverrideSettings,
-  id: AgentProviderId,
+  id: string,
   snapshot?: HostDependencySnapshot,
   connectionId?: string
-): Promise<AgentPayload | null> {
+): Promise<AgentPayload> {
   const provider = getPlugin(id);
-  if (!provider) return null;
 
   const settingsMeta = await providerSettings.getItemWithMeta(id);
   const view = snapshot?.dependencies[id];
@@ -88,26 +83,16 @@ async function buildOne(
   };
 }
 
-export async function buildAgentPayload(
-  providerSettings: ProviderOverrideSettings,
-  id: string,
-  snapshot?: HostDependencySnapshot,
-  connectionId?: string
-): Promise<AgentPayload | null> {
-  return buildOne(providerSettings, id as AgentProviderId, snapshot, connectionId);
-}
-
 export async function buildAgentPayloads(
   providerSettings: ProviderOverrideSettings,
   snapshot?: HostDependencySnapshot,
   connectionId?: string
 ): Promise<AgentPayload[]> {
-  const results = await Promise.all(
+  return Promise.all(
     listPlugins().map((provider) =>
-      buildOne(providerSettings, provider.metadata.id as AgentProviderId, snapshot, connectionId)
+      buildAgentPayload(providerSettings, provider.metadata.id, snapshot, connectionId)
     )
   );
-  return results.filter((r): r is AgentPayload => r !== null);
 }
 
 export function buildAgentMetadataList(): AgentMetadata[] {

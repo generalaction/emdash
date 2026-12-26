@@ -11,7 +11,7 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
-import React, { useCallback, useEffect } from 'react';
+import { useCallback, useEffect } from 'react';
 import { ConnectionStatusDot } from '@core/features/machines/contributions/browser/connection-status-dot';
 import {
   isUnregisteredProject,
@@ -38,12 +38,7 @@ import {
   useWorkspaceSlots,
 } from '@core/primitives/navigation/browser/navigation-hooks';
 import { cn } from '@core/primitives/styling/browser/cn';
-import {
-  SidebarItemMiniButton,
-  SidebarMenuAction,
-  SidebarMenuButton,
-  SidebarMenuRow,
-} from './sidebar-primitives';
+import { SidebarItemMiniButton, SidebarMenuAction, SidebarMenuRow } from './sidebar-primitives';
 
 const UNREGISTERED_STAGE_LABEL: Record<ProjectCreationStage, string> = {
   'creating-repo': 'Creating repository…',
@@ -68,8 +63,7 @@ export const SidebarProjectItem = observer(function SidebarProjectItem({
 
   const prefetchRepository = useCallback(() => {
     const repo = getGitRepositoryStore(projectId);
-    void repo?.localData.load();
-    void repo?.remoteData.load();
+    repo?.refreshLocal();
   }, [projectId]);
 
   const currentProjectId =
@@ -263,17 +257,3 @@ export const SidebarProjectItem = observer(function SidebarProjectItem({
     </ContextMenu.Root>
   );
 });
-
-interface BaseProjectItemProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-  isActive: boolean;
-}
-
-export function BaseProjectItem({ isActive, className, ...props }: BaseProjectItemProps) {
-  return (
-    <SidebarMenuButton
-      className={cn('justify-between flex item px-1 py-1', className)}
-      isActive={isActive}
-      {...props}
-    />
-  );
-}

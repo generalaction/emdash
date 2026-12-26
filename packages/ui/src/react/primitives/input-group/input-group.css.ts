@@ -20,8 +20,6 @@ export const inputGroup = recipe({
       '&:has(>[data-align="block-start"])': { height: 'auto', flexDirection: 'column' },
       // textarea child -> auto height
       '&:has(>textarea)': { height: 'auto' },
-      // disabled state
-      '&[data-disabled="true"]': { opacity: 0.5 },
     },
   },
 
@@ -49,19 +47,12 @@ export const inputGroup = recipe({
 
       /**
        * embedded — for use inside a popup container (e.g. ComboboxInput inside ComboboxContent).
-       * Strips the border to a bottom-only divider, removes the shadow and focus ring since
-       * the surrounding popup provides visual containment.
+       * Has only a bottom divider and no shadow or focus ring, since the surrounding popup
+       * provides visual containment.
        */
       embedded: {
-        margin: 0,
-        height: '2.25rem',
-        borderTop: 'none',
-        borderLeft: 'none',
-        borderRight: 'none',
         borderBottom: `1px solid ${vars.border}`,
         borderRadius: 0,
-        backgroundColor: 'transparent',
-        boxShadow: 'none',
         width: 'auto',
         selectors: {
           '&:focus-within': { borderColor: 'inherit', boxShadow: 'none' },
@@ -105,9 +96,6 @@ const inputGroupAddonBase = style([
     fontWeight: 400,
     color: vars.foregroundMuted,
     userSelect: 'none',
-    selectors: {
-      '[data-slot="input-group"][data-disabled="true"] &': { opacity: 0.5 },
-    },
   },
 ]);
 globalStyle(`${inputGroupAddonBase} > kbd`, { borderRadius: `calc(${tokenVars.radiusMd} - 5px)` });

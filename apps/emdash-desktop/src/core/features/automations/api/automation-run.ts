@@ -12,10 +12,3 @@ export function isAutomationRunAdoptable(run: RuntimeAutomationRun): run is Adop
     (run.status === 'done' || run.status === 'failed' || run.status === 'cancelled')
   );
 }
-
-export type {
-  AutomationRun,
-  AutomationRunError as RunError,
-  AutomationRunStatus,
-  AutomationRunTriggerKind,
-} from '@emdash/core/runtimes/automations/api';

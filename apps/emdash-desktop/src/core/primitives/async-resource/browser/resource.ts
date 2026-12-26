@@ -13,7 +13,7 @@ import {
   runInAction,
 } from 'mobx';
 
-export type ResourceStrategy<T, TEventData = void> =
+export type ResourceStrategy =
   | { kind: 'demand' }
   | {
       kind: 'poll';
@@ -24,58 +24,38 @@ export type ResourceStrategy<T, TEventData = void> =
        * Only run the interval while `data` has at least one MobX observer.
        * The initial load still runs when the first observer attaches.
        */
-      demandGated?: boolean;
+      demandGated: true;
     }
   | {
       kind: 'event';
       /** Subscribe to an event source; return an unsubscribe function. */
-      subscribe: (handler: (event: TEventData) => void) => () => void;
-      /**
-       * What to do when an event fires:
-       *   'reload'  — call load() (with optional debounce)
-       *   function  — run a custom handler inside runInAction
-       */
-      onEvent: 'reload' | ((event: TEventData, ctx: ResourceContext<T>) => void);
+      subscribe: (handler: () => void) => () => void;
+      /** Reload when an event fires, with optional debounce. */
+      onEvent: 'reload';
       debounceMs?: number;
     };
 
-export interface ResourceContext<T> {
-  readonly data: T | null;
-  /** Trigger a fresh fetch (debounced/deduped). */
-  reload(): void;
-  /** Replace data with a new value inside runInAction. */
-  set(newData: T): void;
-  /**
-   * Mutate data in-place inside runInAction.
-   * Only safe when T contains MobX observable collections; otherwise MobX
-   * will not detect the change — use set() for plain objects/arrays.
-   */
-  mutate(updater: (data: T) => void): void;
-}
-
-export class Resource<T, TEventData = void> {
+export class Resource<T> {
   data: T | null;
   loading = false;
   error: string | undefined = undefined;
   lastUpdatedAt = 0;
 
-  private readonly _fetch: (() => Promise<T>) | null;
-  private readonly _strategies: ResourceStrategy<T, TEventData>[];
+  private readonly _fetch: () => Promise<T>;
+  private readonly _strategies: ResourceStrategy[];
   private readonly _clock: Clock;
   private readonly _scope: Scope;
   private _inFlight: Promise<void> | null = null;
   private _reloadQueued = false;
-  private readonly _ctx: ResourceContext<T>;
 
   constructor(
-    fetch: (() => Promise<T>) | null,
-    strategies: ResourceStrategy<T, TEventData>[],
+    fetch: () => Promise<T>,
+    strategies: ResourceStrategy[],
     options?: {
       init?: T;
       /**
-       * Track only data reference changes. Do not use ctx.mutate() with this
-       * option unless T contains its own MobX observable state; in-place plain
-       * object/array mutations will not notify observers. Use ctx.set() instead.
+       * Track only data reference changes: in-place mutations will not notify
+       * observers unless T contains its own MobX observable state.
        */
       refData?: boolean;
       /** Time seam for polling, event debounce, and lastUpdatedAt (tests inject a manual clock). */
@@ -95,41 +75,14 @@ export class Resource<T, TEventData = void> {
       lastUpdatedAt: observable,
     });
 
-    // Build the context object once using arrow functions that capture `this`.
-    this._ctx = {
-      get data(): T | null {
-        // Intentionally returns the resource's current data value; the getter
-        // is evaluated lazily each time the handler reads ctx.data.
-        return null; // overridden below
-      },
-      reload: () => this.invalidate(),
-      set: (newData: T) => {
-        runInAction(() => {
-          this.data = newData;
-          this.lastUpdatedAt = this._clock.now();
-        });
-      },
-      mutate: (updater: (data: T) => void) => {
-        runInAction(() => {
-          if (this.data !== null) updater(this.data);
-        });
-      },
-    };
-    // Replace the placeholder getter with one that reads the live field.
-    Object.defineProperty(this._ctx, 'data', {
-      get: () => this.data,
-      enumerable: true,
-      configurable: true,
-    });
-
-    // Wire demand and demandGated strategies in the constructor so
+    // Wire demand and poll strategies in the constructor so
     // onBecomeObserved fires even before start() is called.
     for (const strategy of this._strategies) {
       if (strategy.kind === 'demand') {
         onBecomeObserved(this, 'data', () => {
           void this.load();
         });
-      } else if (strategy.kind === 'poll' && strategy.demandGated) {
+      } else if (strategy.kind === 'poll') {
         this._wireDemandGatedPoll(strategy);
       }
     }
@@ -137,7 +90,6 @@ export class Resource<T, TEventData = void> {
 
   /** Fetch data, deduplicating concurrent calls. */
   async load(): Promise<void> {
-    if (!this._fetch) return;
     if (this._inFlight) return this._inFlight;
 
     runInAction(() => {
@@ -193,18 +145,15 @@ export class Resource<T, TEventData = void> {
   }
 
   /**
-   * Activate non-demand strategies (poll without demandGated, event).
+   * Activate event strategies; demand and poll are wired in the constructor.
    * Call this from the owning store's start() / activate() method.
-   * Also triggers an initial load for active strategies.
+   * Also triggers an initial load for each event strategy.
    */
   start(): void {
     for (const strategy of this._strategies) {
-      if (strategy.kind === 'poll' && !strategy.demandGated) {
-        this._startPoll(strategy);
-        void this.load();
-      } else if (strategy.kind === 'event') {
+      if (strategy.kind === 'event') {
         this._startEvent(strategy);
-        if (this._fetch) void this.load();
+        void this.load();
       }
     }
   }
@@ -234,9 +183,7 @@ export class Resource<T, TEventData = void> {
     };
   }
 
-  private _wireDemandGatedPoll(
-    strategy: Extract<ResourceStrategy<T, TEventData>, { kind: 'poll' }>
-  ): void {
+  private _wireDemandGatedPoll(strategy: Extract<ResourceStrategy, { kind: 'poll' }>): void {
     let stopTimer: (() => void) | null = null;
     let visibilityHandler: (() => void) | null = null;
 
@@ -283,37 +230,7 @@ export class Resource<T, TEventData = void> {
     });
   }
 
-  private _startPoll(strategy: Extract<ResourceStrategy<T, TEventData>, { kind: 'poll' }>): void {
-    let stopTimer: (() => void) | null = null;
-
-    const startTimer = () => {
-      if (stopTimer || this._scope.disposed) return;
-      stopTimer = this._scheduleRepeating(strategy.intervalMs, () => void this.load());
-    };
-
-    const stop = () => {
-      stopTimer?.();
-      stopTimer = null;
-    };
-
-    if (strategy.pauseWhenHidden) {
-      if (!document.hidden) startTimer();
-      const handleVisibility = () => {
-        if (document.hidden) stop();
-        else startTimer();
-      };
-      document.addEventListener('visibilitychange', handleVisibility);
-      this._scope.add(() => {
-        stop();
-        document.removeEventListener('visibilitychange', handleVisibility);
-      });
-    } else {
-      startTimer();
-      this._scope.add(stop);
-    }
-  }
-
-  private _startEvent(strategy: Extract<ResourceStrategy<T, TEventData>, { kind: 'event' }>): void {
+  private _startEvent(strategy: Extract<ResourceStrategy, { kind: 'event' }>): void {
     const debouncedReload = strategy.debounceMs
       ? createDebounced<void>(() => this.invalidate(), {
           delayMs: strategy.debounceMs,
@@ -321,28 +238,19 @@ export class Resource<T, TEventData = void> {
         })
       : null;
 
-    const rawHandler = (event: TEventData) => {
+    const handler = () => {
       // Scope cleanup crosses microtask boundaries, so the subscription can
       // still deliver events synchronously after dispose(); `disposed` flips
       // synchronously, making this guard close that window.
       if (this._scope.disposed) return;
-      if (strategy.onEvent === 'reload') {
-        if (debouncedReload) {
-          debouncedReload.call();
-        } else {
-          this.invalidate();
-        }
+      if (debouncedReload) {
+        debouncedReload.call();
       } else {
-        runInAction(() => {
-          (strategy.onEvent as (event: TEventData, ctx: ResourceContext<T>) => void)(
-            event,
-            this._ctx
-          );
-        });
+        this.invalidate();
       }
     };
 
-    const unsubscribe = strategy.subscribe(rawHandler);
+    const unsubscribe = strategy.subscribe(handler);
 
     this._scope.add(() => {
       unsubscribe();

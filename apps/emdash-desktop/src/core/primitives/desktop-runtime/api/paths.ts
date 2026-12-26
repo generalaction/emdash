@@ -4,6 +4,7 @@ import {
   createPathSemantics,
   formatAbsolute,
   hostFileRef,
+  isWindowsAbsolute,
   joinAbsolute,
   parseNativeAbsolute,
   parsePortableRelativePath,
@@ -43,7 +44,7 @@ export function hostFileRefFromNativePath(path: string, connectionId?: string): 
 }
 
 export function portablePath(input: string): PortableRelativePath {
-  const parsed = parsePortableRelativePath(input, { unicodeNormalization: 'preserve' });
+  const parsed = parsePortableRelativePath(input);
   if (!parsed.success) throw new Error(parsed.error.message);
   return parsed.data;
 }
@@ -100,8 +101,4 @@ export function absoluteRuntimePath(root: HostAbsolutePath, input: string): Host
     ? `${base}${relative}`
     : `${base}${separator}${relative}`;
   return hostPathFromNative(combined);
-}
-
-function isWindowsAbsolute(input: string): boolean {
-  return /^[A-Za-z]:[\\/]/u.test(input) || /^[/\\]{2}[^/\\]+[/\\][^/\\]+/u.test(input);
 }

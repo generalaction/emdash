@@ -334,7 +334,7 @@ export class GitCheckout {
 
   async blame(filePath: string, ref?: string): Promise<Result<BlameResult, GitCommandError>> {
     try {
-      return await readBlame(this.exec, this.toRelativePath(filePath), ref);
+      return ok(await readBlame(this.exec, this.toRelativePath(filePath), ref));
     } catch (error) {
       return checkoutFailures.command(error);
     }
@@ -440,7 +440,7 @@ export class GitCheckout {
   }
 
   private toRelativePath(filePath: string): PortableRelativePath {
-    const parsed = parsePortableRelativePath(filePath, { unicodeNormalization: 'preserve' });
+    const parsed = parsePortableRelativePath(filePath);
     if (!parsed.success || !parsed.data || (path.sep === '\\' && parsed.data.includes('\\'))) {
       throw new InvalidCheckoutPathError(filePath);
     }

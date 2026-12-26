@@ -1,9 +1,5 @@
 export {
-  APP_ID,
-  APP_NAME_LOWER,
   ARTIFACT_PREFIX,
-  PRODUCT_NAME,
-  R2_BASE_URL,
   UPDATE_CHANNEL,
 } from '../../../src/core/primitives/app-identity/api/app-identity.ts';
 

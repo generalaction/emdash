@@ -4,16 +4,7 @@ import { openFile } from './open-file';
 
 const mocks = vi.hoisted(() => ({
   getTaskComposition: vi.fn(),
-  getNavigation: vi.fn(),
   transition: vi.fn(),
-}));
-
-vi.mock('@core/features/tasks/contributions/views', () => ({
-  taskViewDef: { id: 'task' },
-}));
-
-vi.mock('@core/primitives/navigation/browser/navigation-selectors', () => ({
-  getNavigation: mocks.getNavigation,
 }));
 
 vi.mock('@core/primitives/telemetry/browser/focus-tracker', () => ({
@@ -37,7 +28,6 @@ const CONTEXT = { projectId: 'project-1', taskId: 'task-1' };
 describe('openFile placement policy', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.getNavigation.mockReturnValue({ currentRef: { viewId: 'other', params: {} } });
   });
 
   it('opens a pinned tab in the active pane by default and does not reveal', () => {
@@ -84,26 +74,6 @@ describe('openFile placement policy', () => {
     expect(mocks.transition).toHaveBeenCalledWith({ mainPanel: 'editor' }, 'panel_switch');
     expect(composition.setFocusedRegion).toHaveBeenCalledWith('main');
     expect(composition.revealWorkspaceFile).toHaveBeenCalledWith('/repo/src/a.ts');
-  });
-
-  it('defaults the context to the focused task view', () => {
-    const composition = fakeComposition();
-    mocks.getTaskComposition.mockReturnValue(composition);
-    mocks.getNavigation.mockReturnValue({
-      currentRef: { viewId: 'task', params: { projectId: 'project-9', taskId: 'task-9' } },
-    });
-
-    const opened = openFile(hostFileRefFromNativePath('/repo/src/a.ts'));
-
-    expect(opened).toBe(true);
-    expect(mocks.getTaskComposition).toHaveBeenCalledWith('project-9', 'task-9');
-  });
-
-  it('returns false when no task view is focused and no context is given', () => {
-    const opened = openFile(hostFileRefFromNativePath('/repo/src/a.ts'));
-
-    expect(opened).toBe(false);
-    expect(mocks.getTaskComposition).not.toHaveBeenCalled();
   });
 
   it('returns false when the context resolves to no composition', () => {

@@ -132,10 +132,6 @@ export class TuiConversationProvider implements ConversationProvider {
     await this.tuiAgents.stop({ conversationId });
   }
 
-  async deleteSession(conversationId: string): Promise<void> {
-    await this.tuiAgents.delete({ conversationId });
-  }
-
   async destroyAll(): Promise<void> {
     const rows = await this.dependencies.db
       .select({ id: conversations.id })
@@ -184,8 +180,7 @@ export class TuiConversationProvider implements ConversationProvider {
     initialPrompt: string | undefined,
     agentSession: AgentSession
   ): Promise<TuiAgentStartInput> {
-    const effectiveInitialPrompt =
-      !agentSession.isResuming && mode === 'start' ? initialPrompt : undefined;
+    const effectiveInitialPrompt = mode === 'start' ? initialPrompt : undefined;
     const sessionId = makePtySessionId(this.projectId, this.taskId, conversation.id);
     const [providerConfig, taskSettings, colorEnv, launchContext, gitCredentials] =
       await Promise.all([

@@ -74,8 +74,6 @@ export class NavigationHistoryStore {
     makeAutoObservable(this, {
       entries: observable.shallow,
       onDidChange: false,
-      canGoBack: true,
-      canGoForward: true,
     });
   }
 
@@ -141,7 +139,6 @@ export class NavigationHistoryStore {
    * Removes all entries matching the predicate, then collapses adjacent
    * identical entries so no-op back steps are not created.
    * The cursor is clamped to the surviving entry nearest the removed position.
-   *
    */
   prune(predicate: (entry: HistoryEntry) => boolean): void {
     const oldIndex = this.index;
@@ -185,5 +182,3 @@ export class NavigationHistoryStore {
     }
   }
 }
-
-export type { HistoryEntry };

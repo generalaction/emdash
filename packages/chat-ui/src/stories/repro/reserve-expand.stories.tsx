@@ -16,7 +16,7 @@
  *   stays put as the row expands downward.
  *
  * Instructions:
- *   1. Open the "Short / ReserveActiveExpand" story.
+ *   1. Open the "Repro/ReserveActiveExpand" story.
  *   2. Click the thinking header to expand it.
  *   3. Verify the header stays at its current viewport position.
  *   4. Collapse it again — same thing, header stays put.

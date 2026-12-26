@@ -2,27 +2,7 @@ import { err, ok, type Result } from '@emdash/shared';
 import { makeAutoObservable, observable } from 'mobx';
 import type { ModalDismissed, ModalDismissReason } from '@core/primitives/modals/react';
 
-interface Deferred<T> {
-  readonly promise: Promise<T>;
-  settled: boolean;
-  resolve(value: T): void;
-}
-
-function createDeferred<T>(): Deferred<T> {
-  let resolvePromise!: (value: T) => void;
-  const deferred: Deferred<T> = {
-    promise: new Promise<T>((resolve) => {
-      resolvePromise = resolve;
-    }),
-    settled: false,
-    resolve(value) {
-      if (deferred.settled) return;
-      deferred.settled = true;
-      resolvePromise(value);
-    },
-  };
-  return deferred;
-}
+type ResolveOpen = (outcome: Result<unknown, ModalDismissed>) => void;
 
 export interface ModalStackEntry {
   readonly key: number;
@@ -33,8 +13,7 @@ export interface ModalStackEntry {
 }
 
 interface ModalEntry extends ModalStackEntry {
-  pendingOpen: Deferred<Result<unknown, ModalDismissed>> | null;
-  closeSequence: number;
+  resolveOpen: ResolveOpen | null;
 }
 
 export class ModalStore {
@@ -51,36 +30,25 @@ export class ModalStore {
   }
 
   open(id: string, props: unknown): Promise<Result<unknown, ModalDismissed>> {
-    const pendingOpen = createDeferred<Result<unknown, ModalDismissed>>();
-    this.activateModal(id, props as Record<string, unknown>, pendingOpen);
-    return pendingOpen.promise;
-  }
-
-  complete(result: unknown): void {
-    const entry = this.topOpenEntry;
-    if (!entry) return;
-    this.completeEntry(entry.key, result);
+    let resolveOpen!: ResolveOpen;
+    const outcome = new Promise<Result<unknown, ModalDismissed>>((resolve) => {
+      resolveOpen = resolve;
+    });
+    this.activateModal(id, props as Record<string, unknown>, resolveOpen);
+    return outcome;
   }
 
   completeEntry(key: number, result: unknown): void {
     const entry = this.findEntry(key);
     if (!entry || entry.closing) return;
-    entry.pendingOpen?.resolve(ok(result));
-    entry.pendingOpen = null;
+    entry.resolveOpen?.(ok(result));
     this.scheduleEntryClose(entry);
-  }
-
-  dismiss(reason: ModalDismissReason = 'explicit'): void {
-    const entry = this.topOpenEntry;
-    if (!entry) return;
-    this.dismissEntry(entry.key, reason);
   }
 
   dismissEntry(key: number, reason: ModalDismissReason = 'explicit'): void {
     const entry = this.findEntry(key);
     if (!entry || entry.closing) return;
-    entry.pendingOpen?.resolve(err<ModalDismissed>({ type: 'modal_dismissed', reason }));
-    entry.pendingOpen = null;
+    entry.resolveOpen?.(err<ModalDismissed>({ type: 'modal_dismissed', reason }));
     this.scheduleEntryClose(entry);
   }
 
@@ -90,12 +58,6 @@ export class ModalStore {
         this.dismissEntry(entry.key, reason);
       }
     }
-  }
-
-  setCloseGuard(active: boolean): void {
-    const entry = this.topOpenEntry;
-    if (!entry) return;
-    this.setEntryCloseGuard(entry.key, active);
   }
 
   setEntryCloseGuard(key: number, active: boolean): void {
@@ -123,18 +85,6 @@ export class ModalStore {
     return this.topOpenEntry !== null;
   }
 
-  get activeModalId(): string | null {
-    return this.topOpenEntry?.id ?? null;
-  }
-
-  get activeModalArgs(): Record<string, unknown> | null {
-    return this.topOpenEntry?.args ?? null;
-  }
-
-  get closeGuardActive(): boolean {
-    return this.topOpenEntry?.closeGuardActive ?? false;
-  }
-
   get topEntry(): ModalEntry | null {
     return this.stack[this.stack.length - 1] ?? null;
   }
@@ -147,11 +97,7 @@ export class ModalStore {
     return null;
   }
 
-  private activateModal(
-    id: string,
-    args: Record<string, unknown>,
-    pendingOpen: Deferred<Result<unknown, ModalDismissed>>
-  ): void {
+  private activateModal(id: string, args: Record<string, unknown>, resolveOpen: ResolveOpen): void {
     const topEntry = this.topEntry;
     if (!topEntry && typeof document !== 'undefined') {
       this.previousFocus = document.activeElement as HTMLElement | null;
@@ -161,10 +107,9 @@ export class ModalStore {
       key: this.nextKey++,
       id,
       args,
-      pendingOpen,
+      resolveOpen,
       closeGuardActive: false,
       closing: false,
-      closeSequence: 0,
     };
 
     if (topEntry?.closing) {
@@ -176,22 +121,10 @@ export class ModalStore {
   }
 
   private scheduleEntryClose(entry: ModalEntry): void {
-    const closeSequence = entry.closeSequence + 1;
-    this.replaceEntry(entry, {
-      pendingOpen: null,
-      closeGuardActive: false,
-      closing: true,
-      closeSequence,
-    });
+    this.replaceEntry(entry, { resolveOpen: null, closeGuardActive: false, closing: true });
     if (typeof document === 'undefined') {
-      queueMicrotask(() => this.finalizeEntryClose(entry.key, closeSequence));
+      queueMicrotask(() => this.removeEntry(entry.key));
     }
-  }
-
-  private finalizeEntryClose(key: number, closeSequence: number): void {
-    const entry = this.findEntry(key);
-    if (!entry || !entry.closing || entry.closeSequence !== closeSequence) return;
-    this.removeEntry(key);
   }
 
   private findEntry(key: number): ModalEntry | undefined {

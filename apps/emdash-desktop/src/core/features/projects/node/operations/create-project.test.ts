@@ -215,21 +215,6 @@ function hostRecord(id: string, path: string) {
 function createFakeDb(rows: Record<string, unknown>[]) {
   const findRow = () => rows.find((row) => row.id === 'project-plain' && !row.deletedAt);
   return {
-    insert: () => ({
-      values: (value: Record<string, unknown>) => ({
-        returning: async () => {
-          const row = {
-            repositoryWorkspaceId: null,
-            createdAt: '2026-01-01T00:00:00.000Z',
-            deletedAt: null,
-            ...value,
-            updatedAt: '2026-01-01T00:00:00.000Z',
-          };
-          rows.push(row);
-          return [row];
-        },
-      }),
-    }),
     // getProjectById joins the repository workspace row; the fake keeps the
     // path on the project row and projects it into the join columns.
     select: () => ({
@@ -264,10 +249,6 @@ function createFakeDb(rows: Record<string, unknown>[]) {
           };
           return {
             then: (resolve: (value: unknown) => void) => resolve(apply()),
-            run: () => {
-              apply();
-              return { changes: 1 };
-            },
           };
         },
       }),

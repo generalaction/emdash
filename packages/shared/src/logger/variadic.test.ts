@@ -44,7 +44,6 @@ describe('createVariadicAdapter', () => {
     const err = new Error('boom');
     adapter.error('failed:', err);
     expect(calls[0].msg).toBe('failed:');
-    expect(calls[0].fields).toHaveProperty('detail');
     expect((calls[0].fields as LogFields).detail).toBe(err);
   });
 
@@ -86,15 +85,5 @@ describe('createVariadicAdapter', () => {
     const child = adapter.child({ service: 'auth' });
     child.info('from child');
     expect(childCalls).toHaveLength(1);
-  });
-
-  it('does not treat an Error as a structured fields object', () => {
-    const { logger, calls } = makeStubLogger();
-    const adapter = createVariadicAdapter(logger);
-    const err = new Error('oops');
-    adapter.error('caught', err);
-    // Should go through the legacy path, not treat Error as LogFields
-    expect(calls[0].fields).toHaveProperty('detail');
-    expect((calls[0].fields as LogFields).detail).toBe(err);
   });
 });

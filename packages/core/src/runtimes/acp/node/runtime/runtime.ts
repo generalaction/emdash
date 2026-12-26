@@ -18,7 +18,6 @@ import type {
   PromptInput,
   PromptPlacement,
   SessionState,
-  TerminalState,
 } from '#runtimes/acp/api';
 import { buildAgentClient } from '#runtimes/acp/node/agent-ports/agent-client';
 import { FsPort } from '#runtimes/acp/node/agent-ports/fs-port';
@@ -28,7 +27,7 @@ import {
   createAcpConnectionSource,
   type AcpConnectionSource,
 } from '#runtimes/acp/node/connection/source';
-import type { SessionLiveModels, SessionsListModel } from '#runtimes/acp/node/state/live-models';
+import type { SessionLiveModels } from '#runtimes/acp/node/state/live-models';
 import { SessionManager } from './session-manager';
 import { TerminalLiveRegistry } from './terminal-live-registry';
 import type { AcpRuntimeDeps, AcpStartInput } from './types';
@@ -158,20 +157,8 @@ export class AcpRuntime {
     return this.manager.getSessionState(conversationId);
   }
 
-  getTerminals(conversationId: string): TerminalState[] {
-    return this.manager.getTerminals(conversationId);
-  }
-
-  killAllTerminals(): Promise<void> {
-    return this.manager.killAllTerminals();
-  }
-
   sessionLiveModels(conversationId: string): SessionLiveModels | null {
     return this.manager.getLiveModels(conversationId);
-  }
-
-  sessionsListLiveModel(): SessionsListModel {
-    return this.manager.sessionsList;
   }
 
   sessionLiveHost() {
@@ -192,7 +179,7 @@ export class AcpRuntime {
 
   async dispose(): Promise<void> {
     await this.manager.dispose();
-    await this.killAllTerminals();
+    await this.terminals.killAll();
     await this.connections.dispose();
   }
 }

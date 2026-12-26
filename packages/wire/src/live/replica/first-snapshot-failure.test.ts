@@ -7,7 +7,7 @@ import { connect } from '../../api/connect';
 import type { Controller } from '../../api/controller';
 import { defineContract, liveJob } from '../../api/define';
 import { serve } from '../../api/serve';
-import { memoryTransportPair } from '../../api/transports';
+import { memoryTransportPair } from '../../api/transports/memory';
 import { LiveLogSource } from '../log/source';
 import { LiveStateSource } from '../state/source';
 import { ReplicaJob } from './job';
@@ -15,7 +15,7 @@ import { ReplicaLog } from './log';
 import { ReplicaState } from './state';
 
 // #3498: a replica whose own first snapshot fails while its attach succeeds is never seeded by its
-// owner. It must still end current through a resync, as on main: started by the next update, or at
+// owner. It must still end current through a resync: started by the next update, or at
 // once if updates were already held when the snapshot failed. Its `ready` still rejects.
 
 const api = defineContract({

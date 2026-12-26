@@ -112,21 +112,15 @@ const ModalDialog = observer(function ModalDialog({
     [entry.key]
   );
   const isClosing = useCallback(() => modalStore.isEntryClosing(entry.key), [entry.key]);
-  const hasActiveCloseGuard = entry.closeGuardActive;
   const hostController = useMemo<ModalHostController>(
     () => ({
       complete: completeModal,
       dismiss: dismissModal,
       setCloseGuard,
-      hasActiveCloseGuard,
       isClosing,
     }),
-    [completeModal, dismissModal, hasActiveCloseGuard, isClosing, setCloseGuard]
+    [completeModal, dismissModal, isClosing, setCloseGuard]
   );
-
-  useEffect(() => {
-    ignoreNextOutsidePressRef.current = false;
-  }, [entry.key]);
 
   useEffect(() => {
     const handleWindowBlur = () => {

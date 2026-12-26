@@ -8,7 +8,7 @@
  *   3. Network + API-token access (real model calls are made).
  *
  * Usage (from packages/plugins):
- *   pnpm fixtures:acp [--provider claude] [--model claude-sonnet-5] \
+ *   pnpm generate:acp-fixture [--provider claude] [--model claude-sonnet-5] \
  *     [--cwd /tmp/my-worktree] [--out src/agents/impl/claude/fixtures/acp-transcript.json]
  *
  * Environment overrides:
@@ -28,7 +28,7 @@ import { pluginRegistry } from '../../src/agents/registry';
 import { Recorder } from './acp/recorder';
 import { buildRecordingClient } from './acp/recording-client';
 import { RecordingHost } from './acp/recording-host';
-import { scenario, type ConfigOption, type SessionMode } from './acp/scenario';
+import { scenario } from './acp/scenario';
 
 export interface TranscriptOptions {
   /** Registered provider id, e.g. 'claude'. */
@@ -114,7 +114,6 @@ export async function runAcpTranscript(opts: TranscriptOptions): Promise<void> {
   const { client, dispose: disposeClient } = buildRecordingClient(
     recorder,
     host,
-    () => sessionId,
     behavior.terminalCommand
   );
   const scope = createScope({ label: `acp-fixture:${opts.providerId}` });
@@ -156,6 +155,7 @@ export async function runAcpTranscript(opts: TranscriptOptions): Promise<void> {
     console.log('[fixture] Calling newSession…');
     const sessionResp = await agent.newSession({ cwd, mcpServers: [] });
     sessionId = sessionResp.sessionId;
+    if (!sessionId) throw new Error('[fixture] newSession returned no sessionId');
     console.log(`[fixture] Session started: ${sessionId}`);
 
     const initialModes = sessionResp.modes?.availableModes ?? [];
@@ -167,18 +167,12 @@ export async function runAcpTranscript(opts: TranscriptOptions): Promise<void> {
       generatedAt: new Date().toISOString(),
       initialModes,
       initialConfigOptions,
-      initialAvailableCommands: null,
     };
 
     let stepIndex = 0;
     for (const step of scenario) {
       stepIndex++;
       console.log(`\n[fixture] Step ${stepIndex}/${scenario.length}: kind=${step.kind}`);
-
-      if (!sessionId) {
-        console.warn('[fixture] No active sessionId — skipping step');
-        continue;
-      }
 
       if (step.kind === 'prompt') {
         const content = [{ type: 'text' as const, text: step.text }];
@@ -196,7 +190,7 @@ export async function runAcpTranscript(opts: TranscriptOptions): Promise<void> {
           );
           continue;
         }
-        const modelValue = step.resolveModel(initialConfigOptions as ConfigOption[]);
+        const modelValue = step.resolveModel(initialConfigOptions);
         if (!modelValue) {
           console.log('[fixture] No alternative model found — skipping setModel');
           continue;
@@ -233,7 +227,7 @@ export async function runAcpTranscript(opts: TranscriptOptions): Promise<void> {
           console.log('[fixture] No effort config found — skipping setEffort');
           continue;
         }
-        const effortValue = step.resolveEffort(initialConfigOptions as ConfigOption[]);
+        const effortValue = step.resolveEffort(initialConfigOptions);
         if (!effortValue) {
           console.log('[fixture] No alternative effort value found — skipping setEffort');
           continue;
@@ -256,7 +250,7 @@ export async function runAcpTranscript(opts: TranscriptOptions): Promise<void> {
           console.log('[fixture] Agent does not support setSessionMode — skipping setMode');
           continue;
         }
-        const modeId = step.resolveMode(initialModes as SessionMode[]);
+        const modeId = step.resolveMode(initialModes);
         if (!modeId) {
           console.log('[fixture] No alternative mode found — skipping setMode');
           continue;

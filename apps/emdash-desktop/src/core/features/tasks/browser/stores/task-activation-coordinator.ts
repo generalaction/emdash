@@ -17,7 +17,7 @@ type TaskActivationIdentity = {
 
 export type TaskActivationState =
   | { kind: 'inactive'; reason: 'not-a-task-view' }
-  | ({ kind: 'inactive'; reason: 'archived' | 'tearing-down' } & TaskActivationIdentity)
+  | ({ kind: 'inactive'; reason: 'archived' } & TaskActivationIdentity)
   | ({ kind: 'waiting-for-project' } & TaskActivationIdentity)
   | ({ kind: 'waiting-for-task' } & TaskActivationIdentity)
   | ({ kind: 'waiting-for-host' } & TaskActivationIdentity)
@@ -77,10 +77,7 @@ export class TaskActivationCoordinator {
       case 'provision':
         return { kind: 'activating', ...identity };
       case 'provision-error':
-      case 'teardown-error':
         return { kind: 'failed', message: task.errorMessage, ...identity };
-      case 'teardown':
-        return { kind: 'inactive', reason: 'tearing-down', ...identity };
       case 'idle': {
         const host = project.host.state;
         return host.kind === 'ready'

@@ -1,5 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { kfPopupIn } from '@styles/effects/animations.css';
+import { menuItemBase } from '@styles/recipes/menu-item.css';
 import { vars } from '@theme/core/contract/contract.css';
 import { tokenVars } from '@theme/tokens.css';
 
@@ -44,22 +45,7 @@ export const popupList = style({
   padding: '0.25rem',
 });
 
-export const popupItem = style({
-  position: 'relative',
-  display: 'flex',
-  width: '100%',
-  cursor: 'default',
-  userSelect: 'none',
-  alignItems: 'center',
-  gap: '0.5rem',
-  borderRadius: tokenVars.radiusSm,
-  paddingTop: '0.375rem',
-  paddingBottom: '0.375rem',
-  paddingLeft: '0.5rem',
-  paddingRight: '2rem',
-  fontSize: tokenVars.textSm,
-  outline: 'none',
-});
+export const popupItem = style([menuItemBase({ trailingIndicator: true, fullWidth: true })]);
 
 export const popupItemStacked = style({
   alignItems: 'flex-start',
@@ -133,18 +119,4 @@ export const popupItemDescription = style({
   whiteSpace: 'nowrap',
   fontSize: tokenVars.textXs,
   color: vars.foregroundMuted,
-});
-
-export const popupDismiss = style({
-  display: 'inline-flex',
-  width: '1rem',
-  height: '1rem',
-  flexShrink: 0,
-  alignItems: 'center',
-  justifyContent: 'center',
-  borderRadius: tokenVars.radiusSm,
-  opacity: 0.5,
-  selectors: {
-    '&:hover': { opacity: 1 },
-  },
 });

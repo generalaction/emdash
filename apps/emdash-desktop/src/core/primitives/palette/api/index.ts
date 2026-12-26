@@ -1,9 +1,5 @@
 export { defineCommandPaletteCatalog, type CommandPaletteCatalog } from './command-palette-catalog';
-export {
-  defineCommandPaletteItem,
-  type CommandPaletteItemDef,
-  type DefineCommandPaletteItemOptions,
-} from './command-palette-item';
+export { defineCommandPaletteItem, type CommandPaletteItemDef } from './command-palette-item';
 export {
   PaletteController,
   type PaletteControllerSnapshot,

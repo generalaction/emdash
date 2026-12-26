@@ -24,7 +24,6 @@ export const idlePolicyConfigSchema = z.discriminatedUnion('kind', [
     outputMs: z.number().int().positive(),
     inputMs: z.number().int().positive().optional(),
   }),
-  z.object({ kind: z.literal('until-complete') }),
   z.object({ kind: z.literal('always') }),
 ]);
 
@@ -169,7 +168,7 @@ export interface SessionLifecycle {
 export interface ConversationSessionLifecycle extends SessionLifecycle {
   /** sessionStarted (when a report is given) + saveActive. */
   started(key: string, report?: ReportSessionStartedInput): void;
-  providerSessionId(key: string, input: ReportProviderSessionIdInput): void;
+  providerSessionId(input: ReportProviderSessionIdInput): void;
   /**
    * Re-persist the intent from activePayload. With `suspendedCause` the write keeps the intent
    * suspended (an already suspended one keeps its cause); without it the intent is active.

@@ -1,9 +1,7 @@
 /**
- * chat-transcript.tsx — React adapter for @emdash/chat-ui.
+ * React adapter for @emdash/chat-ui.
  *
- * Renderer-local copy of the @emdash/ui ChatTranscript wrapper, importing
- * createChatView and types directly from @emdash/chat-ui. This keeps ChatComposer
- * as the only @emdash/ui runtime import consumed by the desktop renderer.
+ * Renderer-local copy of the @emdash/ui ChatTranscript wrapper.
  *
  * Uses React.createElement (no JSX) to avoid dual-JSX-runtime conflicts.
  * Creates a ChatView into the container div on mount and disposes on unmount.
@@ -137,7 +135,6 @@ export function ChatTranscript(props: ChatTranscriptProps): React.ReactElement {
 export type {
   ChatView,
   ChatCommands,
-  ChatViewCommand,
   ChatViewCommandId,
   ScrollToItemOptions,
   ChatHighlighter,

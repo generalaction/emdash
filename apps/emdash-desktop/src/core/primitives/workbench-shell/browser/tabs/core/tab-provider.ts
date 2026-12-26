@@ -14,7 +14,6 @@ export interface TabEntry<S = unknown> {
   /**
    * Reactive, serializable domain state for this tab.
    * Mutated in-place; the snapshot serializer reads it directly (no per-kind hook).
-   * Replaces the old readonly `payload` + `getSerializablePayload` escape hatch.
    */
   state: S;
 }
@@ -78,29 +77,13 @@ export interface TabHandle {
   /**
    * Open a tab in the view that owns this handle.
    * `kind` selects the provider; `args` are the domain open-args (the "searchParams");
-   * `config` carries engine routing flags (target pane, preview, overrideState).
+   * `config` carries engine routing flags (target pane, preview).
    */
   open(
     kind: string,
     args: Record<string, unknown>,
-    config?: { target?: OpenTarget; preview?: boolean; overrideState?: boolean }
+    config?: { target?: OpenTarget; preview?: boolean }
   ): void;
-}
-
-/**
- * A named capability surfaced through the tab context menu and command palette.
- * Examples: `rename`, `export`, `duplicate`.
- *
- */
-export interface CommandEntry<T> {
-  label: string;
-  /**
-   * Execute the command.
-   * For rename commands, `args[0]` is the new name string provided by the inline editor.
-   */
-  // oxlint-disable-next-line typescript/no-explicit-any
-  exec(resource: T, ...args: any[]): void;
-  isAvailable?(resource: T): boolean;
 }
 
 /**
@@ -126,9 +109,6 @@ export type ResolvedTab<T extends TabResource = TabResource> = {
   readonly resource: T;
 };
 
-// Re-export renderer-chrome types so provider files can import from one location.
-export type { TabBarItemProps, TabContentProps } from './tab-host';
-
 /**
  * The core contract for a tab kind.
  *
@@ -150,7 +130,7 @@ export interface TabProvider<
   /**
    * Stable identity for a tab, derived from its serializable state.
    * Used by the engine for: in-pane dedup, single-mount cross-pane focus,
-   * and list-selection queries (isOpen / isActive).
+   * and list-selection queries (isActive).
    * Must be pure and stable across state mutations that do not change identity.
    */
   resourceKey(state: S): string;
@@ -167,8 +147,7 @@ export interface TabProvider<
    * (e.g. create a browser session), and return the initial serializable state.
    * Return null to abort the open.
    *
-   * If absent, the engine strips `preview`, `overrideState`, and `target` from
-   * args and uses the rest as the initial state.
+   * If absent, args are used as the initial state.
    */
   onBeforeOpen?(args: OpenArgs, ctx: TabViewContext): S | null;
 
@@ -192,8 +171,8 @@ export interface TabProvider<
    */
   dispose(entry: TabEntry<S>, resource: T, ctx: TabViewContext): void;
 
-  /** Named capabilities surfaced as context-menu items and keyboard commands. */
-  commands?: Record<string, CommandEntry<T>>;
+  /** Commits an inline rename of the tab. Kinds without it cannot be renamed. */
+  rename?(resource: T, name: string): void;
 
   /** Renders the tab's chip in the tab bar. */
   TabBarItem: React.ComponentType<TabBarItemProps<T>>;

@@ -8,7 +8,6 @@ export type LinearIssueSummaryNode = {
   url: string;
   branchName: string | null;
   state: { name: string; type: string; color: string } | null;
-  team: { name: string; key: string } | null;
   project: { name: string } | null;
   assignee: { displayName: string; name: string } | null;
   updatedAt: string;
@@ -27,8 +26,6 @@ export type LinearCommentNode = {
   id: string;
   body: string;
   createdAt: string;
-  updatedAt: string;
-  url: string;
   user: { displayName: string; name: string } | null;
 };
 
@@ -45,7 +42,6 @@ export type LinearConnection<T> = {
 export type LinearHistoryNode = {
   id: string;
   createdAt: string;
-  updatedAt: string;
   actor: { displayName?: string | null; name?: string | null } | null;
   fromState?: { name: string } | null;
   toState?: { name: string } | null;
@@ -81,7 +77,6 @@ const ISSUE_SUMMARY_FIELDS = `
   url
   branchName
   state { name type color }
-  team { name key }
   project { name }
   assignee { displayName name }
   updatedAt
@@ -108,15 +103,12 @@ const COMMENT_FIELDS = `
   id
   body
   createdAt
-  updatedAt
-  url
   user { displayName name }
 `;
 
 const HISTORY_FIELDS = `
   id
   createdAt
-  updatedAt
   actor { ... on User { displayName name } }
   fromState { name }
   toState { name }

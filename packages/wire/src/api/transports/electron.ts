@@ -1,4 +1,3 @@
-import type { Unsubscribe } from '@emdash/shared';
 import type { Controller } from '../controller';
 import { createWireSessionHub } from '../sessions';
 import { portTransport, type PortLike } from './port';
@@ -50,11 +49,6 @@ export type ExposeWireOptions = {
   beforeOpen?: (event: IpcMainInvokeEventLike) => void | Promise<void>;
 };
 
-type WindowPortRecord = {
-  port: MessagePortMainLike;
-  disposeMapCleanup: Unsubscribe;
-};
-
 export function exposeWireToWindows(
   deps: { ipcMain: IpcMainLike; createMessageChannel: MessageChannelFactory },
   controller: Controller,
@@ -64,25 +58,12 @@ export function exposeWireToWindows(
   const connectChannel = `${channel}:connect`;
   const portChannel = `${channel}:port`;
   const hub = createWireSessionHub(controller);
-  const ports = new Map<number, WindowPortRecord>();
 
   deps.ipcMain.handle(connectChannel, async (event) => {
     await options.beforeOpen?.(event);
     const { port1, port2 } = deps.createMessageChannel();
-    const existing = ports.get(event.sender.id);
-    existing?.port.close?.();
-    existing?.disposeMapCleanup();
-    ports.delete(event.sender.id);
-
-    const transport = portTransport(port1);
-    const disposeMapCleanup = transport.onDisconnect(() => {
-      const current = ports.get(event.sender.id);
-      if (current?.port !== port1) return;
-      current.disposeMapCleanup();
-      ports.delete(event.sender.id);
-    });
-    ports.set(event.sender.id, { port: port1, disposeMapCleanup });
-    hub.open(event.sender.id, transport);
+    // Replaces this window's previous session, closing its port.
+    hub.open(event.sender.id, portTransport(port1));
     port1.start?.();
     event.sender.postMessage(portChannel, null, [port2]);
     return undefined;
@@ -90,8 +71,6 @@ export function exposeWireToWindows(
 
   return async () => {
     deps.ipcMain.removeHandler?.(connectChannel);
-    for (const record of ports.values()) record.disposeMapCleanup();
-    ports.clear();
     await hub.dispose();
   };
 }

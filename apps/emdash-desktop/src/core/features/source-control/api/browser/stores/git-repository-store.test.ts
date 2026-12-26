@@ -601,7 +601,7 @@ describe('GitRepositoryStore', () => {
       expect(store.remotes).toEqual([]);
       expect(bind).toHaveBeenCalledOnce();
 
-      store.refresh();
+      store.refreshRemote();
       await waitFor(() => store.remotes.length === 1);
 
       expect(bind).toHaveBeenCalledTimes(2);

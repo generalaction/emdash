@@ -6,27 +6,7 @@
  * mode update surfaces.
  *
  * The scenario is designed to exercise (nearly) the full ACP SessionUpdate
- * event surface in a single session against the emdash repo:
- *
- *  Step 1  → agent_message_chunk, turn boundary
- *  Step 2  → agent_thought_chunk, tool_call (readFile), tool_call_update, message, resource_link?
- *  Step 3  → tool_call (search/grep), message
- *  Step 4  → multiple tool_call (read), message
- *  Step 5  → config_option_update (setModel control action)
- *  Step 6  → config_option_update (setEffort / thought_level control action)
- *  Step 7  → plan tool with pending / in_progress / completed transitions
- *  Step 8  → plan replacement / mutation
- *  Step 9  → tool_call (execute), createTerminal, terminal output, waitForTerminalExit, requestPermission
- *  Step 10 → second execute / terminal
- *  Step 11 → tool_call (edit/new-file), requestPermission, writeTextFile
- *  Step 12 → tool_call (edit/append), writeTextFile
- *  Step 13 → tool_call (move + delete)
- *  Step 14 → foreground subagent with nested tools
- *  Step 15 → parallel subagents
- *  Step 16 → background subagent launch
- *  Step 17 → background subagent result check
- *  Step 18 → current_mode_update (setMode control action)
- *  Step 19 → long multi-chunk agent_message_chunk
+ * event surface in a single session against the emdash repo.
  *
  * usage_update and available_commands_update are emitted passively by the
  * agent and captured by the recording client without needing an explicit step.
@@ -37,10 +17,6 @@ import type {
   SessionConfigSelectOptions,
   SessionMode,
 } from '@agentclientprotocol/sdk';
-
-/** Re-exported under the shorter alias used by callers. */
-export type ConfigOption = SessionConfigOption;
-export type { SessionMode };
 
 export interface PromptStep {
   kind: 'prompt';
@@ -117,13 +93,13 @@ function pickDifferentMode(modes: SessionMode[]): string | null {
 }
 
 export const scenario: ScenarioStep[] = [
-  // Step 1 — plain text answer, no tools
+  // Step 1 — plain text answer, no tools → agent_message_chunk, turn boundary
   {
     kind: 'prompt',
     text: 'In one sentence, without reading any files, what is emdash?',
   },
 
-  // Step 2 — read AGENTS.md, thought + tool_call(read) + message + resource_link
+  // Step 2 — read AGENTS.md → agent_thought_chunk + tool_call(read) + tool_call_update + message + resource_link
   {
     kind: 'prompt',
     text:
@@ -256,7 +232,7 @@ export const scenario: ScenarioStep[] = [
     resolveMode: pickDifferentMode,
   },
 
-  // Step 19 — long multi-chunk message
+  // Step 19 — long multi-chunk message (agent_message_chunk)
   {
     kind: 'prompt',
     text:

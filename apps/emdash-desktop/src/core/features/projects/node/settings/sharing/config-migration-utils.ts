@@ -12,14 +12,15 @@ import type {
   ShareableProjectSettingsWriteField,
 } from '@core/primitives/project-settings/api';
 import type { UpdateProjectSettingsError } from '@core/primitives/projects/api';
-import { fsErrorMessage } from '@core/services/runtime-broker/node/files';
-import type { ProjectConfigMigrationWriter } from './config-migration';
+import { fileKey, fsErrorMessage } from '@core/services/runtime-broker/node/files';
+import type { ProjectConfigMigrationWriter, ProjectConfigMigrator } from './config-migration';
 import { CONFIG_FILE, writeWorkspaceConfigFile } from './workspace-config-file';
 
 type ScriptField = Extract<ShareableProjectSettingsWriteField, `scripts.${string}`>;
 
-export type MigrationSettingsData = {
+type MigrationSettingsData = {
   settings: ShareableProjectSettings;
+  files: string[];
   fields: ShareableProjectSettingsWriteField[];
 };
 
@@ -31,10 +32,6 @@ export function writeConfigFailed<T = never>(
 
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-export function projectPath(project: ProjectProvider, relPath: string): string {
-  return project.resolveProjectPath(relPath);
 }
 
 export function trimmedText(value: string | undefined): string | undefined {
@@ -69,16 +66,15 @@ export function addScript(
   data.fields.push(field);
 }
 
-export async function applyProjectConfigMigration(
+async function applyProjectConfigMigration(
   project: ProjectProvider,
   request: MigrateProjectConfigRequest,
-  data: MigrationSettingsData,
   migration: ProjectConfigMigration,
   writer: ProjectConfigMigrationWriter
 ): Promise<Result<ProjectConfigMigration, UpdateProjectSettingsError>> {
   // The source files can change after they were shown. Both destinations end up running these
   // commands, so nothing is written unless they are still the reviewed ones.
-  if (!sameExecutableConfig(emdashExecutableConfig(data.settings), request.reviewedCommands)) {
+  if (!sameExecutableConfig(emdashExecutableConfig(migration.settings), request.reviewedCommands)) {
     return writeConfigFailed(
       `The ${migration.label} commands changed after they were shown. Close this and review them again.`
     );
@@ -86,10 +82,10 @@ export async function applyProjectConfigMigration(
 
   if (request.destination === 'local') {
     const updateResult = await writer.patchPersonalConfig({
-      ...(data.settings.preservePatterns !== undefined
-        ? { preservePatterns: [...data.settings.preservePatterns] }
+      ...(migration.settings.preservePatterns !== undefined
+        ? { preservePatterns: [...migration.settings.preservePatterns] }
         : {}),
-      ...(data.settings.scripts ? { scripts: { ...data.settings.scripts } } : {}),
+      ...(migration.settings.scripts ? { scripts: { ...migration.settings.scripts } } : {}),
     });
     if (!updateResult.success) return updateResult;
     return ok(migration);
@@ -98,19 +94,75 @@ export async function applyProjectConfigMigration(
   // An existing file was refused before the import started; creating it fails if one appeared since.
   const written = await writeWorkspaceConfigFile(
     project.files,
-    projectPath(project, CONFIG_FILE),
-    `${JSON.stringify(data.settings, null, 2)}\n`,
+    project.resolveProjectPath(CONFIG_FILE),
+    `${JSON.stringify(migration.settings, null, 2)}\n`,
     undefined
   );
   if (!written.success) {
     return writeConfigFailed(`Could not write ${CONFIG_FILE}: ${fsErrorMessage(written.error)}`);
   }
 
-  const clearResult = await writer.clearPersonalFields(data.fields);
+  const clearResult = await writer.clearPersonalFields(migration.fields);
   if (!clearResult.success) {
     log.warn('Failed to clear imported local project settings', clearResult.error);
     return writeConfigFailed(`Wrote ${CONFIG_FILE}, but failed to clear local project settings.`);
   }
 
   return ok(migration);
+}
+
+/**
+ * Reads a provider's config file. Returns null when it is missing, and when it cannot be read or
+ * was truncated, which is logged under `description`.
+ */
+export async function readSourceFile(
+  project: ProjectProvider,
+  relPath: string,
+  description: string
+): Promise<string | null> {
+  const { files } = project;
+  const filePath = project.resolveProjectPath(relPath);
+  const exists = await files.client.fs.exists(fileKey(files, filePath));
+  if (!exists.success) {
+    log.warn(`Failed to inspect ${description} for migration`, exists.error);
+    return null;
+  }
+  if (!exists.data.exists) return null;
+
+  const content = await files.client.fs.readText(fileKey(files, filePath));
+  if (!content.success) {
+    log.warn(`Failed to read ${description} for migration`, content.error);
+    return null;
+  }
+  if (content.data.truncated) {
+    log.warn(`${description} was truncated during migration`, {
+      path: filePath,
+      totalSize: content.data.totalSize,
+    });
+    return null;
+  }
+  return content.data.content;
+}
+
+/** `read` adds what it finds to `data`; nothing is importable while `data.fields` is empty. */
+export function createProjectConfigMigrator(
+  provider: ProjectConfigMigration['provider'],
+  label: string,
+  read: (project: ProjectProvider, data: MigrationSettingsData) => Promise<void>
+): ProjectConfigMigrator {
+  const inspect = async (project: ProjectProvider): Promise<ProjectConfigMigration | null> => {
+    const data: MigrationSettingsData = { settings: {}, files: [], fields: [] };
+    await read(project, data);
+    return data.fields.length === 0 ? null : { provider, label, ...data };
+  };
+
+  return {
+    provider,
+    inspect,
+    migrate: async (project, request, writer) => {
+      const migration = await inspect(project);
+      if (!migration) return writeConfigFailed(`No supported ${label} settings were found.`);
+      return applyProjectConfigMigration(project, request, migration, writer);
+    },
+  };
 }

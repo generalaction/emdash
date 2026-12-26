@@ -3,7 +3,7 @@
  */
 
 import type { Meta, StoryObj } from 'storybook-solidjs-vite';
-import { ChatHost, ChatHostExpanded, ScriptedChat } from '@/stories/_harness/chat-host';
+import { ChatHost, ScriptedChat } from '@/stories/_harness/chat-host';
 import { ToolStateMatrix } from '@/stories/_harness/state-matrix';
 import { scenario, seedStep, streamFileOp } from '@/stories/_harness/streaming/scenario';
 
@@ -121,7 +121,7 @@ export const MultiCollapsed: Story = {
 
 export const MultiExpanded: Story = {
   render: () => (
-    <ChatHostExpanded
+    <ChatHost
       items={[
         {
           kind: 'file-op',
@@ -143,7 +143,7 @@ export const MultiExpanded: Story = {
 
 export const EditMultiExpanded: Story = {
   render: () => (
-    <ChatHostExpanded
+    <ChatHost
       items={[
         {
           kind: 'file-op',
@@ -221,24 +221,6 @@ export const ErrorMulti: Story = {
         },
       ]}
       height={80}
-    />
-  ),
-};
-
-/** Permission request beneath a running file-read row. */
-export const RequestingPermission: Story = {
-  render: () => (
-    <ChatHost
-      items={[
-        {
-          kind: 'file-op',
-          id: 'fo-perm',
-          op: 'read',
-          status: 'running',
-          ops: [{ path: 'packages/chat-ui/src/model.ts' }],
-        },
-      ]}
-      height={120}
     />
   ),
 };

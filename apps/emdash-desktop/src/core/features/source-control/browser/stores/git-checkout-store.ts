@@ -21,13 +21,12 @@ import {
 } from '@emdash/wire/state';
 import { computed, makeObservable, observable, runInAction } from 'mobx';
 import {
-  checkoutSelector,
   getSourceControlClient,
   gitFilePath,
 } from '@core/features/source-control/api/browser/client';
 import { getGitRepositoryStore } from '@core/features/source-control/api/browser/stores/source-control-selectors';
 import type { ProviderAccountRef } from '@core/primitives/provider-accounts/api';
-import { runDesktopLiveJob } from '@core/primitives/wire/browser/run-live-job';
+import { runLiveJob } from '@core/primitives/wire/api/run-live-job';
 import { getPullRequestsRuntimeClient } from '@core/services/pull-requests/api/client';
 import { getPrNumber } from '@core/services/pull-requests/api/repository';
 import { sourceControlContract } from '../../api';
@@ -132,14 +131,6 @@ export class GitCheckoutStore {
     if (this.started) return;
     this.started = true;
     void this.ensureStarted();
-  }
-
-  async resync(): Promise<void> {
-    await this.ensureStarted();
-    const model = this.model;
-    if (!model) return;
-    await Promise.all([model.states.status.refresh(), model.states.head.refresh()]);
-    await this.refreshDiffMetadata();
   }
 
   async retry(): Promise<void> {
@@ -376,14 +367,10 @@ export class GitCheckoutStore {
     const client = await getSourceControlClient();
     const remote = repository?.pushRemote?.name;
     const pushedHead = this.pullRequestHead(repository);
-    const result = await runDesktopLiveJob(
-      sourceControlContract.checkout.push,
-      client.checkout.push,
-      {
-        ...checkoutSelector(this.workspaceId),
-        options: remote ? { remote } : undefined,
-      }
-    );
+    const result = await runLiveJob(sourceControlContract.checkout.push, client.checkout.push, {
+      workspaceId: this.workspaceId,
+      options: remote ? { remote } : undefined,
+    });
     if (result.success) this.refreshPullRequestsAfterPush(pushedHead);
     return result;
   }
@@ -407,11 +394,11 @@ export class GitCheckoutStore {
     const model = await this.requireModel();
     const client = await getSourceControlClient();
     const pushedHead = this.pullRequestHead(repository);
-    const result = await runDesktopLiveJob(
+    const result = await runLiveJob(
       sourceControlContract.checkout.publish,
       client.checkout.publish,
       {
-        ...checkoutSelector(this.workspaceId),
+        workspaceId: this.workspaceId,
         remote,
         credentialAccount,
       }
@@ -473,11 +460,9 @@ export class GitCheckoutStore {
 
   async pull() {
     const client = await getSourceControlClient();
-    return runDesktopLiveJob(
-      sourceControlContract.checkout.pull,
-      client.checkout.pull,
-      checkoutSelector(this.workspaceId)
-    );
+    return runLiveJob(sourceControlContract.checkout.pull, client.checkout.pull, {
+      workspaceId: this.workspaceId,
+    });
   }
 
   private get status(): CheckoutStatusState | null {
@@ -518,7 +503,7 @@ export class GitCheckoutStore {
         scope,
         lingerMs: 15_000,
       });
-      const model = checkoutRemote(checkoutSelector(this.workspaceId));
+      const model = checkoutRemote({ workspaceId: this.workspaceId });
       const changesMetadata = cell(emptyCheckoutChangesState());
       const baseChanges = derived(() =>
         projectCheckoutChanges(snapshot(model.states.status).value, snapshot(changesMetadata).value)
@@ -636,7 +621,7 @@ export class GitCheckoutStore {
     }
     const request = ++this.changesRequest;
     const client = await getSourceControlClient();
-    const selector = checkoutSelector(this.workspaceId);
+    const selector = { workspaceId: this.workspaceId };
     const [stagedResult, unstagedResult] = await Promise.all([
       client.checkout.getChangedFiles({ ...selector, target: { kind: 'staged-vs-head' } }),
       client.checkout.getChangedFiles({ ...selector, target: { kind: 'working-vs-index' } }),

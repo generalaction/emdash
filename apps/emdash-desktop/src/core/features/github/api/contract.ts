@@ -2,9 +2,11 @@ import { defineContract, procedure } from '@emdash/wire/rpc';
 import { z } from 'zod';
 import type { GitHubImportCliAccountsResponse, GitHubOwner } from '@core/primitives/github/api';
 
-type ActionResult = { success: true } | { success: false; error: string };
-type OwnersResult = { success: true; owners: GitHubOwner[] } | { success: false; error: string };
-type CreateRepositoryResult =
+export type ActionResult = { success: true } | { success: false; error: string };
+export type OwnersResult =
+  | { success: true; owners: GitHubOwner[] }
+  | { success: false; error: string };
+export type CreateRepositoryResult =
   | {
       success: true;
       repoUrl: string;
@@ -32,8 +34,7 @@ export const githubContract = defineContract({
       name: z.string(),
       owner: z.string(),
       description: z.string().optional(),
-      isPrivate: z.boolean().optional(),
-      visibility: z.enum(['public', 'private']).optional(),
+      isPrivate: z.boolean(),
       accountId: z.string().nullable().optional(),
       initializeWithReadme: z.boolean().optional(),
     }),

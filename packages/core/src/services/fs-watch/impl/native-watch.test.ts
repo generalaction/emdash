@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { deferred } from '@emdash/shared/testing';
 import type parcelWatcher from '@parcel/watcher';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NativeWatch, type ParcelSubscribeFn } from './native-watch';
@@ -8,17 +9,6 @@ import { NativeWatch, type ParcelSubscribeFn } from './native-watch';
 type SubscribeCallback = Parameters<ParcelSubscribeFn>[1];
 
 const subscribe = vi.fn<ParcelSubscribeFn>();
-
-function deferred<T = void>(): {
-  promise: Promise<T>;
-  resolve: (value: T) => void;
-} {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
 
 describe('NativeWatch', () => {
   let root: string;

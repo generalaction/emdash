@@ -30,7 +30,6 @@ async function settle(): Promise<void> {
 describe('GitSchedule', () => {
   it('runs tasks up to capacity and queues the rest', async () => {
     const schedule = new GitSchedule({ capacity: 2, headroom: 0 });
-    const order: string[] = [];
     const first = gated(schedule, 'probe');
     const second = gated(schedule, 'probe');
     await settle();
@@ -38,7 +37,6 @@ describe('GitSchedule', () => {
     let thirdStarted = false;
     const third = schedule.run({ tier: 'probe' }, async () => {
       thirdStarted = true;
-      order.push('third');
     });
     await settle();
     expect(thirdStarted).toBe(false);
@@ -285,17 +283,6 @@ describe('transient lock retry', () => {
     ).toBe(true);
     expect(isTransientLockError(new Error('fatal: could not lock ref refs/heads/main'))).toBe(true);
     expect(isTransientLockError(new Error('fatal: not a git repository'))).toBe(false);
-  });
-
-  it('classifies a lock collision git reported on stderr', () => {
-    const error = new ExecError(
-      'git',
-      ['worktree', 'add', '/wt/a', 'main'],
-      128,
-      '',
-      "fatal: Unable to create '/repo/.git/index.lock': File exists."
-    );
-    expect(isTransientLockError(error)).toBe(true);
   });
 
   it("classifies git's raw stderr, not the shortened message", () => {

@@ -7,7 +7,7 @@ import { cell, expose, remote, snapshot, whenReady } from '@emdash/wire/state';
 import { createTestWire } from '@emdash/wire/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { hostsContract } from '../api';
-import { createHostAvailability } from './availability';
+import { HostAvailabilityService } from './availability';
 import type { Hosts } from './hosts';
 import { createHostsWireController } from './wire-controller';
 import { createWorkerHostAvailability } from './worker-host-availability';
@@ -20,7 +20,7 @@ describe('Hosts Wire availability', () => {
       readiness: { prepare: async () => ok() },
     });
     const host = hostRef('remote', 'ssh-1');
-    const availability = createHostAvailability({
+    const availability = new HostAvailabilityService({
       scope,
       local: workers,
       remote: () => ({
@@ -53,7 +53,7 @@ describe('Hosts Wire availability', () => {
       get: () => ({ connection: { pin } }),
     } as unknown as Hosts;
     const disconnect = vi.fn(async () => {
-      availability.suspend(host);
+      workers.suspend(host);
     });
     const wire = createTestWire(
       hostsContract,

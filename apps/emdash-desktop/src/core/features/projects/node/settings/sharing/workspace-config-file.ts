@@ -13,7 +13,7 @@ import { parseJsonObject } from '../project-settings-json';
 export const CONFIG_FILE = '.emdash.json';
 
 export function parseWorkspaceConfigObject(raw: string): Record<string, unknown> {
-  return parseJsonObject(raw) as Record<string, unknown>;
+  return parseJsonObject(raw);
 }
 
 /**

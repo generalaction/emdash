@@ -6,8 +6,8 @@ import { createConcurrencyLimiter, createScope } from '@emdash/shared/concurrenc
 import { deferred } from '@emdash/shared/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ContentSearchResult } from '#runtimes/file-search/api';
+import { hostAbsolutePathFromNative } from '../native-paths';
 import type { RegisteredRoot } from '../root/registered-root';
-import { hostPath as absolute } from '../testing/paths';
 import type {
   ContentSearchContext,
   FileContentSearcher,
@@ -30,7 +30,7 @@ describe('searchRootContent', () => {
     await expect(
       searchRootContent(
         root,
-        { root: absolute(rootPath), query: 'term' },
+        { root: hostAbsolutePathFromNative(rootPath), query: 'term' },
         { signal: new AbortController().signal, onProgress: () => {} },
         { limiter: createConcurrencyLimiter(1), searcher }
       )
@@ -46,7 +46,7 @@ describe('searchRootContent', () => {
     const searcher = new BlockingContentSearcher();
     const search = searchRootContent(
       root,
-      { root: absolute(rootPath), query: 'term' },
+      { root: hostAbsolutePathFromNative(rootPath), query: 'term' },
       { signal: new AbortController().signal, onProgress: () => {} },
       { limiter: createConcurrencyLimiter(1), searcher }
     );
@@ -73,10 +73,7 @@ class BlockingContentSearcher implements FileContentSearcher {
   readonly started = deferred<void>();
   readonly cancelled = deferred<void>();
 
-  search(
-    _input: ResolvedContentSearchInput,
-    context: ContentSearchContext
-  ): Promise<ReturnType<typeof successResult>> {
+  search(_input: ResolvedContentSearchInput, context: ContentSearchContext): Promise<never> {
     this.started.resolve();
     return new Promise((_resolve, reject) => {
       const cancel = (): void => {
@@ -104,10 +101,6 @@ async function createDirectory(): Promise<string> {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'emdash-root-content-search-'));
   cleanups.push(() => rm(directory, { recursive: true, force: true }));
   return realpath(directory);
-}
-
-function successResult() {
-  return { success: true as const, data: emptyContentResult() };
 }
 
 function emptyContentResult(): ContentSearchResult {

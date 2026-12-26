@@ -1,3 +1,4 @@
+import { mulberry32 } from '@emdash/shared/testing';
 import { describe, expect, it } from 'vitest';
 import { FakePtyProcess } from '#services/pty/testing';
 import { PtyRegistry } from './pty-registry';
@@ -22,17 +23,6 @@ const spec: PtySpawnSpec = {
   rows: 24,
 };
 
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 function drain(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
 }
@@ -47,7 +37,6 @@ interface Create {
   session?: PtySession;
   error?: Error;
   exits: number;
-  changes: number;
 }
 
 describe('PtyRegistry randomized interleavings', () => {
@@ -77,8 +66,6 @@ describe('PtyRegistry randomized interleavings', () => {
         },
         {
           onSessionChanged: (key, session) => {
-            const owner = creates.find((c) => c.session !== undefined && c.session === session);
-            if (owner) owner.changes += 1;
             if (session) expect(registry.get(key)).toBe(session);
           },
         }
@@ -115,7 +102,6 @@ describe('PtyRegistry randomized interleavings', () => {
               replace: random() < 0.8,
               settled: false,
               exits: 0,
-              changes: 0,
             };
             creates.push(create);
             trail.push(`create${create.replace ? '' : '!'}(${key})#${create.id}`);

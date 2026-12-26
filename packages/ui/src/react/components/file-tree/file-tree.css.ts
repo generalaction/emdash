@@ -1,17 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { vars } from '@theme/core/contract/contract.css';
-import { tokenVars } from '@theme/tokens.css';
-export {
-  chevron,
-  label,
-  name,
-  row,
-  secondary,
-  spinner,
-  state,
-  stateError,
-  treeViewport,
-} from '../tree-rows';
+export { chevron, label, name, row, spinner, state, stateError, treeViewport } from '../tree-rows';
 
 export const root = style({
   display: 'flex',
@@ -24,32 +13,6 @@ export const root = style({
   overflow: 'hidden',
   backgroundColor: vars.surface,
   color: vars.foreground,
-});
-
-export const header = style({
-  display: 'flex',
-  minWidth: 0,
-  alignItems: 'center',
-  gap: '0.5rem',
-  borderBottom: `1px solid ${vars.border}`,
-  padding: '0.5rem',
-});
-
-export const headerTarget = style({
-  minWidth: 0,
-  flex: '1 1 auto',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-  fontSize: tokenVars.textXs,
-  color: vars.foregroundMuted,
-});
-
-export const headerActions = style({
-  display: 'flex',
-  flexShrink: 0,
-  alignItems: 'center',
-  gap: '0.25rem',
 });
 
 export const toolbar = style({
@@ -99,22 +62,6 @@ export const indentGuide = style({
       opacity: 1,
     },
   },
-});
-
-export const spacer = style({
-  width: '14px',
-  height: '14px',
-  flexShrink: 0,
-});
-
-export const icon = style({
-  display: 'inline-flex',
-  width: '14px',
-  height: '14px',
-  flexShrink: 0,
-  alignItems: 'center',
-  justifyContent: 'center',
-  color: vars.foregroundMuted,
 });
 
 export const fileIcon = style({

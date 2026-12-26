@@ -7,7 +7,6 @@ import type { ChatSubagentToolCall, SubagentPhase, ToolNode } from '@/model';
 import { SubagentHeader } from './Subagent';
 import { subagentRoot, subagentVars } from './subagent.css';
 
-export const SUBAGENT_INDICATOR_W = 16;
 const SUBAGENT_ROW_GAP = 2;
 const SUBAGENT_STATUS_ROW_H = 24;
 

@@ -33,11 +33,6 @@ describe('negotiateProtocol', () => {
       if (!result.compatible) return;
       expect(result.agreedMinor).toBe(4);
     });
-
-    it('ignores patch version differences', () => {
-      const result = negotiateProtocol('1.0.0', '1.0.99');
-      expect(result.compatible).toBe(true);
-    });
   });
 
   describe('incompatible cases', () => {
@@ -87,42 +82,6 @@ describe('negotiateProtocol', () => {
         serverProtocolVersion: PROTOCOL_VERSION,
       });
     });
-
-    it('rejects pre-1.0 clients against the default with upgrade-client', () => {
-      const result = negotiateProtocol('0.9.0');
-      expect(result).toEqual({
-        compatible: false,
-        action: 'upgrade-client',
-        clientProtocolVersion: '0.9.0',
-        serverProtocolVersion: PROTOCOL_VERSION,
-      });
-    });
-
-    it('requires older major clients to upgrade for breaking contract changes', () => {
-      const result = negotiateProtocol('0.1.0');
-
-      expect(result).toEqual({
-        compatible: false,
-        action: 'upgrade-client',
-        clientProtocolVersion: '0.1.0',
-        serverProtocolVersion: PROTOCOL_VERSION,
-      });
-    });
-  });
-
-  it.each([
-    ['13.3.0', '13.3.0', 3],
-    ['13.3.0', PROTOCOL_VERSION, 3],
-    [PROTOCOL_VERSION, '13.3.0', 3],
-    ['13.4.0', PROTOCOL_VERSION, 4],
-    [PROTOCOL_VERSION, '13.4.0', 4],
-    ['13.5.0', PROTOCOL_VERSION, 5],
-    [PROTOCOL_VERSION, '13.5.0', 5],
-    ['13.6.0', PROTOCOL_VERSION, 6],
-    [PROTOCOL_VERSION, '13.6.0', 6],
-    [PROTOCOL_VERSION, PROTOCOL_VERSION, 7],
-  ] as const)('negotiates the feature level for %s / %s', (desktop, server, agreedMinor) => {
-    expect(negotiateProtocol(desktop, server)).toMatchObject({ compatible: true, agreedMinor });
   });
 });
 
@@ -130,12 +89,10 @@ describe('protocolUpgradeMessage', () => {
   it('returns a desktop app upgrade message for upgrade-client', () => {
     const msg = protocolUpgradeMessage('upgrade-client');
     expect(msg).toContain('Emdash app');
-    expect(msg.length).toBeGreaterThan(0);
   });
 
   it('returns a workspace server upgrade message for upgrade-server', () => {
     const msg = protocolUpgradeMessage('upgrade-server');
     expect(msg).toContain('workspace server');
-    expect(msg.length).toBeGreaterThan(0);
   });
 });

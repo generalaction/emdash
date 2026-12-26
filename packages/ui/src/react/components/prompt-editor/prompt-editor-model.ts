@@ -7,7 +7,7 @@ import { exitSuggestion, type SuggestionOptions } from '@tiptap/suggestion';
 import { buildMentionExtension } from './extensions/mention';
 import { buildSlashCommandExtension, slashCommandPluginKey } from './extensions/slash-command';
 import { buildSubmitKeymap } from './extensions/submit-keymap';
-import { serializeDoc, serializeNode } from './serialize';
+import { serializeDoc } from './serialize';
 import type { MentionItem, PromptEditorProps, PromptEditorRef } from './types';
 import * as styles from './prompt-editor.css';
 
@@ -239,16 +239,10 @@ export class PromptEditorModel implements PromptEditorRef {
   insertMention(item: MentionItem): void {
     const editor = this.ensureEditor();
     if (this.view?.ready) editor.view.focus();
-    if (item.insertText !== undefined) {
-      editor.chain().insertContent(item.insertText).insertContent(' ').run();
-      return;
-    }
     editor.commands.insertContent(mentionInsertContent(item));
-    this.view?.options.onMentionInsert?.(item);
   }
 
   prependMention(item: MentionItem): void {
-    if (item.insertText !== undefined) return;
     const editor = this.ensureEditor();
     this.removeMention(item.id);
     editor.commands.insertContentAt(1, mentionInsertContent(item));
@@ -265,19 +259,6 @@ export class PromptEditorModel implements PromptEditorRef {
     if (ranges.length === 0) return;
     for (const range of ranges.reverse()) tr.delete(range.from, range.to);
     this.editor.view.dispatch(tr);
-  }
-
-  setMentionPending(id: string, pending: boolean): void {
-    if (!this.editor) return;
-    let changed = false;
-    const tr = this.editor.state.tr;
-    this.editor.state.doc.descendants((node, pos) => {
-      if (node.type.name !== 'mention' || node.attrs.id !== id || node.attrs.pending === pending)
-        return;
-      tr.setNodeMarkup(pos, undefined, { ...node.attrs, pending });
-      changed = true;
-    });
-    if (changed) this.editor.view.dispatch(tr);
   }
 
   dispose(): void {
@@ -413,23 +394,12 @@ function createEditor(model: PromptEditorModel, content: JSONContent): Editor {
           render: () => model.suggestionRenderer('mentions'),
           command({ editor, range, props: suggestion }) {
             const item = suggestion as unknown as MentionItem;
-            if (item.insertText !== undefined) {
-              editor
-                .chain()
-                .focus()
-                .deleteRange(range)
-                .insertContentAt(range.from, item.insertText)
-                .insertContent(' ')
-                .run();
-              return;
-            }
             editor
               .chain()
               .focus()
               .deleteRange(range)
               .insertContentAt(range.from, mentionInsertContent(item))
               .run();
-            model.view?.options.onMentionInsert?.(item);
           },
         },
         { renderMentionIcon: (attrs) => model.view?.options.renderMentionIcon?.(attrs) ?? null }
@@ -478,11 +448,7 @@ function createEditor(model: PromptEditorModel, content: JSONContent): Editor {
           .map((line) => schema.nodes.paragraph!.create(null, line ? schema.text(line) : null));
         return new Slice(Fragment.from(blocks), 1, 1);
       },
-      clipboardTextSerializer: (slice) => {
-        const parts: string[] = [];
-        slice.content.forEach((node) => parts.push(serializeNode(node)));
-        return parts.join('\n').replace(/\n+$/, '');
-      },
+      clipboardTextSerializer: (slice) => serializeDoc(slice.content),
     },
     onUpdate({ editor: updated }) {
       model.publish();

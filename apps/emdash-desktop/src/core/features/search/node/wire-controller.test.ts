@@ -17,7 +17,6 @@ describe('search Wire controller', () => {
         taskId: null,
         title: 'Theme task',
         subtitle: 'THEME-123',
-        score: 0,
       },
     ]);
     const service = {
@@ -42,7 +41,6 @@ describe('search Wire controller', () => {
           taskId: null,
           title: 'Theme task',
           subtitle: 'THEME-123',
-          score: 0,
         },
       ]);
       expect(searchEntities).toHaveBeenCalledWith(input);

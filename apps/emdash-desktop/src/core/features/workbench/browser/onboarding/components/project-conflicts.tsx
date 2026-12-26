@@ -4,7 +4,7 @@ import {
   type LegacyProjectConflict,
 } from '@core/primitives/legacy-port/api/legacy-port';
 import { cn } from '@core/primitives/styling/browser/cn';
-import { formatCount, sourceLabel } from './import-format';
+import { formatCount } from './import-format';
 
 function ConflictChoice({
   source,
@@ -35,7 +35,7 @@ function ConflictChoice({
     >
       <span className="flex items-center justify-between gap-2">
         <span className="truncate text-sm font-medium">
-          {sourceLabel(source)} · {formatCount(details.taskCount, 'task')}
+          {source} · {formatCount(details.taskCount, 'task')}
         </span>
         {selected && <Check className="h-4 w-4 shrink-0" />}
       </span>

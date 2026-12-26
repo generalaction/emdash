@@ -1,16 +1,11 @@
 import { isRuntimeResolveError } from '@emdash/core/primitives/runtime-resolution/api';
 import type { RuntimeUnavailableReason } from '@emdash/core/primitives/runtime-resolution/api';
-import {
-  PROJECT_LIVE_ACCESS_REQUIRED_MESSAGE,
-  type ProjectAttachmentError,
-} from '@core/features/projects/api/attachments';
+import type { ProjectAttachmentError } from '@core/features/projects/api/attachments';
 import {
   projectAttachmentIssueRecovery,
   type ProjectIssueRecovery,
 } from '@core/features/projects/api/browser/project-attachment-recovery';
 import type { ProjectHostAccessState } from '@core/features/projects/api/browser/stores/project-context';
-
-export const DEFAULT_PROJECT_LIVE_ACTION_DISABLED_REASON = PROJECT_LIVE_ACCESS_REQUIRED_MESSAGE;
 
 export type ProjectAvailabilitySemantic =
   | RuntimeUnavailableReason
@@ -46,14 +41,7 @@ export function classifyProjectAttachmentIssue(
 }
 
 export type ProjectAvailabilityAction = {
-  kind:
-    | 'connect'
-    | 'retry'
-    | 'diagnostics'
-    | 'update-client'
-    | 'configure'
-    | 'relink-project'
-    | 'remove-project';
+  kind: 'connect' | ProjectCorrectiveAction;
   label: string;
 };
 
@@ -114,18 +102,6 @@ export function classifyProjectAvailability({
   switch (state.situation) {
     case 'suspended':
       return offlinePresentation(host, machineName);
-    case 'connecting':
-      return {
-        severity: 'info',
-        announcement: 'polite',
-        title: host.kind === 'local' ? 'Preparing local runtime' : `Connecting to ${machineName}`,
-        detail:
-          host.kind === 'local'
-            ? 'The Project stays open while local services start.'
-            : 'The Project stays open while the SSH connection is established.',
-        progress: true,
-        actions: host.kind === 'ssh' ? [action('diagnostics', 'Open Machines')] : [],
-      };
     case 'checking':
       return {
         severity: 'info',
@@ -135,18 +111,17 @@ export function classifyProjectAvailability({
         progress: true,
         actions: [],
       };
+    // An SSH Host in these situations returned above.
+    case 'connecting':
     case 'provisioning':
     case 'handshaking':
       return {
         severity: 'info',
         announcement: 'polite',
-        title: host.kind === 'local' ? 'Preparing local runtime' : `Preparing ${machineName}`,
-        detail:
-          host.kind === 'local'
-            ? 'The Project stays open while local services start.'
-            : 'Preparing workspace access. Your work stays open.',
+        title: 'Preparing local runtime',
+        detail: 'The Project stays open while local services start.',
         progress: true,
-        actions: host.kind === 'ssh' ? [action('diagnostics', 'Open Machines')] : [],
+        actions: [],
       };
     case 'attaching':
       return {
@@ -177,7 +152,7 @@ export function classifyProjectAvailability({
     return {
       severity: 'warning',
       announcement: 'polite',
-      title: host.kind === 'local' ? 'Recovering local runtime' : `Reconnecting to ${machineName}`,
+      title: 'Recovering local runtime',
       detail: 'Automatic recovery is in progress. Project data remains available.',
       progress: true,
       actions: recoveryActions(host, state.recovery, ['retry', 'diagnostics']),
@@ -359,7 +334,7 @@ function issuePresentation(
   host: ProjectAvailabilityHost,
   machineName: string | undefined,
   state: Extract<ProjectHostAccessState, { kind: 'degraded' }>,
-  issue: Exclude<ProjectAttachmentIssueClassification, { recovery: 'dispose-context' }>
+  issue: ProjectAttachmentIssueClassification
 ): ProjectAvailabilityPresentation {
   const recoveryContinues = state.recovery === 'automatic';
   const automaticExhausted = state.recovery === 'manual' && issue.recovery === 'automatic';

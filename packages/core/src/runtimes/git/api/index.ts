@@ -7,11 +7,9 @@ export {
 } from '#runtimes/git/api/checkout/file-content-key';
 export {
   checkoutSelectorSchema,
-  gitPathSelectorSchema,
   gitSelectorSchema,
   repositorySelectorSchema,
   type CheckoutSelector,
-  type GitPathSelector,
   type GitSelector,
   type RepositorySelector,
 } from '#runtimes/git/api/selectors';
@@ -19,7 +17,6 @@ export { gitCheckoutContract, type GitCheckoutContract } from '#runtimes/git/api
 export {
   MAX_STATUS_FILES,
   StatusParser,
-  TooManyFilesChangedError,
   type FileStatus,
 } from '#runtimes/git/api/checkout/status-parser';
 export { gitErr } from './errors';
@@ -70,7 +67,6 @@ export type {
   DiffMode,
   DiffTarget,
   DownloadMeta,
-  FileChange,
   GitChange,
   GitChangeStatus,
   GitFileSource,

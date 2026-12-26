@@ -17,7 +17,7 @@ import type { AccountKVSchema } from '@core/features/account/node/services/accou
 import { AccountCredentialStore } from '@core/features/account/node/services/credential-store';
 import { createEmdashAccountService } from '@core/features/account/node/services/emdash-account-service';
 import { ProviderTokenDispatcher } from '@core/features/account/node/services/provider-token-dispatcher';
-import { getPluginMetadata } from '@core/features/agents/api/node/plugin-registry';
+import { getPlugin } from '@core/features/agents/api/node/plugin-registry';
 import { AutomationsService } from '@core/features/automations/api/node/automations-service';
 import { buildAutomationDeployment } from '@core/features/automations/node/deployment-builder';
 import { getProviderSettingsService } from '@core/features/conversations/node/provider-settings-service';
@@ -36,7 +36,6 @@ import { bindGitCredentialChannels } from '@core/features/github/node/services/g
 import { GitCredentialServer } from '@core/features/github/node/services/git-credential-server';
 import { githubIdentityClient } from '@core/features/github/node/services/github-identity-client';
 import { LegacyGitHubTokenMigrationStore } from '@core/features/github/node/services/legacy-github-token-migration-store';
-import { clearOctokitCache } from '@core/features/github/node/services/octokit-cache';
 import { createGitHubRepositoryService } from '@core/features/github/node/services/repo-service';
 import { createIntegrationCredentialReader } from '@core/features/integrations/api/node/integration-credential-reader';
 import { createProjectIntegrationAccountResolver } from '@core/features/integrations/api/node/project-integration-account-resolver';
@@ -60,7 +59,7 @@ import { migrateGitHubJsonCredentials } from '@core/features/integrations/node/m
 import { LegacyIntegrationAccountsMigration } from '@core/features/integrations/node/migrations/legacy-integration-accounts';
 import { createIssueProviderRegistry } from '@core/features/issues/node/registry';
 import {
-  createPromptLibraryService,
+  PromptLibraryService,
   type PromptLibraryKV,
 } from '@core/features/library/node/prompt-library-service';
 import { LocalSettingsSync } from '@core/features/machines/node/local-settings-sync';
@@ -194,7 +193,7 @@ export type ServicesBundle = {
   readonly hostAttachments: HostAttachmentRegistry;
   readonly notifications: ReturnType<typeof createNotificationService>;
   readonly previewServerAccess: PreviewServerAccessService;
-  readonly promptLibrary: ReturnType<typeof createPromptLibraryService>;
+  readonly promptLibrary: PromptLibraryService;
   readonly projectDeletion: ProjectDeletionDependencies;
   readonly projects: ProjectAttachmentManager;
   readonly projectSettings: ProjectSettingsService;
@@ -227,8 +226,6 @@ export async function bootServices(
   const getMementosRuntimeClient = async () => clients.mementos;
   const getPullRequestsRuntimeClient = async () => clients.pullRequests;
   previewServerService.attachSshRuntime({
-    getConnectionState: (connectionId) =>
-      infrastructure.ssh.manager.getConnectionState(connectionId),
     isUserDisconnected: (connectionId) =>
       peek(infrastructure.hosts.availability(connectionId)).kind === 'suspended',
     getSshProxy: async (connectionId) => {
@@ -416,12 +413,11 @@ export async function bootServices(
     getTuiAgentsRuntimeClient: async (host) => (await getHostRuntimeClient(host)).tuiAgents,
   };
   const lifecycleSessions: TaskSessionCleanup = {
-    resolve: (database, scope, context) =>
-      resolveLifecycleSessionTargets(sessionCleanupDependencies, database, scope, context),
-    killAcp: (database, scope, targets) =>
-      killLifecycleAcpSessions(sessionCleanupDependencies, database, scope, targets),
-    killTerminals: (database, scope, context, targets) =>
-      killLifecycleTerminalSessions(sessionCleanupDependencies, database, scope, context, targets),
+    resolve: (database, scope) => resolveLifecycleSessionTargets(database, scope),
+    killAcp: (_database, scope, targets) =>
+      killLifecycleAcpSessions(sessionCleanupDependencies, scope, targets),
+    killTerminals: (_database, scope, context, targets) =>
+      killLifecycleTerminalSessions(sessionCleanupDependencies, scope, context, targets),
   };
   // Legacy consumers still read raw SSH reachability. Task/workspace mutations use
   // ProjectAttachmentManager.requireAttached instead.
@@ -489,10 +485,10 @@ export async function bootServices(
   // Unmigrated string-typed consumers get the documented plaintext view over
   // the Secret-typed secrets store (see toPlaintextSecretStore).
   const plaintextSecrets = toPlaintextSecretStore(encryptedAppSecretsStore);
-  const promptLibraryService = createPromptLibraryService({
+  const promptLibraryService = new PromptLibraryService(
     db,
-    keyValueStore: new AppDbKeyValueStore<PromptLibraryKV>(db, 'prompt-library', log),
-  });
+    new AppDbKeyValueStore<PromptLibraryKV>(db, 'prompt-library', log)
+  );
   const notificationService = createNotificationService({
     db,
     settings: appSettingsService,
@@ -500,7 +496,7 @@ export async function bootServices(
     onAgentEvent: (handler) => agentStatusService.on('agent:event', handler),
     resolveProviderName: (providerId) => {
       try {
-        return getPluginMetadata(providerId).name;
+        return getPlugin(providerId).metadata.name;
       } catch {
         return providerId;
       }
@@ -565,7 +561,6 @@ export async function bootServices(
     prepare: (providerId) => legacyIntegrationAccounts.run(providerId),
     onAccountsChanged: onIntegrationAccountsChanged,
     onRemoved: (account) => {
-      if (account.providerId === 'github') clearOctokitCache(account.meta?.host, account.accountId);
       telemetryService.capture('integration_disconnected', { provider: account.providerId });
     },
   });
@@ -792,7 +787,7 @@ export async function bootServices(
   setBrowserCorsRelaxationSettings(await appSettingsService.get('browser'));
   await step('services:prompt-library-init', () => promptLibraryService.initialize());
   // Plain project deletion (spec §3): the cascade reuses the task session cleanup and
-  // the workspace removal verbs; nothing submits to the operations kernel.
+  // the workspace removal verbs.
   const projectDeletion: ProjectDeletionDependencies = {
     db,
     runtimes,

@@ -1,7 +1,7 @@
 /**
  * Collapse/expand animation story.
  *
- * All collapsible row types start pre-expanded. Click any header to toggle.
+ * The thinking row starts expanded; click any header to toggle.
  * The animation duration is adjustable via the `durationMs` control — it writes
  * to `collapseAnimationDefaults` so the change takes effect on the next toggle.
  *
@@ -17,7 +17,7 @@ import { collapseAnimationDefaults } from '@components/engine/create-height-twee
 import { createEffect } from 'solid-js';
 import type { Meta, StoryObj } from 'storybook-solidjs-vite';
 import type { ChatItem } from '@/model';
-import { ChatHost, ChatHostExpanded } from '@/stories/_harness/chat-host';
+import { ChatHost } from '@/stories/_harness/chat-host';
 
 // ── Seed items ────────────────────────────────────────────────────────────────
 
@@ -50,7 +50,6 @@ const ITEMS: ChatItem[] = [
     command:
       'pnpm run typecheck --filter=@emdash/desktop && pnpm run test --filter=@emdash/desktop -- --run',
     status: 'done',
-    startedAt: Date.now() - 2000,
   },
   {
     kind: 'plan',
@@ -99,8 +98,8 @@ type PlaygroundArgs = {
 /**
  * Interactive playground with all collapsible row types.
  *
- * All rows start expanded — click any header/bubble to collapse, click again
- * to expand. The `durationMs` slider controls animation speed; the change is
+ * The thinking row starts expanded — click any header/bubble to toggle.
+ * The `durationMs` slider controls animation speed; the change is
  * applied on the next toggle (the module-level default is updated reactively).
  */
 function CollapsePlayground(args: PlaygroundArgs) {
@@ -109,7 +108,7 @@ function CollapsePlayground(args: PlaygroundArgs) {
     collapseAnimationDefaults.durationMs = args.durationMs;
   });
 
-  return <ChatHostExpanded items={ITEMS} expandId="think1" height={900} />;
+  return <ChatHost items={ITEMS} expandId="think1" height={900} />;
 }
 
 const meta: Meta<PlaygroundArgs> = {
@@ -138,7 +137,7 @@ export const Playground: Story = {};
 /** Thinking row — click the "Thought for Xs" header to collapse/expand. */
 export const Thinking: Story = {
   render: () => (
-    <ChatHostExpanded
+    <ChatHost
       items={[
         { kind: 'message', id: 'u1', role: 'user', text: 'Explain the plan' },
         {
@@ -165,7 +164,7 @@ export const Thinking: Story = {
 /** Execute row — click the header to toggle. */
 export const Execute: Story = {
   render: () => (
-    <ChatHostExpanded
+    <ChatHost
       items={[
         { kind: 'message', id: 'u1', role: 'user', text: 'Run the build' },
         {
@@ -173,7 +172,6 @@ export const Execute: Story = {
           id: 'exec-solo',
           command: 'pnpm run build --filter=@emdash/chat-ui',
           status: 'done',
-          startedAt: Date.now() - 800,
         },
         { kind: 'message', id: 'a1', role: 'assistant', text: 'Build complete.' },
       ]}

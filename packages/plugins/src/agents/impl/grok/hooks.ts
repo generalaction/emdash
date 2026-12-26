@@ -1,23 +1,14 @@
-import type { PluginFs } from '@emdash/core/services/agent-plugins/api/plugins';
-import type {
-  CanonicalHookEvent,
-  HookRegistration,
-} from '@emdash/core/services/agent-plugins/api/plugins';
+import type { CanonicalHookEvent } from '@emdash/core/services/agent-plugins/api/plugins';
 import {
-  EMDASH_MARKER,
   EMDASH_HOOK_POSIX_GUARD,
   EMDASH_HOOK_VERSION_MARKER,
-  buildNestedEntry,
+  buildNestedJsonHookConfig,
   configRoots,
   defaultHookEventParser,
-  filterUserHooks,
   homeConfigRoot,
-  hookMapFromConfig,
   makePosixHookCurl,
   makeWindowsPowerShellHookCommand,
   makeStdinHookCommand,
-  readJsonConfig,
-  writeJsonConfig,
 } from '@emdash/core/services/agent-plugins/api/plugins/helpers';
 
 export const GROK_HOOKS_PATH = 'hooks/emdash.json';
@@ -76,48 +67,9 @@ function parseGrokHookEvent(eventType: string, body: Record<string, unknown>): C
 }
 
 export function buildGrokHookConfig() {
-  const specs = hookEntries();
   return {
+    ...buildNestedJsonHookConfig(GROK_HOOKS_PATH, hookEntries()),
     resolveConfigRoots: configRoots(homeConfigRoot('.grok')),
-    async readHooks(fs: PluginFs): Promise<HookRegistration[]> {
-      const config = await readJsonConfig(fs, GROK_HOOKS_PATH);
-      const hooks = hookMapFromConfig(config, GROK_HOOKS_PATH);
-      const installed = specs.every(({ hookKey, command }) => {
-        const entries = Array.isArray(hooks[hookKey]) ? hooks[hookKey] : [];
-        return entries.some(
-          (entry) => JSON.stringify(entry) === JSON.stringify(buildNestedEntry(command))
-        );
-      });
-      return installed ? [{ event: 'emdash', command: EMDASH_MARKER }] : [];
-    },
-    async writeHooks(fs: PluginFs, _hooks: HookRegistration[]): Promise<string[]> {
-      const config = await readJsonConfig(fs, GROK_HOOKS_PATH);
-      const hooks = hookMapFromConfig(config, GROK_HOOKS_PATH);
-      for (const { hookKey, command } of specs) {
-        const existing = Array.isArray(hooks[hookKey]) ? hooks[hookKey] : [];
-        hooks[hookKey] = [...filterUserHooks(existing), buildNestedEntry(command)];
-      }
-      await writeJsonConfig(fs, GROK_HOOKS_PATH, { ...config, hooks });
-      return [GROK_HOOKS_PATH];
-    },
-    async deleteHooks(fs: PluginFs): Promise<void> {
-      const config = await readJsonConfig(fs, GROK_HOOKS_PATH);
-      const hooks = hookMapFromConfig(config, GROK_HOOKS_PATH);
-      for (const key of Object.keys(hooks)) {
-        hooks[key] = filterUserHooks(hooks[key]);
-      }
-      await writeJsonConfig(fs, GROK_HOOKS_PATH, { ...config, hooks });
-    },
-    async getHooksInstalled(fs: PluginFs): Promise<boolean> {
-      const config = await readJsonConfig(fs, GROK_HOOKS_PATH);
-      const hooks = hookMapFromConfig(config, GROK_HOOKS_PATH);
-      return specs.every(({ hookKey, command }) => {
-        const entries = Array.isArray(hooks[hookKey]) ? hooks[hookKey] : [];
-        return entries.some(
-          (entry) => JSON.stringify(entry) === JSON.stringify(buildNestedEntry(command))
-        );
-      });
-    },
     parseHookEvent: parseGrokHookEvent,
   };
 }

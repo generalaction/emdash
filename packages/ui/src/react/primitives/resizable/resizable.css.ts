@@ -50,9 +50,6 @@ export const handle = recipe({
       '&[aria-disabled="true"]': {
         cursor: 'default',
       },
-      '&[hidden]': {
-        display: 'none',
-      },
     },
   },
   variants: {

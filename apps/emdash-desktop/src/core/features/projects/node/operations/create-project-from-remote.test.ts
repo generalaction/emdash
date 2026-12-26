@@ -1,12 +1,13 @@
 import { hostRef } from '@emdash/core/primitives/host/api';
 import { err, ok } from '@emdash/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CreateProjectFromRemoteInput } from '@core/features/projects/api';
 import { hostPathFromNative } from '@core/primitives/desktop-runtime/api';
 import { createProjectFromRemote } from './create-project-from-remote';
 
 const mocks = vi.hoisted(() => ({
   createProject: vi.fn(),
-  runRuntimeLiveJob: vi.fn(),
+  runLiveJob: vi.fn(),
   getProjectByPath: vi.fn(),
 }));
 
@@ -16,8 +17,8 @@ vi.mock('./create-project', () => ({
 
 vi.mock('./getProjects', () => ({ getProjectByPath: mocks.getProjectByPath }));
 
-vi.mock('@core/services/runtime-clients/node/live-job', () => ({
-  runRuntimeLiveJob: mocks.runRuntimeLiveJob,
+vi.mock('@core/primitives/wire/api/run-live-job', () => ({
+  runLiveJob: mocks.runLiveJob,
 }));
 
 describe('createProjectFromRemote', () => {
@@ -49,7 +50,7 @@ describe('createProjectFromRemote', () => {
         git: { cloneRepository },
       })
     );
-    mocks.runRuntimeLiveJob.mockResolvedValue(ok({ path: hostPathFromNative('/remote/repo') }));
+    mocks.runLiveJob.mockResolvedValue(ok({ path: hostPathFromNative('/remote/repo') }));
     mocks.createProject.mockResolvedValue(
       ok({
         type: 'ssh',
@@ -65,41 +66,35 @@ describe('createProjectFromRemote', () => {
     );
   });
 
+  const sshCloneInput: CreateProjectFromRemoteInput = {
+    projectId: 'project-1',
+    host: { type: 'ssh', connectionId: 'ssh-1' },
+    repositoryUrl: 'https://github.com/acme/repo.git',
+    targetPath: '/remote/repo',
+    name: 'repo',
+  };
+
   it('clones and registers against the SSH host runtime', async () => {
     const progress = vi.fn();
-    const publish = vi.fn();
-    const result = await createProjectFromRemote(
-      dependencies,
-      {
-        projectId: 'project-1',
-        host: { type: 'ssh', connectionId: 'ssh-1' },
-        mode: 'clone',
-        repositoryUrl: 'https://github.com/acme/repo.git',
-        targetPath: '/remote/repo',
-        name: 'repo',
-      },
-      { signal: new AbortController().signal, progress } as never,
-      publish
-    );
+    const result = await createProjectFromRemote(dependencies, sshCloneInput, {
+      signal: new AbortController().signal,
+      progress,
+    } as never);
 
     expect(client).toHaveBeenCalledWith(hostRef('remote', 'ssh-1'));
     expect(exists).toHaveBeenCalledWith({
       path: hostPathFromNative('/remote/repo'),
     });
-    expect(mocks.runRuntimeLiveJob).toHaveBeenCalledWith(
+    expect(mocks.runLiveJob).toHaveBeenCalledWith(
       expect.anything(),
       cloneRepository,
-      expect.objectContaining({
+      {
         repositoryUrl: 'https://github.com/acme/repo.git',
         targetPath: hostPathFromNative('/remote/repo'),
-      }),
+      },
       expect.any(Function),
       expect.objectContaining({ signal: expect.any(AbortSignal) })
     );
-    expect(mocks.runRuntimeLiveJob.mock.calls[0]?.[2]).toEqual({
-      repositoryUrl: 'https://github.com/acme/repo.git',
-      targetPath: hostPathFromNative('/remote/repo'),
-    });
     expect(mocks.createProject).toHaveBeenCalledWith(dependencies, {
       type: 'ssh',
       id: 'project-1',
@@ -111,27 +106,16 @@ describe('createProjectFromRemote', () => {
       success: true,
       data: expect.objectContaining({ type: 'ssh', connectionId: 'ssh-1' }),
     });
-    expect(publish).toHaveBeenCalledWith('project-1', expect.objectContaining({ phase: 'ready' }));
   });
 
   it('reports host filesystem inspection errors without starting a clone', async () => {
     exists.mockResolvedValueOnce(err({ type: 'permission-denied', path: '/remote/repo' } as const));
     const progress = vi.fn();
-    const publish = vi.fn();
 
-    const result = await createProjectFromRemote(
-      dependencies,
-      {
-        projectId: 'project-1',
-        host: { type: 'ssh', connectionId: 'ssh-1' },
-        mode: 'clone',
-        repositoryUrl: 'https://github.com/acme/repo.git',
-        targetPath: '/remote/repo',
-        name: 'repo',
-      },
-      { signal: new AbortController().signal, progress } as never,
-      publish
-    );
+    const result = await createProjectFromRemote(dependencies, sshCloneInput, {
+      signal: new AbortController().signal,
+      progress,
+    } as never);
 
     expect(result).toEqual({
       success: false,
@@ -140,15 +124,7 @@ describe('createProjectFromRemote', () => {
         message: 'permission-denied: /remote/repo',
       },
     });
-    expect(mocks.runRuntimeLiveJob).not.toHaveBeenCalled();
-    expect(publish).toHaveBeenCalledWith('project-1', {
-      phase: 'error',
-      message: 'permission-denied: /remote/repo',
-      error: {
-        type: 'inspect-failed',
-        message: 'permission-denied: /remote/repo',
-      },
-    });
+    expect(mocks.runLiveJob).not.toHaveBeenCalled();
   });
 
   it('passes the selected account to clone credentials and its preferences to registration', async () => {
@@ -162,15 +138,13 @@ describe('createProjectFromRemote', () => {
       {
         projectId: 'project-1',
         host: { type: 'local' },
-        mode: 'create',
         repositoryUrl: 'https://github.com/acme/private.git',
         targetPath: '/repo',
         name: 'Private',
         account,
         initialIntegrationAccounts,
       },
-      { signal: new AbortController().signal, progress: vi.fn() } as never,
-      vi.fn()
+      { signal: new AbortController().signal, progress: vi.fn() } as never
     );
     expect(result.success).toBe(true);
     expect(dependencies.mintCloneCredentials).toHaveBeenCalledWith(
@@ -185,35 +159,15 @@ describe('createProjectFromRemote', () => {
   it('explains disabled credential prompts as missing Git authentication', async () => {
     const rawMessage =
       "fatal: could not read Username for 'https://github.com': terminal prompts disabled";
-    mocks.runRuntimeLiveJob.mockResolvedValueOnce(
-      err({ type: 'auth_required', message: rawMessage })
-    );
-    const publish = vi.fn();
+    mocks.runLiveJob.mockResolvedValueOnce(err({ type: 'auth_required', message: rawMessage }));
 
-    const result = await createProjectFromRemote(
-      dependencies,
-      {
-        projectId: 'project-1',
-        host: { type: 'ssh', connectionId: 'ssh-1' },
-        mode: 'clone',
-        repositoryUrl: 'https://github.com/acme/repo.git',
-        targetPath: '/remote/repo',
-        name: 'repo',
-      },
-      { signal: new AbortController().signal, progress: vi.fn() } as never,
-      publish
-    );
+    const result = await createProjectFromRemote(dependencies, sshCloneInput, {
+      signal: new AbortController().signal,
+      progress: vi.fn(),
+    } as never);
 
     expect(result).toEqual({
       success: false,
-      error: {
-        type: 'auth_required',
-        message: 'Git is not authenticated on the remote.',
-      },
-    });
-    expect(publish).toHaveBeenCalledWith('project-1', {
-      phase: 'error',
-      message: 'Git is not authenticated on the remote.',
       error: {
         type: 'auth_required',
         message: 'Git is not authenticated on the remote.',
@@ -245,21 +199,12 @@ describe('createProjectFromRemote', () => {
   ])(
     'provides a friendly message for $failure.type clone failures',
     async ({ failure, expected }) => {
-      mocks.runRuntimeLiveJob.mockResolvedValueOnce(err(failure));
+      mocks.runLiveJob.mockResolvedValueOnce(err(failure));
 
-      const result = await createProjectFromRemote(
-        dependencies,
-        {
-          projectId: 'project-1',
-          host: { type: 'ssh', connectionId: 'ssh-1' },
-          mode: 'clone',
-          repositoryUrl: 'https://github.com/acme/repo.git',
-          targetPath: '/remote/repo',
-          name: 'repo',
-        },
-        { signal: new AbortController().signal, progress: vi.fn() } as never,
-        vi.fn()
-      );
+      const result = await createProjectFromRemote(dependencies, sshCloneInput, {
+        signal: new AbortController().signal,
+        progress: vi.fn(),
+      } as never);
 
       expect(result).toEqual({
         success: false,
@@ -270,20 +215,18 @@ describe('createProjectFromRemote', () => {
 
   it('preserves unclassified Git clone errors for diagnosis', async () => {
     const message = 'fatal: unable to write file: No space left on device';
-    mocks.runRuntimeLiveJob.mockResolvedValueOnce(err({ type: 'git_error', message }));
+    mocks.runLiveJob.mockResolvedValueOnce(err({ type: 'git_error', message }));
 
     const result = await createProjectFromRemote(
       dependencies,
       {
         projectId: 'project-1',
         host: { type: 'local' },
-        mode: 'clone',
         repositoryUrl: 'https://github.com/acme/repo.git',
         targetPath: '/local/repo',
         name: 'repo',
       },
-      { signal: new AbortController().signal, progress: vi.fn() } as never,
-      vi.fn()
+      { signal: new AbortController().signal, progress: vi.fn() } as never
     );
 
     expect(result).toEqual({
@@ -304,7 +247,7 @@ describe('createProjectFromRemote', () => {
       );
       if (scenario === 'preexisting') {
         exists.mockResolvedValueOnce(ok({ exists: true }));
-        mocks.runRuntimeLiveJob.mockResolvedValueOnce(ok({ paths: [] }));
+        mocks.runLiveJob.mockResolvedValueOnce(ok({ paths: [] }));
       }
       if (scenario === 'registered')
         mocks.getProjectByPath.mockResolvedValueOnce({ id: 'other-project' });
@@ -312,26 +255,22 @@ describe('createProjectFromRemote', () => {
         mocks.getProjectByPath.mockRejectedValueOnce(new Error('DB unavailable'));
       if (scenario === 'delete-failed')
         deleteMutation.mockResolvedValueOnce(err({ type: 'permission-denied', path: '/repo' }));
-      const publish = vi.fn();
       const result = await createProjectFromRemote(
         dependencies,
         {
           projectId: 'project-1',
           host: { type: 'local' },
-          mode: 'create',
           repositoryUrl: 'https://github.com/acme/private.git',
           targetPath: '/repo',
           name: 'Private',
           account: { providerId: 'github', accountId: 'selected-work' },
           initialIntegrationAccounts: { github: { kind: 'account', accountId: 'selected-work' } },
         },
-        { signal: new AbortController().signal, progress: vi.fn() } as never,
-        publish
+        { signal: new AbortController().signal, progress: vi.fn() } as never
       );
       expect(result.success).toBe(false);
       if (result.success) return;
       expect(result.error.type).toBe('registration-failed');
-      expect(publish.mock.calls.some(([, state]) => state.phase === 'ready')).toBe(false);
       if (scenario === 'new' || scenario === 'delete-failed') {
         expect(deleteMutation).toHaveBeenCalledExactlyOnceWith({
           path: hostPathFromNative('/repo'),
@@ -353,13 +292,11 @@ describe('createProjectFromRemote', () => {
         {
           projectId: 'project-1',
           host: { type: 'local' },
-          mode: 'create',
           repositoryUrl: 'https://github.com/acme/private.git',
           targetPath: '/repo',
           name: 'Private',
         },
-        { signal: new AbortController().signal, progress: vi.fn() } as never,
-        vi.fn()
+        { signal: new AbortController().signal, progress: vi.fn() } as never
       )
     ).rejects.toThrow('Project event delivery failed');
     expect(deleteMutation).not.toHaveBeenCalled();

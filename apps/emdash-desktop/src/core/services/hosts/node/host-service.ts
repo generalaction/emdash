@@ -149,7 +149,6 @@ export function createHostService(options: CreateHostServiceOptions): HostServic
         );
       },
       open: (target, signal) => {
-        if (target.kind !== 'ssh') throw new Error('Expected SSH target');
         return openSshWorkspaceServerTransport(target, ssh, { signal });
       },
       cancel: () => {

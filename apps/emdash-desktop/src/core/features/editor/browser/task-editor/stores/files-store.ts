@@ -24,7 +24,7 @@ import {
 import { protocolUpgradeMessage } from '@emdash/core/workspace-server';
 import { err, ok, type Result } from '@emdash/shared';
 import { createScope, type Scope } from '@emdash/shared/concurrency';
-import { joinFileTreePath } from '@emdash/ui/react/components';
+import { joinFileTreePath, normalizeFileTreePath } from '@emdash/ui/react/components';
 import {
   observe,
   pin,
@@ -36,7 +36,6 @@ import {
 import { comparer, computed, makeObservable, observable, reaction, runInAction, when } from 'mobx';
 import {
   isExpandableFileTreeNode,
-  normalizeFileTreePath,
   sortFileNodes,
   toRenderableFileNode,
   type FileNodeId,
@@ -87,10 +86,13 @@ type ViewData = {
   rootNodes: RenderableFileNode[];
   childrenById: Map<FileNodeId | null, RenderableFileNode[]>;
   loadedPaths: Set<string>;
-  pathToId: Map<string, FileNodeId>;
 };
 
 const LISTING_LINGER_MS = 15_000;
+const LIVE_ACTIONS_UNAVAILABLE = {
+  type: 'unavailable',
+  message: 'Live actions are unavailable for this Project.',
+} as const;
 
 /**
  * One task view's projection of a workspace's file tree. The host keeps a
@@ -306,10 +308,7 @@ export class FilesStore {
       return err(treeMutationError(error));
     }
     if (this.hostAccess?.liveAction.kind === 'disabled') {
-      return err({
-        type: 'unavailable',
-        message: 'Live actions are unavailable for this Project.',
-      });
+      return err(LIVE_ACTIONS_UNAVAILABLE);
     }
     await this.ensureStarted();
     if (!this.bound) {
@@ -405,11 +404,10 @@ export class FilesStore {
         if (this.viewData.nodes.has(absolute) || this.pendingUploadNodeForPath(absolute)) continue;
         const parentPath = parentPathFromPath(absolute) ?? this.rootPath;
         if (!this.viewData.loadedPaths.has(parentPath)) continue;
-        const parentId =
-          parentPath === this.rootPath ? null : this.viewData.pathToId.get(parentPath);
-        if (parentPath !== this.rootPath && parentId === undefined) continue;
+        if (parentPath !== this.rootPath && !this.viewData.nodes.has(parentPath)) continue;
         const name = basenameFromPath(absolute);
-        const folder = parentOf(this.relative(absolute));
+        const relative = this.relative(absolute);
+        const folder = parentOf(relative);
         // Listed already, but hidden by an exclusion: replacing the file changes
         // no listing, so a placeholder added here would never be retired.
         if (this.isListed(folder, name)) continue;
@@ -417,16 +415,12 @@ export class FilesStore {
         this.pendingUploadNodes.set(id, {
           folder,
           node: {
+            ...toRenderableFileNode(
+              { path: relative, name, entry: { kind: candidate.type } },
+              this.rootPath
+            ),
             id,
             path: absolute,
-            name,
-            parentId: parentId ?? null,
-            parentPath,
-            depth: this.relative(absolute).split('/').length - 1,
-            type: candidate.type,
-            isHidden: name.startsWith('.'),
-            extension:
-              candidate.type === 'file' && name.includes('.') ? name.split('.').pop() : undefined,
           },
         });
         inserted.push(absolute);
@@ -502,7 +496,6 @@ export class FilesStore {
     const nodes = new Map<string, RenderableFileNode>();
     const childrenById = new Map<FileNodeId | null, RenderableFileNode[]>();
     const loadedPaths = new Set<string>();
-    const pathToId = new Map<string, FileNodeId>();
     const visit = (folder: PortableRelativePath, parentId: FileNodeId | null) => {
       const view = this.folders.get(folder);
       if (view?.status !== 'ready') return;
@@ -511,7 +504,6 @@ export class FilesStore {
       childrenById.set(parentId, children);
       for (const node of children) {
         nodes.set(node.path, node);
-        pathToId.set(node.path, node.id);
         if (isExpandableFileTreeNode(node)) visit(portablePath(node.id), node.id);
       }
     };
@@ -521,7 +513,6 @@ export class FilesStore {
       const parentPath = parentPathFromPath(node.path) ?? this.rootPath;
       if (!loadedPaths.has(parentPath)) continue;
       nodes.set(node.path, node);
-      pathToId.set(node.path, node.id);
       // Copy rather than mutate: the listed children may be a cached list.
       const siblings = childrenById.get(node.parentId) ?? [];
       childrenById.set(node.parentId, sortFileNodes([...siblings, node]));
@@ -530,7 +521,6 @@ export class FilesStore {
       nodes,
       childrenById,
       loadedPaths,
-      pathToId,
       rootNodes: childrenById.get(null) ?? [],
     };
   }
@@ -667,10 +657,7 @@ export class FilesStore {
     path: PortableRelativePath
   ): Promise<Result<void, TreeMutationError>> {
     if (this.hostAccess?.liveAction.kind === 'disabled') {
-      return err({
-        type: 'unavailable',
-        message: 'Live actions are unavailable for this Project.',
-      });
+      return err(LIVE_ACTIONS_UNAVAILABLE);
     }
     await this.ensureStarted();
     const listingRemote = this.listingRemote;
@@ -698,10 +685,7 @@ export class FilesStore {
     run: (client: FilesClient) => Promise<Result<T, TreeMutationError>>
   ): Promise<Result<void, TreeMutationError>> {
     if (this.hostAccess?.liveAction.kind === 'disabled') {
-      return err({
-        type: 'unavailable',
-        message: 'Live actions are unavailable for this Project.',
-      });
+      return err(LIVE_ACTIONS_UNAVAILABLE);
     }
     try {
       const client = await getFilesClient();
@@ -766,10 +750,9 @@ export class FilesStore {
 
 function folderView(current: Snapshot<FolderListing | undefined>): FolderView {
   if (current.status === 'error') {
-    return {
-      status: 'error',
-      message: treeMutationErrorMessage(treeMutationError(current.error)),
-    };
+    // An empty message would read as no error and show an empty folder.
+    const message = treeMutationError(current.error).message || 'unavailable';
+    return { status: 'error', message };
   }
   const listing = current.value;
   if (!listing) return { status: 'loading' };
@@ -789,18 +772,12 @@ function parentOf(path: PortableRelativePath): PortableRelativePath {
   return slash < 0 ? ROOT_RELATIVE_PATH : portablePath(path.slice(0, slash));
 }
 
-function treeMutationError(error: unknown): TreeMutationError {
+function treeMutationError(error: unknown): { type: 'unavailable'; message: string } {
   const message = error instanceof Error ? error.message : String(error);
   if (message.includes('Unknown procedure')) {
     return { type: 'unavailable', message: protocolUpgradeMessage('upgrade-server') };
   }
   return { type: 'unavailable', message };
-}
-
-function treeMutationErrorMessage(error: TreeMutationError): string {
-  if ('message' in error && error.message) return error.message;
-  if ('path' in error && error.path) return `${error.type}: ${error.path}`;
-  return error.type;
 }
 
 function fsErrorMessage(error: FsError): string {

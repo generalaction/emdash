@@ -14,10 +14,10 @@ export class KeyedMutex {
     const current = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const chained = previous.catch(() => {}).then(() => current);
+    const chained = previous.then(() => current);
     this.locks.set(key, chained);
 
-    await previous.catch(() => {});
+    await previous;
     try {
       return await fn();
     } finally {

@@ -317,7 +317,6 @@ describe('slow connection indication', () => {
       progress: true,
       actions: [],
     });
-    expect(slowBanner?.detail.toLowerCase()).not.toContain('still sent');
     expect(
       projectLiveActionDisabledReason({ host: { kind: 'ssh', machineName: 'Orion' }, state: ready })
     ).toBeNull();
@@ -357,9 +356,12 @@ function stateForIssue(issue: ProjectAttachmentError): ProjectHostAccessState {
       issue,
     };
   }
+  if (classification.recovery === 'automatic') {
+    return { kind: 'degraded', situation: 'recovering', recovery: 'automatic', issue };
+  }
   return {
     kind: 'degraded',
-    situation: classification.recovery === 'automatic' ? 'recovering' : 'attention',
+    situation: 'attention',
     recovery: classification.recovery === 'dispose-context' ? 'blocked' : classification.recovery,
     issue,
   };

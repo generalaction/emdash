@@ -13,7 +13,6 @@ export type MondayItem = {
   id: string;
   name: string;
   updated_at?: string | null;
-  group?: { title: string } | null;
   column_values: MondayColumnValue[];
 };
 
@@ -48,7 +47,6 @@ const ITEMS_FIELDS = `
   id
   name
   updated_at
-  group { title }
   column_values { id type text value }
 `;
 
@@ -95,7 +93,6 @@ export async function queryMondayItem(
     items(ids: $itemId) {
       id name updated_at
       board { id name url }
-      group { title }
       column_values { id type text value }
       updates(limit: 25) { id text_body created_at creator { name } }
     }

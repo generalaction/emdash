@@ -1,11 +1,10 @@
-import { ok } from '@emdash/shared';
 import { createConcurrencyLimiter, createScope } from '@emdash/shared/concurrency';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_SEARCH_EXCLUDE, ExclusionPolicy } from '#primitives/exclusion-policy/api';
 import type { HostAbsolutePath } from '#primitives/path/api';
-import type { IWatchService } from '#services/fs-watch/api';
-import { DefaultFileSearchExclusions } from '../exclusions';
+import { hostAbsolutePathFromNative } from '../native-paths';
 import { createRegisteredRoot } from '../root/registered-root';
-import { hostPath as absolute } from '../testing/paths';
+import { NoopWatchService } from '../testing/watch';
 import type {
   PathIndexBuild,
   PathIndexEntry,
@@ -23,7 +22,7 @@ afterEach(async () => {
 
 describe('searchRootPaths', () => {
   it('maps expected scan and store failures while throwing invariant failures', async () => {
-    const root = absolute('/workspace');
+    const root = hostAbsolutePathFromNative('/workspace');
     const missing = Object.assign(new Error('gone'), { code: 'ENOENT' });
     const failedScan = createRoot('/workspace', { scanner: new FailingScanner(missing) });
     await vi.waitFor(() => {
@@ -96,14 +95,6 @@ class FailingScanner implements PathScanner {
   }
 }
 
-class NoopWatchService implements IWatchService {
-  watch() {
-    return { ready: async () => ok(undefined), release: async () => {} };
-  }
-
-  async dispose(): Promise<void> {}
-}
-
 function createRoot(
   rootPath: string,
   options: { store?: FakePathIndexStore; scanner?: PathScanner } = {}
@@ -116,7 +107,7 @@ function createRoot(
     indexStore: store,
     watcher: new NoopWatchService(),
     scanner: options.scanner ?? new EmptyScanner(),
-    exclusions: new DefaultFileSearchExclusions({ caseSensitive: true }),
+    exclusions: new ExclusionPolicy(DEFAULT_SEARCH_EXCLUDE, { caseSensitive: true }),
     exclusionsFingerprint: '[]',
     scope,
     scanLimiter: createConcurrencyLimiter(1),

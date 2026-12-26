@@ -1,5 +1,5 @@
 /**
- * Counterexample FK-R7 (invariants/5, issue #3595): Ctrl+K listed tasks of a project whose
+ * Counterexample FK-R7 (issue #3595): Ctrl+K listed tasks of a project whose
  * deletion was interrupted (row tombstoned) or whose rows were purged without the
  * `project:deleted` event reaching the index. The index rows are only removed by that
  * event, so the query itself must skip rows whose project is not live.

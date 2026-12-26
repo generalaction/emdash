@@ -8,7 +8,7 @@
  *
  * This makes the full composer subtree re-themeable by the host via a small,
  * documented --composer-* set, without the host importing @emdash/ui's color
- * theme sheets (theme.css / semantic.css).
+ * theme sheet (theme.css).
  *
  * SCOPING
  * ───────
@@ -89,7 +89,7 @@ import { vars } from '@theme/core/contract/contract.css';
  * Scope marker for the composer theme bridge. ChatComposer applies it to its
  * root element and to every portaled surface it renders (see SCOPING above).
  * The rules stay unlayered on purpose: the bridge redefines --em-* slots that
- * semantic.css declares inside `@layer tokens`, and staying unlayered keeps
+ * theme.css declares inside `@layer tokens`, and staying unlayered keeps
  * the bridge authoritative regardless of where a host mounts the theme class.
  */
 export const composerThemeScope = style({});
@@ -101,7 +101,7 @@ const lightScope = `:where(.emlight) :where(${composerThemeScope})`;
 const darkScope = `:where(.emdark) :where(${composerThemeScope})`;
 
 // ── Light defaults ─────────────────────────────────────────────────────────────
-// Values mirror the generated @emdash/ui emlight theme (semantic.css + theme.css).
+// Values mirror the generated @emdash/ui emlight theme (theme.css).
 
 globalStyle(lightScope, {
   vars: {
@@ -174,7 +174,7 @@ globalStyle(lightScope, {
 });
 
 // ── Dark defaults ──────────────────────────────────────────────────────────────
-// Values mirror the generated @emdash/ui emdark theme (semantic.css + theme.css).
+// Values mirror the generated @emdash/ui emdark theme (theme.css).
 
 globalStyle(darkScope, {
   vars: {

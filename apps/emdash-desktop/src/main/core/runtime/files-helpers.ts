@@ -6,41 +6,16 @@ import {
 } from '@emdash/core/primitives/path/api';
 import type { FsError } from '@emdash/core/runtimes/files/api';
 import { err, ok, type Result } from '@emdash/shared';
-import { nativePathFromHost, resolveRelativePath } from '@core/primitives/desktop-runtime/api';
+import { resolveRelativePath } from '@core/primitives/desktop-runtime/api';
 import {
-  fileKey,
   fileRelativePath,
   filesClientScope,
   parentFilePaths,
   type FilesClientScope,
 } from '@core/services/runtime-broker/node/files';
-import { isRealPathContained as isRealPathContainedByRealPath } from '../files/realpath-containment';
 
 type FilesRuntimeClient = FilesClientScope['client'];
 type GetFilesRuntimeClient = () => Promise<FilesRuntimeClient>;
-
-export function createFilesHelpers(getFilesRuntimeClient: GetFilesRuntimeClient) {
-  return {
-    ensureAbsoluteDir: (rootPath: string, absPath: string, options: { recursive?: boolean } = {}) =>
-      ensureAbsoluteDir(getFilesRuntimeClient, rootPath, absPath, options),
-    realPathAbsolute: (rootPath: string, absPath: string) =>
-      realPathAbsolute(getFilesRuntimeClient, rootPath, absPath),
-    isRealPathContained: (
-      rootPath: string,
-      candidatePath: string,
-      options: { candidateMustExist?: boolean } = {}
-    ) => isRealPathContained(getFilesRuntimeClient, rootPath, candidatePath, options),
-  };
-}
-
-async function openFilesClientScope(
-  getFilesRuntimeClient: GetFilesRuntimeClient,
-  rootPath: string
-): Promise<Result<FilesClientScope, FsError>> {
-  const root = parseAbsolutePath(rootPath);
-  if (!root.success) return root;
-  return ok(filesClientScope(await getFilesRuntimeClient(), root.data));
-}
 
 export async function ensureAbsoluteDir(
   getFilesRuntimeClient: GetFilesRuntimeClient,
@@ -66,32 +41,6 @@ export async function ensureAbsoluteDir(
   if (!rootReady.success) return rootReady;
 
   return ensureDirectory(filesClientScope(client, root.data), target.data, { recursive });
-}
-
-async function realPathAbsolute(
-  getFilesRuntimeClient: GetFilesRuntimeClient,
-  rootPath: string,
-  absPath: string
-): Promise<Result<string, FsError>> {
-  const opened = await openFilesClientScope(getFilesRuntimeClient, rootPath);
-  if (!opened.success) return opened;
-  const target = parseAbsolutePath(absPath);
-  if (!target.success) return target;
-  const result = await opened.data.client.fs.realPath(fileKey(opened.data, target.data));
-  return result.success ? ok(nativePathFromHost(result.data.path)) : result;
-}
-
-async function isRealPathContained(
-  getFilesRuntimeClient: GetFilesRuntimeClient,
-  rootPath: string,
-  candidatePath: string,
-  options: { candidateMustExist?: boolean } = {}
-): Promise<Result<boolean, FsError>> {
-  const opened = await openFilesClientScope(getFilesRuntimeClient, rootPath);
-  if (!opened.success) return opened;
-  const candidate = parseAbsolutePath(candidatePath);
-  if (!candidate.success) return candidate;
-  return isRealPathContainedByRealPath(opened.data, opened.data.root, candidate.data, options);
 }
 
 async function ensureDirectory(

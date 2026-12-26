@@ -33,6 +33,7 @@ import {
   resolveAutomationRuntimeClient,
   type AutomationRuntimeDependencies,
 } from './runtime-client-resolver';
+import { runtimeUnavailable } from './runtime-unavailable';
 
 type AdoptionData = { taskId: string; projectId: string };
 type AdoptionResult = Result<AdoptionData, AutomationAdoptionError>;
@@ -239,7 +240,7 @@ async function adoptRunOnce(
       }
     });
 
-    const task: Task = mapTaskRowToTask(taskRow, [], {}, automationRunMetaForRun(runtimeRun.data));
+    const task: Task = mapTaskRowToTask(taskRow, {}, automationRunMetaForRun(runtimeRun.data));
     if (created) dependencies.taskService.notifyTaskCreated(task, taskParams);
     if (created && conversationRow) {
       const conversation = mapConversationRowToConversation(conversationRow);
@@ -264,14 +265,4 @@ async function findAdoptedTask(
     .where(and(eq(tasks.automationRunId, runId), isNull(tasks.deletedAt)))
     .limit(1);
   return task ?? null;
-}
-
-function runtimeUnavailable(error: unknown): AutomationAdoptionError {
-  return {
-    type: 'runtime-unavailable',
-    message:
-      typeof error === 'object' && error !== null && 'message' in error
-        ? String(error.message)
-        : String(error),
-  };
 }

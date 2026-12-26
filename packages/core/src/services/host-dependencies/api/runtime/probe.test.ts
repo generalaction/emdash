@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { IExecutionContext } from '#primitives/exec/api';
-import { probeCommandPaths, probeHostElevation, resolveAllCommandPaths } from './probe';
+import { probeCommandPaths, probeHostElevation } from './probe';
 
 describe('PATH lookups', () => {
   it.each([
@@ -12,15 +12,6 @@ describe('PATH lookups', () => {
     vi.mocked(ctx.exec).mockRejectedValue(Object.assign(new Error('not found'), { exitCode: 1 }));
     expect(await probeCommandPaths('claude', ctx, platform)).toEqual({ success: true, data: [] });
     expect(ctx.exec).toHaveBeenCalledExactlyOnceWith(file, args, { timeout: 5000 });
-  });
-
-  it('preserves the best-effort resolver contract on timeout', async () => {
-    const ctx = createExec();
-    vi.mocked(ctx.exec).mockRejectedValue(
-      Object.assign(new Error('Timed out after 5000ms'), { exitCode: null })
-    );
-    expect(await resolveAllCommandPaths('claude', ctx, 'windows')).toEqual([]);
-    expect(ctx.exec).toHaveBeenCalledOnce();
   });
 });
 
@@ -56,8 +47,6 @@ function createExec(
   options: { uid?: string; sudo?: boolean | 'password' } = {}
 ): IExecutionContext {
   return {
-    root: '',
-    supportsLocalSpawn: true,
     exec: vi.fn(async (command, args = []) => {
       if (command === 'id' && args[0] === '-u') {
         return { stdout: `${options.uid ?? '1000'}\n`, stderr: '' };

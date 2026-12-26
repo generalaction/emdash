@@ -1,3 +1,4 @@
+import { nativePathIdentityKey } from '@emdash/core/primitives/path/api';
 import type { WorkspaceRecord } from '@emdash/core/runtimes/workspace-registry/api';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import {
@@ -9,7 +10,6 @@ import {
   workspaceRegistryTable as workspaces,
   type WorkspaceHostIdentity,
 } from '@core/features/workspaces/api/node/registry';
-import { workspacePathIdentityKey } from '@core/features/workspaces/api/workspace-path-identity';
 import type { WorkspaceConfig } from '@core/primitives/workspaces/api/workspace-config';
 import type { AppDb, DrizzleTx } from '@core/services/app-db/node/db';
 import {
@@ -55,7 +55,7 @@ export function consolidateWorkspaceBackfill(
         throw new Error(`Legacy Workspace '${source.id}' changed during backfill`);
       }
       const group = groups.get(record.id) ?? { record, sources: [] };
-      if (workspacePathIdentityKey(group.record.path) !== workspacePathIdentityKey(record.path)) {
+      if (nativePathIdentityKey(group.record.path) !== nativePathIdentityKey(record.path)) {
         throw new Error(`Host returned Workspace '${record.id}' at different paths`);
       }
       group.sources.push(current);
@@ -79,7 +79,7 @@ export function consolidateWorkspaceBackfill(
           (canonical.untrackedAt === null &&
             !sources.some((source) => source.id === canonical.id) &&
             (canonical.path === null ||
-              workspacePathIdentityKey(canonical.path) !== workspacePathIdentityKey(record.path))))
+              nativePathIdentityKey(canonical.path) !== nativePathIdentityKey(record.path))))
       ) {
         throw new Error(`Canonical Workspace '${record.id}' was not resolved on this Host`);
       }
@@ -126,7 +126,7 @@ export function consolidateWorkspaceBackfill(
       }
     }
 
-    registry.untrack([...translations.keys(), ...retire.map((row) => row.id)], now, undefined, tx);
+    registry.untrack([...translations.keys(), ...retire.map((row) => row.id)], now, tx);
     for (const { record, sources } of groups.values()) {
       const canonical = tx.select().from(workspaces).where(eq(workspaces.id, record.id)).get();
       const config = canonical?.config ?? sources.find((source) => source.config !== null)?.config;

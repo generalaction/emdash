@@ -7,8 +7,7 @@ import type { SearchSpec } from '../types';
  * `query`       — the raw input value; bind to the search input.
  * `activeQuery` — the debounced value that the pipeline reads for filtering.
  *
- * Sync search debounces to 0ms by default (immediate).
- * Async search defaults to 300ms.
+ * Debounces to 0ms by default (immediate).
  */
 export class SearchSlice<T> {
   query = '';
@@ -31,7 +30,7 @@ export class SearchSlice<T> {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    const ms = this.spec.debounceMs ?? (this.spec.kind === 'async' ? 300 : 0);
+    const ms = this.spec.debounceMs ?? 0;
     if (ms === 0) {
       this.activeQuery = q;
     } else {

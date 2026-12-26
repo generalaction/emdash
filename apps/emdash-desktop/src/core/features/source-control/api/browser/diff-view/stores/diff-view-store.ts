@@ -11,8 +11,6 @@ import type { MementoHandle } from '@core/primitives/mementos/browser';
 import { ChangesViewStore } from '../../../../browser/diff-view/stores/changes-view-store';
 import { type GitCheckoutStore } from '../../../../browser/stores/git-checkout-store';
 
-export const MAX_STACKED_FILES = 8;
-
 type CommitAction = 'commit' | 'commit-push' | 'commit-pr';
 
 const VALID_OBJECT_REF_KINDS = new Set(['branch', 'commit', 'tag']);

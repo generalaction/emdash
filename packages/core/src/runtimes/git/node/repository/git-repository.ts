@@ -9,15 +9,11 @@ import {
   type GitRemotesState,
   type GitWorktreesState,
 } from '#runtimes/git/api';
-import type { RepositoryIdentity } from '#runtimes/git/node/allocation/identity';
 import { toHostAbsolutePath } from '#runtimes/git/node/allocation/paths';
 import { assertSafeGitRemoteUrl, assertSafeRevision } from '#runtimes/git/node/checkout/errors';
 import { commandFailed, gitFailure } from '#runtimes/git/node/exec/errors';
 import type { GitOperationContext } from '#runtimes/git/node/exec/operation-context';
-import {
-  execGitWithProgress,
-  throwIfGitOpAborted,
-} from '#runtimes/git/node/exec/transfer-progress';
+import { execGitWithProgress } from '#runtimes/git/node/exec/transfer-progress';
 import { computeRefsState } from '#runtimes/git/node/repository/ops/refs';
 import {
   computeRemotesState,
@@ -29,7 +25,6 @@ import { repositoryFailures } from './errors';
 import { deleteHiddenPrRef } from './ops/hidden-pr-ref';
 
 type GitRepositoryOptions = {
-  identity: RepositoryIdentity;
   exec: BoundExec;
 };
 
@@ -38,16 +33,10 @@ type GitRepositoryOptions = {
  * fresh reads; live-state ownership lives in the repository live-model runtime.
  */
 export class GitRepository {
-  readonly identity: RepositoryIdentity;
   private readonly exec: BoundExec;
 
   constructor(options: GitRepositoryOptions) {
-    this.identity = options.identity;
     this.exec = options.exec;
-  }
-
-  get gitCommonDir(): string {
-    return this.identity.gitCommonDir;
   }
 
   async getRefs(): Promise<GitRefsState> {
@@ -97,7 +86,7 @@ export class GitRepository {
     if (remote) assertSafeRevision(remote);
     if (options.refspec) assertSafeRevision(options.refspec);
     try {
-      throwIfGitOpAborted(context.signal);
+      context.signal?.throwIfAborted();
       await execGitWithProgress(
         this.exec,
         [

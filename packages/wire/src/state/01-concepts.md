@@ -61,7 +61,7 @@ Propagation is **push-dirty, pull-value, once per turn**:
    `settle`. The written node and its transitive dependents are marked dirty.
 2. A **turn** is scheduled (one `queueMicrotask` per burst of writes — writes
    in the same tick coalesce automatically, like React 18 / the TC39 signals
-   proposal; there is no need to call `batch` for correctness).
+   proposal; no explicit batching call is needed).
 3. When the turn flushes, dirty nodes that are **observed** (§6) recompute in
    topological order. Each node recomputes **at most once per turn** — this is
    glitch-freedom: a `derived` reading two inputs that both changed in the
@@ -139,7 +139,7 @@ policy differs by side:
   and semantically meaningful, and pending state needs a clear owner. Instead,
   demand is **pinned imperatively at lifecycle boundaries** (app bootstrap,
   project mount, view-scope instantiation, navigation intent) with
-  [`pin`/`prefetch`](./02-primitives.md#pin-and-prefetch); render-level
+  [`pin`](./02-primitives.md#pin); render-level
   reactivity only *invalidates* components, it never acquires or releases
   demand. A render read of an unpinned model returns `undefined` and warns in
   dev — a surfaced lifecycle bug, not a silent expensive fetch. See
@@ -166,8 +166,8 @@ kinds of change notification (the TanStack Query split —
   (debounced, demand-gated) refetch; publishes only if the result differs.
 - **`settle(update, { mutationIds })` → write-through**: "I performed the
   change, and here is the result (or a reducer producing it)." Publishes
-  immediately without touching the external source; lane-ordered against
-  fetches; wins over any fetch that started earlier (stale-fetch guard).
+  immediately without touching the external source; wins over any fetch that
+  started earlier (stale-fetch guard).
 
 Echoes of your own writes (an fs watcher firing for a file you just created)
 arrive later as pokes; the resulting refetch is a *confirmation* that the

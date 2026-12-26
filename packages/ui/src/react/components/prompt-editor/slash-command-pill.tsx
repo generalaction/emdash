@@ -13,7 +13,6 @@
 import { cx } from '@styles/utilities/cx';
 import { NodeViewWrapper, type NodeViewProps } from '@tiptap/react';
 import { X } from 'lucide-react';
-import React from 'react';
 import * as styles from './mention-pill.css';
 
 export function SlashCommandPill({ node, deleteNode }: NodeViewProps) {
@@ -43,7 +42,6 @@ export function SlashCommandPill({ node, deleteNode }: NodeViewProps) {
             <X style={{ width: '0.625rem', height: '0.625rem' }} />
           </button>
         </span>
-        {/* Command name */}
         <span className={styles.pillName}>{name}</span>
       </span>
     </NodeViewWrapper>

@@ -1,9 +1,10 @@
+import { nativePathIdentityKey } from '@emdash/core/primitives/path/api';
 import type { MeasureUsageError } from '@emdash/core/runtimes/workspace-registry/api';
 import {
   runtimeResolveErrorAsError,
   type RuntimeBroker,
 } from '@emdash/core/services/runtime-broker/api';
-import { workspacePathIdentityKey } from '@core/features/workspaces/api/workspace-path-identity';
+import { createConcurrencyLimiter } from '@emdash/shared/concurrency';
 import type {
   MeasureProjectWorkspacesInput,
   MeasureProjectWorkspacesResult,
@@ -13,7 +14,6 @@ import type {
 import {
   getProjectWorkspaceProject,
   listProjectWorkspaces,
-  mapWithConcurrency,
   projectWorkspaceHost,
   type ListProjectWorkspacesDependencies,
 } from './list-project-workspaces';
@@ -38,30 +38,36 @@ export async function measureProjectWorkspaces(
   const listed = await listProjectWorkspaces(dependencies, input.projectId);
   signal?.throwIfAborted();
   const rowsByPath = new Map(
-    listed.rows.map((row) => [workspacePathIdentityKey(row.path), row] as const)
+    listed.rows.map((row) => [nativePathIdentityKey(row.path), row] as const)
   );
   const measuredRows = input.paths.flatMap((targetPath) => {
-    const row = rowsByPath.get(workspacePathIdentityKey(targetPath));
+    const row = rowsByPath.get(nativePathIdentityKey(targetPath));
     return row?.pathState === 'measured' && row.workspaceId ? [row] : [];
   });
-  const results = await mapWithConcurrency(input.paths, MEASURE_CONCURRENCY, async (targetPath) => {
-    signal?.throwIfAborted();
-    const row = rowsByPath.get(workspacePathIdentityKey(targetPath));
-    if (!row) {
-      return {
-        path: targetPath,
-        success: false,
-        message: 'Workspace was not found.',
-      } satisfies ProjectWorkspaceUsageResult;
-    }
-    return await measureRow(
-      dependencies,
-      project,
-      row,
-      nestedWorkspaceIds(row, measuredRows),
-      signal
-    );
-  });
+  const limiter = createConcurrencyLimiter(MEASURE_CONCURRENCY);
+  const limiterSignal = signal ?? new AbortController().signal;
+  const results = await Promise.all(
+    input.paths.map((targetPath) =>
+      limiter.run(limiterSignal, async () => {
+        signal?.throwIfAborted();
+        const row = rowsByPath.get(nativePathIdentityKey(targetPath));
+        if (!row) {
+          return {
+            path: targetPath,
+            success: false,
+            message: 'Workspace was not found.',
+          } satisfies ProjectWorkspaceUsageResult;
+        }
+        return await measureRow(
+          dependencies,
+          project,
+          row,
+          nestedWorkspaceIds(row, measuredRows),
+          signal
+        );
+      })
+    )
+  );
 
   return {
     scannedAt: new Date().toISOString(),
@@ -79,9 +85,6 @@ async function measureRow(
 ): Promise<ProjectWorkspaceUsageResult> {
   if (row.pathState === 'missing') {
     return { path: row.path, success: false, message: 'Workspace path is missing.' };
-  }
-  if (row.pathState === 'no-path') {
-    return { path: row.path, success: false, message: 'Workspace path is not available.' };
   }
   if (row.workspaceId === null) {
     return { path: row.path, success: false, message: 'Workspace is not registered.' };
@@ -132,10 +135,10 @@ async function measureRow(
  * re-checks containment against its own records.
  */
 function nestedWorkspaceIds(row: ProjectWorkspaceRow, measuredRows: ProjectWorkspaceRow[]) {
-  const parentKey = workspacePathIdentityKey(row.path);
+  const parentKey = nativePathIdentityKey(row.path);
   const prefix = parentKey.endsWith('/') ? parentKey : `${parentKey}/`;
   return measuredRows.flatMap((other) =>
-    other !== row && other.workspaceId && workspacePathIdentityKey(other.path).startsWith(prefix)
+    other !== row && other.workspaceId && nativePathIdentityKey(other.path).startsWith(prefix)
       ? [other.workspaceId]
       : []
   );

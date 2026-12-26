@@ -1,28 +1,20 @@
 /**
  * createTweenRegistry — central height-tween store advanced by the frame scheduler.
  *
- * Replaces per-row createHeightTween rAF loops with a single registry that is
- * advanced once per frame in the scheduler's animate phase. All tween logic
- * (easing, shouldAnimate gate, reduced-motion snap, retarget mid-flight) is
- * preserved from create-height-tween.ts.
- *
  * Key design points:
  * - Entries are keyed by **itemId** (not index) so they survive re-flatten
  *   (prepend / reorder operations that shift row indices).
- * - Each entry owns a pair of SolidJS signals (height, animating) created in
- *   an isolated owner root that is disposed on unregister.
+ * - Each entry owns a pair of SolidJS signals (height, animating).
  * - UnitRow registers its target via `registry.set(itemId, getIndex, target,
  *   shouldAnimate)` from a reactive effect; the registry detects target changes
- *   and decides snap-vs-animate the same way createHeightTween did.
+ *   and decides snap-vs-animate the same way createHeightTween does.
  * - `advance(now)` is called by the frame scheduler; it interpolates all active
  *   entries, calls virt.setSize + onHeightChanged, and returns true while any
  *   entry is still animating so the scheduler stays awake.
- * - `height(itemId)` / `animating(itemId)` / `clipHeight(itemId, logicalH)` are
- *   reactive read accessors for UnitRow to build its RenderCtx.
  */
 
 import type { Virtualizer } from '@core/virtualizer';
-import { createRoot, createSignal } from 'solid-js';
+import { createSignal } from 'solid-js';
 import type { Accessor, Setter } from 'solid-js';
 import { collapseAnimationDefaults } from './create-height-tween';
 
@@ -58,12 +50,10 @@ type TweenEntry = {
   /** Reactive signal getter — read by UnitRow to drive clip/display state. */
   animating: Accessor<boolean>;
   setAnimating: Setter<boolean>;
-  /** Disposes the isolated SolidJS owner that owns the signals. */
-  disposeOwner: () => void;
 };
 
 export type TweenHandle = {
-  /** Animated height reactive accessor — use for virt.setSize. */
+  /** Animated height reactive accessor. */
   height: Accessor<number>;
   /** True while a tween is in progress. */
   animating: Accessor<boolean>;
@@ -102,12 +92,11 @@ export type TweenRegistry = {
 // ── createTweenRegistry ───────────────────────────────────────────────────────
 
 export type TweenRegistryOptions = {
-  durationMs?: number;
   reducedMotion?: () => boolean;
   /**
    * Called when a new tween is armed so the frame scheduler wakes up.
-   * In ChatRoot this calls `schedulerRef.request()`. Optional; falls back to a
-   * standalone rAF (useful for tests that don't use the frame scheduler).
+   * In ChatRoot this calls `scheduler.request()`. Optional; without it the
+   * caller must drive `advance()` itself (as the tests do).
    */
   requestFrame?: () => void;
   /**
@@ -128,18 +117,7 @@ export function createTweenRegistry(
     now: nowFn = () => performance.now(),
   } = opts;
 
-  const armScheduler =
-    requestFrame ??
-    (() => {
-      // Fallback for environments without a frame scheduler (tests, stories).
-      // A single rAF is enough; the registry will re-arm via advance() returning true.
-      if (typeof requestAnimationFrame !== 'undefined') requestAnimationFrame(() => {});
-    });
-
   const entries = new Map<string, TweenEntry>();
-
-  // Cache reduced-motion per-advance to avoid repeated matchMedia queries.
-  let reducedMotionCache = reducedMotion();
 
   const set = (
     itemId: string,
@@ -150,18 +128,9 @@ export function createTweenRegistry(
     const existing = entries.get(itemId);
 
     if (!existing) {
-      // First registration: create the isolated owner + signals.
-      let height!: Accessor<number>;
-      let setHeight!: Setter<number>;
-      let animating!: Accessor<boolean>;
-      let setAnimating!: Setter<boolean>;
-      let disposeOwner!: () => void;
-
-      createRoot((dispose) => {
-        disposeOwner = dispose;
-        [height, setHeight] = createSignal(target);
-        [animating, setAnimating] = createSignal(false);
-      });
+      // First registration: create the signals.
+      const [height, setHeight] = createSignal(target);
+      const [animating, setAnimating] = createSignal(false);
 
       const entry: TweenEntry = {
         from: target,
@@ -173,7 +142,6 @@ export function createTweenRegistry(
         setHeight,
         animating,
         setAnimating,
-        disposeOwner,
       };
       entries.set(itemId, entry);
 
@@ -195,7 +163,7 @@ export function createTweenRegistry(
 
     // Target changed. Decide snap vs. animate.
     const currentH = existing.height();
-    const noMotion = reducedMotionCache || !shouldAnim;
+    const noMotion = !shouldAnim || reducedMotion();
 
     if (noMotion || currentH === target) {
       // Snap immediately.
@@ -215,24 +183,17 @@ export function createTweenRegistry(
       existing.active = true;
       existing.setAnimating(true);
       // Arm the frame scheduler so advance() runs next frame.
-      armScheduler();
+      requestFrame?.();
     }
 
     return makeHandle(existing);
   };
 
   const unregister = (itemId: string) => {
-    const entry = entries.get(itemId);
-    if (entry) {
-      entry.disposeOwner();
-      entries.delete(itemId);
-    }
+    entries.delete(itemId);
   };
 
   const advance = (now: number): boolean => {
-    // Refresh reduced-motion once per frame.
-    reducedMotionCache = reducedMotion();
-
     const durationMs = collapseAnimationDefaults.durationMs;
     let anyActive = false;
 

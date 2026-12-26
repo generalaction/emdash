@@ -109,7 +109,6 @@ describe('listProjectWorkspaces', () => {
       branch: 'feature',
       gitStats: { added: 12, removed: 3, ahead: 2, behind: 1 },
     });
-    expect(result.scannedAt).toBe('2026-01-01T00:00:00.000Z');
   });
 
   it('returns null git stats when the mirror has no observation yet', async () => {

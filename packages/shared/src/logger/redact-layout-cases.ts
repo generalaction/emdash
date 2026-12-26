@@ -19,14 +19,6 @@ export const LAYOUT_DIMENSIONS = {
 
 export type LayoutCase = {
   index: number;
-  key: string;
-  keyQuote: string;
-  before: string;
-  separator: string;
-  after: string;
-  value: string;
-  wrapper: string;
-  encoding: string;
   input: string;
 };
 
@@ -73,18 +65,7 @@ export function* layoutCases(): Generator<LayoutCase> {
                   const pair = `${quoteKey(key, keyQuote)}${before}${separator}${after}${valueText(value)}`;
                   const text = wrap(pair, wrapper);
                   const input = encoding === 'serialized' ? JSON.stringify({ msg: text }) : text;
-                  yield {
-                    index,
-                    key,
-                    keyQuote,
-                    before,
-                    separator,
-                    after,
-                    value,
-                    wrapper,
-                    encoding,
-                    input,
-                  };
+                  yield { index, input };
                   index += 1;
                 }
 }

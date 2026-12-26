@@ -5,21 +5,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { CommentsList } from '@core/features/source-control/browser/diff-view/changes-panel/components/pr-entry/comments-list';
 import { buildPullRequestConversationItems } from '@core/features/source-control/browser/diff-view/changes-panel/components/pr-entry/pull-request-conversation';
 
-vi.mock('@core/primitives/theme/browser', () => ({
-  useTheme: () => ({ effectiveTheme: 'emlight' }),
-}));
-
-vi.mock('@core/features/tasks/api/browser/task-state/task-selectors', () => ({
-  getTaskView: vi.fn(),
-}));
-
-vi.mock('@core/primitives/navigation/browser/navigation-selectors', () => ({
-  getNavigation: () => ({
-    currentViewId: 'home',
-    currentRef: { viewId: 'home', params: {}, key: 'home' },
-  }),
-}));
-
 vi.mock('@core/primitives/desktop-host/browser/host-client', () => ({
   openExternal: vi.fn(),
 }));

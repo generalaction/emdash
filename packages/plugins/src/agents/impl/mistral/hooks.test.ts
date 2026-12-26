@@ -1,21 +1,6 @@
-import type { PluginFs } from '@emdash/core/services/agent-plugins/api/plugins';
 import { describe, expect, it } from 'vitest';
+import { createMemoryFs } from '../../testing/memory-fs';
 import { MISTRAL_HOOKS_PATH, buildMistralHookConfig } from './hooks';
-
-function createMemoryFs(initial: Record<string, string> = {}): PluginFs {
-  const files = new Map(Object.entries(initial));
-  return {
-    read: async (path) => files.get(path) ?? null,
-    write: async (path, content) => {
-      files.set(path, content);
-    },
-    delete: async (path) => {
-      files.delete(path);
-    },
-    exists: async (path) => files.has(path),
-    list: async (path) => [...files.keys()].filter((file) => file.startsWith(path)),
-  };
-}
 
 describe('buildMistralHookConfig', () => {
   it('writes the supported global hooks file without an experimental flag', async () => {

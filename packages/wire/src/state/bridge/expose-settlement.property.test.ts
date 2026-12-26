@@ -2,7 +2,7 @@ import { ok } from '@emdash/shared';
 import fc from 'fast-check';
 import { describe, it } from 'vitest';
 import { z } from 'zod';
-import { liveModel, liveState, mutation } from '../../api';
+import { liveModel, liveState, mutation } from '../../rpc';
 import { cell, flushStateTurn, peek, revisionOf, type Revision } from '../core';
 import { settleAsync } from '../testing';
 import { expose } from './expose';
@@ -15,8 +15,7 @@ import { expose } from './expose';
  * always settles, and the exposed state then shows the cell's final value, whether a client held it
  * during the mutation (warm) or acquires it only afterwards (cold).
  *
- * Derived exposures are left out: they violate this law (EXPOSE-ACK, a live bug kept in
- * `expose-coalesced-ack.counterexample.test.ts` on branch invariants/1).
+ * Derived exposures are left out: they violate this law (EXPOSE-ACK, a live bug).
  *
  * Not covered: derived, query and family exposures, the `diff` publish mode, and the cursor a
  * mutation returns. A mutation that settles with the previous publication's cursor passes.

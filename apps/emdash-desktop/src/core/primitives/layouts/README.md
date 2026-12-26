@@ -8,12 +8,7 @@ registrations.
 
 - `main`: one required component supplied by the active view;
 - `optional`: at most one component supplied by the active view;
-- `wrapper`: one required component that receives view params and `children`;
-- `multi`: an extension point filled by multiple independent contributors.
-
-`multi` slots are part of the declaration vocabulary, but the contribution
-registry for their fills is intentionally deferred until there is a concrete
-consumer.
+- `wrapper`: one required component that receives view params and `children`.
 
 ```ts
 import { defineLayout, slot } from '@core/primitives/layouts/api';

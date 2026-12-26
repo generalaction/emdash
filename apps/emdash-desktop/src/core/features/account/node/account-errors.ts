@@ -1,10 +1,4 @@
-import type { SerializedError } from '@emdash/shared';
-
-export type AccountInitializeError = AccountSessionPersistenceError;
-
-export type AccountSessionReadError = AccountSessionPersistenceError;
-
-export type AccountSessionValidationError = AccountSessionPersistenceError | AccountAuthServerError;
+import { toSerializedError, type SerializedError } from '@emdash/shared';
 
 export type AccountSignInError =
   | AccountInvalidAuthResponseError
@@ -21,8 +15,6 @@ export type AccountLinkProviderError =
   | AccountSessionExpiredError
   | AccountSessionPersistenceError
   | AccountUnsupportedProviderError;
-
-export type AccountSignOutError = AccountSessionPersistenceError;
 
 export type AccountLinkStartError =
   | AccountAuthServerError
@@ -98,4 +90,15 @@ export const SESSION_EXPIRED_MESSAGE = 'Your Emdash session expired. Sign in aga
 
 export function unknownErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
+}
+
+export function toSessionPersistenceError(
+  error: unknown,
+  fallback: string
+): AccountSessionPersistenceError {
+  return {
+    type: 'session_persistence_failed',
+    message: unknownErrorMessage(error, fallback),
+    cause: toSerializedError(error),
+  };
 }

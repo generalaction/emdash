@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // Imported statically so loading the terminal module graph happens while the file is
 // collected, not inside a test where it counts against the per-test timeout.
 import { disposeAllPtys, FrontendPty } from '@core/features/terminals/api/browser/pty/pty';
+import { getCellMetrics } from '@core/features/terminals/api/browser/pty/xterm-cell-metrics';
 
 function noopConnector() {
   return {
@@ -35,10 +36,11 @@ describe('FrontendPty xterm host', () => {
 
   it('opens xterm only after its container is connected to the off-screen host', async () => {
     const originalOpen = Terminal.prototype.open;
-    const openCall: { parent?: HTMLElement } = {};
+    const openCall: { parent?: HTMLElement; connected?: boolean } = {};
 
     vi.spyOn(Terminal.prototype, 'open').mockImplementation(function open(this: Terminal, parent) {
       openCall.parent = parent;
+      openCall.connected = parent.isConnected;
       return originalOpen.call(this, parent);
     });
 
@@ -50,70 +52,28 @@ describe('FrontendPty xterm host', () => {
       noopConnector()
     );
     const host = document.querySelector('[data-terminal-host="true"]');
-    const dims =
-      (
-        frontendPty.terminal as unknown as {
-          _core?: {
-            _renderService?: { dimensions?: { css: { cell: { width: number; height: number } } } };
-            renderService?: { dimensions?: { css: { cell: { width: number; height: number } } } };
-          };
-        }
-      )._core?._renderService?.dimensions ??
-      (
-        frontendPty.terminal as unknown as {
-          _core?: {
-            renderService?: { dimensions?: { css: { cell: { width: number; height: number } } } };
-          };
-        }
-      )._core?.renderService?.dimensions;
+    const metrics = getCellMetrics(frontendPty.terminal);
 
     expect(host).toBeTruthy();
     expect(openCall.parent).toBe(frontendPty.ownedContainer);
-    expect(openCall.parent?.isConnected).toBe(true);
+    expect(openCall.connected).toBe(true);
     expect(openCall.parent?.parentElement).toBe(host);
-    expect(dims?.css.cell.width).toBeGreaterThan(0);
-    expect(dims?.css.cell.height).toBeGreaterThan(0);
+    expect(metrics?.width).toBeGreaterThan(0);
+    expect(metrics?.height).toBeGreaterThan(0);
   });
 
   it('subsequent calls recreate host if the previous host was removed from the DOM', async () => {
-    const originalOpen = Terminal.prototype.open;
-    const openCall: { parent?: HTMLElement } = {};
-
-    vi.spyOn(Terminal.prototype, 'open').mockImplementation(function open(this: Terminal, parent) {
-      openCall.parent = parent;
-      return originalOpen.call(this, parent);
-    });
-
-    const frontendPty = new FrontendPty(
-      'test-session',
+    new FrontendPty('test-session', undefined, undefined, undefined, noopConnector());
+    document.querySelector('[data-terminal-host="true"]')?.remove();
+    const second = new FrontendPty(
+      'test-session-2',
       undefined,
       undefined,
       undefined,
       noopConnector()
     );
     const host = document.querySelector('[data-terminal-host="true"]');
-    const dims =
-      (
-        frontendPty.terminal as unknown as {
-          _core?: {
-            _renderService?: { dimensions?: { css: { cell: { width: number; height: number } } } };
-            renderService?: { dimensions?: { css: { cell: { width: number; height: number } } } };
-          };
-        }
-      )._core?._renderService?.dimensions ??
-      (
-        frontendPty.terminal as unknown as {
-          _core?: {
-            renderService?: { dimensions?: { css: { cell: { width: number; height: number } } } };
-          };
-        }
-      )._core?.renderService?.dimensions;
-
     expect(host).toBeTruthy();
-    expect(openCall.parent).toBe(frontendPty.ownedContainer);
-    expect(openCall.parent?.isConnected).toBe(true);
-    expect(openCall.parent?.parentElement).toBe(host);
-    expect(dims?.css.cell.width).toBeGreaterThan(0);
-    expect(dims?.css.cell.height).toBeGreaterThan(0);
+    expect(second.ownedContainer.parentElement).toBe(host);
   });
 });

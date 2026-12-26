@@ -1,6 +1,5 @@
 import type * as React from 'react';
 import type { Comparator } from '../comparators';
-import type { VirtualListHandle } from '../virtual-list';
 
 // ── Source ────────────────────────────────────────────────────────────────────
 
@@ -9,7 +8,6 @@ import type { VirtualListHandle } from '../virtual-list';
  *
  * - `sync`: plain array or a reactive getter (e.g. `() => Array.from(store.items.values())`).
  *   If a getter is supplied and it reads MobX observables, `visibleItems` re-derives automatically.
- * - `async`: async loader called on mount (and on explicit `reload()`).
  * - `external`: items *and* status/error mirror an externally owned fetcher (e.g. a
  *   React Query result via `useQueryListSource`). The view never fetches; the owner
  *   handles refetching, so `reload()` is a no-op. All getters are reactive reads —
@@ -20,7 +18,6 @@ import type { VirtualListHandle } from '../virtual-list';
  */
 export type ListSource<T> =
   | { kind: 'sync'; items: T[] | (() => T[]) }
-  | { kind: 'async'; load: (signal: AbortSignal) => Promise<T[]> }
   | {
       kind: 'external';
       items: () => T[];
@@ -30,19 +27,12 @@ export type ListSource<T> =
 
 // ── Search ────────────────────────────────────────────────────────────────────
 
-/**
- * Search capability.
- *
- * - `sync`:  filters `rawItems` locally using `predicate`.
- * - `async`: sends `query` to the server; returned items *replace* raw items for this pipeline run.
- */
-export type SearchSpec<T> =
-  | { kind: 'sync'; predicate: (item: T, query: string) => boolean; debounceMs?: number }
-  | {
-      kind: 'async';
-      search: (query: string, signal: AbortSignal) => Promise<T[]>;
-      debounceMs?: number;
-    };
+/** Search capability: filters `rawItems` locally using `predicate`. */
+export type SearchSpec<T> = {
+  kind: 'sync';
+  predicate: (item: T, query: string) => boolean;
+  debounceMs?: number;
+};
 
 // ── Filter ────────────────────────────────────────────────────────────────────
 
@@ -51,15 +41,12 @@ export type SearchSpec<T> =
  */
 export type FilterModel = Record<string, unknown>;
 
-/**
- * Filter capability.
- *
- * - `sync`:  filters `rawItems` locally using `apply`.
- * - `async`: sends the whole filter model to the server; returned items replace local filtering.
- */
-export type FilterSpec<T, F extends FilterModel = FilterModel> =
-  | { kind: 'sync'; initial: F; apply: (item: T, model: F) => boolean }
-  | { kind: 'async'; initial: F; apply: (model: F, signal: AbortSignal) => Promise<T[]> };
+/** Filter capability: filters `rawItems` locally using `apply`. */
+export type FilterSpec<T, F extends FilterModel = FilterModel> = {
+  kind: 'sync';
+  initial: F;
+  apply: (item: T, model: F) => boolean;
+};
 
 // ── Sort ──────────────────────────────────────────────────────────────────────
 
@@ -67,12 +54,10 @@ export type FilterSpec<T, F extends FilterModel = FilterModel> =
  * Sort capability.
  *
  * `keys` is a keyed record of sort options; `compare` drives client-side sorting.
- * If `remote` is provided, it fetches server-sorted items and overrides local sorting.
  */
 export type SortSpec<T, K extends string = string> = {
   keys: Record<K, { label: string; compare?: Comparator<T> }>;
   initial: { key: K; dir: 'asc' | 'desc' };
-  remote?: (key: K, dir: 'asc' | 'desc', signal: AbortSignal) => Promise<T[]>;
 };
 
 // ── Sections ──────────────────────────────────────────────────────────────────
@@ -126,18 +111,7 @@ export interface ExternalSelectionStore {
 }
 
 /** Selection capability. */
-export type SelectionSpec =
-  | { kind: 'single' }
-  | { kind: 'multi' }
-  | { kind: 'external'; store: ExternalSelectionStore };
-
-// ── Rename ────────────────────────────────────────────────────────────────────
-
-/** Inline rename capability. */
-export type RenameSpec<T> = {
-  canRename?: (item: T) => boolean;
-  commit: (item: T, name: string) => void | Promise<void>;
-};
+export type SelectionSpec = { kind: 'multi' } | { kind: 'external'; store: ExternalSelectionStore };
 
 // ── Full spec ─────────────────────────────────────────────────────────────────
 
@@ -148,19 +122,15 @@ export type RenameSpec<T> = {
  * corresponding hook when the capability is present.
  */
 export interface ListViewSpec<T> {
-  /** Stable unique identifier for each item — used for selection, rename, virtual keys. */
+  /** Stable unique identifier for each item — used for selection and virtual keys. */
   getItemId: (item: T) => string;
   source: ListSource<T>;
   search?: SearchSpec<T>;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   filter?: FilterSpec<T, any>;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   sort?: SortSpec<T, any>;
   sections?: SectionsSpec<T>;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   pagination?: PaginationSpec<any>;
   selection?: SelectionSpec;
-  rename?: RenameSpec<T>;
 }
 
 // ── Capability API surfaces ───────────────────────────────────────────────────
@@ -169,7 +139,7 @@ export interface SearchApi {
   /** Raw (immediate) query value — bind to the input. */
   query: string;
   setQuery: (query: string) => void;
-  /** True while a debounce timer is pending or an async search is in-flight. */
+  /** True while a debounce timer is pending or the list is loading. */
   isSearching: boolean;
 }
 
@@ -203,19 +173,6 @@ export interface SelectionApi {
   selectRange: (fromId: string, toId: string) => void;
   selectAll: () => void;
   clear: () => void;
-}
-
-export interface RenameApi<T> {
-  editingId: string | null;
-  begin: (id: string) => void;
-  commit: (name: string) => Promise<void>;
-  cancel: () => void;
-  canRename: (item: T) => boolean;
-}
-
-export interface ScrollApi {
-  toId: (id: string, opts?: { align?: 'auto' | 'start' | 'center' | 'end' }) => void;
-  toIndex: (index: number, opts?: { align?: 'auto' | 'start' | 'center' | 'end' }) => void;
 }
 
 // ── Store snapshot (for useListView) ─────────────────────────────────────────
@@ -253,19 +210,12 @@ export type GetItemType<S> = S extends { getItemId: (item: infer T) => string } 
  * Extract the filter model type from a spec.
  * Uses `any` to avoid variance errors when S extends ListViewSpec<T>.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type FilterModelOf<S extends ListViewSpec<any>> =
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   S['filter'] extends FilterSpec<any, infer F> ? F : FilterModel;
 
 /**
  * Extract the sort key union from a spec.
  * Uses `any` to avoid variance errors when S extends ListViewSpec<T>.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type SortKeyOf<S extends ListViewSpec<any>> =
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   S['sort'] extends SortSpec<any, infer K> ? K : string;
-
-/** VirtualListHandle forwarded out of the list component. */
-export type { VirtualListHandle };

@@ -7,8 +7,6 @@ import { fsWatchContract } from '#services/fs-watch/api';
 import { createProcessWatchServiceFromDependency } from '#services/fs-watch/node/process-watch-service';
 
 export const filesComponentConfigSchema = z.object({
-  idleTtlMs: z.number().nonnegative().optional(),
-  maxContentBytes: z.number().nonnegative().optional(),
   watchIgnore: z.array(z.string()).optional(),
 });
 
@@ -28,8 +26,6 @@ export const filesComponent = defineWireComponent({
     const runtime = new FilesRuntime({
       watcher,
       watchIgnoreGlobs: config.watchIgnore,
-      idleTtlMs: config.idleTtlMs,
-      maxContentBytes: config.maxContentBytes,
       onError: (context, error) => logger.warn(context, { error }),
     });
     scope.add(() => runtime.dispose());

@@ -7,7 +7,7 @@ import {
   withWindowsSafeExeSearchEnv,
 } from '@emdash/core/primitives/exec/node';
 
-function getWindowsEnvValue(
+export function getWindowsEnvValue(
   env: Record<string, string | undefined>,
   key: string
 ): string | undefined {
@@ -249,7 +249,7 @@ function isBareSshName(value: string): boolean {
   return value.toLowerCase() === 'ssh' || value.toLowerCase() === 'ssh.exe';
 }
 
-function resolveWindowsSshExecutable(
+export function resolveWindowsSshExecutable(
   env: NodeJS.ProcessEnv,
   fileExists: (candidate: string) => boolean = safeStatFileExists
 ): string {
@@ -306,22 +306,7 @@ export async function resolveSshConfig(
   return parseSshGOutput(stdout);
 }
 
-export async function resolveIdentityAgentFromSshConfig(
-  alias: string,
-  options: ResolveSshConfigOptions = {}
-): Promise<string | undefined> {
-  const resolved = await resolveSshConfig(alias, options);
-  return resolved.identityAgent;
-}
-
-export async function resolveIdentityAgentByAlias(
-  alias: string,
-  options: ResolveSshConfigOptions = {}
-): Promise<string | undefined> {
-  return await resolveIdentityAgentFromSshConfig(alias, options).catch(() => undefined);
-}
-
-function expandIdentityAgentPath(
+export function expandAgentSocketValue(
   value: string,
   env: Record<string, string | undefined>
 ): string | undefined {
@@ -336,14 +321,6 @@ function expandIdentityAgentPath(
   return value;
 }
 
-export async function resolveAgentSocketFromSshConfig(
-  alias: string,
-  options: ResolveSshConfigOptions = {}
-): Promise<ResolvedAgentSocket> {
-  const resolved = await resolveSshConfig(alias, options);
-  return resolveAgentSocketFromResolved(resolved, options.env ?? process.env);
-}
-
 export function resolveAgentSocketFromResolved(
   resolved: ResolvedSshConfig,
   env: Record<string, string | undefined>
@@ -351,6 +328,6 @@ export function resolveAgentSocketFromResolved(
   if (resolved.identityAgentDisabled) return { kind: 'disabled' };
   if (!resolved.identityAgent) return { kind: 'unset' };
 
-  const path = expandIdentityAgentPath(resolved.identityAgent, env);
+  const path = expandAgentSocketValue(resolved.identityAgent, env);
   return path ? { kind: 'socket', path } : { kind: 'unset' };
 }

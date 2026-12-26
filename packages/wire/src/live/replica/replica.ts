@@ -1,6 +1,5 @@
 import type { PendingLease } from '@emdash/shared';
-import { stableStringify } from '@emdash/shared/util';
-import type { LiveMutationResult, LiveSource } from '../../api/channel';
+import type { LiveMutationResult } from '../../api/channel';
 import type {
   MutationCallOptions,
   LiveModelClientHandle,
@@ -15,9 +14,7 @@ import {
   type ReplicaInstanceOptions,
   type ReplicaMutationResult,
 } from './instance';
-import type { LiveModelProvider } from './provider';
 import { createReplicaResourceCache } from './retention';
-import { resourceCachedLiveSource } from './source';
 import { ReplicaState } from './state';
 import type { StateStore } from './store';
 
@@ -26,11 +23,7 @@ export type LiveModelReplicaCacheOptions<Group extends LiveModelDef = LiveModelD
     lingerMs?: number;
   };
 
-export type LiveModelReplicaCache<Group extends LiveModelDef = LiveModelDef> = Omit<
-  LiveModelProvider<Group>,
-  'kind'
-> & {
-  readonly kind: 'liveModelReplicaCache';
+export type LiveModelReplicaCache<Group extends LiveModelDef = LiveModelDef> = {
   acquire(key: LiveModelKey<Group>): PendingLease<ReplicaInstance<Group>>;
   peek(key: LiveModelKey<Group>): ReplicaInstance<Group> | undefined;
   dispose(): Promise<void>;
@@ -42,7 +35,6 @@ export function createLiveModelReplicaCache<Group extends LiveModelDef>(
   options: LiveModelReplicaCacheOptions<Group> = {}
 ): LiveModelReplicaCache<Group> {
   const source = createReplicaResourceCache<LiveModelKey<Group>, ReplicaInstance<Group>>({
-    key: stableStringify,
     lingerMs: options.lingerMs,
     async create(key, scope) {
       const instance = buildReplicaInstance(contract, key, {
@@ -75,19 +67,11 @@ export function createLiveModelReplicaCache<Group extends LiveModelDef>(
   });
 
   return {
-    kind: 'liveModelReplicaCache',
-    contract,
     acquire(key) {
       return source.acquire(key);
     },
     peek(key) {
       return source.peek(key);
-    },
-    resolveState(key, name) {
-      return resourceCachedLiveSource(source, key, (instance) => stateFor(instance, name));
-    },
-    async runMutation(name, envelope) {
-      return runReplicaMutation(name, envelope);
     },
     dispose() {
       return source.dispose();
@@ -141,10 +125,4 @@ export function createLiveModelReplicaCache<Group extends LiveModelDef>(
       await lease.release();
     }
   }
-}
-
-function stateFor(instance: ReplicaInstance, name: string): LiveSource {
-  const model = instance.states[name];
-  if (!model) throw new Error(`Unknown replica model '${name}'`);
-  return model;
 }

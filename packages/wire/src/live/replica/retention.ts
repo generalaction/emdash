@@ -9,13 +9,9 @@ import { keyedRetention, type RetainedEntry } from '../../state/core/keyed-reten
  * dispose-on-idle), adapted to async creation with pending leases.
  */
 export type ReplicaResourceCacheOptions<K, T> = {
-  key: (key: K) => string;
   lingerMs?: number;
-  label?: string;
-  scope?: Scope;
   clock?: Clock;
   create: (key: K, scope: Scope) => Promise<T> | T;
-  onError?: (error: unknown, key: string) => void;
 };
 
 type AsyncSlot<T> = {
@@ -28,10 +24,8 @@ export function createReplicaResourceCache<K, T>(
   options: ReplicaResourceCacheOptions<K, T>
 ): ResourceCache<K, T> {
   const retention = keyedRetention<K, AsyncSlot<T>>({
-    key: options.key,
     lingerMs: options.lingerMs ?? 0,
-    name: options.label ?? 'replica-resource-cache',
-    scope: options.scope,
+    name: 'replica-resource-cache',
     clock: options.clock,
     create: () => ({ hasValue: false, value: undefined, createPromise: undefined }),
   });
@@ -107,7 +101,6 @@ export function createReplicaResourceCache<K, T>(
       })
       .catch(async (error: unknown) => {
         slot.createPromise = undefined;
-        options.onError?.(error, entry.keyId);
         if (retention.peek(entry.key) === entry) await retention.evict(entry.key, error);
         releaseCreateHold();
         throw error;

@@ -40,7 +40,12 @@ const repository = family((key: RepositoryIdentity, scope) => {
   const lane = repositoryLane(key, scope);
   const channels = gitWatchChannels(key, scope);   // classifier → named pokeChannels
   const q = <T>(fetch: () => Promise<T>, on: PokeSubscription[]) =>
-    query({ fetch, pokes: on, lane, debounceMs: 100, revalidateEveryMs: 5 * 60_000 });
+    query({
+      fetch: () => lane.run(fetch), // serialized against git commands
+      pokes: on,
+      debounceMs: 100,
+      revalidateEveryMs: 5 * 60_000,
+    });
 
   return {
     refs:      q(() => git.getRefs(key), [channels.refs.subscription()]),
@@ -204,10 +209,9 @@ the previous one established:
 (`onBecomeObserved`) is high-frequency and semantically meaningless; fetches
 are expensive and pending state needs an owner. So view-scope instantiation
 `pin`s the models the view needs (fetch starts at navigation, before render),
-scope disposal releases them, and `prefetch` warms models on intent (hover,
-palette selection). Reading an unpinned model renders `undefined` and warns
-in dev. See [01-concepts.md §6](./01-concepts.md#demand-is-a-policy-not-a-rendering-accident)
-and [`pin`/`prefetch`](./02-primitives.md#pin-and-prefetch).
+and scope disposal releases them. Reading an unpinned model renders `undefined`
+and warns in dev. See [01-concepts.md §6](./01-concepts.md#demand-is-a-policy-not-a-rendering-accident)
+and [`pin`](./02-primitives.md#pin).
 
 **Where to normalize.** Wire models stay coarse volatility-split slices (a
 view is renderable from one or two pinned models); renderer stores normalize

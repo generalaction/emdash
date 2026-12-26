@@ -72,7 +72,6 @@ describe('startRendererPerfVitals', () => {
       observe,
       capture: (report) => reports.push(report),
       clock,
-      intervalMs: 300_000,
     });
     expect(vitals.active).toBe(true);
 
@@ -114,7 +113,6 @@ describe('startRendererPerfVitals', () => {
       observe,
       capture,
       clock,
-      intervalMs: 300_000,
     });
 
     vitals.dispose();

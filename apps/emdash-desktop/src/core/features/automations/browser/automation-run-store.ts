@@ -105,10 +105,6 @@ export class AutomationRunStore {
     return { loading: this.overviewLoading, error: this.overviewError };
   }
 
-  run(runId: string): AutomationRun | undefined {
-    return this.runs.get(runId);
-  }
-
   async loadInitialHistory(filter: RunHistoryFilter, limit: number): Promise<void> {
     const state = this.ensureHistory(filter);
     if (state.loaded || state.loading) return;

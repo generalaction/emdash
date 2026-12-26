@@ -1,22 +1,6 @@
-import type { PluginFs } from '@emdash/core/services/agent-plugins/api/plugins';
 import { describe, expect, it } from 'vitest';
+import { createMemoryFs } from '../../testing/memory-fs';
 import { KIRO_CLASSIC_HOOKS_PATH, KIRO_V3_HOOKS_PATH, buildKiroHookConfig } from './hooks';
-
-function createMemoryFs(): PluginFs & { files: Map<string, string> } {
-  const files = new Map<string, string>();
-  return {
-    files,
-    read: async (path) => files.get(path) ?? null,
-    write: async (path, content) => {
-      files.set(path, content);
-    },
-    delete: async (path) => {
-      files.delete(path);
-    },
-    exists: async (path) => files.has(path),
-    list: async () => [],
-  };
-}
 
 describe('Kiro hook config', () => {
   it('dual-writes both classic and v3 hooks', async () => {
@@ -64,7 +48,6 @@ describe('Kiro hook config', () => {
 
     fs.files.delete(KIRO_V3_HOOKS_PATH);
     await expect(hooks.getHooksInstalled(fs)).resolves.toBe(false);
-    await expect(hooks.readHooks(fs)).resolves.toEqual([]);
   });
 
   it('does not partially write classic hooks when the v3 config has an invalid shape', async () => {

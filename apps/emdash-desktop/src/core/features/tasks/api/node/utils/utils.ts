@@ -1,4 +1,3 @@
-import type { PullRequest } from '@emdash/plugins/pull-requests/schemas';
 import type { AutomationRunMeta, Task, TaskLifecycleStatus } from '@core/primitives/tasks/api';
 import type { AutomationRunRow, TaskRow } from '@core/services/app-db/node/schema';
 
@@ -14,7 +13,6 @@ export function mapAutomationRunRowToMeta(row: AutomationRunRow): AutomationRunM
 
 export function mapTaskRowToTask(
   row: TaskRow,
-  prs: PullRequest[] = [],
   conversations: Record<string, number> = {},
   automationRunMeta?: AutomationRunMeta
 ): Task {
@@ -27,7 +25,7 @@ export function mapTaskRowToTask(
     archivedAt: row.archivedAt ?? undefined,
     lastInteractedAt: row.lastInteractedAt ?? undefined,
     createdAt: row.createdAt,
-    prs,
+    prs: [],
     conversations,
     updatedAt: row.updatedAt,
     statusChangedAt: row.statusChangedAt,

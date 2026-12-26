@@ -5,8 +5,8 @@ import type {
   AutomationRunStatus,
   AutomationRunTriggerKind,
 } from '@core/primitives/automations/api';
+import type { LinkedIssue } from '@core/primitives/linked-issues/api';
 import type { OpenInAppId } from '@core/primitives/open-in-apps/api/open-in-apps';
-import type { TaskLifecycleStatus } from '@core/primitives/tasks/api';
 
 type EmptyProps = Record<string, never>;
 
@@ -89,24 +89,13 @@ export type TelemetryEventProperties = {
   task_created: {
     strategy: 'blank' | 'branch' | 'issue' | 'pr';
     has_initial_prompt: boolean;
-    has_issue:
-      | 'github'
-      | 'linear'
-      | 'jira'
-      | 'gitlab'
-      | 'plane'
-      | 'plain'
-      | 'forgejo'
-      | 'featurebase'
-      | 'asana'
-      | 'none';
+    has_issue: LinkedIssue['provider'] | 'none';
     provider: AgentProviderId | null;
   };
   task_provisioned: EmptyProps;
   /** Wall-clock cost of a full workspace provision, rounded to 100ms. */
   task_provision_timing: { duration_ms: number };
   task_archived: EmptyProps;
-  task_status_changed: { from_status: TaskLifecycleStatus; to_status: TaskLifecycleStatus };
   task_deleted: EmptyProps;
 
   conversation_created: { provider: AgentProviderId; is_first_in_task: boolean };
@@ -116,8 +105,6 @@ export type TelemetryEventProperties = {
   terminal_created: { terminal_id: string };
   terminal_deleted: { terminal_id: string };
 
-  pr_created: { is_draft: boolean };
-  pr_creation_failed: { error_type: string };
   pr_merged: {
     strategy: PullRequestMergeStrategy;
     bypass_requirements: boolean;
@@ -125,31 +112,12 @@ export type TelemetryEventProperties = {
     error_type?: string;
   };
 
-  vcs_branch_published: { success: boolean; error_type?: string };
-  vcs_fetch: { success: boolean; error_type?: string };
-  vcs_push: { success: boolean; error_type?: string };
-  vcs_pull: { success: boolean; strategy?: string; conflicts?: boolean; error_type?: string };
-  vcs_files_staged: { count: number; scope: 'single' | 'multiple' | 'all' };
-  vcs_files_unstaged: { count: number; scope: 'single' | 'multiple' | 'all' };
-  vcs_files_discarded: { count: number; scope: 'single' | 'multiple' | 'all' };
-
   user_signed_in: EmptyProps;
   user_signed_out: EmptyProps;
 
   integration_connected: { provider: 'github' | 'linear' | 'jira' | 'asana' };
   integration_disconnected: { provider: 'github' | 'linear' | 'jira' | 'asana' };
-  issue_linked_to_task: {
-    provider:
-      | 'github'
-      | 'linear'
-      | 'jira'
-      | 'gitlab'
-      | 'plane'
-      | 'plain'
-      | 'forgejo'
-      | 'featurebase'
-      | 'asana';
-  };
+  issue_linked_to_task: { provider: LinkedIssue['provider'] };
 
   open_in_external: { app: OpenInAppId | 'browser' };
   ssh_connection_attempted: { success: boolean };
@@ -162,7 +130,6 @@ export type TelemetryEventProperties = {
   skill_created: EmptyProps;
 
   setting_changed: { setting: SettingName };
-  sidebar_toggled: { side: 'left' | 'right'; state: 'open' | 'closed' };
 
   /**
    * Sampled-session performance vitals from the main process and workers.
@@ -192,8 +159,6 @@ export type TelemetryEventProperties = {
     inp_ms: number;
     interval_ms: number;
   };
-
-  error: { error_type: string; scope: string };
 };
 
 export type TelemetryEvent = keyof TelemetryEventProperties;

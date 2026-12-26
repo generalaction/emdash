@@ -3,8 +3,6 @@ import { z } from 'zod';
 
 export const notificationSoundSchema = z.enum(['needs_attention', 'task_complete']);
 
-export type NotificationSound = z.infer<typeof notificationSoundSchema>;
-
 export const notificationTargetSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('task'),
@@ -19,8 +17,6 @@ export const notificationTargetSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('none') }),
 ]);
 
-export type NotificationTarget = z.infer<typeof notificationTargetSchema>;
-
 export const notificationSourceSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('conversation'),
@@ -30,8 +26,6 @@ export const notificationSourceSchema = z.discriminatedUnion('kind', [
   }),
   z.object({ kind: z.literal('app') }),
 ]);
-
-export type NotificationSource = z.infer<typeof notificationSourceSchema>;
 
 const notificationPayloadV1Schema = z.object({
   version: z.literal('1'),
@@ -43,10 +37,6 @@ const notificationPayloadV1Schema = z.object({
 export const notificationPayload = defineVersionedSchema()
   .initial('1', notificationPayloadV1Schema)
   .build();
-
-export const notificationPayloadSchema = notificationPayload.schema;
-
-export type NotificationPayload = typeof notificationPayload.Type;
 
 export const notificationSchema = z.object({
   id: z.string(),

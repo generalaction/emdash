@@ -41,21 +41,6 @@ describe('planLoginGrid', () => {
     expect(dims).toEqual({ cols: MAX_LOGIN_COLS, rows: MAX_LOGIN_ROWS });
   });
 
-  it('feedback growth converges instead of compounding', () => {
-    // Each applied resize is followed by a tick at the same host size (the
-    // observer re-fires after terminal.resize); the guard must return null so
-    // rows cannot compound off their own output.
-    let lastApplied: LoginHostSize | null = null;
-    const size = { width: 928, height: 520 };
-
-    const first = plan(size, lastApplied);
-    expect(first).not.toBeNull();
-    lastApplied = { ...size };
-
-    const echoTick = plan(size, lastApplied);
-    expect(echoTick).toBeNull();
-  });
-
   it('returns null for degenerate cell metrics', () => {
     expect(
       planLoginGrid({

@@ -10,7 +10,7 @@ import { ChatTranscript } from '@react/chat-ui';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { cx } from '@styles/utilities/cx';
 import { ArrowDown } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ImageViewerDialog } from '@/react/components/image-viewer/image-viewer-dialog';
 import { ChatComposer, stopReasonNotice } from '../components/chat-composer';
@@ -33,6 +33,22 @@ const RED_1PX =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwADhQGAWjR9awAAAABJRU5ErkJggg==';
 const BLUE_1PX =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
+/** Reads a dropped image into an attachment; a failed read keeps a fallback tile. */
+function readImageAttachment(file: File): Promise<ComposerAttachment> {
+  return new Promise((resolve) => {
+    const base = {
+      id: crypto.randomUUID(),
+      name: file.name,
+      kind: 'image' as const,
+      mimeType: file.type,
+    };
+    const reader = new FileReader();
+    reader.onload = () => resolve({ ...base, previewUrl: String(reader.result) });
+    reader.onerror = () => resolve(base);
+    reader.readAsDataURL(file);
+  });
+}
 
 const MOCK_FILES: MentionItem[] = [
   {
@@ -236,12 +252,12 @@ function LiveChatPanel({
     ]);
   }, [chatState]);
 
-  const handleReady = useCallback((view: ChatView) => {
+  const handleReady = (view: ChatView) => {
     viewRef.current = view;
     setComposerSlot(view.composerSlot);
-  }, []);
+  };
 
-  const handleFilesDropped = useCallback((files: File[]) => {
+  const handleFilesDropped = (files: File[]) => {
     const nonImages = files.filter((f) => !f.type.startsWith('image/'));
     nonImages.forEach((f) => {
       editorApiRef.current?.insertMention({
@@ -251,57 +267,54 @@ function LiveChatPanel({
         kind: 'file',
       });
     });
-  }, []);
+  };
 
-  const handleSubmit = useCallback(
-    (text: string) => {
-      const api = chatState.transcript;
-      const atts = attachments
-        .filter((a) => a.kind === 'image')
-        .map((a) => ({ id: a.id, name: a.name, dataUrl: a.previewUrl }));
-      const userId = crypto.randomUUID();
-      api.activeTurn.set(
-        {
-          id: `turn:${userId}`,
-          seq: Date.now(),
-          initiator: 'user',
-          items: [
-            {
-              kind: 'message',
-              id: userId,
-              seq: 0,
-              role: 'user',
-              text,
-              attachments: atts.length > 0 ? atts : undefined,
-            } as TranscriptTurn['items'][number],
-          ],
-        },
-        'generating'
-      );
-      api.activeTurn.commit('done');
-      setAttachments([]);
-      const assistantId = crypto.randomUUID();
-      api.activeTurn.set(
-        {
-          id: `turn:${assistantId}`,
-          seq: Date.now() + 1,
-          initiator: 'agent',
-          items: [
-            {
-              kind: 'message',
-              id: assistantId,
-              seq: 0,
-              role: 'assistant',
-              text: text ? `Got it! You said: *${text}*` : 'Got it — received your image!',
-            },
-          ],
-        },
-        'generating'
-      );
-      api.activeTurn.commit('done');
-    },
-    [attachments, chatState]
-  );
+  const handleSubmit = (text: string) => {
+    const api = chatState.transcript;
+    const atts = attachments
+      .filter((a) => a.kind === 'image')
+      .map((a) => ({ id: a.id, name: a.name, dataUrl: a.previewUrl }));
+    const userId = crypto.randomUUID();
+    api.activeTurn.set(
+      {
+        id: `turn:${userId}`,
+        seq: Date.now(),
+        initiator: 'user',
+        items: [
+          {
+            kind: 'message',
+            id: userId,
+            seq: 0,
+            role: 'user',
+            text,
+            attachments: atts.length > 0 ? atts : undefined,
+          } as TranscriptTurn['items'][number],
+        ],
+      },
+      'generating'
+    );
+    api.activeTurn.commit('done');
+    setAttachments([]);
+    const assistantId = crypto.randomUUID();
+    api.activeTurn.set(
+      {
+        id: `turn:${assistantId}`,
+        seq: Date.now() + 1,
+        initiator: 'agent',
+        items: [
+          {
+            kind: 'message',
+            id: assistantId,
+            seq: 0,
+            role: 'assistant',
+            text: text ? `Got it! You said: *${text}*` : 'Got it — received your image!',
+          },
+        ],
+      },
+      'generating'
+    );
+    api.activeTurn.commit('done');
+  };
 
   return (
     <Box
@@ -319,7 +332,7 @@ function LiveChatPanel({
         context={storyChatContext}
         state={chatState}
         composer="slot"
-        className={cx(sx({ position: 'absolute', inset: '0' }))}
+        className={sx({ position: 'absolute', inset: '0' })}
         stickToBottom
         pinUserMessages
         padTop={PAD_TOP}
@@ -373,6 +386,11 @@ function LiveChatPanel({
               onModelChange={setSelectedModel}
               attachments={attachments}
               onAttachmentsChange={setAttachments}
+              onImageFilesDropped={(files) => {
+                void Promise.all(files.map(readImageAttachment)).then((added) =>
+                  setAttachments((current) => [...current, ...added])
+                );
+              }}
               onFilesDropped={handleFilesDropped}
               editorApiRef={editorApiRef}
               notice={notice}
@@ -399,49 +417,34 @@ function LiveChatPanel({
 const meta: Meta = {
   title: 'Examples/ChatPanel',
   parameters: { layout: 'fullscreen' },
+  decorators: [
+    (Story) => (
+      <Box display="flex" className={s.hScreen} alignItems="stretch" padding="6">
+        <Box flex="1">
+          <Story />
+        </Box>
+      </Box>
+    ),
+  ],
 };
 export default meta;
 
 type Story = StoryObj;
 
 export const Live: Story = {
-  render: () => (
-    <Box display="flex" className={s.hScreen} alignItems="stretch" padding="6">
-      <Box flex="1">
-        <LiveChatPanel />
-      </Box>
-    </Box>
-  ),
+  render: () => <LiveChatPanel />,
 };
 
 export const MaxTurnRequests: Story = {
-  render: () => (
-    <Box display="flex" className={s.hScreen} alignItems="stretch" padding="6">
-      <Box flex="1">
-        <LiveChatPanel notice={stopReasonNotice('max_turn_requests')} />
-      </Box>
-    </Box>
-  ),
+  render: () => <LiveChatPanel notice={stopReasonNotice('max_turn_requests')} />,
 };
 
 export const Refusal: Story = {
-  render: () => (
-    <Box display="flex" className={s.hScreen} alignItems="stretch" padding="6">
-      <Box flex="1">
-        <LiveChatPanel notice={stopReasonNotice('refusal')} />
-      </Box>
-    </Box>
-  ),
+  render: () => <LiveChatPanel notice={stopReasonNotice('refusal')} />,
 };
 
 export const MaxTokens: Story = {
-  render: () => (
-    <Box display="flex" className={s.hScreen} alignItems="stretch" padding="6">
-      <Box flex="1">
-        <LiveChatPanel notice={stopReasonNotice('max_tokens')} />
-      </Box>
-    </Box>
-  ),
+  render: () => <LiveChatPanel notice={stopReasonNotice('max_tokens')} />,
 };
 
 const MOCK_PERMISSION: ComposerPermissionRequest = {
@@ -456,41 +459,25 @@ const MOCK_PERMISSION: ComposerPermissionRequest = {
 };
 
 export const PermissionSingle: Story = {
-  render: () => (
-    <Box display="flex" className={s.hScreen} alignItems="stretch" padding="6">
-      <Box flex="1">
-        <LiveChatPanel permissionRequest={MOCK_PERMISSION} permissionQueueCount={1} />
-      </Box>
-    </Box>
-  ),
+  render: () => <LiveChatPanel permissionRequest={MOCK_PERMISSION} permissionQueueCount={1} />,
 };
 
 export const PermissionQueued: Story = {
-  render: () => (
-    <Box display="flex" className={s.hScreen} alignItems="stretch" padding="6">
-      <Box flex="1">
-        <LiveChatPanel permissionRequest={MOCK_PERMISSION} permissionQueueCount={2} />
-      </Box>
-    </Box>
-  ),
+  render: () => <LiveChatPanel permissionRequest={MOCK_PERMISSION} permissionQueueCount={2} />,
 };
 
 export const PermissionExecute: Story = {
   render: () => (
-    <Box display="flex" className={s.hScreen} alignItems="stretch" padding="6">
-      <Box flex="1">
-        <LiveChatPanel
-          permissionRequest={{
-            requestId: 'req-exec',
-            title: 'Execute',
-            options: [
-              { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
-              { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' },
-            ],
-          }}
-          permissionQueueCount={1}
-        />
-      </Box>
-    </Box>
+    <LiveChatPanel
+      permissionRequest={{
+        requestId: 'req-exec',
+        title: 'Execute',
+        options: [
+          { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
+          { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' },
+        ],
+      }}
+      permissionQueueCount={1}
+    />
   ),
 };

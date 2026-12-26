@@ -18,8 +18,7 @@ type AutomationsClient = HostRuntimesClient['automations'];
  * cleanup first — cancel active runs, remove the deployment — then the desktop rows
  * purge. An unreachable host never discards the intent (ADR 0006): the automation row
  * keeps its `deletedAt` tombstone and the sweep converges the host-artifact half once
- * the host is reachable again. Nothing submits to the operations kernel. Ported from
- * the retired delete-automation-definition tests.
+ * the host is reachable again.
  */
 describe('deleteAutomation', () => {
   let fixture: Awaited<ReturnType<typeof openFixture>>;
@@ -115,7 +114,7 @@ describe('deleteAutomation', () => {
       .select()
       .from(automations)
       .where(eq(automations.id, 'automation-1'));
-    expect(row?.deletedAt).not.toBeNull();
+    expect(row?.deletedAt).toEqual(expect.any(Number));
     // The caller-facing surface treats it as deleted already.
     expect(await listAutomations(fixture.db)).toHaveLength(0);
   });
@@ -172,7 +171,7 @@ describe('deleteAutomation', () => {
       .select()
       .from(automations)
       .where(eq(automations.id, 'automation-1'));
-    expect(row?.deletedAt).not.toBeNull();
+    expect(row?.deletedAt).toEqual(expect.any(Number));
   });
 
   it('sweep keeps a tombstone whose project is gone and never uses the local host for it', async () => {
@@ -239,7 +238,7 @@ describe('deleteAutomation', () => {
 
     expect(result).toEqual({
       success: false,
-      error: { type: 'automation-not-found', message: 'Automation missing was not found' },
+      error: { type: 'automation-not-found', message: 'This automation no longer exists.' },
     });
   });
 

@@ -10,14 +10,12 @@ let shared: ChatContext | null = null;
 let didPreloadIssueMentionIcons = false;
 
 /**
- * Create the process-long ChatContext. Call once from the renderer bootstrap
- * (main.tsx) so the context's font-load hook fires at startup rather than on
- * first conversation open.
+ * Access the process-long ChatContext, creating it on first use.
  *
  * ChatContext is a global singleton (theme, shared caches, measureEpoch).
  * Per-conversation state lives in ChatState, which is created separately.
  */
-export function initSharedChatContext(): ChatContext {
+export function getSharedChatContext(): ChatContext {
   if (!shared) {
     preloadIssueMentionIcons();
     const runtime = getChatUiRuntime();
@@ -36,14 +34,6 @@ export function initSharedChatContext(): ChatContext {
     });
   }
   return shared;
-}
-
-/**
- * Access the process-long ChatContext. Lazily initializes as a defensive
- * fallback if a consumer runs before bootstrap completes.
- */
-export function getSharedChatContext(): ChatContext {
-  return shared ?? initSharedChatContext();
 }
 
 function preloadIssueMentionIcons(): void {

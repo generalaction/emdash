@@ -11,11 +11,3 @@ export const separatorH = style({
   height: '1px',
   backgroundColor: vars.borderSubtle,
 });
-
-export const separatorV = style({
-  flexShrink: 0,
-  alignSelf: 'stretch',
-  width: '1px',
-  height: 'auto',
-  backgroundColor: vars.borderSubtle,
-});

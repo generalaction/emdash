@@ -8,14 +8,10 @@ export const terminalSizeSchema = z.object({
   rows: z.number().int().positive(),
 });
 
-export type TerminalSize = z.infer<typeof terminalSizeSchema>;
-
 export const terminalExitSchema = z.object({
   exitCode: z.number().int().nullable(),
   signal: z.string().nullable(),
 });
-
-export type TerminalExit = z.infer<typeof terminalExitSchema>;
 
 /** Starting the interactive terminal failed (spawn, shell resolution, tmux…). */
 export const terminalStartFailedErrorSchema = z.object({
@@ -49,6 +45,7 @@ export const terminalErrorSchema = z.discriminatedUnion('type', [
 ]);
 
 export type TerminalError = z.infer<typeof terminalErrorSchema>;
+
 export type TerminalStartFailedError = z.infer<typeof terminalStartFailedErrorSchema>;
 export type ShellAvailabilityFailedError = z.infer<typeof shellAvailabilityFailedErrorSchema>;
 export type TerminalNotFoundError = z.infer<typeof terminalNotFoundErrorSchema>;
@@ -118,8 +115,6 @@ export const terminalSessionStateSchema = z.object({
 export type TerminalSessionState = z.infer<typeof terminalSessionStateSchema>;
 
 export const terminalSessionListSchema = z.record(z.string(), terminalSessionStateSchema);
-
-export type TerminalSessionList = z.infer<typeof terminalSessionListSchema>;
 
 export const terminalDataInputSchema = z.object({
   key: terminalKeySchema,

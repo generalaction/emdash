@@ -27,8 +27,6 @@ export interface ChromeStore<
   readonly ephemeral: Readonly<TEphemeral>;
   /** Named command dispatchers — the only mutation path. */
   readonly commands: ChromeStoreCommands<TCommands>;
-  /** Durably saves any pending debounced write (delegates to the memento handle). */
-  flush(): Promise<void>;
 }
 
 /**
@@ -82,10 +80,6 @@ class SubjectChromeStore<
 
   get ephemeral(): Readonly<TEphemeral> {
     return this.ephemeralValues;
-  }
-
-  async flush(): Promise<void> {
-    await this.handle.flush();
   }
 
   private dispatch(

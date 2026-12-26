@@ -1,11 +1,8 @@
-import { randomUUID } from 'node:crypto';
-import { rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { BundledMigration, SqliteConnection } from '../api';
 import { betterSqlite3Driver } from './better-sqlite3-driver';
 import { defineDerivedSqliteStore, defineDurableSqliteStore } from './store';
+import { cleanup, tempPath } from './test-support';
 
 const migrations: BundledMigration[] = [
   {
@@ -23,14 +20,6 @@ const migrations: BundledMigration[] = [
     sql: 'ALTER TABLE records ADD COLUMN note TEXT;',
   },
 ];
-
-function tempPath(): string {
-  return join(tmpdir(), `sqlite-store-lifecycle-${randomUUID()}.db`);
-}
-
-function cleanup(path: string): void {
-  for (const suffix of ['', '-wal', '-shm']) rmSync(`${path}${suffix}`, { force: true });
-}
 
 describe('SQLite store lifecycle', () => {
   it('awaits asynchronous temporary-database seeds', async () => {
@@ -135,7 +124,7 @@ describe('SQLite store lifecycle', () => {
   });
 
   it('enables foreign keys before hooks and on every returned handle', () => {
-    const path = tempPath();
+    const path = tempPath('sqlite-store-lifecycle');
     const observedForeignKeyStates: number[] = [];
     const observeForeignKeys = (connection: SqliteConnection): void => {
       const enabled = connection.get<{ foreign_keys: number }>('PRAGMA foreign_keys')?.foreign_keys;
@@ -208,7 +197,7 @@ describe('SQLite store lifecycle', () => {
   });
 
   it('rejects invalid busy timeouts', () => {
-    const path = tempPath();
+    const path = tempPath('sqlite-store-lifecycle');
     const store = defineDurableSqliteStore({
       name: 'invalid-busy-timeout-test',
       driver: betterSqlite3Driver,
@@ -224,7 +213,7 @@ describe('SQLite store lifecycle', () => {
   });
 
   it('runs invariants only after migrations and for temporary latest-schema handles', async () => {
-    const path = tempPath();
+    const path = tempPath('sqlite-store-lifecycle');
     const postMigrate = vi.fn();
     const invariant = vi.fn();
     const store = defineDurableSqliteStore({

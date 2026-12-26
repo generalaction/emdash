@@ -19,7 +19,7 @@ export function resolveWorkspaceResourcePath(args: WorkspaceResourcePathArgs): s
   const cleanSrc = resourcePath.trim().split('#')[0]?.split('?')[0] ?? '';
   if (!cleanSrc) return null;
   if (/^[a-z][a-z0-9+.-]*:/iu.test(cleanSrc)) return null;
-  if (/^[/\\]{2}/u.test(cleanSrc) || cleanSrc.startsWith('#')) return null;
+  if (/^[/\\]{2}/u.test(cleanSrc)) return null;
   if (!workspacePath) return null;
 
   try {

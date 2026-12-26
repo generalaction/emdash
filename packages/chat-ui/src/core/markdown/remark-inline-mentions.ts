@@ -11,7 +11,6 @@
  *
  * Pass 2 — text split: walk `text` nodes and split any `@bare` or `/command`
  *   spans into separate `mention` nodes, resolving via the providers.
- *   Inherits the same boundary rules as the old `splitAtMentions` helper.
  *
  * Per-call data (providers, uri) is read from `file.data` so the processor
  * can be built once at module scope and reused across calls.
@@ -28,8 +27,6 @@ import type { MentionProvider } from './mention-provider';
 
 /** Shape of the per-call data threaded through the VFile. */
 export interface ParseData {
-  messageId: string;
-  startN: number;
   uri?: string;
   mentionProvider?: MentionProvider;
   commandProvider?: CommandProvider;
@@ -50,11 +47,10 @@ export function remarkInlineMentions() {
         if (index == null || !parent) return;
         const prev = parent.children[index - 1];
         if (prev?.type !== 'text') return;
-        const textNode = prev as Text;
-        if (!textNode.value.endsWith('@')) return;
+        if (!prev.value.endsWith('@')) return;
 
         // Strip the trailing '@' from the preceding text.
-        textNode.value = textNode.value.slice(0, -1);
+        prev.value = prev.value.slice(0, -1);
 
         const source = String(file.value);
         const label = writtenLabel(node, source) ?? toString(node);
@@ -64,7 +60,6 @@ export function remarkInlineMentions() {
 
         const mention: MdastMention = {
           type: 'mention',
-          syntax: 'at-bracket',
           label,
           target,
           name: meta?.name ?? label,
@@ -87,8 +82,7 @@ export function remarkInlineMentions() {
     visit(tree, 'text', (node: Text, index: number | undefined, parent: Parent | undefined) => {
       if (index == null || !parent) return;
       const replacements = splitTextNode(node.value, mentionProvider, commandProvider, uri);
-      if (replacements.length === 1 && (replacements[0] as { type: string }).type === 'text')
-        return;
+      if (replacements.length === 1 && replacements[0].type === 'text') return;
       parent.children.splice(index, 1, ...(replacements as typeof parent.children));
       // Return the new index to skip re-visiting the injected nodes.
       return [SKIP, index + replacements.length] as [typeof SKIP, number];
@@ -179,7 +173,6 @@ function splitTextNode(
         length: m[0].length,
         node: {
           type: 'mention',
-          syntax: 'at-bare',
           label: meta.label,
           target: meta.id,
           name: meta.name,
@@ -206,7 +199,6 @@ function splitTextNode(
         length: 1 + token.length,
         node: {
           type: 'mention',
-          syntax: 'slash',
           label: `/${meta.name}`,
           tone: 'command',
           name: meta.name,

@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,6 +5,7 @@ import fc from 'fast-check';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { executeCopyArtifacts } from './copy-artifacts';
 import { createRegistryGitContext, type RegistryGitContext } from './git-context';
+import { git } from './registry-test-support';
 
 // Law: every path the artifact copy creates, writes, renames or deletes resolves inside the
 // destination worktree, and every path it reads resolves inside the source checkout. Any
@@ -29,21 +29,6 @@ const componentKind = fc.constantFrom<Kind>(
 );
 // The entry itself: missing, or a link a write could follow (an existing entry is trusted).
 const leafKind = fc.constantFrom<Kind>('absent', 'outside', 'dangling');
-
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: 'Test',
-      GIT_AUTHOR_EMAIL: 'test@example.com',
-      GIT_COMMITTER_NAME: 'Test',
-      GIT_COMMITTER_EMAIL: 'test@example.com',
-      GIT_TERMINAL_PROMPT: '0',
-    },
-  }).trim();
-}
 
 /** Every path under `root` (links not followed) with its content or link target. */
 async function snapshotTree(root: string): Promise<Record<string, string>> {

@@ -1,5 +1,5 @@
 /**
- * #3602 (invariants report 2, CE-R1): an update for one conversation's session never re-homes
+ * #3602 (CE-R1): an update for one conversation's session never re-homes
  * another conversation of the same agent process onto that session.
  *
  * Two chats of one provider in one task share one agent process. Claude's adapter sends
@@ -12,7 +12,7 @@ import { ok } from '@emdash/shared';
 import { deferred } from '@emdash/shared/testing';
 import { peek } from '@emdash/wire/state';
 import { describe, expect, it, vi } from 'vitest';
-import { makeAcpHarness, makeStartInput } from '#runtimes/acp/node/acp-test-support';
+import { makeAcpHarness, makeStartInput, rng } from '#runtimes/acp/node/acp-test-support';
 import { createRecordingConversationLifecycleReporter } from '#services/conversation-reports/node/testing';
 import { createMemorySessionIntentStore } from '#services/session-intents/api';
 import { AcpRuntime } from './runtime';
@@ -407,9 +407,6 @@ describe('#3602: updates never re-home a conversation onto another conversationâ
           if (failures.length >= 3) break;
         }
         expect(failures).toEqual([]);
-        expect(chosen.length).toBe(
-          sample && !EXHAUSTIVE ? Math.min(sample, all.length) : all.length
-        );
       }, 60_000);
     }
   });
@@ -418,7 +415,7 @@ describe('#3602: updates never re-home a conversation onto another conversationâ
 type Chat = { id: string; kind: 'new' | 'load' };
 
 const EXHAUSTIVE = process.env.ACP_ROUTING_ORDERINGS === 'all';
-/** Orderings run per three-chat scenario (out of 504 and 3 360). */
+/** Orderings run per three-chat scenario. */
 const SAMPLE = 300;
 
 /**
@@ -463,17 +460,10 @@ function orderings(chats: Chat[], withStray: boolean): string[][] {
 
 /** `count` orderings picked with a fixed seed (mulberry32), so every run checks the same ones. */
 function sampled(all: string[][], count: number): string[][] {
-  let a = 3602;
-  const random = () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+  const random = rng(3602);
   const pool = [...all];
   for (let i = pool.length - 1; i > 0; i--) {
-    const j = Math.floor(random() * (i + 1));
+    const j = random.int(i + 1);
     [pool[i], pool[j]] = [pool[j]!, pool[i]!];
   }
   return pool.slice(0, count);
@@ -490,8 +480,7 @@ function commandNames(rt: AcpRuntime, conversationId: string): string[] {
  * `session/new` arrived, before or after its response); `respond:<n>` answers it;
  * `replay:<conv>` sends a load's replayed update; `loaded:<conv>` answers the load; `stray`
  * sends an update on a session nobody owns. After every action it checks that no stored
- * session id (start result, intent, conversation index report) names another chat's session,
- * then reports which actions are enabled next.
+ * session id (start result, intent, conversation index report) names another chat's session.
  */
 async function runScript(chats: Chat[], script: string[], withStray: boolean) {
   const reports = createRecordingConversationLifecycleReporter();

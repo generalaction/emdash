@@ -4,7 +4,7 @@ import type { Logger } from '@emdash/shared/logger';
 import { retrySchedule, runWithTimeout, systemClock, type Clock } from '@emdash/shared/scheduling';
 import type { ContractClient } from '../api/client';
 import { connect, type Connection } from '../api/connect';
-import type { Contract, ContractDefinitions } from '../api/define';
+import type { ContractDefinitions } from '../api/define';
 import { client as createClient } from '../rpc/client';
 import { WorkerLink } from './link';
 import { forwardWorkerLogs } from './logging';
@@ -33,9 +33,7 @@ export type WorkerSlotOptions<Defs extends ContractDefinitions> = {
   processSpawner: WorkerProcessSpawner;
   clock?: Clock;
   logger: Logger;
-  defaultSupervision?: WorkerSupervision;
   defaultReadyTimeoutMs?: number;
-  defaultShutdownGraceMs?: number;
 };
 
 type CurrentGeneration = {
@@ -83,10 +81,8 @@ export class WorkerSlot<Defs extends ContractDefinitions> implements WireWorker<
 
   constructor(private readonly options: WorkerSlotOptions<Defs>) {
     this.clock = options.clock ?? systemClock;
-    this.supervision =
-      options.definition.supervision ?? options.defaultSupervision ?? DEFAULT_WORKER_SUPERVISION;
+    this.supervision = options.definition.supervision ?? DEFAULT_WORKER_SUPERVISION;
     this.connection = connect(this.link, {
-      instrumentation: options.definition.instrumentation,
       clock: this.clock,
     });
     this.stableClient = createClient(options.definition.contract, this.connection);
@@ -95,10 +91,6 @@ export class WorkerSlot<Defs extends ContractDefinitions> implements WireWorker<
 
   get name(): string {
     return this.options.definition.name;
-  }
-
-  get contract(): Contract<Defs> {
-    return this.options.definition.contract;
   }
 
   get state(): WireWorkerState {
@@ -151,11 +143,6 @@ export class WorkerSlot<Defs extends ContractDefinitions> implements WireWorker<
       this.rejectReadyWaiters(new Error(`Wire worker '${this.name}' stopped`));
       this.setState({ kind: 'idle' });
     });
-  }
-
-  async restart(_reason?: unknown): Promise<void> {
-    await this.stop();
-    await this.ready();
   }
 
   onStateChanged(cb: (state: WireWorkerState) => void): Unsubscribe {
@@ -381,11 +368,7 @@ export class WorkerSlot<Defs extends ContractDefinitions> implements WireWorker<
   }
 
   private shutdownGraceMs(): number {
-    return (
-      this.options.definition.shutdownGraceMs ??
-      this.options.defaultShutdownGraceMs ??
-      DEFAULT_SHUTDOWN_GRACE_MS
-    );
+    return this.options.definition.shutdownGraceMs ?? DEFAULT_SHUTDOWN_GRACE_MS;
   }
 
   private setState(state: WireWorkerState): void {
@@ -430,7 +413,6 @@ function waitForAbort(signal: AbortSignal): Promise<unknown> {
 
 type Deferred<T> = {
   readonly promise: Promise<T>;
-  readonly settled: boolean;
   resolve(value: T): void;
   reject(error: unknown): void;
 };
@@ -438,25 +420,9 @@ type Deferred<T> = {
 function createDeferred<T>(): Deferred<T> {
   let resolve: (value: T) => void = () => {};
   let reject: (error: unknown) => void = () => {};
-  let settled = false;
   const promise = new Promise<T>((promiseResolve, promiseReject) => {
-    resolve = (value) => {
-      if (settled) return;
-      settled = true;
-      promiseResolve(value);
-    };
-    reject = (error) => {
-      if (settled) return;
-      settled = true;
-      promiseReject(error);
-    };
+    resolve = promiseResolve;
+    reject = promiseReject;
   });
-  return {
-    promise,
-    get settled() {
-      return settled;
-    },
-    resolve,
-    reject,
-  };
+  return { promise, resolve, reject };
 }

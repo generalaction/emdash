@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { PlusIcon, WrenchIcon } from 'lucide-react';
+import { PlusIcon } from 'lucide-react';
 import * as React from 'react';
 import { Button } from '../../primitives/button';
 import { SearchInput } from '../../primitives/search-input';
@@ -12,6 +12,13 @@ const meta: Meta = {
 };
 export default meta;
 type Story = StoryObj;
+
+const frameStyle: React.CSSProperties = {
+  height: '40rem',
+  display: 'flex',
+  flexDirection: 'column',
+  backgroundColor: 'var(--em-background)',
+};
 
 // ── Placeholder helpers ───────────────────────────────────────────────────────
 
@@ -146,14 +153,7 @@ function SettingsDemo({ responsive = false }: { responsive?: boolean }) {
   const [tab, setTab] = React.useState('general');
 
   return (
-    <div
-      style={{
-        height: '40rem',
-        display: 'flex',
-        flexDirection: 'column',
-        backgroundColor: 'var(--em-background)',
-      }}
-    >
+    <div style={frameStyle}>
       <PageLayout
         responsiveSidebar={responsive}
         sidebar={
@@ -282,87 +282,7 @@ export const AutomationsStyle: Story = {
   render: () => <AutomationsDemo />,
 };
 
-// ── 4. Custom sidebar — PageLayout.Sidebar bare slot ─────────────────────────
-
-function CustomSidebarDemo() {
-  const [selected, setSelected] = React.useState(0);
-  const projects = ['emdash', 'api-gateway', 'frontend', 'docs-site'];
-
-  return (
-    <div style={{ height: '40rem', display: 'flex', flexDirection: 'column' }}>
-      <PageLayout
-        sidebar={
-          <PageLayout.Sidebar>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-              <p
-                style={{
-                  fontSize: 'var(--em-text-xs)',
-                  fontWeight: 400,
-                  color: 'var(--em-foreground-muted)',
-                  paddingLeft: '0.75rem',
-                  paddingBottom: '0.25rem',
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.05em',
-                }}
-              >
-                Projects
-              </p>
-              {projects.map((name, i) => (
-                <button
-                  key={name}
-                  type="button"
-                  onClick={() => setSelected(i)}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.5rem',
-                    width: '100%',
-                    border: 'none',
-                    borderRadius: 'var(--em-radius-md)',
-                    padding: '0.5rem 0.75rem',
-                    fontSize: 'var(--em-text-sm)',
-                    cursor: 'pointer',
-                    backgroundColor: selected === i ? 'var(--em-background-2)' : 'transparent',
-                    color: selected === i ? 'var(--em-foreground)' : 'var(--em-foreground-muted)',
-                    textAlign: 'left',
-                  }}
-                >
-                  <WrenchIcon style={{ width: 14, height: 14, flexShrink: 0 }} />
-                  {name}
-                </button>
-              ))}
-            </div>
-          </PageLayout.Sidebar>
-        }
-      >
-        <PageLayout.Content>
-          <div
-            style={{
-              paddingBottom: '2.5rem',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '1.5rem',
-            }}
-          >
-            <PageLayout.Header
-              title={projects[selected] ?? ''}
-              description="Custom sidebar demonstrating the bare PageLayout.Sidebar slot."
-              sticky
-            />
-            <PlaceholderList count={3} />
-          </div>
-        </PageLayout.Content>
-      </PageLayout>
-    </div>
-  );
-}
-
-export const CustomSidebar: Story = {
-  name: 'Custom sidebar — PageLayout.Sidebar bare slot',
-  render: () => <CustomSidebarDemo />,
-};
-
-// ── 5. Sectioned sidebar — PageNavSection labels ──────────────────────────────
+// ── 4. Sectioned sidebar — PageNavSection labels ──────────────────────────────
 
 const SECTIONED_ITEMS = [
   { kind: 'section', id: 'account-section', label: 'Account' },
@@ -378,7 +298,6 @@ const SECTIONED_ITEMS = [
   { id: 'workspaces', label: 'Workspaces (local)', icon: 'folder-git-2' },
   { kind: 'section', id: 'remote-section', label: 'Remote' },
   { id: 'remote-machines', label: 'Remote Machines', icon: 'server' },
-  { kind: 'divider' } satisfies PageSidebarMenuItem,
   { id: 'docs', label: 'Docs', icon: 'external-link', isExternal: true },
 ] satisfies PageSidebarMenuItem[];
 
@@ -386,14 +305,7 @@ function SectionedSidebarDemo() {
   const [tab, setTab] = React.useState('general');
 
   return (
-    <div
-      style={{
-        height: '40rem',
-        display: 'flex',
-        flexDirection: 'column',
-        backgroundColor: 'var(--em-background)',
-      }}
-    >
+    <div style={frameStyle}>
       <PageLayout
         sidebar={
           <PageLayout.SidebarMenu
@@ -408,9 +320,8 @@ function SectionedSidebarDemo() {
         <PageLayout.Content>
           <PageLayout.Header
             title={
-              SECTIONED_ITEMS.find(
-                (item) => item.kind !== 'divider' && item.kind !== 'section' && item.id === tab
-              )?.label ?? ''
+              SECTIONED_ITEMS.find((item) => item.kind !== 'section' && item.id === tab)?.label ??
+              ''
             }
             description="Sectioned sidebar demonstrating section label support."
             sticky
@@ -429,7 +340,7 @@ export const SectionedSidebar: Story = {
   render: () => <SectionedSidebarDemo />,
 };
 
-// ── 6. Sidebar with footer — pinned slots + scrolling nav ─────────────────────
+// ── 5. Sidebar with footer — pinned slots + scrolling nav ─────────────────────
 
 const SIDEBAR_WITH_FOOTER_ITEMS: PageSidebarMenuItem[] = [
   { kind: 'section', id: 'projects-section', label: 'Projects' },
@@ -443,7 +354,6 @@ const SIDEBAR_WITH_FOOTER_ITEMS: PageSidebarMenuItem[] = [
         badge: String(index + 2),
       }) satisfies PageNavItem
   ),
-  { kind: 'divider' },
   { kind: 'section', id: 'resources-section', label: 'Resources' },
   { id: 'templates', label: 'Templates', icon: 'sparkles' },
   { id: 'archive', label: 'Archive', icon: 'archive' },
@@ -454,14 +364,7 @@ function SidebarWithFooterDemo() {
   const [query, setQuery] = React.useState('');
 
   return (
-    <div
-      style={{
-        height: '40rem',
-        display: 'flex',
-        flexDirection: 'column',
-        backgroundColor: 'var(--em-background)',
-      }}
-    >
+    <div style={frameStyle}>
       <PageLayout
         sidebar={
           <PageLayout.SidebarMenu
@@ -507,9 +410,8 @@ function SidebarWithFooterDemo() {
         <PageLayout.Content>
           <PageLayout.Header
             title={
-              SIDEBAR_WITH_FOOTER_ITEMS.find(
-                (item) => item.kind !== 'divider' && item.kind !== 'section' && item.id === tab
-              )?.label ?? ''
+              SIDEBAR_WITH_FOOTER_ITEMS.find((item) => item.kind !== 'section' && item.id === tab)
+                ?.label ?? ''
             }
             description="Long sidebar demonstrating pinned header/footer slots and a scrolling nav."
             sticky

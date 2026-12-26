@@ -89,22 +89,17 @@ class DesktopTelemetryService implements Disposable, TelemetryServicePort {
    * Sanitize event properties to prevent PII leakage.
    * Simple allowlist approach: only allow safe property names and primitive types.
    */
-  private sanitizeEventAndProps(
-    _event: TelemetryEvent,
-    props: Record<string, unknown> | undefined
-  ) {
+  private sanitizeEventAndProps(props: Record<string, unknown> | undefined) {
     const sanitized: Record<string, unknown> = {};
 
     const allowedProps = new Set([
       'active_view',
       'active_main_panel',
-      'active_right_panel',
       'focused_region',
       'view',
       'from_view',
       'to_view',
       'main_panel',
-      'right_panel',
       'trigger',
       'event_ts_ms',
       'session_id',
@@ -132,7 +127,6 @@ class DesktopTelemetryService implements Disposable, TelemetryServicePort {
       'account_id',
       'enabled',
       'app',
-      'applied_migrations_bucket',
       'recovered',
       'date',
       'timezone',
@@ -203,7 +197,7 @@ class DesktopTelemetryService implements Disposable, TelemetryServicePort {
 
   private normalizeHost(h: string | undefined): string | undefined {
     if (!h) return undefined;
-    let s = String(h).trim();
+    let s = h.trim();
     if (!/^https?:\/\//i.test(s)) {
       s = 'https://' + s;
     }
@@ -220,14 +214,14 @@ class DesktopTelemetryService implements Disposable, TelemetryServicePort {
   ): Promise<void> {
     if (!this.isEnabled()) return;
     try {
-      const u = (this.host ?? '').replace(/\/$/, '') + '/capture/';
+      const u = this.host!.replace(/\/$/, '') + '/capture/';
       const body = {
         api_key: this.apiKey,
         event,
         properties: {
           distinct_id: this.instanceId,
           ...this.getBaseProps(),
-          ...this.sanitizeEventAndProps(event, properties),
+          ...this.sanitizeEventAndProps(properties),
         },
       };
       await fetch(u, {
@@ -241,10 +235,10 @@ class DesktopTelemetryService implements Disposable, TelemetryServicePort {
     }
   }
 
-  private async posthogIdentify(username: string, email?: string): Promise<void> {
-    if (!this.isEnabled() || !username) return;
+  private async posthogIdentify(email?: string): Promise<void> {
+    if (!this.isEnabled()) return;
     try {
-      const u = (this.host ?? '').replace(/\/$/, '') + '/capture/';
+      const u = this.host!.replace(/\/$/, '') + '/capture/';
       const body = {
         api_key: this.apiKey,
         event: '$identify',
@@ -268,9 +262,9 @@ class DesktopTelemetryService implements Disposable, TelemetryServicePort {
   }
 
   private async posthogDecide(): Promise<void> {
-    if (!this.isEnabled() || !this.instanceId) return;
+    if (!this.isEnabled()) return;
     try {
-      const u = (this.host ?? '').replace(/\/$/, '') + '/decide/?v=3';
+      const u = this.host!.replace(/\/$/, '') + '/decide/?v=3';
       const body = {
         api_key: this.apiKey,
         distinct_id: this.instanceId,
@@ -307,7 +301,7 @@ class DesktopTelemetryService implements Disposable, TelemetryServicePort {
   // Daily active user
   // ---------------------------------------------------------------------------
 
-  private async checkDailyActiveUser(): Promise<void> {
+  async checkAndReportDailyActiveUser(): Promise<void> {
     if (!this.isEnabled()) return;
     try {
       const today = new Date().toISOString().split('T')[0]!;
@@ -364,7 +358,7 @@ class DesktopTelemetryService implements Disposable, TelemetryServicePort {
       // KV unavailable during startup (e.g. DB migration not yet applied) — use in-memory defaults
     }
 
-    this.instanceId = storedInstanceId ?? (randomUUID().toString() as string);
+    this.instanceId = storedInstanceId ?? randomUUID();
     if (!storedInstanceId) {
       void this.kv.set('instanceId', this.instanceId);
     }
@@ -397,7 +391,7 @@ class DesktopTelemetryService implements Disposable, TelemetryServicePort {
 
     // app_started is captured by the boot report (bootstrap/core/boot-report)
     // once boot settles, so it can carry the boot durations.
-    void this.checkDailyActiveUser();
+    void this.checkAndReportDailyActiveUser();
 
     // Heartbeat: write lastHeartbeatTs to KV every 60 s so crash recovery can
     // estimate session duration without firing any PostHog events.
@@ -428,7 +422,7 @@ class DesktopTelemetryService implements Disposable, TelemetryServicePort {
     this.cachedGithubUsername = username;
     this.cachedAccountId = userId;
     this.cachedEmail = email;
-    await this.posthogIdentify(username, email);
+    await this.posthogIdentify(email);
     await this.posthogDecide();
   }
 
@@ -483,10 +477,6 @@ class DesktopTelemetryService implements Disposable, TelemetryServicePort {
   setTelemetryEnabledViaUser(enabledFlag: boolean): void {
     this.userOptOut = !enabledFlag;
     void this.kv.set('enabled', String(enabledFlag));
-  }
-
-  async checkAndReportDailyActiveUser(): Promise<void> {
-    return this.checkDailyActiveUser();
   }
 
   /**

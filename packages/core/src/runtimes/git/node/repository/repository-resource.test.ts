@@ -31,17 +31,11 @@ const identity = {
   objectStoreDir: '/repo/.git/objects',
 } as RepositoryIdentity;
 
-function createWatcher() {
-  return {
-    watch: () => ({ ready: async () => ok(undefined), release: async () => {} }),
-  } as never;
-}
-
 async function createResource(commands: Partial<GitRepository>) {
-  return RepositoryResource.create({
+  return new RepositoryResource({
     identity,
     commands: commands as GitRepository,
-    watcher: createWatcher(),
+    watcher: createNoopWatchService(),
     objectStoreMutex: new KeyedMutex(),
   });
 }

@@ -26,7 +26,6 @@ describe('ProjectSettingsFooter', () => {
       .gap-2 { gap: 0.5rem; }
       .ml-auto { margin-left: auto; }
       .bg-background { background-color: rgb(17, 17, 17); }
-      .py-3 { padding-top: 0.75rem; padding-bottom: 0.75rem; }
     `;
     document.head.append(utilityStyles);
 
@@ -126,15 +125,12 @@ describe('ProjectSettingsFooter', () => {
     expect(footer.getBoundingClientRect().bottom).toBeCloseTo(initialBottom, 0);
   });
 
-  it('adds balanced vertical padding on the settings background', async () => {
+  it('has an opaque settings background', async () => {
     await renderFooter(root);
 
     const footer = host.firstElementChild as HTMLElement;
     const style = getComputedStyle(footer);
 
-    expect(style.paddingTop).toBe('12px');
-    expect(style.paddingBottom).toBe('12px');
-    expect(style.borderTopWidth).toBe('0px');
     expect(style.backgroundColor).toBe('rgb(17, 17, 17)');
   });
 });

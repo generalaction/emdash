@@ -9,7 +9,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PortableRelativePath } from '#primitives/path/api';
-import type { CheckoutIdentity } from '#runtimes/git/node/allocation/identity';
+import { checkoutIdentity } from '#runtimes/git/node/testing/paths';
 import { createBoundExec } from '#services/exec/api';
 import { GitCheckout } from './git-checkout';
 
@@ -36,16 +36,7 @@ async function repo(name = 'repo') {
 }
 
 function checkoutOf(dir: string): GitCheckout {
-  const gitDir = path.join(dir, '.git');
-  const identity = {
-    repositoryId: gitDir,
-    objectStoreId: path.join(gitDir, 'objects'),
-    checkoutId: JSON.stringify([dir, gitDir]),
-    checkoutRoot: dir,
-    gitDir,
-    gitCommonDir: gitDir,
-    objectStoreDir: path.join(gitDir, 'objects'),
-  } as CheckoutIdentity;
+  const identity = checkoutIdentity(dir);
   return new GitCheckout({ identity, exec: createBoundExec({ file: 'git', cwd: dir }) });
 }
 

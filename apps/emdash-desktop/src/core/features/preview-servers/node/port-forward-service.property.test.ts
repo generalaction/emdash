@@ -28,7 +28,6 @@ const proxy: Pick<SshClientProxy, 'openTcpChannel' | 'isConnected'> = {
 
 const forwardIds = ['f1', 'f2'] as const;
 type ForwardId = (typeof forwardIds)[number];
-const workspaceOf = (id: ForwardId) => (id === 'f1' ? 'w1' : 'w2');
 
 /** One `openTunnel` call made by the service, in call order (`n` counts from 1). */
 type Attempt = {
@@ -130,9 +129,6 @@ class OpenCommand implements Cmd {
       real.service
         .open({
           id: this.id,
-          projectId: 'p',
-          workspaceId: workspaceOf(this.id),
-          connectionId: 'ssh',
           proxy,
           remotePort: 5000 + Number(this.id.slice(1)),
           // Carries this open's outcome to the fake tunnel adapter.
@@ -158,21 +154,6 @@ class StopCommand implements Cmd {
     checkAgainstModel(model, real);
   }
   toString = () => `stop(${this.id})`;
-}
-
-class StopWorkspaceCommand implements Cmd {
-  constructor(readonly workspaceId: 'w1' | 'w2') {}
-  check = () => true;
-  async run(model: Model, real: Real): Promise<void> {
-    for (const id of forwardIds) {
-      if (workspaceOf(id) === this.workspaceId) model.owners.delete(id);
-    }
-    real.running.push(real.service.stopForWorkspace('p', this.workspaceId));
-    await drainMicrotasks();
-    observeSettled(model, real);
-    checkAgainstModel(model, real);
-  }
-  toString = () => `stopForWorkspace(${this.workspaceId})`;
 }
 
 /** Completes one pending tunnel (the scheduler picks which), or all of them. */
@@ -201,7 +182,6 @@ const commands = fc.commands(
     fc.constantFrom(...forwardIds).map((id) => new OpenCommand(id, false)),
     fc.constantFrom(...forwardIds).map((id) => new StopCommand(id)),
     fc.constantFrom(...forwardIds).map((id) => new StopCommand(id)),
-    fc.constantFrom('w1' as const, 'w2' as const).map((w) => new StopWorkspaceCommand(w)),
     fc.constant(new SettleCommand(false)),
     fc.constant(new SettleCommand(false)),
   ],
@@ -237,10 +217,8 @@ describe('PortForwardService (property)', () => {
             };
           });
         };
-        const service = new PortForwardService({
-          openTunnel,
-          onConnectionError: (id) => events.push(`error ${id}`),
-        });
+        const service = new PortForwardService({ openTunnel });
+        service.onConnectionError((id) => events.push(`error ${id}`));
         service.onProbeResult((id) => events.push(`probe ${id}`));
         service.onConnectionEstablished((id) => events.push(`established ${id}`));
 
@@ -264,9 +242,7 @@ describe('PortForwardService (property)', () => {
         ).toBe(true);
 
         // Cleanup so the next run starts from nothing.
-        await s.waitFor(
-          Promise.all([service.stopForWorkspace('p', 'w1'), service.stopForWorkspace('p', 'w2')])
-        );
+        await s.waitFor(Promise.all(forwardIds.map((id) => service.stop(id))));
       })
     );
   });

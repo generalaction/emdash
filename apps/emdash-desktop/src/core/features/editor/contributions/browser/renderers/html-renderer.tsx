@@ -78,7 +78,6 @@ export const HtmlContentRenderer = observer(function HtmlContentRenderer({
   const fileName = filePath.split('/').pop() ?? filePath;
 
   const [preview, setPreview] = useState<ProcessedPreview | null>(null);
-  const [isProcessing, setIsProcessing] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const lastRunRef = useRef<{
     filePath: string;
@@ -92,7 +91,6 @@ export const HtmlContentRenderer = observer(function HtmlContentRenderer({
   useEffect(() => {
     if (!rawContent) {
       setPreview(null);
-      setIsProcessing(false);
       lastRunRef.current = null;
       return;
     }
@@ -113,7 +111,6 @@ export const HtmlContentRenderer = observer(function HtmlContentRenderer({
     const controller = new AbortController();
     const run = () => {
       if (controller.signal.aborted) return;
-      setIsProcessing(true);
       void buildHtmlPreview(
         rawContent,
         filePath,
@@ -126,9 +123,6 @@ export const HtmlContentRenderer = observer(function HtmlContentRenderer({
         })
         .catch(() => {
           if (!controller.signal.aborted) setPreview({ html: rawContent, warnings: [] });
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setIsProcessing(false);
         });
     };
 
@@ -192,38 +186,12 @@ export const HtmlContentRenderer = observer(function HtmlContentRenderer({
         />
       ) : (
         <div className="flex h-full items-center justify-center text-xs text-foreground-passive">
-          {isProcessing ? 'Loading preview…' : 'Empty file'}
+          {rawContent ? 'Loading preview…' : 'Empty file'}
         </div>
       )}
     </div>
   );
 });
-
-// ---------------------------------------------------------------------------
-// HTML processing
-// ---------------------------------------------------------------------------
-
-/**
- * Parses the raw HTML, replaces supported relative resources (CSS link,
- * script src, img src, and source src) with data: URLs of content fetched from the
- * workspace, and appends a script that intercepts in-page anchor clicks via
- * postMessage. Resources referenced multiple times (e.g. the same image used
- * in several places) are fetched only once per call.
- */
-export async function processHtmlForPreview(
-  rawHtml: string,
-  containingFilePath: string,
-  workspacePath: string,
-  sshConnectionId: string | undefined
-): Promise<string> {
-  const { html } = await buildHtmlPreview(
-    rawHtml,
-    containingFilePath,
-    workspacePath,
-    sshConnectionId
-  );
-  return html;
-}
 
 type ResolvedTextOutcome =
   | { kind: 'loaded'; dataUrl: string; hasUnsupportedModuleFeatures: boolean }
@@ -257,7 +225,14 @@ type TextResourceRef = {
   cacheKey: string;
 };
 
-async function buildHtmlPreview(
+/**
+ * Parses the raw HTML, replaces supported relative resources (CSS link,
+ * script src, img src, and source src) with data: URLs of content fetched from the
+ * workspace, and appends a script that intercepts in-page anchor clicks via
+ * postMessage. Resources referenced multiple times (e.g. the same image used
+ * in several places) are fetched only once per call.
+ */
+export async function buildHtmlPreview(
   rawHtml: string,
   containingFilePath: string,
   workspacePath: string,
@@ -265,7 +240,6 @@ async function buildHtmlPreview(
   signal?: AbortSignal
 ): Promise<ProcessedPreview> {
   const doc = new DOMParser().parseFromString(rawHtml, 'text/html');
-  if (!doc.documentElement) return { html: rawHtml, warnings: [] };
 
   const reader = createWorkspaceResourceReader(workspacePath, sshConnectionId);
   const imageCache = new Map<string, Promise<string | null>>();
@@ -399,6 +373,8 @@ async function buildHtmlPreview(
     if (!outcome || outcome.kind === 'unavailable') continue;
     if (outcome.kind === 'loaded') {
       ref.el.setAttribute(ref.attrName, outcome.dataUrl);
+      // The hash covers the file as served; the preview may change the bytes (inlined image URLs,
+      // re-encoded text).
       ref.el.removeAttribute('integrity');
       if (isModuleScript(ref.el) && outcome.hasUnsupportedModuleFeatures) {
         warnUnsupportedModule = true;

@@ -1,9 +1,9 @@
-import { err, ok, Result as ResultUtil, toSerializedError, type Result } from '@emdash/shared';
+import { err, ok, Result as ResultUtil, type Result } from '@emdash/shared';
 import { KeyedMutex } from '@emdash/shared/concurrency';
 import {
   type AccountNotSignedInError,
   type AccountSessionPersistenceError,
-  unknownErrorMessage,
+  toSessionPersistenceError,
 } from '../account-errors';
 import type { AccountUser, CachedProfile, SessionSnapshot, SessionState } from '../account-types';
 
@@ -70,15 +70,11 @@ export class AccountSessionStore {
   async ensureTokenLoaded(): Promise<Result<string | null, AccountSessionPersistenceError>> {
     if (this.sessionToken) return ok(this.sessionToken);
 
-    try {
-      const sessionToken = await this.credentials.get();
-      if (!sessionToken.success) return sessionToken;
+    const sessionToken = await this.credentials.get();
+    if (!sessionToken.success) return sessionToken;
 
-      this.sessionToken = sessionToken.data;
-      return ok(this.sessionToken);
-    } catch (error) {
-      return err(toSessionPersistenceError(error, 'Failed to load account session token'));
-    }
+    this.sessionToken = sessionToken.data;
+    return ok(this.sessionToken);
   }
 
   async requireToken(): Promise<
@@ -123,20 +119,6 @@ export class AccountSessionStore {
           }
         })
     );
-  }
-
-  async markValidated(
-    lastValidated: string
-  ): Promise<Result<void, AccountSessionPersistenceError>> {
-    if (!this.cachedProfile) return ok();
-
-    try {
-      this.cachedProfile = { ...this.cachedProfile, lastValidated };
-      await this.accountKV.setOrThrow('profile', this.cachedProfile);
-      return ok();
-    } catch (error) {
-      return err(toSessionPersistenceError(error, 'Failed to update account session'));
-    }
   }
 
   async clearSessionPreservingAccount(): Promise<Result<void, AccountSessionPersistenceError>> {
@@ -193,15 +175,4 @@ export class AccountSessionStore {
       hasAccount,
     };
   }
-}
-
-function toSessionPersistenceError(
-  error: unknown,
-  fallback: string
-): AccountSessionPersistenceError {
-  return {
-    type: 'session_persistence_failed',
-    message: unknownErrorMessage(error, fallback),
-    cause: toSerializedError(error),
-  };
 }

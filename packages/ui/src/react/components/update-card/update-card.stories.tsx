@@ -1,5 +1,4 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import * as React from 'react';
 import { UpdateCard, type UpdateStatus } from './update-card';
 
 const meta = {
@@ -12,7 +11,6 @@ const meta = {
     status: {
       type: 'update-download-available',
       version: '1.2.6',
-      size: 0,
       onDownload: async () => {},
     },
     onCheckForUpdates: async () => {},
@@ -78,7 +76,7 @@ export const AllStates: Story = {
       { type: 'up-to-date' },
       { type: 'checking' },
       { type: 'update-available', version: '1.2.6', onUpdate: async () => {} },
-      { type: 'update-download-available', version: '1.2.6', size: 0, onDownload: async () => {} },
+      { type: 'update-download-available', version: '1.2.6', onDownload: async () => {} },
       { type: 'update-downloading', version: '1.2.6' },
       { type: 'update-downloading', version: '1.2.6', progress: 0 },
       { type: 'update-downloading', version: '1.2.6', progress: 42 },

@@ -55,6 +55,14 @@ export function buildUserShellEnvSeed(
   return seed;
 }
 
+export function stringEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (typeof value === 'string') result[key] = value;
+  }
+  return result;
+}
+
 function isRuntimeOnlyKey(key: string): boolean {
   if (RUNTIME_ONLY_KEYS.has(key)) return true;
   return RUNTIME_ONLY_PREFIXES.some((prefix) => key.startsWith(prefix));

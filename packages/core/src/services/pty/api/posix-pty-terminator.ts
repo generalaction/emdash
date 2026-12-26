@@ -46,7 +46,6 @@ function isSameProcessIdentity(expected: ProcessInfo, current: ProcessInfo | und
 
 export class PosixPtyTerminator {
   private rootKillTimer: ReturnType<typeof setTimeout> | null = null;
-  private descendantKillTimer: ReturnType<typeof setTimeout> | null = null;
   private exited = false;
 
   constructor(private readonly logger: Logger = noopLogger) {}
@@ -90,10 +89,8 @@ export class PosixPtyTerminator {
       isEscapedDescendant(snapshot.root, descendant)
     );
     if (escapedDescendants.length > 0) {
-      this.descendantKillTimer = setTimeout(() => {
-        void this.signalMatchingProcessIdentities(escapedDescendants, 'SIGKILL').finally(() => {
-          this.descendantKillTimer = null;
-        });
+      setTimeout(() => {
+        void this.signalMatchingProcessIdentities(escapedDescendants, 'SIGKILL');
       }, KILL_GRACE_MS);
     }
 

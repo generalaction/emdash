@@ -1,5 +1,5 @@
 import type { IExecutionContext } from '#primitives/exec/api';
-import { listTmuxSessions, parseTmuxSessionInventory } from './tmux-commands';
+import { listTmuxSessions } from './tmux-commands';
 import { makeLegacyTmuxSessionName, makeTmuxSessionName } from './tmux-identity';
 
 export type ResolvedTmuxSession = {
@@ -45,10 +45,6 @@ export async function listTmuxSessionActivity(
   ctx: IExecutionContext
 ): Promise<Map<string, number>> {
   return activityByHandle(await listTmuxSessions(ctx));
-}
-
-export function parseTmuxSessionActivity(output: string): Map<string, number> {
-  return activityByHandle(parseTmuxSessionInventory(output));
 }
 
 export function tmuxIdentityActivityKey(identity: string): string {

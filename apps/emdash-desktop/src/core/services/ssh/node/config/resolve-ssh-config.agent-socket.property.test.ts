@@ -1,7 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
-  resolveAgentSocketFromSshConfig,
+  resolveAgentSocketFromResolved,
   resolveSshConfig,
   type ResolvedAgentSocket,
   type ResolvedSshConfig,
@@ -153,9 +153,9 @@ const filling = fc.record({
   blank: fc.boolean(),
 });
 
-function resolveFrom(text: string, env: Environment): Promise<ResolvedAgentSocket> {
+async function resolveFrom(text: string, env: Environment): Promise<ResolvedAgentSocket> {
   const runner = async () => ({ stdout: text, stderr: '' });
-  return resolveAgentSocketFromSshConfig('host', { runner, env });
+  return resolveAgentSocketFromResolved(await resolveSshConfig('host', { runner }), env);
 }
 
 const writtenSetting = agentSetting.chain((setting) =>

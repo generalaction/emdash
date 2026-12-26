@@ -3,7 +3,7 @@ import { connect, type Connection } from '../api/connect';
 import { isController, type Controller } from '../api/controller';
 import type { Contract, ContractDefinitions } from '../api/define';
 import { serve } from '../api/serve';
-import { memoryTransportPair, type MemoryTransportPair } from '../api/transports';
+import { memoryTransportPair, type MemoryTransportPair } from '../api/transports/memory';
 import type { ValidatePolicy } from '../api/validation';
 import { client } from './client';
 import { createController, type ContractImpl } from './controller';

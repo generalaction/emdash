@@ -87,7 +87,7 @@ export async function readImageFile(ref: HostFileRef, options?: { signal?: Abort
   };
 }
 
-function blobToDataUrl(blob: Blob): Promise<string> {
+export function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.addEventListener('load', () => resolve(String(reader.result)), { once: true });

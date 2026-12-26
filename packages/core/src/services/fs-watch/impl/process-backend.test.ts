@@ -1,6 +1,7 @@
 import { err, ok, type Result } from '@emdash/shared';
 import { createScope } from '@emdash/shared/concurrency';
 import { retrySchedules } from '@emdash/shared/scheduling';
+import { deferred, waitFor } from '@emdash/shared/testing';
 import { createTestWire, FakeWorkerProcessSpawner } from '@emdash/wire/testing';
 import { defineWireComponent } from '@emdash/wire/worker';
 import {
@@ -26,6 +27,11 @@ import { createFsWatchController } from './controller';
 import { realpathOrResolve } from './paths';
 import { processWatchBackend } from './process-backend';
 import { createWatchService } from './watch-service';
+
+async function flush(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+}
 
 describe('processWatchBackend', () => {
   it('waits for the child watcher ready event before resolving watch readiness', async () => {
@@ -318,7 +324,7 @@ class FakeWatchService implements IWatchService {
 }
 
 class FakeWatch implements WatchHandle {
-  readonly readyDeferred = createDeferred<Result<void, unknown>>();
+  readonly readyDeferred = deferred<Result<void, unknown>>();
   released = false;
 
   constructor(
@@ -334,32 +340,4 @@ class FakeWatch implements WatchHandle {
   async release(): Promise<void> {
     this.released = true;
   }
-}
-
-function createDeferred<T>(): {
-  promise: Promise<T>;
-  resolve(value: T): void;
-  reject(error: unknown): void;
-} {
-  let resolve: (value: T) => void = () => {};
-  let reject: (error: unknown) => void = () => {};
-  const promise = new Promise<T>((promiseResolve, promiseReject) => {
-    resolve = promiseResolve;
-    reject = promiseReject;
-  });
-  return { promise, resolve, reject };
-}
-
-async function flush(): Promise<void> {
-  await Promise.resolve();
-  await Promise.resolve();
-}
-
-async function waitFor(predicate: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    await flush();
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    if (predicate()) return;
-  }
-  throw new Error('Timed out waiting for predicate');
 }

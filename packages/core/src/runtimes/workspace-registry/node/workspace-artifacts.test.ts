@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { GitExecFactory } from '#services/exec/node/git-exec';
+import { exists } from './registry-test-support';
 import { listWorkspaceArtifacts, removeWorkspaceArtifacts } from './workspace-artifacts';
 
 /** Serves a fixed `git clean -ndX` listing, standing in for git output that should never occur. */
@@ -17,13 +18,6 @@ function gitListing(...lines: string[]): GitExecFactory {
 async function write(filePath: string, contents = 'x'): Promise<void> {
   await fs.mkdir(path.dirname(filePath), { recursive: true });
   await fs.writeFile(filePath, contents);
-}
-
-async function exists(filePath: string): Promise<boolean> {
-  return fs.lstat(filePath).then(
-    () => true,
-    () => false
-  );
 }
 
 describe('workspace artifacts', () => {
@@ -114,24 +108,6 @@ describe('workspace artifacts', () => {
     expect(listed).toEqual({ success: true, data: ['packages/app/node_modules', 'dist'] });
   });
 
-  it('decodes quoted control characters and Windows path separators', async () => {
-    const listed = await listWorkspaceArtifacts({
-      workspacePath: workspace,
-      preservePatterns: [],
-      nestedWorkspacePaths: [],
-      createGitExec: gitListing(
-        // Git C-quotes a newline in a name, so the listing keeps one record per line.
-        'Would remove "line\\nbreak.log"',
-        'Would remove "src\\\\my project\\\\dist/"'
-      ),
-    });
-
-    expect(listed).toEqual({
-      success: true,
-      data: ['line\nbreak.log', 'src\\my project\\dist'],
-    });
-  });
-
   it('decodes C-quoted names exactly and leaves undecodable ones alone', async () => {
     const listed = await listWorkspaceArtifacts({
       workspacePath: workspace,
@@ -139,6 +115,8 @@ describe('workspace artifacts', () => {
       nestedWorkspacePaths: [],
       createGitExec: gitListing(
         'Would remove plain name.log',
+        // Git C-quotes a newline in a name, so the listing keeps one record per line.
+        'Would remove "line\\nbreak.log"',
         'Would remove "caf\\303\\251 \\"q\\" back\\\\slash\\ttab.log"',
         'Would remove "dir \\342\\234\\223/"',
         // Not UTF-8, an unknown escape, and an unterminated quote.
@@ -151,7 +129,7 @@ describe('workspace artifacts', () => {
 
     expect(listed).toEqual({
       success: true,
-      data: ['plain name.log', 'café "q" back\\slash\ttab.log', 'dir ✓'],
+      data: ['plain name.log', 'line\nbreak.log', 'café "q" back\\slash\ttab.log', 'dir ✓'],
     });
   });
 

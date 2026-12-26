@@ -1,34 +1,18 @@
 import { err, ok } from '@emdash/shared';
 import { describe, expect, it } from 'vitest';
-import {
-  captureDevPerfTrace,
-  TRACE_CAPTURE_DURATION_MS,
-  type TraceCaptureOutcome,
-} from './capture-trace';
+import { captureDevPerfTrace, type TraceCaptureOutcome } from './capture-trace';
 import { configureDevPerfClient, type DevPerfRpcClient } from './client';
 
-function configureCaptureTrace(impl: DevPerfRpcClient['captureTrace']): {
-  calls: Array<{ durationMs?: number }>;
-} {
-  const calls: Array<{ durationMs?: number }> = [];
-  configureDevPerfClient(async () => {
-    return {
-      captureTrace: async (input: { durationMs?: number }) => {
-        calls.push(input);
-        return impl(input);
-      },
-    } as unknown as DevPerfRpcClient;
-  });
-  return { calls };
+function configureCaptureTrace(captureTrace: DevPerfRpcClient['captureTrace']): void {
+  configureDevPerfClient(async () => ({ captureTrace }) as unknown as DevPerfRpcClient);
 }
 
 describe('captureDevPerfTrace', () => {
-  it('requests the shared duration and returns the trace path on success', async () => {
-    const { calls } = configureCaptureTrace(async () => ok({ path: '/tmp/trace.json' }));
+  it('returns the trace path on success', async () => {
+    configureCaptureTrace(async () => ok({ path: '/tmp/trace.json' }));
 
     const outcome = await captureDevPerfTrace();
 
-    expect(calls).toEqual([{ durationMs: TRACE_CAPTURE_DURATION_MS }]);
     expect(outcome).toEqual({ ok: true, path: '/tmp/trace.json' } satisfies TraceCaptureOutcome);
   });
 

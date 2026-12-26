@@ -1,7 +1,7 @@
 import { err, ok, type Result } from '@emdash/shared';
 import type { LiveLogSource } from '@emdash/wire/live';
 import type { McpServer } from '#primitives/mcp/api';
-import type { CatalogSkill } from '#primitives/skills/api';
+import type { CatalogSkill, CreateSkillInput, SkillInstallPayload } from '#primitives/skills/api';
 import type {
   AgentConfigAuthError,
   AgentConfigSkillsError,
@@ -48,14 +48,12 @@ export class AgentConfigRuntime {
     this.hooks = new AgentHookInstaller({ agentHost: deps.agentHost, logger: deps.logger });
     this.deps.scope.add(async () => {
       await this.auth.dispose();
-      this.install.dispose();
       await this.agentsHost.dispose();
       await this.mcpHost.dispose();
       await this.skillsHost.dispose();
     });
-    this.install.initialize();
-    void this.mcp.initialize();
-    void this.skills.initialize().catch((error) => {
+    void this.mcp.refresh();
+    void this.skills.refresh().catch((error) => {
       this.deps.logger.error('AgentConfigRuntime: failed to initialize skills', { error });
     });
   }
@@ -129,16 +127,7 @@ export class AgentConfigRuntime {
   }
 
   installSkill(input: {
-    skill: {
-      id: string;
-      installId?: string;
-      skillMdContent: string;
-      source?: CatalogSkill['source'];
-      sourceRef?: string;
-      catalogSkillId?: string;
-      skillShPath?: string;
-      iconUrl?: string;
-    };
+    skill: SkillInstallPayload;
   }): Promise<Result<CatalogSkill[], AgentConfigSkillsError>> {
     return this.skills.installSkill(input.skill);
   }
@@ -147,21 +136,8 @@ export class AgentConfigRuntime {
     return this.skills.removeSkill(name);
   }
 
-  createSkill(input: {
-    name: string;
-    description: string;
-    content?: string;
-  }): Promise<Result<CatalogSkill[], AgentConfigSkillsError>> {
+  createSkill(input: CreateSkillInput): Promise<Result<CatalogSkill[], AgentConfigSkillsError>> {
     return this.skills.createSkill(input);
-  }
-
-  authStatusSource() {
-    return {
-      getStatus: (providerId: string, options?: { refresh?: boolean }) =>
-        this.auth.getStatus(providerId, options),
-      markUnauthenticated: (providerId: string, message?: string) =>
-        this.auth.markUnauthenticated(providerId, message),
-    };
   }
 
   dispose(): Promise<void> {

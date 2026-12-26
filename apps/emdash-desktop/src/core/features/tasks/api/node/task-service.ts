@@ -36,7 +36,6 @@ import {
   type WorkspaceCreations,
 } from '@core/features/workspaces/api/node/registry-verbs';
 import { tryAcquireWorkspaceRuntime } from '@core/features/workspaces/api/node/runtime-access';
-import { deriveBranchName } from '@core/features/workspaces/api/node/workspace-branch';
 import type { TaskProviderOpts } from '@core/features/workspaces/api/node/workspace-factory';
 import type { WorkspaceIdentityService } from '@core/features/workspaces/api/node/workspace-identity-service';
 import { HookCore, type Hookable } from '@core/primitives/hooks/api/hookable';
@@ -62,9 +61,7 @@ import { archiveTask } from '../../node/operations/archiveTask';
 import { createTask, resolveProjectPreservePatterns } from '../../node/operations/createTask';
 import {
   deleteTask,
-  type DeleteTaskInput,
   type TaskDeletionDependencies,
-  type TaskDeletionResult,
   WORKTREE_NOT_REMOVED,
 } from '../../node/operations/deleteTask';
 import { getDeletePreflight } from '../../node/operations/getDeletePreflight';
@@ -73,8 +70,6 @@ import { renameTask } from '../../node/operations/renameTask';
 import { restoreTask } from '../../node/operations/restoreTask';
 import { setTaskPinned } from '../../node/operations/setTaskPinned';
 import { updateLinkedIssue } from '../../node/operations/updateLinkedIssue';
-import { updateTaskStatus } from '../../node/operations/updateTaskStatus';
-import type { TeardownTaskError } from './task-session-manager';
 
 type ProvisionResult = ProvisionTaskResult & { sshConnectionId?: string };
 type ActivatedTask = SessionProvisionResult & {
@@ -87,7 +82,6 @@ export type TaskLifecycleHooks = {
   'task:updated': (task: Task) => void | Promise<void>;
   'task:archived': (taskId: string, projectId: string) => void | Promise<void>;
   'task:deleted': (taskId: string, projectId: string) => void | Promise<void>;
-  'task:workspace-ready': (taskId: string, result: ProvisionResult) => void | Promise<void>;
   /** Fires after a full (non-fast-path) provision succeeds, with the wall-clock cost. */
   'task:provision-timing': (info: { taskId: string; durationMs: number }) => void | Promise<void>;
 };
@@ -162,8 +156,6 @@ export class TaskService implements Hookable<TaskLifecycleHooks> {
    * Provisions the workspace for a task: ensures the path is on disk, acquires
    * the workspace (running lifecycle scripts), builds task providers, and
    * registers the task session. Idempotent — fast-paths when already provisioned.
-   * Fires the `task:workspace-ready` hook on success so the workspaces wire host
-   * can publish durable status to renderer replicas.
    */
   async provisionWorkspace(
     taskId: string,
@@ -206,7 +198,6 @@ export class TaskService implements Hookable<TaskLifecycleHooks> {
         workspaceId: wsId,
         sshConnectionId: pd?.sshConnectionId,
       };
-      this._hooks.callHookBackground('task:workspace-ready', taskId, provisionResult);
       return ok(provisionResult);
     }
 
@@ -229,7 +220,6 @@ export class TaskService implements Hookable<TaskLifecycleHooks> {
       taskId,
       durationMs: Date.now() - startedAt,
     });
-    this._hooks.callHookBackground('task:workspace-ready', taskId, provisionResult);
     return ok(provisionResult);
   }
 
@@ -320,12 +310,10 @@ export class TaskService implements Hookable<TaskLifecycleHooks> {
           path: workspaceRow.path,
           files: access.data.files,
           tuiAgents: access.data.client.tuiAgents,
-          workspaceRegistry: access.data.client.workspaceRegistry,
         },
         project.projectId,
         this.dependencies.sessionLaunchContexts,
-        this.dependencies.createConversationProvider,
-        workspaceRow.config ? (deriveBranchName(workspaceRow.config.git) ?? undefined) : undefined
+        this.dependencies.createConversationProvider
       );
     } catch (error) {
       await deactivateWorkspaceParticipants(
@@ -529,55 +517,8 @@ export class TaskService implements Hookable<TaskLifecycleHooks> {
     appDbPokes.tasks.poke({ projectId: task.projectId, taskId });
   }
 
-  async teardown(
-    projectId: string,
-    taskId: string,
-    mode: Parameters<TaskSessionManager['teardownTask']>[1] = 'terminate'
-  ): Promise<
-    Result<
-      void,
-      TeardownTaskError | { type: 'project-missing' | 'project-unavailable'; message: string }
-    >
-  > {
-    const [task] = await this.dependencies.db
-      .select({ projectId: tasks.projectId })
-      .from(tasks)
-      .where(and(eq(tasks.id, taskId), isNull(tasks.deletedAt)))
-      .limit(1);
-    if (!task || task.projectId !== projectId) {
-      return err({ type: 'project-missing', message: 'Project was not found.' });
-    }
-    const attached = this.dependencies.projects.requireAttached(task.projectId);
-    if (!attached.success) {
-      return err({
-        type: attached.error.type === 'project-missing' ? 'project-missing' : 'project-unavailable',
-        message:
-          attached.error.type === 'project-missing'
-            ? 'Project was not found.'
-            : PROJECT_LIVE_ACCESS_REQUIRED_MESSAGE,
-      });
-    }
-    return this.dependencies.sessions.teardownTask(taskId, mode);
-  }
-
   async getDeletePreflight(taskIds: string[]) {
     return getDeletePreflight(this.dependencies.db, this.dependencies.projects, taskIds);
-  }
-
-  /**
-   * The wire `delete` mutation's entry point: the plain task deletion (no kernel
-   * submit), surfacing the Result unchanged so duplicate/absence stays non-throwing.
-   */
-  async delete(input: DeleteTaskInput): Promise<TaskDeletionResult> {
-    const [row] = await this.dependencies.db
-      .select({ projectId: tasks.projectId })
-      .from(tasks)
-      .where(eq(tasks.id, input.taskId))
-      .limit(1);
-    const result = await deleteTask(this.dependencies.deletion, input);
-    const deleted = result.success || result.error.type === WORKTREE_NOT_REMOVED;
-    if (deleted && row) this.notifyTaskDeleted(input.taskId, row.projectId);
-    return result;
   }
 
   async deleteTask(projectId: string, taskId: string, options?: DeleteTaskOptions): Promise<void> {
@@ -696,20 +637,13 @@ export class TaskService implements Hookable<TaskLifecycleHooks> {
       .returning();
     if (!row) return null;
 
-    const task: Task = { ...mapTaskRowToTask(row), prs: [], conversations: {} };
+    const task = mapTaskRowToTask(row);
     appDbPokes.tasks.poke({ projectId: row.projectId, taskId });
     this._hooks.callHookBackground('task:updated', task);
     return task;
   }
 
   // Operations with no hook — thin pass-throughs
-  updateTaskStatus(
-    taskId: string,
-    status: Parameters<typeof updateTaskStatus>[2],
-    telemetry: Pick<TelemetryService, 'capture'>
-  ) {
-    return updateTaskStatus(this.dependencies.db, taskId, status, telemetry);
-  }
   setTaskPinned = (taskId: string, isPinned: boolean) =>
     setTaskPinned(this.dependencies.db, taskId, isPinned);
   getTasks = (projectId?: string) => getTasks(this.dependencies.db, projectId);

@@ -1,22 +1,11 @@
-import { randomUUID } from 'node:crypto';
-import { rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { betterSqlite3Driver } from './better-sqlite3-driver';
 import { defineDerivedSqliteStore } from './store';
-
-function tempPath(): string {
-  return join(tmpdir(), `sqlite-store-derived-${randomUUID()}.db`);
-}
-
-function cleanup(path: string): void {
-  for (const suffix of ['', '-wal', '-shm']) rmSync(`${path}${suffix}`, { force: true });
-}
+import { cleanup, tempPath } from './test-support';
 
 describe('derived SQLite stores', () => {
   it('creates the schema once when its version matches', () => {
-    const path = tempPath();
+    const path = tempPath('sqlite-store-derived');
     const createSchema = vi.fn((connection) => {
       connection.exec('CREATE TABLE cache_entries (key TEXT PRIMARY KEY, value TEXT)');
     });
@@ -42,7 +31,7 @@ describe('derived SQLite stores', () => {
     { label: 'older', version: 1 },
     { label: 'newer', version: 3 },
   ])('rebuilds $label schema versions', ({ version }) => {
-    const path = tempPath();
+    const path = tempPath('sqlite-store-derived');
     const setup = betterSqlite3Driver.open(path);
     setup.exec(`
       CREATE TABLE stale_cache (value TEXT);

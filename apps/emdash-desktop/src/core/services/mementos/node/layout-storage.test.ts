@@ -1,17 +1,11 @@
 import { defineVersionedSchema } from '@emdash/core/primitives/versioned-schema/api';
-import { createTestWire } from '@emdash/wire/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { defineMemento, mementosWireContract } from '@core/primitives/mementos/api';
+import { defineMemento } from '@core/primitives/mementos/api';
 import { createLayoutStorage } from '@core/primitives/mementos/browser/layout-storage';
 import { MementoClient } from '@core/primitives/mementos/browser/memento-client';
 import { defineSubject } from '@core/primitives/subjects/api';
-import { MementoService } from '@core/services/mementos/node/memento-service';
-import {
-  MementoPersistenceService,
-  mementosSqliteStore,
-} from '@core/services/mementos/node/persistence';
-import { createMementosWireController } from '@core/services/mementos/node/wire-controller';
+import { createSetup, readyWithFakeTimers } from './testing/memento-setup';
 
 const taskSubject = defineSubject({
   kind: 'task',
@@ -84,12 +78,9 @@ describe('createLayoutStorage', () => {
 
     storage.setItem(SIDEBAR_KEY, SIDEBAR_LAYOUT);
     const beforeEcho = storage.getItem(SIDEBAR_KEY);
-    expect(storage.getItem(SIDEBAR_KEY)).toBe(beforeEcho);
-
     await setup.client.flush();
 
     expect(storage.getItem(SIDEBAR_KEY)).toBe(beforeEcho);
-    expect(storage.getItem(SIDEBAR_KEY)).toBe(storage.getItem(SIDEBAR_KEY));
   });
 
   it('writes through the debounced memento path', async () => {
@@ -201,39 +192,3 @@ describe('createLayoutStorage', () => {
     expect(setup.persistence.snapshot()).toEqual([]);
   });
 });
-
-/**
- * Awaits readiness under fake timers: the service-side query schedules its
- * initial fetch on a zero-delay timer, so fake timers must be pumped for the
- * ready promise to resolve.
- */
-async function readyWithFakeTimers(ready: Promise<void>): Promise<void> {
-  let settled = false;
-  const tracked = ready.then(() => {
-    settled = true;
-  });
-  for (let attempt = 0; attempt < 20 && !settled; attempt += 1) {
-    await vi.advanceTimersByTimeAsync(0);
-  }
-  await tracked;
-}
-
-async function createSetup(
-  cleanups: Array<() => Promise<void>>,
-  options: { debounceMs?: number } = {}
-) {
-  const handle = await mementosSqliteStore.openTemp();
-  const persistence = new MementoPersistenceService(handle);
-  const service = new MementoService({ persistence });
-  const wire = createTestWire(mementosWireContract, createMementosWireController(service));
-  const client = new MementoClient(wire.client, {
-    debounceMs: options.debounceMs,
-    registerBeforeUnload: false,
-  });
-  cleanups.push(async () => {
-    await client.dispose();
-    await wire.dispose();
-    await service.dispose();
-  });
-  return { client, persistence, service, wire };
-}

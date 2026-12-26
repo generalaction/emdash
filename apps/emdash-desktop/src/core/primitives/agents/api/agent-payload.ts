@@ -3,7 +3,7 @@ import type { PluginIconAsset } from '@emdash/shared/plugins';
 import type { ProviderCustomConfig } from '@core/primitives/app-settings/api';
 
 // ---------------------------------------------------------------------------
-// Install methods — mirrors INSTALL_METHODS in @emdash/core/services/host-dependencies/api/capability.ts
+// Install methods — mirrors INSTALL_METHODS in @emdash/core/primitives/host-dependencies/api/capability.ts
 // ---------------------------------------------------------------------------
 
 export type InstallMethod =
@@ -28,14 +28,11 @@ export type InstallOption = {
 };
 
 // ---------------------------------------------------------------------------
-// Installation state — mirrors @emdash/core/services/host-dependencies/node types.ts
+// Installation state
 // ---------------------------------------------------------------------------
 
 export type DependencyStatus = 'available' | 'missing' | 'error';
 
-/**
- * Installation provenance — mirrors Provenance in @emdash/core/services/host-dependencies/node types.ts.
- */
 export type Provenance = {
   kind: InstallMethod | 'manual' | 'version-manager' | 'unknown';
   confidence: 'confirmed' | 'inferred';
@@ -87,7 +84,6 @@ export type Installation = {
 
 /**
  * Resolves the active Installation from a list given a SelectedSource.
- * Mirrors resolveActiveInstallation from @emdash/core/services/host-dependencies/node.
  */
 export function resolveActiveInstallation(
   installations: Installation[],
@@ -166,13 +162,10 @@ export type AgentCapabilities = {
   acp: { kind: string };
   auth: AgentAuthDescriptor;
   models: AgentModelsCapability;
-  effort: { kind: string };
   prompt: { kind: string };
   sessions: { kind: string };
   autoApprove: { kind: string };
   hooks: { kind: string; scope?: string };
-  mcp: { kind: string };
-  plugins: { kind: string };
   trust: { kind: string };
 };
 

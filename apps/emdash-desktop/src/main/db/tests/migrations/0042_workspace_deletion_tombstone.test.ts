@@ -34,24 +34,4 @@ describe('0042 workspace deletion tombstone', () => {
       .get() as { n: number };
     expect(rows.n).toBe(0);
   });
-
-  it('round-trips a tombstone payload through the raw column', () => {
-    const payload = JSON.stringify({
-      version: '1',
-      targetRecordId: 'ws-1',
-      tombstonedAt: 1,
-      options: { deleteBranch: true, deleteConversations: false },
-    });
-    fixture.sqlite
-      .prepare(
-        `INSERT INTO workspaces (id, type, location, path, deletion_tombstone)
-         VALUES ('ws-1', 'local', 'local', '/tmp/tombstoned', ?)`
-      )
-      .run(payload);
-
-    const row = fixture.sqlite
-      .prepare(`SELECT deletion_tombstone FROM workspaces WHERE id = 'ws-1'`)
-      .get() as { deletion_tombstone: string };
-    expect(JSON.parse(row.deletion_tombstone)).toMatchObject({ targetRecordId: 'ws-1' });
-  });
 });

@@ -81,13 +81,8 @@ function harness(
     settle,
     attach: () => open('resolve'),
     fail: () => open('reject'),
-    type: (data: string) =>
-      (session.pty as unknown as { sendInput(data: string): void }).sendInput(data),
-    resize: (cols: number, rows: number) =>
-      (session.pty as unknown as { resizeBackend(c: number, r: number): void }).resizeBackend(
-        cols,
-        rows
-      ),
+    type: (data: string) => session.pty!.sendInput(data),
+    resize: (cols: number, rows: number) => session.pty!.resizeBackend(cols, rows),
   };
 }
 

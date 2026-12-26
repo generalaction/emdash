@@ -2,10 +2,12 @@
  * PromptEditor
  *
  * A TipTap (ProseMirror) based prompt input that supports:
- *  - Inline @ mention chips (inserted as atomic nodes, serialized as @label).
+ *  - Inline @ mention chips (inserted as atomic nodes, serialized as
+ *    `@[name](target)` for file and issue mentions, `@label` otherwise).
  *  - Inline / command chips (insert) or executed side-effects (execute).
  *  - Auto-growing height up to a CSS max-height with scroll overflow.
- *  - Copyable as plain text (mentions/commands flatten to @label / /name).
+ *  - Copyable as plain text (mentions flatten to `@[name](target)` for file and
+ *    issue mentions, `@label` otherwise; commands to `/name`).
  *  - Enter to submit (when no suggestion open); Shift+Enter for hard break.
  *
  * Data sources are injected as async callbacks so the component is agnostic
@@ -13,6 +15,7 @@
  * `queryMentions` for new integrations.
  */
 
+import type { MentionKind } from '@emdash/shared/markdown';
 import { cx } from '@styles/utilities/cx';
 import { EditorContent } from '@tiptap/react';
 import type { SuggestionKeyDownProps, SuggestionProps } from '@tiptap/suggestion';
@@ -34,13 +37,7 @@ import {
 } from '../../primitives/combobox/combobox-popup';
 import { fileIconClass } from './mention-pill-helpers';
 import { PromptEditorModel } from './prompt-editor-model';
-import type {
-  CommandItem,
-  MentionItem,
-  MentionKind,
-  PromptEditorProps,
-  PromptEditorRef,
-} from './types';
+import type { CommandItem, MentionItem, PromptEditorProps, PromptEditorRef } from './types';
 import * as styles from './prompt-editor.css';
 
 // ── Icon helpers for the popup ────────────────────────────────────────────────
@@ -65,7 +62,7 @@ function mentionToPopupItem(item: MentionItem): ComboboxPopupItem {
         KIND_POPUP_ICONS.file
       );
     } else {
-      icon = KIND_POPUP_ICONS[item.kind] ?? KIND_POPUP_ICONS.custom;
+      icon = KIND_POPUP_ICONS[item.kind];
     }
   }
   return {

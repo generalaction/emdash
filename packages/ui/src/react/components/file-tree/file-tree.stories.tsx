@@ -12,12 +12,7 @@ import {
 } from 'lucide-react';
 import * as React from 'react';
 import { Button } from '../../primitives/button';
-import {
-  FileTree,
-  type FileTreeHandle,
-  type FileTreeProps,
-  type FileTreeRowState,
-} from './file-tree';
+import { FileTree, type FileTreeHandle, type FileTreeRowState } from './file-tree';
 import { FileTreeToolbar, FileTreeToolbarSearch } from './file-tree-header';
 import {
   canMoveNode,
@@ -107,28 +102,7 @@ export const RenameAndSymlinks: Story = {
 export const CustomHeader: Story = {
   render: () => (
     <StoryFrame>
-      <MockFileTree
-        initialNodes={baseNodes}
-        renderHeader={(context) => (
-          <FileTreeToolbar
-            search={<FileTreeToolbarSearch placeholder="Search files…" />}
-            actions={
-              <>
-                <Button size="xs" variant="secondary" onClick={() => context.startDraft('file')}>
-                  Add file
-                </Button>
-                <Button
-                  size="xs"
-                  variant="secondary"
-                  onClick={() => context.startDraft('directory')}
-                >
-                  Add folder
-                </Button>
-              </>
-            }
-          />
-        )}
-      />
+      <CustomHeaderStory />
     </StoryFrame>
   ),
 };
@@ -202,15 +176,7 @@ export const LargeTree: Story = {
 export const GitChangesTree: Story = {
   render: () => (
     <StoryFrame height="24rem">
-      <MockGitChanges mode="tree" />
-    </StoryFrame>
-  ),
-};
-
-export const GitChangesList: Story = {
-  render: () => (
-    <StoryFrame height="24rem">
-      <MockGitChanges mode="flat" />
+      <MockGitChanges />
     </StoryFrame>
   ),
 };
@@ -221,14 +187,14 @@ function MockFileTree({
   initialOpenedPaths,
   enableDnd = false,
   compactChains = false,
-  renderHeader,
+  treeRef,
 }: {
   initialNodes: readonly FileTreeNode[];
   initialSelectedPath?: string | null;
   initialOpenedPaths?: ReadonlySet<string>;
   enableDnd?: boolean;
   compactChains?: boolean;
-  renderHeader?: FileTreeProps['renderHeader'];
+  treeRef?: React.Ref<FileTreeHandle>;
 }) {
   const [nodes, setNodes] = React.useState(() => cloneNodes(initialNodes));
   const { rootNodes, childrenById } = React.useMemo(() => deriveTree(nodes), [nodes]);
@@ -243,7 +209,7 @@ function MockFileTree({
     () => initialOpenedPaths ?? new Set()
   );
   const [renamePath, setRenamePath] = React.useState<string | null>(null);
-  const [lastAction, setLastAction] = React.useState('Open, create, move, or use a context menu.');
+  const [lastAction, setLastAction] = React.useState('Open, move, or use a context menu.');
 
   return (
     <div
@@ -256,6 +222,7 @@ function MockFileTree({
       }}
     >
       <FileTree
+        ref={treeRef}
         rootNodes={rootNodes}
         childrenById={childrenById}
         expandedPaths={expandedPaths}
@@ -264,12 +231,9 @@ function MockFileTree({
         openedPaths={openedPaths}
         renamePath={renamePath}
         compactChains={compactChains}
-        renderHeader={renderHeader}
         onToggleExpand={(node, expanded) => {
           setExpandedPaths((current) => togglePath(current, node.path, expanded));
         }}
-        onCollapseAll={() => setExpandedPaths(new Set())}
-        onExpandAll={(paths) => setExpandedPaths(new Set(paths))}
         onSelectionChange={(paths, anchorPath) => {
           setSelectedPaths(new Set(paths));
           setSelectedPath(anchorPath);
@@ -343,6 +307,44 @@ function MockFileTree({
   );
 }
 
+function CustomHeaderStory() {
+  const treeRef = React.useRef<FileTreeHandle>(null);
+
+  return (
+    <div
+      style={{
+        display: 'grid',
+        height: '100%',
+        minHeight: 0,
+        gridTemplateRows: 'auto minmax(0, 1fr)',
+      }}
+    >
+      <FileTreeToolbar
+        search={<FileTreeToolbarSearch placeholder="Search files…" />}
+        actions={
+          <>
+            <Button
+              size="xs"
+              variant="secondary"
+              onClick={() => treeRef.current?.startDraft('file')}
+            >
+              Add file
+            </Button>
+            <Button
+              size="xs"
+              variant="secondary"
+              onClick={() => treeRef.current?.startDraft('directory')}
+            >
+              Add folder
+            </Button>
+          </>
+        }
+      />
+      <MockFileTree initialNodes={baseNodes} treeRef={treeRef} />
+    </div>
+  );
+}
+
 function RefDrivenHeaderStory() {
   const treeRef = React.useRef<FileTreeHandle>(null);
   const [nodes, setNodes] = React.useState(() => cloneNodes(baseNodes));
@@ -373,12 +375,6 @@ function RefDrivenHeaderStory() {
         >
           Add folder
         </Button>
-        <Button size="xs" variant="ghost" onClick={() => treeRef.current?.collapseAll()}>
-          Collapse all
-        </Button>
-        <Button size="xs" variant="ghost" onClick={() => treeRef.current?.expandAll()}>
-          Expand all
-        </Button>
         <Button
           size="xs"
           variant="ghost"
@@ -392,12 +388,9 @@ function RefDrivenHeaderStory() {
         rootNodes={rootNodes}
         childrenById={childrenById}
         expandedPaths={expandedPaths}
-        renderHeader={() => null}
         onToggleExpand={(node, expanded) => {
           setExpandedPaths((current) => togglePath(current, node.path, expanded));
         }}
-        onCollapseAll={() => setExpandedPaths(new Set())}
-        onExpandAll={(paths) => setExpandedPaths(new Set(paths))}
         onCreateFile={(parentPath, name) => {
           setNodes((current) => addNode(current, parentPath, name, 'file'));
         }}
@@ -450,8 +443,7 @@ const gitChanges: GitChange[] = [
   { path: 'pnpm-lock.yaml', status: 'conflicted', additions: 120, deletions: 114 },
 ];
 
-function MockGitChanges({ mode: initialMode }: { mode: 'tree' | 'flat' }) {
-  const [mode, setMode] = React.useState<'tree' | 'flat'>(initialMode);
+function MockGitChanges() {
   const nodes = React.useMemo(() => gitChangesToNodes(gitChanges), []);
   const { rootNodes, childrenById } = React.useMemo(() => deriveTree(nodes), [nodes]);
   const [activePath, setActivePath] = React.useState(gitChanges[0]!.path);
@@ -481,32 +473,12 @@ function MockGitChanges({ mode: initialMode }: { mode: 'tree' | 'flat' }) {
       <div style={{ display: 'flex', gap: 6 }}>
         <Button
           size="xs"
-          variant={mode === 'tree' ? 'secondary' : 'ghost'}
-          onClick={() => setMode('tree')}
-        >
-          Tree
-        </Button>
-        <Button
-          size="xs"
-          variant={mode === 'flat' ? 'secondary' : 'ghost'}
-          onClick={() => setMode('flat')}
-        >
-          List
-        </Button>
-        <Button
-          size="xs"
           variant="ghost"
-          disabled={mode === 'flat'}
           onClick={() => setExpandedPaths(new Set(allDirectoryPaths))}
         >
           Expand all
         </Button>
-        <Button
-          size="xs"
-          variant="ghost"
-          disabled={mode === 'flat'}
-          onClick={() => setExpandedPaths(new Set())}
-        >
+        <Button size="xs" variant="ghost" onClick={() => setExpandedPaths(new Set())}>
           Collapse all
         </Button>
       </div>
@@ -516,22 +488,12 @@ function MockGitChanges({ mode: initialMode }: { mode: 'tree' | 'flat' }) {
         expandedPaths={expandedPaths}
         selectedPath={activePath}
         openedPaths={new Set([activePath])}
-        mode={mode}
         compactChains
-        renderHeader={() => null}
         onToggleExpand={(node, expanded) => {
           setExpandedPaths((current) => togglePath(current, node.path, expanded));
         }}
-        onSelect={(node) => {
-          if (node && changeByPath.has(node.path)) setActivePath(node.path);
-        }}
         onOpenFile={(node) => {
           if (changeByPath.has(node.path)) setActivePath(node.path);
-        }}
-        onRowHover={(node) => {
-          if (changeByPath.has(node.path)) {
-            console.info(`Prefetch ${node.path}`);
-          }
         }}
         renderDecoration={(node) => {
           const change = changeByPath.get(node.path);
@@ -687,7 +649,7 @@ function symlink(
   path: string,
   symlinkTargetKind: NonNullable<FileTreeNode['symlinkTargetKind']>
 ): FileTreeNode {
-  return { ...node(path, 'symlink'), symlink: true, symlinkTargetKind };
+  return { ...node(path, 'symlink'), symlinkTargetKind };
 }
 
 function node(path: string, type: FileTreeNode['type']): FileTreeNode {
@@ -701,7 +663,6 @@ function node(path: string, type: FileTreeNode['type']): FileTreeNode {
     name,
     parentId: parentPath || null,
     parentPath,
-    depth: parentPath ? parentPath.split('/').length : 0,
     type,
   };
 }
@@ -766,7 +727,6 @@ function renameNode(
     return {
       ...current,
       ...next,
-      symlink: current.symlink,
       symlinkTargetKind: current.symlinkTargetKind,
     };
   });

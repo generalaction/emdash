@@ -1,5 +1,5 @@
 import type { Unsubscribe } from '@emdash/shared';
-import { isWireMessage, type WireMessage, type WireTransport } from '../api/protocol';
+import { isWireMessage, type WireTransport } from '../api/protocol';
 import type { WorkerParentPort, WorkerProcess } from './types';
 
 const WIRE_WORKER_FRAME_KIND = 'wire-worker-frame';
@@ -90,7 +90,7 @@ export function parentPortChannelTransport(port: WorkerParentPort, channel: stri
     onMessage(cb): Unsubscribe {
       return port.onMessage((message) => {
         if (!isWireWorkerFrame(message) || message.channel !== channel) return;
-        if (isWireMessage(message.payload)) cb(message.payload as WireMessage);
+        if (isWireMessage(message.payload)) cb(message.payload);
       });
     },
     onDisconnect(cb): Unsubscribe {

@@ -31,7 +31,6 @@ export class MonacoCommentManager {
     { zoneId: string; root: Root; domNode: HTMLElement; lineNumber: number }
   > = new Map();
 
-  private decorationIds: string[] = [];
   private hoveredLine: number | null = null;
 
   private hoverWidgetHandle: GlyphWidgetHandle | null = null;
@@ -169,8 +168,6 @@ export class MonacoCommentManager {
       comments.map((comment) => [comment.id, comment])
     );
 
-    this.decorationIds = modifiedEditor.deltaDecorations(this.decorationIds, []);
-
     modifiedEditor.changeViewZones((accessor) => {
       for (const [commentId, zoneInfo] of Array.from(this.viewZoneRoots.entries())) {
         if (!nextById.has(commentId)) {
@@ -183,7 +180,6 @@ export class MonacoCommentManager {
       for (const comment of comments) {
         const existing = this.viewZoneRoots.get(comment.id);
         if (existing) {
-          existing.domNode.dataset.lineNumber = String(comment.lineNumber);
           existing.domNode.style.padding = '12px';
           existing.domNode.style.boxSizing = 'border-box';
           existing.domNode.className = 'comment-view-zone bg-muted/40 border border-border';
@@ -222,7 +218,6 @@ export class MonacoCommentManager {
         domNode.style.position = 'relative';
         domNode.style.zIndex = '10';
         domNode.style.width = '100%';
-        domNode.dataset.lineNumber = String(comment.lineNumber);
 
         const root = createRoot(domNode);
         root.render(
@@ -346,7 +341,6 @@ export class MonacoCommentManager {
     this.hideInput();
 
     const modifiedEditor = this.editor.getModifiedEditor();
-    this.decorationIds = modifiedEditor.deltaDecorations(this.decorationIds, []);
 
     modifiedEditor.changeViewZones((accessor) => {
       for (const zone of this.viewZoneRoots.values()) {

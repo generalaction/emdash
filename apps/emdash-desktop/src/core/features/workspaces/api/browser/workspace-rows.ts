@@ -1,5 +1,5 @@
+import { nativePathIdentityKey } from '@emdash/core/primitives/path/api';
 import type { HostObservation } from '@core/features/projects/api/host-observation';
-import { workspacePathIdentityKey } from '@core/features/workspaces/api/workspace-path-identity';
 import {
   workspaceRemovalNeedsAttention,
   type MeasureProjectWorkspacesResult,
@@ -29,7 +29,10 @@ export type WorkspaceRowSources = {
 };
 
 export function joinWorkspaceRows(sources: WorkspaceRowSources): JoinedWorkspaceRow[] {
-  const usageByPath = successfulResultsByPath(sources.usageResults, (result) => result.usage);
+  const usageByPath = new Map<string, ProjectWorkspaceUsage>();
+  for (const result of sources.usageResults ?? []) {
+    if (result.success) usageByPath.set(nativePathIdentityKey(result.path), result.usage);
+  }
 
   return sources.rows.map((row) => {
     const removalNeedsAttention = workspaceRemovalNeedsAttention(row);
@@ -40,7 +43,7 @@ export function joinWorkspaceRows(sources: WorkspaceRowSources): JoinedWorkspace
       pendingRemoval: row.pendingRemoval,
       removalNeedsAttention,
       statusMessage: rowStatusMessage(row, removalNeedsAttention),
-      usage: usageByPath.get(workspacePathIdentityKey(row.path)),
+      usage: usageByPath.get(nativePathIdentityKey(row.path)),
       // Mirror-derived; `added` includes untracked files' lines.
       gitStats: row.gitStats ?? undefined,
     };
@@ -84,19 +87,4 @@ function rowStatusMessage(
   if (row.pendingRemoval) return undefined;
   if (row.lastCreateOutcome?.status === 'failed') return row.lastCreateOutcome.message;
   return undefined;
-}
-
-function successfulResultsByPath<TValue, TResult extends { path: string; success: boolean }>(
-  results: readonly TResult[] | undefined,
-  value: (result: Extract<TResult, { success: true }>) => TValue
-): Map<string, TValue> {
-  const byPath = new Map<string, TValue>();
-  for (const result of results ?? []) {
-    if (result.success)
-      byPath.set(
-        workspacePathIdentityKey(result.path),
-        value(result as Extract<TResult, { success: true }>)
-      );
-  }
-  return byPath;
 }

@@ -8,7 +8,7 @@
  * with faked registry rows, runtime access and task assembly. Commands provision the
  * task (possibly several overlapping calls) or tear it down ('archive' / 'detach'). The
  * model tracks whether the task is live: after every command the session manager holds
- * the task (in workspace-1, ready) exactly when the model says it is live.
+ * the task (in workspace-1) exactly when the model says it is live.
  *
  * Guards:
  *  - 22e996945e (#1980) provisioning a task that was already live returned
@@ -47,9 +47,6 @@ type Model = { host: HostRef; live: boolean };
 function expectLiveMatches(model: Model, real: Real) {
   expect(real.sessions.getTask('task-1') !== undefined).toBe(model.live);
   expect(real.sessions.getWorkspaceId('task-1')).toBe(model.live ? 'workspace-1' : undefined);
-  expect(real.sessions.getBootstrapStatus('task-1').status).toBe(
-    model.live ? 'ready' : 'not-started'
-  );
 }
 
 function makeReal(host: HostRef): Real {

@@ -11,7 +11,6 @@ import { Resource } from '@core/primitives/async-resource/browser/resource';
 import type {
   ManualPreviewServerResult,
   PreviewServer,
-  PreviewServerEvent,
   PreviewServerProtocol,
 } from '@core/primitives/preview-servers/api';
 import { previewServerUrl } from '@core/primitives/preview-servers/api';
@@ -30,7 +29,7 @@ type ManualForwardInput = {
 };
 
 export class PreviewServerStore implements Disposable {
-  readonly serversResource: Resource<Map<string, PreviewServer>, PreviewServerEvent>;
+  readonly serversResource: Resource<Map<string, PreviewServer>>;
 
   private readonly projectId: string;
   private readonly workspaceId: string;
@@ -47,7 +46,7 @@ export class PreviewServerStore implements Disposable {
     this.workspaceId = workspaceId;
     this.connectionId = connectionId;
     this.hostAccess = hostAccess;
-    this.serversResource = new Resource<Map<string, PreviewServer>, PreviewServerEvent>(
+    this.serversResource = new Resource<Map<string, PreviewServer>>(
       async () => {
         if (this.hostAccess?.liveAction.kind === 'disabled') {
           throw new Error('Live preview data is unavailable for this Project.');

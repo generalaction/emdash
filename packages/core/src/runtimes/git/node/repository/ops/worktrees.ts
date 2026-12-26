@@ -16,25 +16,16 @@ export function toWorktreeSummaries(
   return entries.map((entry, index) => ({
     worktreePath: parsePath(entry.path),
     isMain: index === 0,
-    head: toWorktreeHead({
-      ...(entry.head !== null ? { oid: entry.head } : {}),
-      ...(entry.branch !== null ? { branch: entry.branch } : {}),
-      detached: entry.detached,
-    }),
+    head: toWorktreeHead(entry),
     ...(entry.locked ? { locked: true } : {}),
     ...(entry.prunable ? { prunable: true } : {}),
     ...(entry.prunableReason !== null ? { prunableReason: entry.prunableReason } : {}),
   }));
 }
 
-export function toWorktreeHead(entry: {
-  oid?: string;
-  branch?: string;
-  detached?: boolean;
-}): WorktreeHeadSummary {
-  const oid = entry.oid ?? '';
+function toWorktreeHead(entry: GitWorktreeListEntry): WorktreeHeadSummary {
   const ref = entry.branch ? localBranchRefSchema.parse(entry.branch) : null;
-  if (ref && (!oid || UNBORN_OID.test(oid))) {
+  if (ref && (!entry.head || UNBORN_OID.test(entry.head))) {
     return { kind: 'unborn', ref };
   }
   if (ref) return { kind: 'branch', ref };

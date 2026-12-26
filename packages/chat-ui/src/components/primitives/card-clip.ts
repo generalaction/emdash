@@ -8,13 +8,6 @@
  * corners hidden by the clip (they sit below the animated edge). Fix: resolve
  * the card-root height to `ctx.clipHeight?.() ?? fullHeight` so the bordered
  * shell tracks the moving clipped edge.
- *
- * Usage:
- *   const cardH = clipTrackedHeight(props.ctx, () => props.height);
- *   // In JSX: style={assignInlineVars(myVars, { height: cardH() })}
- *
- *   // Switch overflow-y while the tween is in flight to avoid a scrollbar:
- *   style={{ 'overflow-y': isCardAnimating(props.ctx) ? 'hidden' : 'auto' }}
  */
 
 import type { RenderCtx } from '@core/define';

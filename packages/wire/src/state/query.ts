@@ -12,10 +12,6 @@ import {
 } from './core';
 import type { PokeSubscription } from './poke';
 
-export type QueryLane = {
-  run<T>(work: () => Promise<T> | T): Promise<T>;
-};
-
 export type QueryOptions<T> = {
   fetch: (context: { signal: AbortSignal }) => Promise<T>;
   pokes?: readonly PokeSubscription[];
@@ -23,7 +19,6 @@ export type QueryOptions<T> = {
   initial?: T;
   debounceMs?: number;
   revalidateEveryMs?: number;
-  lane?: QueryLane;
   name?: string;
   onError?: (error: unknown) => void;
   clock?: Clock;
@@ -109,7 +104,7 @@ class QueryNode<T> extends StateNode<T | undefined> implements Query<T> {
   ): Revision {
     this.assertActive();
     const previous = this.peek();
-    if (typeof update === 'function' && previous === undefined) return this.currentRevision();
+    if (typeof update === 'function' && previous === undefined) return this.revision();
     const next =
       typeof update === 'function' ? (update as (previous: T | undefined) => T)(previous) : update;
     this.settleVersion += 1;
@@ -165,9 +160,7 @@ class QueryNode<T> extends StateNode<T | undefined> implements Query<T> {
       const controller = new AbortController();
       this.controller = controller;
       try {
-        const fresh = await this.withLane(() =>
-          this.queryOptions.fetch({ signal: controller.signal })
-        );
+        const fresh = await this.queryOptions.fetch({ signal: controller.signal });
         this.assertActive();
         if (this.settleVersion !== startedAtSettleVersion) {
           // Superseded: the fetched value is discarded, but its mutation ids
@@ -210,7 +203,7 @@ class QueryNode<T> extends StateNode<T | undefined> implements Query<T> {
 
   private publishPendingAcks(captured: readonly string[]): Revision {
     const deliver = this.takePendingAcks(captured);
-    if (!deliver) return this.currentRevision();
+    if (!deliver) return this.revision();
     const current = this.currentSnapshot();
     return this.commit(current.value, {
       mutationIds: mergeMutationIds(current.mutationIds, deliver),
@@ -263,19 +256,6 @@ class QueryNode<T> extends StateNode<T | undefined> implements Query<T> {
   private clearDebounce(): void {
     this.debounceTimer?.dispose();
     this.debounceTimer = undefined;
-  }
-
-  private withLane<R>(work: () => Promise<R>): Promise<R> {
-    return this.queryOptions.lane ? this.queryOptions.lane.run(work) : work();
-  }
-
-  private currentRevision(): Revision {
-    return {
-      nodeId: this.id,
-      revision: this.currentSnapshot().revision,
-      generation: this.currentSnapshot().generation,
-      mutationIds: this.currentSnapshot().mutationIds,
-    };
   }
 
   private assertActive(): void {

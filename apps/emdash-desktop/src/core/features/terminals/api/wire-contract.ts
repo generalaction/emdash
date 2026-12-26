@@ -19,7 +19,6 @@ export const terminalRecordSchema = z.object({
   id: z.string(),
   projectId: z.string(),
   taskId: z.string(),
-  ssh: z.boolean().optional(),
   shellId: terminalShellIdSchema,
   name: z.string(),
 });
@@ -163,8 +162,6 @@ export const terminalsContract = defineContract({
   }),
 });
 
-export type TerminalsContract = typeof terminalsContract;
 export type TerminalCreateResult = z.infer<typeof terminalCreateResultSchema>;
 export type TerminalHydrateResult = z.infer<typeof terminalHydrateResultSchema>;
 export type TerminalRuntimeKey = z.infer<typeof terminalRuntimeKeySchema>;
-export type TerminalSliceError = z.infer<typeof terminalSliceErrorSchema>;

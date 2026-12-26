@@ -24,7 +24,6 @@ import type {
   ChatState,
   ChatView,
   ChatViewOptions,
-  TranscriptTurn,
 } from '@emdash/chat-ui';
 import { createChatView } from '@emdash/chat-ui';
 import { createElement, useEffect, useRef } from 'react';
@@ -116,29 +115,6 @@ export function ChatTranscript(props: ChatTranscriptProps): React.ReactElement {
   });
 }
 
-// Re-export imperative types so consumers of this React entry point don't
-// need to import from the Solid entry point directly.
-export type {
-  ChatView,
-  ChatCommands,
-  ChatViewCommand,
-  ChatViewCommandId,
-  ScrollToItemOptions,
-  ChatHighlighter,
-  HighlightResult,
-  CodeToken,
-  MentionProvider,
-  ChatContext,
-  ChatState,
-  TranscriptTurn,
-} from '@emdash/chat-ui';
-export type LoadOlderFn = (turns: TranscriptTurn[]) => void;
-export {
-  CHAT_VIEW_COMMANDS,
-  connectSession,
-  createChatContext,
-  createChatState,
-  createChatView,
-  createDefaultHighlighter,
-  generateMockTranscript,
-} from '@emdash/chat-ui';
+// Re-export the constructors for the host-owned model so React hosts can create
+// it from this entry point.
+export { createChatContext, createChatState } from '@emdash/chat-ui';

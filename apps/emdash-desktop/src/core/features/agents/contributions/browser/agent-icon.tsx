@@ -7,12 +7,11 @@ interface AgentIconProps {
   size?: number;
   /** Applied to the outer wrapper span — use for positioning, rounding, overflow, etc. */
   className?: string;
-  grayscale?: boolean;
 }
 
-export function AgentIcon({ id, size = 16, className, grayscale }: AgentIconProps) {
+export function AgentIcon({ id, size = 16, className }: AgentIconProps) {
   const icon = useAgentIcon(id);
   if (!icon) return null;
 
-  return <PluginIcon id={id} icon={icon} size={size} className={className} grayscale={grayscale} />;
+  return <PluginIcon id={id} icon={icon} size={size} className={className} />;
 }

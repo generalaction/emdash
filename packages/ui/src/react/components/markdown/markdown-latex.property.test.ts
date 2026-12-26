@@ -56,9 +56,7 @@ const baseSegment: fc.Arbitrary<Segment> = fc.oneof(
   fc
     .tuple(math, fc.constantFrom('\\[' as const, '$$' as const))
     .map(([m, open]) => ({ kind: 'display' as const, math: m, open })),
-  codeText
-    .filter((text) => !text.includes('\n'))
-    .map((text) => ({ kind: 'codeSpan' as const, text }))
+  codeText.map((text) => ({ kind: 'codeSpan' as const, text }))
 );
 
 const fence = (markers: string[]) =>
@@ -66,16 +64,10 @@ const fence = (markers: string[]) =>
     .tuple(fc.constantFrom(...markers), fc.array(codeText, { maxLength: 3 }))
     .map(([marker, lines]): Segment => ({ kind: 'fence', marker, body: lines.join('\n') }));
 
-/**
- * Tilde fences may appear anywhere. A backtick fence only ends the message: the model does not
- * describe text after a closing backtick fence.
- */
-const segments: fc.Arbitrary<Segment[]> = fc
-  .tuple(
-    fc.array(fc.oneof(baseSegment, fence(['~~~', '~~~~'])), { maxLength: 8 }),
-    fc.option(fence(['```', '````']), { nil: undefined })
-  )
-  .map(([body, last]) => (last ? [...body, last] : body));
+const segments: fc.Arbitrary<Segment[]> = fc.array(
+  fc.oneof(baseSegment, fence(['~~~', '~~~~', '```', '````'])),
+  { maxLength: 8 }
+);
 
 const render = (segments: Segment[]): string =>
   segments
@@ -118,8 +110,8 @@ const model = (segments: Segment[]): string => {
 
 describe('normalizeLatexDelimiters properties', () => {
   it(
-    'for every mix of prose, \\(…\\), \\[…\\], $$…$$, code spans and tilde fences (and a ' +
-      'final backtick fence), the output equals the rewrite model (code and prose byte for byte)',
+    'for every mix of prose, \\(…\\), \\[…\\], $$…$$, code spans and fences, the ' +
+      'output equals the rewrite model (code and prose byte for byte)',
     () => {
       fc.assert(
         fc.property(segments, (mix) => {

@@ -216,7 +216,7 @@ describe('ConversationRegistry', () => {
     });
   });
 
-  it('untracks and reverts atomically through an optional transaction', () => {
+  it('untracks through an optional transaction', () => {
     const registry = createConversationRegistry(fixture.db);
     registerLinked(registry, 'conv');
 
@@ -225,10 +225,6 @@ describe('ConversationRegistry', () => {
     );
     expect(changed).toBe(1);
     expect(registry.getLive('conv')).toBeUndefined();
-
-    const reverted = registry.revertUntrack(['conv']);
-    expect(reverted).toBe(1);
-    expect(registry.getLive('conv')).toBeDefined();
   });
 
   it('refresh skips untracked rows; annotate still reaches them', () => {
@@ -291,7 +287,6 @@ describe('ConversationRegistry', () => {
     );
 
     expect(registry.purge(['untracked'])).toBe(1);
-    expect(registry.revertUntrack(['untracked'])).toBe(0);
     expect(registry.getLive('tracked')).toBeDefined();
   });
 });

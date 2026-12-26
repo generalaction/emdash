@@ -9,6 +9,15 @@ import { GitCredentialServer } from './git-credential-server';
 
 const SECRET_TOKEN = 'ghp_SECRET_TOKEN_MATERIAL_do_not_leak';
 
+const gitlabAccount: ProviderAccountSummary = {
+  providerId: 'gitlab',
+  accountId: 'gitlab-1',
+  displayName: '@user',
+  host: 'gitlab.example.com',
+  login: 'user',
+  isDefault: true,
+};
+
 const account: GitHubAccountSummary = {
   providerId: 'github',
   displayName: '@octocat',
@@ -285,14 +294,6 @@ describe('GitCredentialServer', () => {
   });
 
   it('answers a GitLab clone session only for its selected account and host', async () => {
-    const gitlabAccount: ProviderAccountSummary = {
-      providerId: 'gitlab',
-      accountId: 'gitlab-1',
-      displayName: '@user',
-      host: 'gitlab.example.com',
-      login: 'user',
-      isDefault: true,
-    };
     const { server, readIntegrationCredentials } = track(
       makeHarness({ accounts: [gitlabAccount] })
     );
@@ -315,14 +316,6 @@ describe('GitCredentialServer', () => {
   });
 
   it('answers GitLab OAuth credentials with the oauth2 username', async () => {
-    const gitlabAccount: ProviderAccountSummary = {
-      providerId: 'gitlab',
-      accountId: 'gitlab-1',
-      displayName: '@user',
-      host: 'gitlab.example.com',
-      login: 'user',
-      isDefault: true,
-    };
     const harness = track(makeHarness({ accounts: [gitlabAccount] }));
     harness.readIntegrationCredentials.mockResolvedValueOnce(
       ok({
@@ -345,14 +338,6 @@ describe('GitCredentialServer', () => {
   });
 
   it('refuses GitLab OAuth credentials issued for a different host', async () => {
-    const gitlabAccount: ProviderAccountSummary = {
-      providerId: 'gitlab',
-      accountId: 'gitlab-1',
-      displayName: '@user',
-      host: 'gitlab.example.com',
-      login: 'user',
-      isDefault: true,
-    };
     const harness = track(makeHarness({ accounts: [gitlabAccount] }));
     harness.readIntegrationCredentials.mockResolvedValueOnce(
       ok({
@@ -374,14 +359,6 @@ describe('GitCredentialServer', () => {
   });
 
   it('answers a GitLab project session with its current account', async () => {
-    const gitlabAccount: ProviderAccountSummary = {
-      providerId: 'gitlab',
-      accountId: 'gitlab-1',
-      displayName: '@user',
-      host: 'gitlab.example.com',
-      login: 'user',
-      isDefault: true,
-    };
     const { server, readIntegrationCredentials } = track(
       makeHarness({
         accounts: [gitlabAccount],
@@ -403,15 +380,8 @@ describe('GitCredentialServer', () => {
   });
 
   it('rejects a GitLab token when its instance URL differs from the clone host', async () => {
-    const gitlabAccount: ProviderAccountSummary = {
-      providerId: 'gitlab',
-      accountId: 'gitlab-1',
-      displayName: '@user',
-      host: 'other.example.com',
-      login: 'user',
-      isDefault: true,
-    };
-    const { server } = track(makeHarness({ accounts: [gitlabAccount] }));
+    const gitlabAccountForHost = { ...gitlabAccount, host: 'other.example.com' };
+    const { server } = track(makeHarness({ accounts: [gitlabAccountForHost] }));
     const channel = await server.mintSession({
       kind: 'account',
       providerId: 'gitlab',

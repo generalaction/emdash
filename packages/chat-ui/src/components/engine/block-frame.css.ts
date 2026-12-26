@@ -48,7 +48,6 @@ export const debugLabel = style({
   paddingLeft: '4px',
   paddingRight: '4px',
   fontSize: '10px',
-  lineHeight: 'tight',
   color: '#fff',
 });
 

@@ -34,4 +34,4 @@ export const settingsPageContributions = [
   mcpSettingsPage,
   skillsSettingsPage,
   machinesConnectionsPage,
-] as const satisfies readonly SettingsPageContribution<Exclude<SettingsPageTab, 'docs'>>[];
+] as const satisfies readonly SettingsPageContribution<SettingsPageTab>[];

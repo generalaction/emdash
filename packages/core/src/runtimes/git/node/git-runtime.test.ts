@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { ok } from '@emdash/shared';
+import { deferred } from '@emdash/shared/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { gitContract } from '#runtimes/git/api';
 import type { GitAllocationGraph } from '#runtimes/git/node/allocation/allocation-graph';
@@ -42,16 +43,6 @@ async function makeRecordingGitExecutable(): Promise<{ executable: string; logPa
   );
   await chmod(executable, 0o755);
   return { executable, logPath };
-}
-
-function deferred<T>() {
-  let resolve!: (value: T | PromiseLike<T>) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
 }
 
 const checkoutSelector = (root: string) => ({ checkout: hostPath(root) });
@@ -127,7 +118,7 @@ describe('GitRuntime', () => {
       file: 'git-truncated-worktree-list',
       exec: async () => ({ stdout: 'worktree /repo\0HEAD 123\0branch refs/heads/main' }),
     } as unknown as BoundExec;
-    const repository = new GitRepository({ identity: {} as never, exec });
+    const repository = new GitRepository({ exec });
     const repositoryRuntime = new GitRepositoryRuntime({
       useRepository: async (_selector: unknown, run: (repository: unknown) => Promise<unknown>) =>
         run(repository),
@@ -146,7 +137,6 @@ describe('GitRuntime', () => {
     try {
       expect(runtime.repository.model.contract.id).toBe(gitContract.repository.model.id);
       expect(runtime.checkout.model.contract.id).toBe(gitContract.checkout.model.id);
-      expect(runtime.checkout.fileContentModel.contract.id).toBe(gitContract.checkout.content.id);
     } finally {
       await runtime.dispose();
     }

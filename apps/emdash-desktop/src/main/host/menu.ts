@@ -1,5 +1,5 @@
 import { app, clipboard, Menu, shell } from 'electron';
-import { desktopHostEvents } from '@core/features/workbench/node';
+import { desktopHostEvents } from '@core/features/workbench/node/event-host';
 import { MENU_ITEMS } from '@core/manifests/shared/menu-items';
 import {
   resolveEffectiveChord,
@@ -15,20 +15,18 @@ import { telemetryService } from '@main/lib/telemetry';
 
 export interface MenuKeybindingSnapshotEntry {
   readonly commandId: string;
-  readonly title: string;
   readonly accelerator: string | null;
 }
 
 const platformContext: PlatformContext = {
   os: process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'windows' : 'linux',
 };
-let currentKeybindings: readonly MenuKeybindingSnapshotEntry[] = MENU_ITEMS.map((command) => {
+const defaultKeybindings: readonly MenuKeybindingSnapshotEntry[] = MENU_ITEMS.map((command) => {
   const chord = command.keybinding
     ? resolveEffectiveChord(command.keybinding, {}, platformContext)
     : null;
   return {
     commandId: command.id,
-    title: command.title,
     accelerator: chord ? toElectronAccelerator(chord) : null,
   };
 });
@@ -56,9 +54,8 @@ function copyInstallationId(): void {
 }
 
 export function setupApplicationMenu(
-  snapshot: readonly MenuKeybindingSnapshotEntry[] = currentKeybindings
+  snapshot: readonly MenuKeybindingSnapshotEntry[] = defaultKeybindings
 ): void {
-  currentKeybindings = snapshot;
   const isMac = process.platform === 'darwin';
   const acceleratorFor = (commandId: string) =>
     snapshot.find((entry) => entry.commandId === commandId)?.accelerator ?? undefined;
@@ -236,10 +233,4 @@ export function setupApplicationMenu(
 
   const menu = Menu.buildFromTemplate(template);
   Menu.setApplicationMenu(menu);
-}
-
-export function setApplicationMenuKeybindings(
-  snapshot: readonly MenuKeybindingSnapshotEntry[]
-): void {
-  setupApplicationMenu(snapshot);
 }

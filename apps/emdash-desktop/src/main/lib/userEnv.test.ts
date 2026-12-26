@@ -1,7 +1,4 @@
 import { EventEmitter } from 'node:events';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const spawnMock = vi.fn();
@@ -10,12 +7,9 @@ vi.mock('node:child_process', () => ({
   spawn: spawnMock,
 }));
 
-const {
-  ensureUserBinDirsInPath,
-  ensureWindowsNpmGlobalBinInPath,
-  getUserShellEnv,
-  refreshUserEnv,
-} = await import('./userEnv');
+const { refreshUserEnv, userShellEnvManager } = await import('./userEnv');
+
+const { ensureWindowsNpmGlobalBinInPath } = await import('@emdash/core/services/shell-env/node');
 
 const originalPath = process.env.PATH;
 
@@ -54,28 +48,6 @@ afterEach(() => {
   process.env.PATH = originalPath;
 });
 
-describe('ensureUserBinDirsInPath', () => {
-  it('prepends existing user bin directories to process PATH', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'emdash-user-bin-'));
-    process.env.PATH = '/usr/bin';
-
-    const added = ensureUserBinDirsInPath([dir]);
-
-    expect(added).toEqual([dir]);
-    expect(process.env.PATH?.split(path.delimiter).slice(0, 2)).toEqual([dir, '/usr/bin']);
-  });
-
-  it('does not duplicate existing path entries', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'emdash-user-bin-'));
-    process.env.PATH = [dir, '/usr/bin'].join(path.delimiter);
-
-    const added = ensureUserBinDirsInPath([dir]);
-
-    expect(added).toEqual([]);
-    expect(process.env.PATH).toBe([dir, '/usr/bin'].join(path.delimiter));
-  });
-});
-
 describe('ensureWindowsNpmGlobalBinInPath', () => {
   it('uses APPDATA case-insensitively when prepending npm global bin', () => {
     const env: NodeJS.ProcessEnv = {
@@ -107,9 +79,9 @@ describe('refreshUserEnv (runtime env boundary)', () => {
       expect(probeOptions?.env?.NODE_ENV).toBeUndefined();
       expect(process.env.ELECTRON_RUN_AS_NODE).toBe('1');
       expect(process.env.NODE_ENV).toBe('production');
-      expect(getUserShellEnv()).toMatchObject({ USER_VALUE: 'kept' });
-      expect(getUserShellEnv().ELECTRON_RUN_AS_NODE).toBeUndefined();
-      expect(getUserShellEnv().NODE_ENV).toBeUndefined();
+      expect(userShellEnvManager.getUserShellEnv()).toMatchObject({ USER_VALUE: 'kept' });
+      expect(userShellEnvManager.getUserShellEnv().ELECTRON_RUN_AS_NODE).toBeUndefined();
+      expect(userShellEnvManager.getUserShellEnv().NODE_ENV).toBeUndefined();
     } finally {
       if (previousElectronRunAsNode === undefined) delete process.env.ELECTRON_RUN_AS_NODE;
       else process.env.ELECTRON_RUN_AS_NODE = previousElectronRunAsNode;

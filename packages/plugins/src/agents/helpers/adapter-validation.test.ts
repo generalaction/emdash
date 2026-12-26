@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -73,7 +73,6 @@ describe('adapter bundle validation', () => {
     ];
 
     try {
-      await mkdir(root, { recursive: true });
       await writeFile(join(root, 'ok.mjs'), "import fs from 'node:fs';", 'utf8');
       await expect(validateAdapterBundleAssets({ adapterDirectory: root, assets })).rejects.toThrow(
         /missing\.cjs is missing or unreadable/

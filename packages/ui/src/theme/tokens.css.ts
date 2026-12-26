@@ -1,9 +1,7 @@
 /**
  * tokens.css.ts — Non-color design tokens in Vanilla Extract.
  *
- * Replaces the :root { --font-*, --text-*, --font-weight-*, --animate-* }
- * blocks that were hand-maintained in theme.base.css. Static values are emitted
- * into dist/style.css via the VE build pipeline.
+ * Static values are emitted into dist/style.css via the VE build pipeline.
  *
  * Spacing and radius tokens are reference-only here; their values are generated
  * by @emdash/theme into the default density vars and .density-* classes.
@@ -13,9 +11,8 @@
  * The sprinkles fontSize / fontWeight / fontFamily / borderRadius / spacing
  * properties use these refs.
  *
- * Also emits composite typography role vars (--type-*) which are derived from
- * the primitive tokens; these remain as plain strings since they chain one var
- * into another and cannot be represented in the VE typed-vars map.
+ * Also emits composite typography role vars (--em-type-*) derived from the
+ * primitive tokens.
  */
 
 import { nsName } from '@emdash/theme';
@@ -78,17 +75,9 @@ export const tokenVars = createGlobalThemeContract(
     space8: 'space-8',
     space10: 'space-10',
     space12: 'space-12',
-
-    // Named animation shorthands
-    animateAccordionDown: 'animate-accordion-down',
-    animateAccordionUp: 'animate-accordion-up',
-    animatePanelBlurIn: 'animate-panel-blur-in',
-    animatePanelBlurOut: 'animate-panel-blur-out',
   },
   (name) => nsName(name ?? '')
 );
-
-export type TokenVars = typeof tokenVars;
 
 // ── Assign static values at :root ─────────────────────────────────────────────
 
@@ -120,31 +109,20 @@ globalStyle(':root', {
     [tokenVars.textXlLineHeight]: '1.4',
     [tokenVars.text2xl]: '24px',
     [tokenVars.text2xlLineHeight]: '1.3',
-
-    // Named animation shorthands
-    [tokenVars.animateAccordionDown]: 'accordion-down 0.2s ease-out',
-    [tokenVars.animateAccordionUp]: 'accordion-up 0.2s ease-out',
-    [tokenVars.animatePanelBlurIn]: 'panel-blur-in 220ms cubic-bezier(0.22, 1, 0.36, 1)',
-    [tokenVars.animatePanelBlurOut]: 'panel-blur-out 140ms ease-in',
   },
 });
 
 // ── Composite typography role vars ────────────────────────────────────────────
 //
-// These chain var→var so they can't go in the typed contract (VE only accepts
-// static strings in the `vars` map). They keep the same --type-* names for
-// backward compatibility with typography.css.
+// Plain --em-type-* names, outside the typed contract:
+// typography.variants.css.ts reads them by name with no type check, so a rename
+// must update that file too.
 
 globalStyle(':root', {
   [nsName('type-body-font-family')]: tokenVars.fontSans,
   [nsName('type-body-font-size')]: tokenVars.textBase,
   [nsName('type-body-font-weight')]: tokenVars.fontWeightNormal,
   [nsName('type-body-line-height')]: '20px',
-
-  [nsName('type-body-bold-font-family')]: tokenVars.fontSans,
-  [nsName('type-body-bold-font-size')]: tokenVars.textBase,
-  [nsName('type-body-bold-font-weight')]: tokenVars.fontWeightSemibold,
-  [nsName('type-body-bold-line-height')]: '20px',
 
   [nsName('type-body-italic-font-family')]: tokenVars.fontSans,
   [nsName('type-body-italic-font-size')]: tokenVars.textBase,

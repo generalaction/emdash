@@ -105,19 +105,6 @@ describe('conversation-config v1 schema', () => {
     expect(conversationConfig.parseJson(conversationConfig.serialize(parsed.data))).toEqual(value);
   });
 
-  it('returns invalid for non-object input', () => {
-    expect(conversationConfig.safeParse('not-json')).toMatchObject({ status: 'invalid' });
-    expect(conversationConfig.safeParse(null)).toMatchObject({ status: 'invalid' });
-  });
-
-  it('parseJson returns null for invalid JSON', () => {
-    expect(conversationConfig.parseJson('not-json')).toBeNull();
-  });
-
-  it('parseJson returns null for null input', () => {
-    expect(conversationConfig.parseJson(null)).toBeNull();
-  });
-
   it('parses and round-trips model field on v0 input (upgraded to v1)', () => {
     const result = conversationConfig.safeParse({ model: 'claude-sonnet-5' });
     expect(result.status).toBe('ok');

@@ -2,7 +2,6 @@ import { TimeoutError } from '@emdash/shared/scheduling';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  appOn: vi.fn(),
   initializeFileLogger: vi.fn(),
   showRecoveryWindow: vi.fn(),
   showErrorBox: vi.fn(),
@@ -10,7 +9,6 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('electron', () => ({
   app: {
-    on: mocks.appOn,
     whenReady: vi.fn(async () => {}),
   },
   dialog: {
@@ -33,19 +31,12 @@ beforeEach(() => {
   mocks.initializeFileLogger.mockReset();
   mocks.showRecoveryWindow.mockReset().mockResolvedValue(undefined);
   mocks.showErrorBox.mockReset();
-  mocks.appOn.mockReset();
 });
 
-// NOTE: `safeModeQuitHandlerRegistered` is module-level state that persists
-// across tests. The first test runs when the flag is still false; subsequent
-// tests run with it already true. Tests are ordered accordingly.
-
-it('initializes the file logger, registers the quit handler, and opens the recovery window', async () => {
+it('initializes the file logger and opens the recovery window', async () => {
   await enterSafeMode(new Error('database unavailable'));
 
   expect(mocks.initializeFileLogger).toHaveBeenCalledOnce();
-  // Quit handler is registered once on the first call.
-  expect(mocks.appOn).toHaveBeenCalledOnce();
   expect(mocks.showRecoveryWindow).toHaveBeenCalledWith({
     errorMessage: 'database unavailable',
     timedOut: false,
@@ -70,15 +61,6 @@ it('shows a native error dialog if the recovery window itself fails to open', as
     'Something went wrong',
     expect.stringContaining('boot failed')
   );
-});
-
-it('does not re-register the quit handler on subsequent calls', async () => {
-  // By the time this test runs, the first test has already set the module-level
-  // safeModeQuitHandlerRegistered flag to true. Calling enterSafeMode again
-  // should NOT call app.on a second time.
-  await enterSafeMode(new Error('second call'));
-
-  expect(mocks.appOn).not.toHaveBeenCalled();
 });
 
 it('redacts the error shown in the recovery window', async () => {

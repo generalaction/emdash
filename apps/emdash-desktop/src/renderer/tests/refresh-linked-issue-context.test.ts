@@ -34,44 +34,6 @@ describe('refreshLinkedIssueContext', () => {
     expect(mocks.getIssueContext).not.toHaveBeenCalled();
   });
 
-  it('refreshes context for any provider', async () => {
-    const issue = makeIssue({ provider: 'github', identifier: '#42' });
-    const refreshedIssue = makeIssue({
-      provider: 'github',
-      identifier: '#42',
-      context: 'GitHub issue activity',
-    });
-    mocks.getIssueContext.mockResolvedValue({ success: true, data: refreshedIssue });
-
-    await expect(refreshLinkedIssueContext(issue, 'project-1')).resolves.toBe(refreshedIssue);
-    expect(mocks.getIssueContext).toHaveBeenCalledWith({
-      provider: 'github',
-      options: {
-        identifier: '#42',
-        projectId: 'project-1',
-        accountId: undefined,
-        issueUrl: issue.url,
-      },
-    });
-  });
-
-  it('returns refreshed Linear issue context', async () => {
-    const issue = makeIssue();
-    const refreshedIssue = makeIssue({ context: 'Linear issue activity' });
-    mocks.getIssueContext.mockResolvedValue({ success: true, data: refreshedIssue });
-
-    await expect(refreshLinkedIssueContext(issue, 'project-1')).resolves.toBe(refreshedIssue);
-    expect(mocks.getIssueContext).toHaveBeenCalledWith({
-      provider: 'linear',
-      options: {
-        identifier: 'ENG-1201',
-        projectId: 'project-1',
-        accountId: undefined,
-        issueUrl: issue.url,
-      },
-    });
-  });
-
   it('falls back to the original issue when refresh fails', async () => {
     const issue = makeIssue();
     mocks.getIssueContext.mockResolvedValue({

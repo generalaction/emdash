@@ -115,15 +115,6 @@ vi.mock('@core/features/repository/api/browser/use-repository-owner-select', () 
     handleOwnerChange: vi.fn(),
   }),
 }));
-vi.mock('@core/features/github/api/browser/useGithubRepositoryOwners', () => ({
-  useGitHubRepositoryOwnerSelect: () => ({
-    owners: [{ value: 'acme', label: 'acme' }],
-    owner: { value: 'acme', label: 'acme' },
-    isLoading: false,
-    errorMessage: null,
-    handleOwnerChange: vi.fn(),
-  }),
-}));
 vi.mock('@core/features/source-control/contributions/browser/project-branch-selector', () => ({
   ProjectBranchSelector: () => null,
 }));
@@ -160,10 +151,6 @@ describe('project account persistence in GitHub actions', () => {
       success: false,
       error: 'Repository fixture stopped',
     });
-    mocks.createGitlabRepository.mockResolvedValue({
-      success: false,
-      error: 'Repository fixture stopped',
-    });
     repository.addRemote.mockResolvedValue({ success: true });
     repository.removeRemote.mockResolvedValue({ success: true });
     repository.fetchRemote.mockResolvedValue({ success: true });
@@ -172,7 +159,6 @@ describe('project account persistence in GitHub actions', () => {
       complete: vi.fn(),
       dismiss: vi.fn(),
       setCloseGuard: vi.fn(),
-      hasActiveCloseGuard: false,
       isClosing: () => false,
     };
     host = document.createElement('div');
@@ -454,7 +440,6 @@ describe('project account persistence in GitHub actions', () => {
     await act(async () => button('Done').click());
     expect(controller.complete).toHaveBeenCalledOnce();
     expect(repository.addRemote).toHaveBeenCalledOnce();
-    expect(document.body.textContent).not.toContain('already exists');
   });
 
   it('creates a GitLab remote with the selected account and nested group', async () => {

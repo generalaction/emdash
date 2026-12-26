@@ -1,15 +1,11 @@
 import { err, ok, type Result } from '@emdash/shared';
 import { Client } from '@notionhq/client';
+import type { VerifiedConnection } from '../../capabilities/auth';
 import { parseCredentials } from '../../helpers/credentials';
 import type { IntegrationCredentials } from '../../host';
 import type { IntegrationError } from '../../types';
 import { toNotionIntegrationError } from './error';
-import {
-  type NotionClient,
-  type NotionCredentials,
-  notionCredentialsSchema,
-  type NotionVerifiedConnection,
-} from './types';
+import { type NotionClient, type NotionCredentials, notionCredentialsSchema } from './types';
 
 export function readNotionCredentials(
   credentials: IntegrationCredentials
@@ -23,7 +19,7 @@ export function createNotionClient(credentials: NotionCredentials): NotionClient
 
 export async function verifyNotionCredentials(
   rawCredentials: IntegrationCredentials
-): Promise<Result<NotionVerifiedConnection, IntegrationError>> {
+): Promise<Result<VerifiedConnection<NotionCredentials>, IntegrationError>> {
   const credentials = readNotionCredentials(rawCredentials);
   if (!credentials.success) return err(credentials.error);
 

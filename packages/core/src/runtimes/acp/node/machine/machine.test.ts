@@ -431,13 +431,13 @@ describe('SessionMachine wrapper', () => {
   it('derives affordances from control state', () => {
     const machine = new SessionMachine(CONV_ID);
     machine.apply({ type: 'SessionReady' });
-    expect(machine.canSubmit).toBe(true);
-    expect(machine.canCancel).toBe(false);
+    expect(machine.sessionState().canSubmit).toBe(true);
+    expect(machine.sessionState().canCancel).toBe(false);
 
     const result = machine.dispatch({ type: 'Prompt', prompt });
     expect(isOk(result)).toBe(true);
-    expect(machine.canSubmit).toBe(false);
-    expect(machine.canCancel).toBe(true);
+    expect(machine.sessionState().canSubmit).toBe(false);
+    expect(machine.sessionState().canCancel).toBe(true);
     expect(machine.sessionState().activeTurnId).toBe('conv-test:turn:0');
   });
 

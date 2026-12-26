@@ -9,8 +9,8 @@ import { isGitHubAccountSummary } from '@core/primitives/github/api';
 import { resolveProviderAccount } from '@core/primitives/project-settings/api';
 import { providerAccountHostMatching } from '@core/primitives/project-settings/api/resolve-provider-account';
 import type { ProviderAccountSummary } from '@core/primitives/provider-accounts/api';
+import { GitHubApiAuthErrorException } from './github-api-auth-error';
 import { githubApiAccountNotFound, githubApiAuthRequired } from './github-api-auth-errors';
-import { GitHubApiAuthErrorException } from './octokit-provider';
 
 export type GitHubRepositoryAccountContext = { accountId?: string };
 

@@ -3,13 +3,6 @@
  *
  * Renders a bordered, rounded card with a sticky collapsible header and an
  * arbitrary body slot. Used by plan and execute rows.
- *
- * Key behaviour:
- *   - Resolves `ctx.clipHeight?.() ?? height` as the root element's height so
- *     the bottom border and rounded corners remain visible throughout the
- *     collapse/expand tween (they track the animated edge, not the full height).
- *   - Wires `data-collapse-id`, `aria-expanded`, shimmer, and chevron in one
- *     place so card rows do not re-implement them.
  */
 
 import type { RenderCtx } from '@core/define';
@@ -48,15 +41,11 @@ export type CollapsibleCardProps = {
   icon: JSX.Element;
   /** Header label content (left side of the header). */
   header: JSX.Element;
-  /** Optional right-aligned content beside the error icon. */
-  headerRight?: JSX.Element;
   /** Card body — rendered below the header inside the clipped shell. */
   children: JSX.Element;
 };
 
 export function CollapsibleCard(props: CollapsibleCardProps) {
-  // Single source of truth for the bottom-border fix: during a tween, prefer
-  // the animated content height so the bordered shell tracks the moving edge.
   const cardH = clipTrackedHeight(props.ctx, () => props.height);
 
   return (
@@ -75,7 +64,6 @@ export function CollapsibleCard(props: CollapsibleCardProps) {
         error={props.error}
         errorTitle={props.errorTitle}
         awaitingPermission={props.awaitingPermission}
-        right={props.headerRight}
       />
       {props.children}
     </div>

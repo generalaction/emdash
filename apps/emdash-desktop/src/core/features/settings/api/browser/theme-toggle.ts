@@ -1,7 +1,6 @@
 import { err, ok, type Result } from '@emdash/shared';
 import {
   fetchAppSettingsMeta,
-  getAllAppSettingsFromCache,
   getAppSettingsMetaFromCache,
   invalidateAppSettingsKey,
   restoreAppSettingsCache,
@@ -32,14 +31,13 @@ export async function toggleAppTheme(): Promise<Result<NonNullable<Theme>, Toggl
     : 'emlight';
   const next = getNextTheme(theme, systemTheme);
   const previousMeta = getAppSettingsMetaFromCache('theme');
-  const previousAll = getAllAppSettingsFromCache();
 
   setAppSettingsValueInCache('theme', next);
 
   try {
     await updateAppSettingsRequest('theme', next);
   } catch (error) {
-    restoreAppSettingsCache('theme', previousMeta, previousAll);
+    restoreAppSettingsCache('theme', previousMeta);
     return err({
       message: errorMessage(error),
     });

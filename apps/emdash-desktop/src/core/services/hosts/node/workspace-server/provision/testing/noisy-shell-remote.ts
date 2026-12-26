@@ -33,7 +33,6 @@ export async function createNoisyShellRemote(options: {
   home: string;
   before?: string;
   after?: string;
-  pointerVersion?: string;
   protocolVersion: string;
 }) {
   await mkdir(options.dir, { recursive: true });
@@ -47,7 +46,7 @@ export async function createNoisyShellRemote(options: {
     HOME: options.home,
     PATH: `${bin}:${process.env['PATH'] ?? '/usr/bin:/bin'}`,
     FAKE_LOG: log,
-    FAKE_POINTER_VERSION: options.pointerVersion ?? '1.2.3',
+    FAKE_POINTER_VERSION: '1.2.3',
     FAKE_PROTOCOL: options.protocolVersion,
     NOISE_BEFORE: options.before ?? '',
     NOISE_AFTER: options.after ?? '',
@@ -70,11 +69,7 @@ export async function createNoisyShellRemote(options: {
         );
       }),
   };
-  const read = (file: string) =>
-    readFile(file, 'utf8').then(
-      (text) => text,
-      () => ''
-    );
+  const read = (file: string) => readFile(file, 'utf8').catch(() => '');
   return {
     proxy,
     /** Every command line sent, as the remote shell received it. */

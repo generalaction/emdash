@@ -26,7 +26,7 @@ export const sourceControlTaskStoreContributions: readonly ScopedStoreContributi
   [
     contributeScopedStore({
       token: draftCommentsStoreToken,
-      create: ({ taskId }) => new DraftCommentsStore(taskId),
+      create: () => new DraftCommentsStore(),
       dispose: (store) => store.dispose(),
     }),
   ];

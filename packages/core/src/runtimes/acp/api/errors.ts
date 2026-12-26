@@ -200,17 +200,3 @@ export const acpSetOptionErrorSchema = z.discriminatedUnion('type', [
 ]);
 export const acpExportTranscriptErrorSchema = conversationNotFoundErrorSchema;
 export const acpExportRawLogErrorSchema = conversationNotFoundErrorSchema;
-export const acpRuntimeErrorSchema = z.discriminatedUnion('type', [
-  providerUnsupportedErrorSchema,
-  conversationNotFoundErrorSchema,
-  invalidStateErrorSchema,
-  sessionNotFoundErrorSchema,
-  spawnFailedErrorSchema,
-  initializeFailedErrorSchema,
-  newSessionFailedErrorSchema,
-  authRequiredErrorSchema,
-  promptFailedErrorSchema,
-  cancelFailedErrorSchema,
-  setConfigFailedErrorSchema,
-  intentPersistenceFailedErrorSchema,
-]);

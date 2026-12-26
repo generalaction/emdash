@@ -1,6 +1,6 @@
 import { Button, Dialog, Input } from '@emdash/ui/react/primitives';
 import { ExternalLink, KeyRound } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import type { IntegrationProviderDescriptor } from '@core/features/integrations/api/contract';
 import { IntegrationAuthMethodPicker } from '@core/features/integrations/contributions/browser/integration-auth-method-picker';
 import { useIntegrationsContext } from '@core/features/integrations/contributions/browser/integrations-provider';
@@ -11,15 +11,12 @@ import {
 import { useModalController } from '@core/manifests/browser/modal-api';
 import { defineModal } from '@core/primitives/modals/react';
 import { SetupFormShell } from './SetupFormShell';
-import type { SetupIntegrationType } from './types';
 
-type IntegrationSetupModalArgs = {
-  integration: SetupIntegrationType;
+type Props = {
+  integration: string;
   accountId?: string;
   displayName?: string;
 };
-
-type Props = IntegrationSetupModalArgs;
 
 export function IntegrationSetupModal({ integration, accountId, displayName }: Props) {
   const { complete, dismiss } = useModalController('integrationSetupModal');
@@ -84,7 +81,7 @@ export function IntegrationSetupForm({
   onSuccess,
   onClose,
 }: {
-  integration: SetupIntegrationType;
+  integration: string;
   metadata: IntegrationProviderDescriptor;
   accountId?: string;
   displayName?: string;
@@ -104,13 +101,10 @@ export function IntegrationSetupForm({
     Object.fromEntries((method?.fields ?? []).map((field) => [field.id, field.defaultValue ?? '']))
   );
 
-  const canSubmit = useMemo(
-    () =>
-      !!method &&
-      (!needsAccountName || !!accountName.trim()) &&
-      method.fields.every((field) => !field.required || values[field.id]?.trim()),
-    [method, values, needsAccountName, accountName]
-  );
+  const canSubmit =
+    !!method &&
+    (!needsAccountName || !!accountName.trim()) &&
+    method.fields.every((field) => !field.required || values[field.id]?.trim());
 
   const updateField = (id: string, value: string) => {
     setValues((current) => ({ ...current, [id]: value }));

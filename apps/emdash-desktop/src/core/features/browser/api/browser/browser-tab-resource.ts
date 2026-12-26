@@ -1,5 +1,4 @@
 import { reaction } from 'mobx';
-import { browserDiagnosticsStore } from '@core/features/browser/api/browser/browser-diagnostics-store';
 import { browserSessionStore } from '@core/features/browser/api/browser/browser-session-store';
 import { getAppSettingValueSnapshot } from '@core/features/settings/api/browser/app-settings-client';
 import type { BrowserSessionSnapshot } from '@core/primitives/browser/api';
@@ -15,13 +14,13 @@ import { getBrowserClient } from './client';
  * Domain resource for a single open browser tab.
  *
  * On construction, restores the browser session if needed (from snapshot).
- * On dispose, clears diagnostics, removes the session, and unregisters from RPC.
+ * On dispose, removes the session and unregisters from RPC.
  *
  * Subscribes to the open-in-new-tab event and opens a sibling browser tab via
  * handle.open('browser', { initialUrl }).
  *
  * Maintains a MobX reaction to keep entry.state.session current so that
- * snapshots always reflect the live URL/title — no `getSerializablePayload` needed.
+ * snapshots always reflect the live URL/title.
  */
 export class BrowserTabResource implements TabResource {
   readonly browserId: string;
@@ -42,11 +41,8 @@ export class BrowserTabResource implements TabResource {
       );
     }
 
-    // Subscribe to open-in-new-tab requests for this browser.
     void this._subscribeOpenInNewTab(handle);
 
-    // Keep entry.state.session in sync with the live session store so that
-    // snapshots captured from entry.state always reflect the current URL/title.
     this._disposeSessionSync = reaction(
       () => browserSessionStore.getSession(this.browserId),
       (liveSession) => {
@@ -62,7 +58,6 @@ export class BrowserTabResource implements TabResource {
     this._disposed = true;
     this._unsubscribeOpenInNewTab();
     this._disposeSessionSync();
-    browserDiagnosticsStore.clearBrowser(this.browserId);
     browserSessionStore.removeSession(this.browserId);
     void getBrowserClient().then((client) =>
       client.unregisterSession({ browserId: this.browserId })

@@ -23,7 +23,6 @@ import type {
   RenameTaskError,
   RenameTaskSuccess,
   Task,
-  TaskLifecycleStatus,
   WorkspaceLifecycleStepInfo,
   WorkspaceObservedPrFacts,
 } from '@core/primitives/tasks/api';
@@ -33,7 +32,6 @@ export type TaskStoreMutations = {
     task: RegisteredTaskData,
     name: string
   ): Promise<Result<RenameTaskSuccess, RenameTaskError>>;
-  updateStatus(task: RegisteredTaskData, status: TaskLifecycleStatus): Promise<void>;
   setPinned(task: RegisteredTaskData, isPinned: boolean): Promise<void>;
   updateLinkedIssue(task: RegisteredTaskData, issue?: LinkedIssue): Promise<void>;
   convertAutomationTask(task: RegisteredTaskData): Promise<void>;
@@ -168,10 +166,7 @@ export class TaskStore implements TaskState {
     workspaceId: string,
     sshConnectionId?: string
   ): void {
-    this.data = { ...withoutPullRequests(data), workspaceId };
-    this.workspaceId = workspaceId;
-    this.workspacePath = path;
-    this.workspaceSshConnectionId = sshConnectionId;
+    this.refreshWorkspaceBinding(data, path, workspaceId, sshConnectionId);
     this.state = 'provisioned';
     this.phase = null;
     this.errorMessage = undefined;
@@ -208,23 +203,7 @@ export class TaskStore implements TaskState {
   ): void {
     this.stores?.dispose();
     this.stores = undefined;
-    this.workspaceId = null;
-    this.workspacePath = null;
-    this.workspaceSshConnectionId = undefined;
-    this.data = withoutPullRequests(data);
-    this.state = 'unprovisioned';
-    this.phase = phase;
-    this.errorMessage = undefined;
-  }
-
-  transitionToUnregistered(data: UnregisteredTaskData): void {
-    this.workspaceId = null;
-    this.workspacePath = null;
-    this.workspaceSshConnectionId = undefined;
-    this.data = data;
-    this.state = 'unregistered';
-    this.phase = 'creating';
-    this.errorMessage = undefined;
+    this.transitionToUnprovisioned(data, phase);
   }
 
   activate(): void {
@@ -254,19 +233,7 @@ export class TaskStore implements TaskState {
     }
   }
 
-  async updateStatus(status: TaskLifecycleStatus): Promise<void> {
-    const task = registeredTaskData(this);
-    if (!task) return;
-    try {
-      await this.mutations.updateStatus(task, status);
-    } catch (e) {
-      log.error(e);
-      throw e;
-    }
-  }
-
   async setPinned(isPinned: boolean): Promise<void> {
-    if (this.state === 'unregistered') return;
     const task = registeredTaskData(this);
     if (!task) return;
     try {
@@ -278,7 +245,6 @@ export class TaskStore implements TaskState {
   }
 
   async updateLinkedIssue(issue?: LinkedIssue): Promise<void> {
-    if (this.state === 'unregistered') return;
     const task = registeredTaskData(this);
     if (!task) return;
     try {
@@ -290,7 +256,6 @@ export class TaskStore implements TaskState {
   }
 
   async convertAutomationTask(): Promise<void> {
-    if (this.state === 'unregistered') return;
     const task = registeredTaskData(this);
     if (!task || task.type !== 'automation-run') return;
     try {
@@ -338,9 +303,6 @@ const unavailableProjectStores: ScopedStoreLookup = {
 
 const unavailableMutations: TaskStoreMutations = {
   rename: async (task) => err({ type: 'task-not-found', taskId: task.id }),
-  updateStatus: async () => {
-    throw new Error('Task mutations are unavailable');
-  },
   setPinned: async () => {
     throw new Error('Task mutations are unavailable');
   },

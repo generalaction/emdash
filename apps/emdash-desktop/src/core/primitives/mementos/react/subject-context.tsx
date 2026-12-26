@@ -74,12 +74,6 @@ export function useMementoClient(): MementoClient {
   return client;
 }
 
-export function useSubject<TKind extends string>(
-  definition: SubjectDef<TKind, z.ZodType>
-): Subject<TKind> {
-  return useSubjectSpace(definition).subject;
-}
-
 export function useSubjectSpace<TKind extends string>(
   definition?: SubjectDef<TKind, z.ZodType>
 ): SubjectSpace<TKind> {

@@ -126,7 +126,6 @@ describe('workspace resource reader properties', () => {
         host.realPaths.set('/ws/link.css', realTarget);
         const reader = createWorkspaceResourceReader('/ws', undefined);
         const inside = startsWith(targetSegments, rootSegments);
-        await expect(reader.readText('/ws/link.css')).resolves.toBe(inside ? 'CONTENT' : null);
         await expect(reader.readTextResource('/ws/link.css')).resolves.toEqual(
           inside ? { kind: 'loaded', content: 'CONTENT', totalSize: 7 } : { kind: 'unavailable' }
         );

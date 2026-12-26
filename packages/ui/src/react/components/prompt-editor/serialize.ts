@@ -2,8 +2,8 @@
  * Serialize a TipTap/ProseMirror document to plain text.
  *
  * Rules:
- *  - `mention` node   → `@[name](target)` for file mentions (angle-bracket
- *     dest for paths with spaces); `@label` for other kinds.
+ *  - `mention` node   → `@[name](target)` for file and issue mentions (angle-bracket
+ *     dest for targets with spaces or parentheses); `@label` for other kinds.
  *  - `slashCommand` node → `/${node.attrs.name ?? node.attrs.id}`
  *  - `hardBreak` node → `\n`
  *  - paragraph boundary → `\n` between paragraphs (but NOT trailing)
@@ -38,8 +38,8 @@ export function serializeMentionLabel(
 
 /**
  * Serialize a single ProseMirror node to its plain-text representation.
- * Exported so that `clipboardTextSerializer` (and other callers) can reuse it
- * without going through `serializeDoc`, which expects a full document root.
+ * Exported so the mention and slash-command extensions render the same text that
+ * `serializeDoc` writes.
  */
 export function serializeNode(node: Node): string {
   if (node.type.name === 'mention') {
@@ -72,19 +72,18 @@ export function serializeNode(node: Node): string {
 }
 
 /**
- * Serialize the whole editor document to a plain-text string.
+ * Serialize the whole editor document, or the content of a slice, to a plain-text string.
  * Paragraphs are joined by a single newline. Trailing newlines are trimmed
  * unless `trimTrailing` is false, which offsets into the text need.
  */
-export function serializeDoc(doc: Node, { trimTrailing = true } = {}): string {
+export function serializeDoc(
+  doc: { forEach(f: (block: Node) => void): void },
+  { trimTrailing = true } = {}
+): string {
   const paragraphs: string[] = [];
 
   doc.forEach((block) => {
-    const parts: string[] = [];
-    block.forEach((child) => {
-      parts.push(serializeNode(child));
-    });
-    paragraphs.push(parts.join(''));
+    paragraphs.push(serializeNode(block));
   });
 
   const text = paragraphs.join('\n');

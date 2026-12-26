@@ -18,16 +18,11 @@ export class SortSlice<T, K extends string> {
       dir: observable,
       setKey: action,
       toggleDir: action,
-      setDir: action,
     });
   }
 
   setKey(k: K): void {
     this.key = k;
-  }
-
-  setDir(d: 'asc' | 'desc'): void {
-    this.dir = d;
   }
 
   toggleDir(): void {

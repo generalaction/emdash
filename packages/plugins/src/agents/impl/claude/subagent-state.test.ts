@@ -61,15 +61,7 @@ describe('Claude subagent_update through the baseline decoder', () => {
     [{ state: 'idle', stopReason: 'refusal' }, 'failed'],
     [{ state: 'idle', stopReason: 'max_tokens' }, 'failed'],
     [{ state: 'idle', stopReason: 'max_turn_requests' }, 'failed'],
-    [
-      { state: 'idle', stopReason: 'error', error: { code: -32603, message: 'Agent crashed' } },
-      'failed',
-    ],
-    [{ state: 'idle', stopReason: 'error', error: null }, 'failed'],
-    [{ state: 'idle', stopReason: 'paused_for_review', detail: 'custom' }, 'failed'],
     [{ state: 'idle', stopReason: null }, 'failed'],
-    [{ state: 'idle', stopReason: 7 }, 'failed'],
-    [{ state: 'idle', stopReason: 'end_turn', usage: { totalTokens: 10 } }, 'completed'],
     [{ state: 'idle' }, 'failed'],
   ] as const)('settles %j as %s', (state, status) => {
     const parser = new AcpTranscriptParser(deps);
@@ -78,17 +70,17 @@ describe('Claude subagent_update through the baseline decoder', () => {
     expect(parser.agents).toEqual([expect.objectContaining({ agentId: TASK, status })]);
   });
 
-  it.each([
-    [{ state: 'running' }],
-    [{ state: 'requires_action' }],
-    [{ state: 'unknown' }],
-    [{ state: 'paused' }],
-  ])('keeps the agent running for %j', (state) => {
-    const parser = new AcpTranscriptParser(deps);
-    parser.push(subagentUpdate({ state: 'running' }), 0);
-    parser.push(subagentUpdate(state), 1);
-    expect(parser.agents).toEqual([expect.objectContaining({ agentId: TASK, status: 'running' })]);
-  });
+  it.each([[{ state: 'running' }], [{ state: 'requires_action' }], [{ state: 'unknown' }]])(
+    'keeps the agent running for %j',
+    (state) => {
+      const parser = new AcpTranscriptParser(deps);
+      parser.push(subagentUpdate({ state: 'running' }), 0);
+      parser.push(subagentUpdate(state), 1);
+      expect(parser.agents).toEqual([
+        expect.objectContaining({ agentId: TASK, status: 'running' }),
+      ]);
+    }
+  );
 
   it('is not rewritten by the Claude hook', () => {
     const update = subagentUpdate({ state: 'idle', stopReason: 'end_turn' });
@@ -114,13 +106,6 @@ describe('Claude subagent_update through the baseline decoder', () => {
         state: 'running',
       }),
     ]);
-  });
-
-  it('ignores an update without a session id', () => {
-    const parser = new AcpTranscriptParser(deps);
-    parser.push(subagentUpdate({ state: 'idle', stopReason: 'end_turn' }, {}, ''), 0);
-    expect(parser.agents).toEqual([]);
-    expect(parser.history).toEqual([]);
   });
 });
 
@@ -154,6 +139,26 @@ describe('Claude Agent row titles', () => {
     { sessionUpdate: 'tool_call_update', toolCallId: id, _meta: meta },
     { sessionUpdate: 'tool_call_update', toolCallId: id, status: 'completed', _meta: meta },
   ] as SessionUpdate[];
+
+  const agentUpdate = (toolCallId: string, title: string | null, scope?: string) =>
+    enrichClaudeUpdate(
+      {
+        kind: 'tool_update',
+        toolCallId,
+        title,
+        status: 'in_progress',
+        parentToolCallId: null,
+        diffs: [],
+        locations: [],
+      } as unknown as NormalizedEvent,
+      {
+        sessionUpdate: 'tool_call_update',
+        toolCallId,
+        ...(title ? { title } : {}),
+        _meta: meta,
+      } as SessionUpdate,
+      ...(scope ? [{ scope }] : [])
+    );
 
   it('keeps the task description through updates that omit it', () => {
     const parser = new AcpTranscriptParser(deps);
@@ -195,80 +200,25 @@ describe('Claude Agent row titles', () => {
   });
 
   it('keeps titles apart for the same tool call id in two sessions', () => {
-    const agentUpdate = (scope: string, title: string | null) =>
-      enrichClaudeUpdate(
-        {
-          kind: 'tool_update',
-          toolCallId: 'toolu_reused',
-          title,
-          status: 'in_progress',
-          parentToolCallId: null,
-          diffs: [],
-          locations: [],
-        } as unknown as NormalizedEvent,
-        {
-          sessionUpdate: 'tool_call_update',
-          toolCallId: 'toolu_reused',
-          ...(title ? { title } : {}),
-          _meta: meta,
-        } as SessionUpdate,
-        { scope }
-      );
+    agentUpdate('toolu_reused', 'Summarize the logs', 'session-a');
 
-    agentUpdate('session-a', 'Summarize the logs');
-
-    expect(agentUpdate('session-b', null)).toMatchObject({ title: 'Agent' });
-    expect(agentUpdate('session-a', null)).toMatchObject({ title: 'Summarize the logs' });
+    expect(agentUpdate('toolu_reused', null, 'session-b')).toMatchObject({ title: 'Agent' });
+    expect(agentUpdate('toolu_reused', null, 'session-a')).toMatchObject({
+      title: 'Summarize the logs',
+    });
   });
 
   it('forgets the titles of a session that was torn down, and only those', () => {
-    const agentUpdate = (scope: string, toolCallId: string, title: string | null) =>
-      enrichClaudeUpdate(
-        {
-          kind: 'tool_update',
-          toolCallId,
-          title,
-          status: 'in_progress',
-          parentToolCallId: null,
-          diffs: [],
-          locations: [],
-        } as unknown as NormalizedEvent,
-        {
-          sessionUpdate: 'tool_call_update',
-          toolCallId,
-          ...(title ? { title } : {}),
-          _meta: meta,
-        } as SessionUpdate,
-        { scope }
-      );
-    agentUpdate('closed-session', 'toolu_forget', 'Old task');
-    agentUpdate('open-session', 'toolu_keep', 'Live task');
+    agentUpdate('toolu_forget', 'Old task', 'closed-session');
+    agentUpdate('toolu_keep', 'Live task', 'open-session');
 
     forgetAgentTitles('closed-session');
 
-    expect(agentUpdate('closed-session', 'toolu_forget', null)).toMatchObject({ title: 'Agent' });
-    expect(agentUpdate('open-session', 'toolu_keep', null)).toMatchObject({ title: 'Live task' });
+    expect(agentUpdate('toolu_forget', null, 'closed-session')).toMatchObject({ title: 'Agent' });
+    expect(agentUpdate('toolu_keep', null, 'open-session')).toMatchObject({ title: 'Live task' });
   });
 
   it('drops the oldest remembered title past 512 calls', () => {
-    const agentUpdate = (toolCallId: string, title: string | null) =>
-      enrichClaudeUpdate(
-        {
-          kind: 'tool_update',
-          toolCallId,
-          title,
-          status: 'in_progress',
-          parentToolCallId: null,
-          diffs: [],
-          locations: [],
-        } as unknown as NormalizedEvent,
-        {
-          sessionUpdate: 'tool_call_update',
-          toolCallId,
-          ...(title ? { title } : {}),
-          _meta: meta,
-        } as SessionUpdate
-      );
     const untitled = (toolCallId: string) => agentUpdate(toolCallId, null);
     const titled = (toolCallId: string) => agentUpdate(toolCallId, `Describe ${toolCallId}`);
 

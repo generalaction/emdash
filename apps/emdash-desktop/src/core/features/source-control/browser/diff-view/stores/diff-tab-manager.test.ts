@@ -7,7 +7,7 @@ import { createTabRegistry } from '@core/primitives/workbench-shell/browser/tabs
 import { PaneLayoutStore } from '@core/primitives/workbench-shell/browser/tabs/pane-layout-store';
 import { diffTabProvider } from '../diff-tab-provider';
 import { DiffTabManager } from './diff-tab-manager';
-import type { DiffTabResource } from './diff-tab-resource';
+import { DiffTabResource, type DiffPayload } from './diff-tab-resource';
 
 const tabManager = vi.hoisted(() => ({ current: undefined as unknown }));
 vi.mock('@core/features/source-control/api/browser/stores/source-control-selectors', () => ({
@@ -15,23 +15,17 @@ vi.mock('@core/features/source-control/api/browser/stores/source-control-selecto
   getGitRepositoryStore: () => undefined,
 }));
 
-// ---------------------------------------------------------------------------
-// Minimal fakes — no full store stack required.
-// ---------------------------------------------------------------------------
-
 function makeFakeResource(
   opts: Partial<{
     path: string;
     diffGroup: 'disk' | 'staged' | 'git' | 'pr';
     prNumber: number;
-    tabId: string;
   }> = {}
 ) {
   const resource = {
     path: portablePath(opts.path ?? 'src/foo.ts'),
     diffGroup: opts.diffGroup ?? 'disk',
     prNumber: opts.prNumber,
-    tabId: opts.tabId ?? 'tab-1',
     closeSelf: vi.fn(),
     transition: vi.fn(),
     onActivate: vi.fn(),
@@ -108,10 +102,6 @@ function makeFakePrStore() {
   };
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 describe('DiffTabManager: acquire / release', () => {
   it('tracks resources in the acquired set', () => {
     const manager = new DiffTabManager();
@@ -124,8 +114,8 @@ describe('DiffTabManager: acquire / release', () => {
 
   it('dispose clears all resources', () => {
     const manager = new DiffTabManager();
-    manager.acquire(makeFakeResource({ tabId: 'a' }) as never);
-    manager.acquire(makeFakeResource({ tabId: 'b' }) as never);
+    manager.acquire(makeFakeResource() as never);
+    manager.acquire(makeFakeResource() as never);
     manager.dispose();
     expect(manager['_resources'].size).toBe(0);
   });
@@ -216,8 +206,8 @@ describe('DiffTabManager: staleness reconcile', () => {
     const resource = makeFakeResource({ path: 'src/git.ts', diffGroup: 'git' });
     manager.acquire(resource as never);
 
-    // Empty git lists — git-group should be immune.
-    const session = makeFakeSession([], []);
+    // An unrelated file leaves the list, so the reaction runs; git-group should be immune.
+    const session = makeFakeSession(['src/other.ts'], []);
     manager.bindSession(session as never);
 
     runInAction(() => {
@@ -251,8 +241,8 @@ describe('DiffTabManager: unknown git status', () => {
     'keeps %s tabs when git status becomes unknown',
     (diffGroup) => {
       const manager = new DiffTabManager();
-      const kept = makeFakeResource({ path: 'src/kept.ts', diffGroup, tabId: 'kept' });
-      const reverted = makeFakeResource({ path: 'src/reverted.ts', diffGroup, tabId: 'reverted' });
+      const kept = makeFakeResource({ path: 'src/kept.ts', diffGroup });
+      const reverted = makeFakeResource({ path: 'src/reverted.ts', diffGroup });
       manager.acquire(kept as never);
       manager.acquire(reverted as never);
       const paths = ['src/kept.ts', 'src/reverted.ts'];
@@ -467,39 +457,23 @@ describe('DiffTabManager: PR tab staleness', () => {
 });
 
 describe('DiffTabManager: onActivate -> setActiveFile', () => {
-  it('resource.onActivate() pushes activeFile to the bound diffView', () => {
+  it('resource.onActivate pushes activeFile to the bound diffView', () => {
     const setActiveFile = vi.fn();
     const manager = new DiffTabManager();
-    const resource = makeFakeResource();
+    const resource = new DiffTabResource(
+      {
+        path: portablePath('src/foo.ts'),
+        diffGroup: 'disk',
+        originalRef: commitRef('HEAD'),
+      } satisfies DiffPayload,
+      manager
+    );
+    manager.bindSession(makeFakeSession([], [], setActiveFile) as never);
 
-    // Simulate what DiffTabResource does: store the manager and call in onActivate.
-    const fakeOnActivate = () => {
-      manager.currentDiffView()?.setActiveFile(resource.toActiveFile());
-    };
-
-    manager.acquire(resource as never);
-    const session = makeFakeSession([], [], setActiveFile);
-    manager.bindSession(session as never);
-
-    fakeOnActivate();
+    resource.onActivate();
 
     expect(setActiveFile).toHaveBeenCalledWith(resource.toActiveFile());
-    manager.dispose();
-  });
-
-  it('resource.onActivate() is a no-op when no session is bound', () => {
-    const setActiveFile = vi.fn();
-    const manager = new DiffTabManager();
-    const resource = makeFakeResource();
-
-    const fakeOnActivate = () => {
-      manager.currentDiffView()?.setActiveFile(resource.toActiveFile());
-    };
-
-    manager.acquire(resource as never);
-    fakeOnActivate(); // no session bound yet
-
-    expect(setActiveFile).not.toHaveBeenCalled();
+    resource.dispose();
     manager.dispose();
   });
 });

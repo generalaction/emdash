@@ -8,6 +8,7 @@ import {
   type TimerHandle,
 } from '@emdash/shared/scheduling';
 import { cell, peek, type Cell, type Readable } from '@emdash/wire/state';
+import type { ExclusionMatcher } from '#primitives/exclusion-policy/api';
 import {
   ROOT_RELATIVE_PATH,
   type HostAbsolutePath,
@@ -16,7 +17,6 @@ import {
 import type { PathSearchError } from '#runtimes/file-search/api';
 import type { IWatchService, WatchEvent } from '#services/fs-watch/api';
 import { toExpectedRootOrIndexError } from '../../error-mapping';
-import type { FileSearchExclusions } from '../../exclusions';
 import { hostAbsolutePathFromNative } from '../../native-paths';
 import type { StoredFileSearchRoot } from '../../root/registered-root';
 import { affectedSubtrees } from './affected-subtrees';
@@ -42,7 +42,7 @@ type RootIndexOptions = Readonly<{
   store: PathIndexStore;
   watcher: IWatchService;
   scanner: PathScanner;
-  exclusions: FileSearchExclusions;
+  exclusions: ExclusionMatcher;
   scope: Scope;
   runScan: RunLimited;
   runWatchStart: RunLimited;
@@ -116,12 +116,8 @@ export class RootIndex {
     return this.currentStatus;
   }
 
-  get exclusions(): FileSearchExclusions {
+  get exclusions(): ExclusionMatcher {
     return this.options.exclusions;
-  }
-
-  get watcherHealth(): WatchSupervisorHealth {
-    return this.supervisor.health;
   }
 
   get watcherHealthChanges(): Readable<WatchSupervisorHealth> {

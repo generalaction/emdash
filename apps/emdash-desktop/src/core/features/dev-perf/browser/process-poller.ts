@@ -11,8 +11,6 @@ export type ProcessPollerOptions = {
   fetchSnapshot(): Promise<ProcessSnapshotResult>;
   onSnapshot(snapshot: ProcessSnapshotResult): void;
   intervalMs?: number;
-  setTimer?: typeof setTimeout;
-  clearTimer?: typeof clearTimeout;
 };
 
 /**
@@ -23,8 +21,6 @@ export type ProcessPollerOptions = {
  */
 export function createProcessPoller(options: ProcessPollerOptions): { stop(): void } {
   const intervalMs = options.intervalMs ?? PROCESS_POLL_INTERVAL_MS;
-  const setTimer = options.setTimer ?? setTimeout;
-  const clearTimer = options.clearTimer ?? clearTimeout;
 
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -38,14 +34,14 @@ export function createProcessPoller(options: ProcessPollerOptions): { stop(): vo
     }
     if (stopped) return;
     if (snapshot) options.onSnapshot(snapshot);
-    timer = setTimer(() => void tick(), intervalMs);
+    timer = setTimeout(() => void tick(), intervalMs);
   };
   void tick();
 
   return {
     stop() {
       stopped = true;
-      if (timer !== null) clearTimer(timer);
+      if (timer !== null) clearTimeout(timer);
       timer = null;
     },
   };

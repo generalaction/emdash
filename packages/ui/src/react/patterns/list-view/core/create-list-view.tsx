@@ -4,7 +4,7 @@ import { ItemContextProvider, useItemCtx } from '../context/item-context';
 import { ListViewContextProvider, useListViewCtx } from '../context/list-view-context';
 import { SectionContextProvider, useSectionCtx } from '../context/section-context';
 import { SectionHeader } from '../list-row';
-import { VirtualList, type VirtualListHandle, type VirtualListProps } from '../virtual-list';
+import { VirtualList, type VirtualListProps } from '../virtual-list';
 import { ListViewStore } from './list-view-store';
 import type {
   FilterApi,
@@ -15,8 +15,6 @@ import type {
   ListViewSnapshot,
   ListViewSpec,
   PaginationApi,
-  RenameApi,
-  ScrollApi,
   SearchApi,
   SectionContextValue,
   SelectionApi,
@@ -43,40 +41,17 @@ export interface ListProps<T> {
   className?: string;
 }
 
-export interface StaticListProps<T> {
-  renderItem: (item: T, index: number) => React.ReactNode;
-  emptySlot?: React.ReactNode;
-  loadingSlot?: React.ReactNode;
-  className?: string;
-}
-
 // ── Base return type ──────────────────────────────────────────────────────────
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 interface ListViewBase<T, S extends ListViewSpec<any>> {
-  /** The underlying MobX store — thread into your app's store tree or pass to `Root`. */
+  /** The underlying MobX store — thread into your app's store tree. */
   store: ListViewStore<T, S>;
-
-  /**
-   * Creates a fresh `ListViewStore` for this spec.
-   * Use when you need multiple independent instances of the same list type.
-   */
-  createStore(): ListViewStore<T, S>;
-
-  /** Re-fetches the default store while preserving query state. */
-  reload(): Promise<void>;
 
   // ── Components ─────────────────────────────────────────────────────────────
 
-  /**
-   * Context provider + lifecycle manager.
-   *
-   * Accepts an optional `store` prop; when omitted the factory's default store is used.
-   * Creates a new store internally when `createStore` prop is `true`.
-   */
+  /** Context provider + lifecycle manager. */
   Root: React.ComponentType<{
     children: React.ReactNode;
-    store?: ListViewStore<T, S>;
   }>;
 
   /**
@@ -87,15 +62,6 @@ interface ListViewBase<T, S extends ListViewSpec<any>> {
    */
   List: React.ComponentType<ListProps<T>>;
 
-  /**
-   * Non-virtualized list — plain `<div>` rows; suitable for popovers and tiny lists.
-   * All contexts/hooks work identically to `List`.
-   */
-  StaticList: React.ComponentType<StaticListProps<T>>;
-
-  /** Context provider wrapping a section; exposes `useSection()`. */
-  Section: React.ComponentType<{ section: { key: string; items: T[] }; children: React.ReactNode }>;
-
   /** Context provider wrapping a single row; exposes `useItem()`. */
   Item: React.ComponentType<{ item: T; index: number; children: React.ReactNode }>;
 
@@ -104,26 +70,21 @@ interface ListViewBase<T, S extends ListViewSpec<any>> {
   /** Returns the store's current status, items, and orderedIds. */
   useListView(): ListViewSnapshot<T>;
 
-  /** Returns the current item from context + its selection/rename state. */
+  /** Returns the current item, its id and index from context. */
   useItem(): ItemContextValue<T>;
 
   /** Returns the current section from context. */
   useSection(): SectionContextValue<T>;
-
-  /** Imperatively scroll to an id or flat index. */
-  useScroll(): ScrollApi;
 }
 
 // ── Conditional return type ───────────────────────────────────────────────────
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type ListViewApi<T, S extends ListViewSpec<any>> = ListViewBase<T, S> &
   (S['search'] extends object ? { useSearch(): SearchApi } : unknown) &
   (S['filter'] extends object ? { useFilter(): FilterApi<FilterModelOf<S>> } : unknown) &
   (S['sort'] extends object ? { useSort(): SortApi<SortKeyOf<S>> } : unknown) &
   (S['pagination'] extends object ? { usePagination(): PaginationApi } : unknown) &
-  (S['selection'] extends object ? { useSelection(): SelectionApi } : unknown) &
-  (S['rename'] extends object ? { useRename(): RenameApi<T> } : unknown);
+  (S['selection'] extends object ? { useSelection(): SelectionApi } : unknown);
 
 // ── Factory ───────────────────────────────────────────────────────────────────
 
@@ -148,42 +109,33 @@ export type ListViewApi<T, S extends ListViewSpec<any>> = ListViewBase<T, S> &
  * }
  *
  * const AgentRow = observer(function AgentRow({ agent }) {
- *   const { isSelected, toggle } = agentView.useItem();
- *   return <ListView.Row selected={isSelected} onClick={toggle}>{agent.name}</ListView.Row>;
+ *   const { id } = agentView.useItem();
+ *   const { isSelected, toggle } = agentView.useSelection();
+ *   return (
+ *     <ListView.Row selected={isSelected(id)} onClick={(e) => toggle(id, e)}>
+ *       {agent.name}
+ *     </ListView.Row>
+ *   );
  * });
  * ```
  */
 export function createListView<const S extends ListViewSpec<any>>(
-  // eslint-disable-line @typescript-eslint/no-explicit-any
   spec: S
 ): ListViewApi<GetItemType<S>, S> {
   type T = GetItemType<S>;
 
-  // Default store — shared unless the caller passes a custom one to Root.
+  // The view's only store; Root starts it on mount and disposes it on unmount.
   const defaultStore = new ListViewStore<T, S>(spec);
-  const listRef = React.createRef<VirtualListHandle>();
-
-  // ── createStore ────────────────────────────────────────────────────────────
-
-  function createStore(): ListViewStore<T, S> {
-    return new ListViewStore<T, S>(spec);
-  }
 
   // ── Root ───────────────────────────────────────────────────────────────────
 
-  function Root({
-    children,
-    store = defaultStore,
-  }: {
-    children: React.ReactNode;
-    store?: ListViewStore<T, S>;
-  }): React.ReactElement {
+  function Root({ children }: { children: React.ReactNode }): React.ReactElement {
     React.useEffect(() => {
-      store.initialize();
-      return () => store.dispose();
-    }, [store]);
+      defaultStore.initialize();
+      return () => defaultStore.dispose();
+    }, []);
 
-    return <ListViewContextProvider store={store}>{children}</ListViewContextProvider>;
+    return <ListViewContextProvider store={defaultStore}>{children}</ListViewContextProvider>;
   }
 
   // ── List (virtualized) ─────────────────────────────────────────────────────
@@ -207,14 +159,9 @@ export function createListView<const S extends ListViewSpec<any>>(
             items: section.items,
             count: section.items.length,
           };
-          const header = spec.sections?.header
-            ? spec.sections.header(section.key, section.items.length)
-            : (section.header ?? (
-                <SectionHeader label={section.key} count={section.items.length} />
-              ));
           return (
             <SectionContextProvider value={sectionVal}>
-              {renderSection ? renderSection(section.key, section.items.length) : header}
+              {renderSection ? renderSection(section.key, section.items.length) : section.header}
             </SectionContextProvider>
           );
         }
@@ -222,11 +169,6 @@ export function createListView<const S extends ListViewSpec<any>>(
 
     return (
       <VirtualList<T>
-        ref={(h) => {
-          store.scroll.attachHandle(h);
-          // also forward to listRef if callers need it
-          (listRef as React.MutableRefObject<VirtualListHandle | null>).current = h;
-        }}
         items={sections ? undefined : store.visibleItems}
         sections={
           sections
@@ -263,54 +205,7 @@ export function createListView<const S extends ListViewSpec<any>>(
     );
   });
 
-  // ── StaticList (non-virtualized) ───────────────────────────────────────────
-
-  const StaticList = observer(function StaticList({
-    renderItem,
-    emptySlot,
-    loadingSlot,
-    className,
-  }: StaticListProps<T>): React.ReactElement {
-    const store = useListViewCtx() as ListViewStore<T, S>;
-    const { visibleItems, status } = store;
-
-    if (status === 'loading' && visibleItems.length === 0) {
-      return <div className={className}>{loadingSlot ?? null}</div>;
-    }
-    if (visibleItems.length === 0) {
-      return <div className={className}>{emptySlot ?? null}</div>;
-    }
-    return (
-      <div className={className}>
-        {visibleItems.map((item, index) => (
-          <ItemContextProvider
-            key={spec.getItemId(item)}
-            value={{ item, id: spec.getItemId(item), index }}
-          >
-            {renderItem(item, index)}
-          </ItemContextProvider>
-        ))}
-      </div>
-    );
-  });
-
-  // ── Section / Item ─────────────────────────────────────────────────────────
-
-  function Section({
-    section,
-    children,
-  }: {
-    section: { key: string; items: T[] };
-    children: React.ReactNode;
-  }): React.ReactElement {
-    return (
-      <SectionContextProvider
-        value={{ key: section.key, items: section.items, count: section.items.length }}
-      >
-        {children}
-      </SectionContextProvider>
-    );
-  }
+  // ── Item ───────────────────────────────────────────────────────────────────
 
   function Item({
     item,
@@ -348,14 +243,6 @@ export function createListView<const S extends ListViewSpec<any>>(
 
   function useSection(): SectionContextValue<T> {
     return useSectionCtx<T>();
-  }
-
-  function useScroll(): ScrollApi {
-    const store = useListViewCtx() as ListViewStore<T, S>;
-    return {
-      toId: (id, opts) => store.scroll.toId(id, store.orderedIds, opts),
-      toIndex: (index, opts) => store.scroll.toIndex(index, opts),
-    };
   }
 
   // ── Capability hooks ───────────────────────────────────────────────────────
@@ -434,33 +321,16 @@ export function createListView<const S extends ListViewSpec<any>>(
     };
   }
 
-  function useRename(): RenameApi<T> {
-    const store = useListViewCtx() as ListViewStore<T, S>;
-    const sl = store.rename!;
-    return {
-      editingId: sl.editingId,
-      begin: (id) => sl.begin(id),
-      commit: (name) => sl.commit(name),
-      cancel: () => sl.cancel(),
-      canRename: (item) => sl.canRename(item),
-    };
-  }
-
   // ── Assemble return object ─────────────────────────────────────────────────
 
   const base: ListViewBase<T, S> = {
     store: defaultStore,
-    createStore,
-    reload: () => defaultStore.reload(),
     Root,
     List,
-    StaticList,
-    Section,
     Item,
     useListView,
     useItem,
     useSection,
-    useScroll,
   };
 
   const extended: Record<string, unknown> = { ...base };
@@ -469,7 +339,6 @@ export function createListView<const S extends ListViewSpec<any>>(
   if (spec.sort) extended['useSort'] = useSort;
   if (spec.pagination) extended['usePagination'] = usePagination;
   if (spec.selection) extended['useSelection'] = useSelection;
-  if (spec.rename) extended['useRename'] = useRename;
 
   return extended as ListViewApi<GetItemType<S>, S>;
 }

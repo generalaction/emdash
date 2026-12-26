@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ManualClock } from '@emdash/shared/testing';
+import type { ContractClient } from '@emdash/wire/rpc';
 import { remote, snapshot } from '@emdash/wire/state';
 import { createTestWire, type TestWire } from '@emdash/wire/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -25,6 +26,17 @@ import { createConversationsController } from './controller';
 //   drive every mutation through the wire contract — the only client-facing write path.
 // - conv.records-only: everything the index knows arrives through its feeders; nothing here
 //   reads, enumerates, or parses provider session storage.
+
+async function readRecords(client: ContractClient<typeof conversationsContract>) {
+  const records = remote(conversationsContract.records, client.records);
+  const model = records(undefined);
+  try {
+    await model.states.list.refresh();
+    return snapshot(model.states.list).value ?? {};
+  } finally {
+    await records.dispose();
+  }
+}
 
 const baseCreate = {
   conversationId: 'conv-1',
@@ -76,16 +88,9 @@ describe('conversations contract', () => {
       },
     });
 
-    const records = remote(conversationsContract.records, wire.client.records);
-    const model = records(undefined);
-    try {
-      await model.states.list.refresh();
-      expect(snapshot(model.states.list).value).toMatchObject({
-        'conv-1': { conversationId: 'conv-1', title: 'First conversation' },
-      });
-    } finally {
-      await records.dispose();
-    }
+    expect(await readRecords(wire.client)).toMatchObject({
+      'conv-1': { conversationId: 'conv-1', title: 'First conversation' },
+    });
   });
 
   it('replaying create with identical immutable fields is a no-op success (conv.identity)', async () => {
@@ -120,17 +125,10 @@ describe('conversations contract', () => {
     });
 
     // The stored record is untouched by the failed replay.
-    const records = remote(conversationsContract.records, wire.client.records);
-    const model = records(undefined);
-    try {
-      await model.states.list.refresh();
-      expect(snapshot(model.states.list).value?.['conv-1']).toMatchObject({
-        cwd: '/work/repo',
-        createdAt: 1_000,
-      });
-    } finally {
-      await records.dispose();
-    }
+    expect((await readRecords(wire.client))['conv-1']).toMatchObject({
+      cwd: '/work/repo',
+      createdAt: 1_000,
+    });
   });
 
   it('rename mutates only the title, last-write-wins', async () => {
@@ -443,14 +441,7 @@ describe('conversations contract', () => {
     const replay = await wire.client.delete({ conversationId: 'conv-1' });
     expect(replay).toEqual({ success: true, data: undefined });
 
-    const records = remote(conversationsContract.records, wire.client.records);
-    const model = records(undefined);
-    try {
-      await model.states.list.refresh();
-      expect(snapshot(model.states.list).value).toEqual({});
-    } finally {
-      await records.dispose();
-    }
+    expect(await readRecords(wire.client)).toEqual({});
   });
 
   it('a live subscription sees mutations as diffs after the initial snapshot', async () => {
@@ -507,14 +498,7 @@ describe('conversations lifecycle reports', () => {
   });
 
   async function recordSnapshot() {
-    const records = remote(conversationsContract.records, wire.client.records);
-    const model = records(undefined);
-    try {
-      await model.states.list.refresh();
-      return snapshot(model.states.list).value?.['conv-1'];
-    } finally {
-      await records.dispose();
-    }
+    return (await readRecords(wire.client))['conv-1'];
   }
 
   it('session start stamps lastSpawnedAt and the observed provider session id', async () => {

@@ -59,26 +59,22 @@ function DebugOverlay(props: DebugOverlayProps) {
 export type BlockFrameProps = {
   layout: { top: number; height: number; id?: string };
   class?: string;
-  style?: JSX.CSSProperties;
-  ref?: (el: HTMLElement) => void;
   children: JSX.Element;
 };
 
 export function BlockFrame(props: BlockFrameProps) {
   const debug = useDebug(); // () => boolean — reactive accessor
   let el: HTMLElement | undefined;
-  const blockId = (props.layout as { id?: string }).id;
+  const blockId = props.layout.id;
 
   return (
     <div
       ref={(e) => {
         el = e;
-        props.ref?.(e);
       }}
       data-block-id={blockId}
       class={`${pblock}${props.class ? ` ${props.class}` : ''}`}
       style={{
-        ...props.style,
         top: `${props.layout.top}px`,
         height: `${props.layout.height}px`,
         left: '0',

@@ -8,7 +8,6 @@ export type KeyedEntityReconcileOptions<Row, Store> = {
   readonly create: (row: Row) => Store;
   readonly update: (store: Store, row: Row) => void;
   readonly remove?: (store: Store, id: string) => void;
-  readonly onAppear?: (store: Store, row: Row) => void;
 };
 
 export function reconcileKeyedEntities<Row, Store>(
@@ -24,9 +23,7 @@ export function reconcileKeyedEntities<Row, Store>(
         continue;
       }
 
-      const created = options.create(row);
-      options.stores.set(id, created);
-      options.onAppear?.(created, row);
+      options.stores.set(id, options.create(row));
     }
 
     for (const [id, store] of options.stores) {

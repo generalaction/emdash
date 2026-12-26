@@ -47,7 +47,7 @@ vi.mock('@core/features/settings/browser/components/TaskSettingsRows', () => ({
 }));
 vi.mock('@core/manifests/browser/settings-page-contributions', async () => {
   const { settingsPageTabSchema } = await import('@core/features/settings/contributions/views');
-  const ids = settingsPageTabSchema.options.filter((id) => id !== 'docs');
+  const ids = settingsPageTabSchema.options;
   return {
     settingsPageContributions: ids.map((id) => ({
       id,

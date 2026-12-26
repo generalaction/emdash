@@ -52,8 +52,6 @@ export type ParseResult<T> =
 
 type AnyVersionEntry = {
   schema: z.ZodType;
-  initial: boolean;
-  unversioned?: boolean;
   up?: (prev: unknown) => unknown | null;
 };
 
@@ -178,11 +176,8 @@ export class VersionedSchema<TLatest> {
       const targetVersion = this.order[i]!;
       const nextEntry = this.versions[targetVersion]!;
 
-      if (nextEntry.initial || !nextEntry.up) {
-        return {
-          status: 'invalid',
-          reason: `Version '${targetVersion}' is marked initial but is not the first version`,
-        };
+      if (!nextEntry.up) {
+        return { status: 'invalid', reason: `Version '${targetVersion}' has no upgrade function` };
       }
 
       let upgraded: unknown;
@@ -246,7 +241,6 @@ export class VersionedSchema<TLatest> {
   asNested(): z.ZodType<TLatest> {
     return z
       .custom<unknown>((val) => {
-        if (typeof val !== 'object' || val === null) return false;
         const result = this.safeParse(val);
         return result.status === 'ok' || result.status === 'needs-context';
       })
@@ -277,12 +271,9 @@ type BuilderState = {
 /**
  * Chainable builder returned after the first version is registered.
  *
- * @typeParam TPrev - The output type of the most recently registered version.
- * @typeParam TLatest - The output type of the most recently registered version
- *   (same as TPrev until `.version()` is called, at which point it becomes the
- *   new version's output type).
+ * @typeParam T - The output type of the most recently registered version.
  */
-export class VersionedSchemaBuilder<TPrev, TLatest> {
+export class VersionedSchemaBuilder<T> {
   constructor(private readonly state: BuilderState) {}
 
   /**
@@ -297,21 +288,21 @@ export class VersionedSchemaBuilder<TPrev, TLatest> {
   version<TVersion extends string, TSchema extends z.ZodType>(
     version: TVersion,
     schema: TSchema,
-    up: (prev: TPrev) => z.output<TSchema> | null
-  ): VersionedSchemaBuilder<z.output<TSchema>, z.output<TSchema>> {
+    up: (prev: T) => z.output<TSchema> | null
+  ): VersionedSchemaBuilder<z.output<TSchema>> {
     return new VersionedSchemaBuilder({
       ...this.state,
       order: [...this.state.order, version],
       versions: {
         ...this.state.versions,
-        [version]: { schema, initial: false, up: up as (prev: unknown) => unknown | null },
+        [version]: { schema, up: up as (prev: unknown) => unknown | null },
       },
     });
   }
 
   /** Finalize and return the `VersionedSchema` instance. */
-  build(): VersionedSchema<TLatest> {
-    return new VersionedSchema<TLatest>(this.state);
+  build(): VersionedSchema<T> {
+    return new VersionedSchema<T>(this.state);
   }
 }
 
@@ -331,7 +322,7 @@ export class VersionedSchemaBuilder<TPrev, TLatest> {
  *   .build();
  * ```
  */
-export function defineVersionedSchema(versionField = 'version') {
+export function defineVersionedSchema() {
   return {
     /**
      * Register the first (initial) version — data stored at this version has
@@ -340,11 +331,11 @@ export function defineVersionedSchema(versionField = 'version') {
     initial<TVersion extends string, TSchema extends z.ZodType>(
       version: TVersion,
       schema: TSchema
-    ): VersionedSchemaBuilder<z.output<TSchema>, z.output<TSchema>> {
-      return new VersionedSchemaBuilder<z.output<TSchema>, z.output<TSchema>>({
-        versionField,
+    ): VersionedSchemaBuilder<z.output<TSchema>> {
+      return new VersionedSchemaBuilder<z.output<TSchema>>({
+        versionField: 'version',
         order: [version],
-        versions: { [version]: { schema, initial: true } },
+        versions: { [version]: { schema } },
       });
     },
 
@@ -366,12 +357,12 @@ export function defineVersionedSchema(versionField = 'version') {
      */
     unversioned<TSchema extends z.ZodType>(
       schema: TSchema
-    ): VersionedSchemaBuilder<z.output<TSchema>, z.output<TSchema>> {
+    ): VersionedSchemaBuilder<z.output<TSchema>> {
       const unversionedKey = '0';
-      return new VersionedSchemaBuilder<z.output<TSchema>, z.output<TSchema>>({
-        versionField,
+      return new VersionedSchemaBuilder<z.output<TSchema>>({
+        versionField: 'version',
         order: [unversionedKey],
-        versions: { [unversionedKey]: { schema, initial: true, unversioned: true } },
+        versions: { [unversionedKey]: { schema } },
         unversionedKey,
       });
     },

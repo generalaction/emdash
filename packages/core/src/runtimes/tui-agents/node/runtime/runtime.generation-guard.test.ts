@@ -33,8 +33,6 @@ describe('TuiAgentsRuntime exit during an eviction', () => {
     // tmux lookups resolve at once until `hold` is set; then they wait for the test.
     let hold: ReturnType<typeof deferred<void>> | null = null;
     const exec = {
-      root: '',
-      supportsLocalSpawn: true,
       exec: async () => {
         if (hold) await hold.promise;
         return { stdout: '', stderr: '' };

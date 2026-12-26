@@ -78,7 +78,6 @@ function mementoHandle(initial: WorkbenchSidebarState): MementoHandle<WorkbenchS
       return value;
     },
     ready: Promise.resolve(),
-    isPending: false,
     hasStoredValue: true,
     read: () => value,
     update: (next) => {

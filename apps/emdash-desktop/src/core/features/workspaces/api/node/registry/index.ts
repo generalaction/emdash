@@ -1,5 +1,6 @@
 export {
   createWorkspaceRegistry,
+  identityConflict,
   isAnnotatedWorkspace,
   liveWorkspaces,
   WorkspaceRegistry,
@@ -9,6 +10,4 @@ export {
   type WorkspaceClaimInput,
   type WorkspaceHostIdentity,
   type WorkspaceObservation,
-  type WorkspaceRegistryOptions,
-  type WorkspaceRetrackError,
 } from './workspace-registry';

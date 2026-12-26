@@ -7,7 +7,9 @@ import { For, createMemo, createSignal, type Accessor, type Setter } from 'solid
 import { Dynamic } from 'solid-js/web';
 
 function BlockLeafRender(props: { node: Measured<BlockLeafLayout> }) {
-  const def = BLOCK_REGISTRY[props.node.layout.kind];
+  const kind = props.node.layout.kind;
+  if (kind === 'prose') return null; // rendered through a ProseSlot below
+  const def = BLOCK_REGISTRY[kind];
   if (!def) return null;
   // oxlint-disable-next-line typescript/no-explicit-any -- registry boundary
   return <Dynamic component={def.Render} node={props.node as any} />;

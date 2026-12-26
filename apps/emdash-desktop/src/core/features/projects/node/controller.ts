@@ -2,20 +2,15 @@ import type { HostRef } from '@emdash/core/primitives/host/api';
 import type { GitCredentialsService } from '@core/features/github/api/node/services/git-credentials-service';
 import type { ProjectAttachmentManager } from '@core/features/projects/api/node/project-attachment-manager';
 import type { ProjectSettingsService } from '@core/features/projects/api/node/settings/project-settings-service';
-import type { ProjectSettingsDomainPatch } from '@core/features/projects/api/project-settings-page';
 import type { WorkspacePlacementResolver } from '@core/features/workspaces/api/node/placement/workspace-placement-resolver';
-import type {
-  MigrateProjectConfigRequest,
-  WriteProjectConfigRequest,
-} from '@core/primitives/project-settings/api';
+import type { ResolveRepositoryDestinationParams } from '@core/primitives/projects/api';
 import type { CreateProjectDependencies } from './operations/create-project';
 import { createProject, inspectProjectPath } from './operations/create-project';
-import { deleteProject, type ProjectDeletionDependencies } from './operations/deleteProject';
+import type { ProjectDeletionDependencies } from './operations/deleteProject';
 import { ensureDefaultRepositoriesRoot } from './operations/ensure-default-repositories-root';
 import { getProjects } from './operations/getProjects';
 import { initializeRepository } from './operations/initialize-repository';
 import { renameProject } from './operations/renameProject';
-import { resolveRepositoryDestination } from './operations/resolve-repository-destination';
 import { trustProjectRepository } from './operations/trust-repository';
 import { updateProjectConnection } from './operations/updateProjectConnection';
 import { countProjectsUsingProviderAccount } from './settings/count-projects-using-provider-account';
@@ -30,7 +25,7 @@ export type ProjectOperationDependencies = CreateProjectDependencies & {
 };
 
 export function createProjectOperations(dependencies: ProjectOperationDependencies) {
-  const { db, placement, projectDeletion, projectSettings, projects } = dependencies;
+  const { db, placement, projects } = dependencies;
   return {
     createProject: (params: Parameters<typeof createProject>[1]) =>
       createProject(dependencies, params),
@@ -39,30 +34,12 @@ export function createProjectOperations(dependencies: ProjectOperationDependenci
     trustRepository: (host: HostRef, path: string, safeDirectory: string) =>
       trustProjectRepository(dependencies, host, path, safeDirectory),
     initializeRepository: (projectId: string) => initializeRepository(dependencies, projectId),
-    resolveRepositoryDestination: (input: Parameters<typeof resolveRepositoryDestination>[1]) =>
-      resolveRepositoryDestination(placement, input),
+    resolveRepositoryDestination: (input: ResolveRepositoryDestinationParams) =>
+      placement.resolveRepositoryDestination(input.host, input.name, input.chosenDir),
     getDefaultRepositoriesRoot: (host: HostRef) => placement.resolveRepositoriesRoot(host),
     ensureDefaultRepositoriesRoot: (host: HostRef) =>
       ensureDefaultRepositoriesRoot(dependencies, host),
     getProjects: () => getProjects(db),
-    deleteProject: async (projectId: string) => {
-      const result = await deleteProject(projectDeletion, projectId);
-      if (!result.success && result.error.type !== 'project-not-found') {
-        throw new Error(result.error.message);
-      }
-    },
-    getProjectSettingsPage: (projectId: string) =>
-      projectSettings.getProjectSettingsPage(projectId),
-    updateProjectSettings: (projectId: string, patch: ProjectSettingsDomainPatch) =>
-      projectSettings.updateProjectSettings(projectId, patch),
-    shareProjectSettingsToConfig: (projectId: string, request: WriteProjectConfigRequest) =>
-      projectSettings.shareProjectSettingsToConfig(projectId, request),
-    migrateProjectConfig: (projectId: string, request: MigrateProjectConfigRequest) =>
-      projectSettings.migrateProjectConfig(projectId, request),
-    approveTeamConfig: (projectId: string, digest: string) =>
-      projectSettings.approveTeamConfig(projectId, digest),
-    revokeTeamConfigApproval: (projectId: string) =>
-      projectSettings.revokeTeamConfigApproval(projectId),
     countProjectsUsingProviderAccount: (providerId: string, accountId: string) =>
       countProjectsUsingProviderAccount(db, providerId, accountId),
     updateProjectConnection: (projectId: string, connectionId: string) =>

@@ -10,8 +10,7 @@ import type { GitRef } from '@core/primitives/git/api';
 /**
  * Facet URI codec (spec §7): deterministic encode/decode between a file's
  * identity (HostFileRef / ResourceUri) plus a {@link Facet} and the Monaco
- * model URI string — replacing the legacy `toDiskUri`/`toGitUri` scheme
- * string surgery. Pure string functions with no Monaco dependency, so the
+ * model URI string. Pure string functions with no Monaco dependency, so the
  * codec is unit-testable in the node project.
  *
  * ## URI shape
@@ -22,9 +21,7 @@ import type { GitRef } from '@core/primitives/git/api';
  * emdash-git:/v1/...?<refPayload>
  * ```
  *
- * The schemes are distinct from the legacy `file://workspace:` / `disk://` /
- * `git://` URIs so both stacks coexist during migration. Root parts mirror
- * the ResourceUri encoding: `posix`, `drive/<letter>`, or
+ * Root parts mirror the ResourceUri encoding: `posix`, `drive/<letter>`, or
  * `unc/<server>/<share>`.
  *
  * ## Encoding discipline — Monaco `Uri` stability
@@ -138,10 +135,6 @@ function rootUriParts(root: HostPathRoot): string[] {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Git ref payload — lives in the query component
-// ---------------------------------------------------------------------------
-
 /**
  * Tokens joined by `.`; variable parts are tilde-encoded, which never emits
  * a bare `.`, so the separator is unambiguous.
@@ -204,10 +197,6 @@ function decodeGitRefPayload(payload: string): GitRef | null {
       return null;
   }
 }
-
-// ---------------------------------------------------------------------------
-// Escaping helpers
-// ---------------------------------------------------------------------------
 
 /**
  * RFC 3986 strict percent-encoding: unreserved characters stay raw, all

@@ -26,12 +26,9 @@ function hasEmdashMarker(serialized: string): boolean {
 }
 
 /** Filter out emdash-managed entries from a hook array. */
-export function filterUserHooks<T>(entries: T[], stringify?: (entry: T) => string): T[] {
-  const toStr = stringify ?? JSON.stringify;
-  return entries.filter((entry) => !hasEmdashMarker(toStr(entry)));
+export function filterUserHooks<T>(entries: T[]): T[] {
+  return entries.filter((entry) => !hasEmdashMarker(JSON.stringify(entry)));
 }
-
-// ── Internal helpers ────────────────────────────────────────────────────────
 
 function quotePowerShellString(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
@@ -73,7 +70,7 @@ function makeWindowsHookPostCommand(
   const bodyLine =
     payload === 'stdin'
       ? '$payload = [Console]::In.ReadToEnd()'
-      : `$payload = ${quotePowerShellString(JSON.stringify((payload as { json: Record<string, string> }).json))}`;
+      : `$payload = ${quotePowerShellString(JSON.stringify(payload.json))}`;
   const script = [
     "$ErrorActionPreference = 'SilentlyContinue'",
     'if (-not $env:EMDASH_HOOK_PORT -or -not $env:EMDASH_HOOK_NONCE -or -not $env:EMDASH_PTY_ID) { exit 0 }',
@@ -125,8 +122,6 @@ export function makeHookPostCommand(
     ? command
     : `( ${command} ) >/dev/null; printf '%s\\n' ${quoteArg(JSON.stringify(opts.stdoutJson), 'posix')}`;
 }
-
-// ── Public command builders ─────────────────────────────────────────────────
 
 /**
  * Standard stdin-piped hook command.

@@ -1,5 +1,6 @@
 import type { HostDependencySnapshot } from '@emdash/core/services/host-dependencies/api';
 import { ok } from '@emdash/shared';
+import { createInProcessWire, defineContract } from '@emdash/wire/rpc';
 import { cell, expose, peek, produce } from '@emdash/wire/state';
 import { createTestWire } from '@emdash/wire/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,7 +10,8 @@ import {
   type SaveMachineInput,
 } from '@core/features/machines/api';
 import type { SshConfig } from '@core/primitives/ssh/api';
-import { sshContract, type SshConnectionsRuntime } from '@core/services/ssh/api';
+import { resetWireConnection, seedWireConnection } from '@core/primitives/wire/browser/connection';
+import { sshContract, sshDomain, type SshConnectionsRuntime } from '@core/services/ssh/api';
 import { MachinesStore } from './machines-store';
 
 const hostCommands = vi.hoisted(() => ({
@@ -46,31 +48,18 @@ describe('MachinesStore', () => {
       host: { type: 'remote', id: 'ssh-1' },
       cause: 'connect',
     });
-    expect(fixture.connect).not.toHaveBeenCalled();
 
     await fixture.dispose();
   });
 
-  it('reads health and state from the merged runtime model', async () => {
+  it('reads state from the runtime model', async () => {
     const fixture = setup();
     await fixture.store.start();
 
     fixture.updateRuntime((runtime) => {
-      runtime['ssh-1'] = {
-        state: 'disconnected',
-        health: { status: 'degraded' },
-      };
+      runtime['ssh-1'] = runtimeEntry('connected');
     });
-    await vi.waitFor(() =>
-      expect(fixture.store.healthFor('ssh-1')).toEqual({ status: 'degraded' })
-    );
-    expect(fixture.store.stateFor('ssh-1')).toBe('disconnected');
-
-    fixture.updateRuntime((runtime) => {
-      runtime['ssh-1']!.health = { status: 'ok' };
-    });
-    await vi.waitFor(() => expect(fixture.store.healthFor('ssh-1')).toEqual({ status: 'ok' }));
-    expect(fixture.store.healthStates).toEqual({ 'ssh-1': { status: 'ok' } });
+    await vi.waitFor(() => expect(fixture.store.stateFor('ssh-1')).toBe('connected'));
 
     await fixture.dispose();
   });
@@ -87,7 +76,6 @@ describe('MachinesStore', () => {
       host: { type: 'remote', id: 'ssh-1' },
       cause: 'retry',
     });
-    expect(fixture.connect).not.toHaveBeenCalled();
     await fixture.dispose();
   });
 
@@ -102,7 +90,6 @@ describe('MachinesStore', () => {
     expect(hostCommands.disconnect).toHaveBeenCalledWith({
       host: { type: 'remote', id: 'ssh-1' },
     });
-    expect(fixture.disconnect).not.toHaveBeenCalled();
 
     await fixture.dispose();
   });
@@ -154,6 +141,32 @@ describe('MachinesStore', () => {
     await fixture.dispose();
   });
 
+  it('uses the new wire connection after a reset', async () => {
+    const wireFor = (host: string) =>
+      createInProcessWire(
+        defineContract({
+          [sshDomain]: defineContract({ getSshConfigHosts: sshContract.getSshConfigHosts }),
+        }),
+        { [sshDomain]: { getSshConfigHosts: async () => [{ host }] } }
+      );
+    const first = wireFor('first');
+    const second = wireFor('second');
+    const store = new MachinesStore();
+    try {
+      resetWireConnection();
+      seedWireConnection(async () => first.connection);
+      await expect(store.getSshConfigHosts()).resolves.toEqual([{ host: 'first' }]);
+
+      resetWireConnection();
+      seedWireConnection(async () => second.connection);
+      await expect(store.getSshConfigHosts()).resolves.toEqual([{ host: 'second' }]);
+    } finally {
+      resetWireConnection();
+      store.dispose();
+      await Promise.all([first.dispose(), second.dispose()]);
+    }
+  });
+
   it('runs system dependency installs through the live job client', async () => {
     const fixture = setup();
 
@@ -191,8 +204,6 @@ function setup(
     removeRuntimeOnDelete?: boolean;
   } = {}
 ) {
-  const connect = vi.fn(async (_connectionId: string) => {});
-  const disconnect = vi.fn(async (_connectionId: string) => {});
   const runtime = cell<SshConnectionsRuntime>(options.runtime ?? {});
   const connections = expose(sshContract.connections, { runtime });
   const updateRuntime = (update: (runtime: SshConnectionsRuntime) => void): void => {
@@ -240,38 +251,6 @@ function setup(
   );
   const sshWire = createTestWire(sshContract, {
     connections,
-    connect: async ({ connectionId }) => {
-      updateRuntime((runtime) => {
-        runtime[connectionId] = runtimeEntry('connecting');
-      });
-      try {
-        await connect(connectionId);
-      } catch (error) {
-        updateRuntime((runtime) => {
-          runtime[connectionId] = runtimeEntry('error');
-        });
-        throw error;
-      }
-      updateRuntime((runtime) => {
-        runtime[connectionId] = runtimeEntry('connected');
-      });
-      return 'connected' as const;
-    },
-    ensureConnected: async ({ connectionId }) => {
-      updateRuntime((runtime) => {
-        runtime[connectionId] = runtimeEntry('connecting');
-      });
-      updateRuntime((runtime) => {
-        runtime[connectionId] = runtimeEntry('connected');
-      });
-      return 'connected' as const;
-    },
-    disconnect: async ({ connectionId }) => {
-      await disconnect(connectionId);
-      updateRuntime((runtime) => {
-        runtime[connectionId] = runtimeEntry('disconnected');
-      });
-    },
     getSshConfigHosts: async () => [],
     getSshConfigHost: async ({ alias }) => ({ host: alias }),
     testConnection: async () => ({ success: true }),
@@ -306,8 +285,6 @@ function setup(
   return {
     store,
     updateRuntime,
-    connect,
-    disconnect,
     saveMachine,
     renameMachine,
     deleteMachine,

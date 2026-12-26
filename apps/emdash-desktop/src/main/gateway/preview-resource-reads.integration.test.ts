@@ -3,8 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
-import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
-import { encodeResourceUri, hostFileRef, parseAbsolute } from '@emdash/core/primitives/path/api';
+import { encodeResourceUri } from '@emdash/core/primitives/path/api';
 import { filesContract } from '@emdash/core/runtimes/files/api';
 import { createFilesController, FilesRuntime } from '@emdash/core/runtimes/files/node';
 import type { IWatchService } from '@emdash/core/services/fs-watch/api';
@@ -22,8 +21,8 @@ import { createElement } from 'react';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createWorkspaceResourceReader } from '@core/features/editor/api/browser/renderers/workspace-resource-read';
 import {
+  buildHtmlPreview,
   MAX_HTML_PREVIEW_RESOURCE_BYTES,
-  processHtmlForPreview,
 } from '@core/features/editor/contributions/browser/renderers/html-renderer';
 import { filesWireContract } from '@core/features/files/api';
 import type { FilesClient } from '@core/features/files/api/browser/client';
@@ -141,11 +140,19 @@ afterAll(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 
+async function readText(
+  reader: ReturnType<typeof createWorkspaceResourceReader>,
+  filePath: string
+): Promise<string | null> {
+  const resource = await reader.readTextResource(filePath);
+  return resource.kind === 'loaded' ? resource.content : null;
+}
+
 describe('workspace resource reader against the files runtime', () => {
   it('reads regular files and symlinks that stay inside the workspace', async () => {
     const reader = createWorkspaceResourceReader(project, undefined);
-    await expect(reader.readText(path.join(project, 'local.css'))).resolves.toBe('h1{color:red}');
-    await expect(reader.readText(path.join(project, 'inside-link.css'))).resolves.toBe(
+    await expect(readText(reader, path.join(project, 'local.css'))).resolves.toBe('h1{color:red}');
+    await expect(readText(reader, path.join(project, 'inside-link.css'))).resolves.toBe(
       'h2{color:green}'
     );
     await expect(reader.readImage(path.join(project, 'dot.png'))).resolves.toBe(
@@ -183,23 +190,25 @@ describe('workspace resource reader against the files runtime', () => {
 
   it('treats files that resolve outside the workspace as unreadable', async () => {
     const reader = createWorkspaceResourceReader(project, undefined);
-    await expect(reader.readText(path.join(project, 'leak.css'))).resolves.toBeNull();
-    await expect(reader.readText(path.join(project, 'assets', 'dir', 'x.css'))).resolves.toBeNull();
-    await expect(reader.readText(path.join(project, 'chain.css'))).resolves.toBeNull();
+    await expect(readText(reader, path.join(project, 'leak.css'))).resolves.toBeNull();
+    await expect(
+      readText(reader, path.join(project, 'assets', 'dir', 'x.css'))
+    ).resolves.toBeNull();
+    await expect(readText(reader, path.join(project, 'chain.css'))).resolves.toBeNull();
     await expect(reader.readImage(path.join(project, 'leak.png'))).resolves.toBeNull();
-    await expect(reader.readText(path.join(project, 'missing.css'))).resolves.toBeNull();
+    await expect(readText(reader, path.join(project, 'missing.css'))).resolves.toBeNull();
   });
 
   it('accepts a workspace root that is itself reached through a symlink', async () => {
     const linkedRoot = path.join(base, 'project-link');
     const reader = createWorkspaceResourceReader(linkedRoot, undefined);
-    await expect(reader.readText(path.join(linkedRoot, 'local.css'))).resolves.toBe(
+    await expect(readText(reader, path.join(linkedRoot, 'local.css'))).resolves.toBe(
       'h1{color:red}'
     );
-    await expect(reader.readText(path.join(linkedRoot, 'inside-link.css'))).resolves.toBe(
+    await expect(readText(reader, path.join(linkedRoot, 'inside-link.css'))).resolves.toBe(
       'h2{color:green}'
     );
-    await expect(reader.readText(path.join(linkedRoot, 'leak.css'))).resolves.toBeNull();
+    await expect(readText(reader, path.join(linkedRoot, 'leak.css'))).resolves.toBeNull();
   });
 });
 
@@ -207,10 +216,10 @@ describe('workspace resource reader edge cases', () => {
   it('compares real paths exactly, without folding Unicode forms', async () => {
     const composed = path.join(base, 'caf\u00e9');
     const reader = createWorkspaceResourceReader(composed, undefined);
-    await expect(reader.readText(path.join(composed, 'own.css'))).resolves.toBe('p{color:blue}');
-    await expect(reader.readText(path.join(composed, 'other.css'))).resolves.toBeNull();
-    await expect(reader.readText(path.join(composed, 'sub', 'o.css'))).resolves.toBeNull();
-    const output = await processHtmlForPreview(
+    await expect(readText(reader, path.join(composed, 'own.css'))).resolves.toBe('p{color:blue}');
+    await expect(readText(reader, path.join(composed, 'other.css'))).resolves.toBeNull();
+    await expect(readText(reader, path.join(composed, 'sub', 'o.css'))).resolves.toBeNull();
+    const { html: output } = await buildHtmlPreview(
       '<html><head><link id="x" rel="stylesheet" href="sub/o.css"></head></html>',
       path.join(composed, 'index.html'),
       composed,
@@ -220,22 +229,22 @@ describe('workspace resource reader edge cases', () => {
 
     const asciiK = path.join(base, 'Kproj');
     const kReader = createWorkspaceResourceReader(asciiK, undefined);
-    await expect(kReader.readText(path.join(asciiK, 'other.css'))).resolves.toBeNull();
+    await expect(readText(kReader, path.join(asciiK, 'other.css'))).resolves.toBeNull();
   });
 
   it('retries the workspace root after a failed lookup', async () => {
     const reader = createWorkspaceResourceReader(project, undefined);
     filesClient.failRealPath = 1;
-    await expect(reader.readText(path.join(project, 'local.css'))).resolves.toBeNull();
-    await expect(reader.readText(path.join(project, 'local.css'))).resolves.toBe('h1{color:red}');
+    await expect(readText(reader, path.join(project, 'local.css'))).resolves.toBeNull();
+    await expect(readText(reader, path.join(project, 'local.css'))).resolves.toBe('h1{color:red}');
   });
 
   it('reads an unparseable path as unreadable instead of throwing', async () => {
     const reader = createWorkspaceResourceReader(project, undefined);
-    await expect(reader.readText(`${project}/local.css\0`)).resolves.toBeNull();
+    await expect(readText(reader, `${project}/local.css\0`)).resolves.toBeNull();
     await expect(reader.readImage(`${project}/dot.png\0`)).resolves.toBeNull();
     const broken = createWorkspaceResourceReader(`${project}\0`, undefined);
-    await expect(broken.readText(path.join(project, 'local.css'))).resolves.toBeNull();
+    await expect(readText(broken, path.join(project, 'local.css'))).resolves.toBeNull();
   });
 
   it("types an image by the document's name when the target's name has no image type", async () => {
@@ -290,7 +299,7 @@ describe('HTML preview resource inlining', () => {
       '<script id="script" src="local.js"></script>',
       '</head><body><img id="dot" src="dot.png"><img id="leakimg" src="leak.png"></body></html>',
     ].join('');
-    const output = await processHtmlForPreview(
+    const { html: output } = await buildHtmlPreview(
       html,
       path.join(project, 'index.html'),
       project,
@@ -368,7 +377,10 @@ describe('HTML preview resource inlining', () => {
 
 describe('user-opened files', () => {
   it('still follow a symlink out of the workspace in the editor content model', async () => {
-    const key = { uri: localUri(path.join(project, 'leak.css')), source: 'disk' as const };
+    const key = {
+      uri: encodeResourceUri(hostFileRefFromNativePath(path.join(project, 'leak.css'))),
+      source: 'disk' as const,
+    };
     const lease = wireController.acquireLive(
       encodeTopic(filesWireContract.content.states.content.id, key)
     );
@@ -387,14 +399,6 @@ describe('user-opened files', () => {
 function decodeDataUrl(url: string): string {
   const match = /^data:[^,]*;base64,(.*)$/u.exec(url);
   return match ? Buffer.from(match[1] ?? '', 'base64').toString('utf8') : url;
-}
-
-function localUri(nativePath: string) {
-  const parsed = parseAbsolute(nativePath, {
-    profile: { style: path.sep === '\\' ? 'win32' : 'posix', unicodeNormalization: 'preserve' },
-  });
-  if (!parsed.success) throw new Error(parsed.error.message);
-  return encodeResourceUri(hostFileRef(LOCAL_HOST_REF, parsed.data));
 }
 
 class NoopWatcher implements IWatchService {

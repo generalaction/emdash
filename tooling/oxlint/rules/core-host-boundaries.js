@@ -1,11 +1,5 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  DEFAULT_BOUNDARY_ALLOWLIST_PATH,
-  DEFAULT_REPO_ROOT,
-  isBoundaryFileAllowlisted,
-  loadBoundaryAllowlists,
-} from '../boundary-allowlists.js';
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -37,10 +31,6 @@ function getOptions(context) {
 function literalValue(node) {
   const value = node?.value;
   return typeof value === 'string' ? value : undefined;
-}
-
-function importExpressionSource(node) {
-  return literalValue(node.source) ?? literalValue(node.arguments?.[0]);
 }
 
 export function isCoreHostSpecifier(specifier) {
@@ -82,8 +72,6 @@ export const coreHostBoundariesRule = {
       {
         type: 'object',
         properties: {
-          allowlistPath: { type: 'string' },
-          repoRoot: { type: 'string' },
           coreSrcRoot: { type: 'string' },
           mainCoreSrcRoot: { type: 'string' },
         },
@@ -105,19 +93,6 @@ export const coreHostBoundariesRule = {
         : undefined;
     if (!boundary) return {};
 
-    const allowlists = loadBoundaryAllowlists(
-      options.allowlistPath ?? DEFAULT_BOUNDARY_ALLOWLIST_PATH
-    );
-    if (
-      isBoundaryFileAllowlisted(
-        filename,
-        allowlists[boundary],
-        options.repoRoot ?? DEFAULT_REPO_ROOT
-      )
-    ) {
-      return {};
-    }
-
     return {
       ImportDeclaration(node) {
         reportImport(context, node, literalValue(node.source), boundary);
@@ -129,7 +104,7 @@ export const coreHostBoundariesRule = {
         reportImport(context, node, literalValue(node.source), boundary);
       },
       ImportExpression(node) {
-        reportImport(context, node, importExpressionSource(node), boundary);
+        reportImport(context, node, literalValue(node.source), boundary);
       },
     };
   },

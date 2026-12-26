@@ -3,9 +3,8 @@ import { encodeResourceUri, hostFileRef, type HostFileRef } from '@emdash/core/p
 import type { FileContentModel } from '@emdash/core/runtimes/files/api';
 import { ok } from '@emdash/shared';
 import { waitFor } from '@emdash/shared/testing';
-import { stableStringify } from '@emdash/shared/util';
 import { defineContract } from '@emdash/wire/rpc';
-import { cell, expose, type Cell } from '@emdash/wire/state';
+import { expose } from '@emdash/wire/state';
 import { createTestWire } from '@emdash/wire/testing';
 import * as monaco from 'monaco-editor';
 import editorWorker from 'monaco-editor/editor/editor.worker?worker';
@@ -15,8 +14,11 @@ import type {
   FacetDescriptor,
 } from '@core/features/editor/api/browser/open-file-store/facet-handle';
 import { OpenFileStore } from '@core/features/editor/api/browser/open-file-store/open-file-store';
-import { filesWireContract, type FilesContentKey } from '@core/features/files/api';
-import { portablePath } from '@core/primitives/desktop-runtime/api';
+import {
+  createContentCells,
+  textContent,
+} from '@core/features/editor/api/browser/open-file-store/testing/fakes';
+import { filesWireContract } from '@core/features/files/api';
 import { encodeFacetUri } from './facet-uri';
 import { MonacoFacetBinder } from './monaco-facet-binder';
 
@@ -364,30 +366,8 @@ describe('MonacoFacetBinder view state', () => {
 // Store integration — the binder driving real Monaco models under OpenFileStore
 // ---------------------------------------------------------------------------
 
-function textContent(content: string, etag: string): FileContentModel {
-  return {
-    kind: 'text',
-    path: portablePath('file.ts'),
-    etag,
-    byteSize: content.length,
-    readonly: false,
-    content,
-    eol: 'lf',
-  };
-}
-
 function storeSetup() {
-  const cells = new Map<string, Cell<FileContentModel | undefined>>();
-  const cellFor = (key: FilesContentKey): Cell<FileContentModel | undefined> => {
-    const id = stableStringify(key);
-    let existing = cells.get(id);
-    if (!existing) {
-      existing = cell<FileContentModel | undefined>(undefined);
-      existing.set(undefined, { status: 'loading', notify: false });
-      cells.set(id, existing);
-    }
-    return existing;
-  };
+  const cellFor = createContentCells();
 
   const provider = expose(
     filesWireContract.content,

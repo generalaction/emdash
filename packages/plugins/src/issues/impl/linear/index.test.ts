@@ -1,4 +1,4 @@
-import type { Logger } from '@emdash/shared/logger';
+import { noopLogger } from '@emdash/shared/logger';
 import type * as LinearSdk from '@linear/sdk';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConnectedIntegrationHostContext } from '../../../integrations/host';
@@ -22,15 +22,7 @@ if (!issues) {
 }
 
 function makeHost(): ConnectedIntegrationHostContext {
-  const log: Logger = {
-    level: 'info',
-    debug: () => {},
-    info: () => {},
-    warn: () => {},
-    error: () => {},
-    child: () => log,
-  };
-  return { log, credentials: { apiKey: 'lin_api_test' } };
+  return { log: noopLogger, credentials: { apiKey: 'lin_api_test' } };
 }
 
 function linearIssueNode(overrides: Record<string, unknown> = {}) {
@@ -125,42 +117,21 @@ describe('linear issues plugin', () => {
     });
 
     expect(rawRequest).toHaveBeenCalledTimes(1);
-    expect(rawRequest).toHaveBeenCalledWith(
-      expect.stringContaining('branchName'),
-      expect.objectContaining({ term: 'GEN-626', limit: 5 })
-    );
-    expect(rawRequest).toHaveBeenCalledWith(
-      expect.stringContaining('fragment IssueSearchSummary on IssueSearchResult'),
-      expect.objectContaining({ term: 'GEN-626', limit: 5 })
-    );
-    expect(rawRequest).toHaveBeenCalledWith(
-      expect.not.stringContaining('fragment IssueSummary on Issue'),
-      expect.objectContaining({ term: 'GEN-626', limit: 5 })
-    );
-    expect(rawRequest).toHaveBeenCalledWith(
-      expect.not.stringContaining('state {'),
-      expect.objectContaining({ term: 'GEN-626', limit: 5 })
-    );
-    expect(rawRequest).toHaveBeenCalledWith(
-      expect.not.stringContaining('assignee {'),
-      expect.objectContaining({ term: 'GEN-626', limit: 5 })
-    );
-    expect(rawRequest).toHaveBeenCalledWith(
-      expect.not.stringContaining('project {'),
-      expect.objectContaining({ term: 'GEN-626', limit: 5 })
-    );
-    expect(rawRequest).toHaveBeenCalledWith(
-      expect.not.stringContaining('updatedAt'),
-      expect.objectContaining({ term: 'GEN-626', limit: 5 })
-    );
-    expect(rawRequest).toHaveBeenCalledWith(
-      expect.not.stringContaining('comments('),
-      expect.objectContaining({ term: 'GEN-626', limit: 5 })
-    );
-    expect(rawRequest).toHaveBeenCalledWith(
-      expect.not.stringContaining('history('),
-      expect.objectContaining({ term: 'GEN-626', limit: 5 })
-    );
+    const [query, variables] = rawRequest.mock.calls[0];
+    expect(variables).toEqual({ term: 'GEN-626', limit: 5 });
+    expect(query).toContain('branchName');
+    expect(query).toContain('fragment IssueSearchSummary on IssueSearchResult');
+    for (const fragment of [
+      'fragment IssueSummary on Issue',
+      'state {',
+      'assignee {',
+      'project {',
+      'updatedAt',
+      'comments(',
+      'history(',
+    ]) {
+      expect(query).not.toContain(fragment);
+    }
     expect(result).toEqual({
       success: true,
       data: [

@@ -9,12 +9,6 @@
  * corrects near-viewport rows to exact heights before they enter the window,
  * and visible rows always re-measure via `def.measure` + `virt.setSize`.
  * Estimate accuracy only affects off-screen scrollbar proportion.
- *
- * Kinds that implement `estimate` explicitly:
- *   - `message`  — assistant footer + bubble padding + 8px are material.
- *   - `thinking` — collapsed vs expanded height differ greatly; expanded-aware.
- *   - `file-op`  — same expanded-vs-collapsed concern.
- *   - `diff`     — fixed header + capped line count via estimateDiff.
  */
 
 import type { MeasureCtx } from '@core/define';
@@ -22,8 +16,8 @@ import type { ChatItem } from '@/model';
 
 /**
  * Returns a coarse height estimate (content-only, px) for any ChatItem.
- * Caller wraps it with `rowReservedHeight(...)` (adds per-def padding and the
- * uniform inter-row gap), matching the pattern for all explicit estimates.
+ * Caller wraps it with `unitReservedHeight(...)` (adds `gapBefore`), matching
+ * the pattern for all explicit estimates.
  */
 export function genericEstimate(item: ChatItem, ctx: MeasureCtx): number {
   // Pull the first text-bearing field we can find on any item shape.

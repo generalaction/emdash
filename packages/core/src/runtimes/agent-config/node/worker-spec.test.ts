@@ -4,20 +4,14 @@ import type { CLIAgentPluginProvider } from '#services/agent-plugins/api/plugins
 import { agentConfigWorkerSpec, type AgentConfigWorkerSpecInput } from './worker-spec';
 
 describe('agentConfigWorkerSpec', () => {
-  it('produces the agent-config spec with default supervision and empty config', () => {
+  it('forwards the environment to the agent-config spec', () => {
     const env = { PATH: '/usr/bin' };
-    const [component, options] = agentConfigWorkerSpec({
+    const [, options] = agentConfigWorkerSpec({
       pluginRegistry: createPluginRegistry<CLIAgentPluginProvider>(),
       executable: '/w/agent-config.mjs',
       env,
       dependencies: {} as AgentConfigWorkerSpecInput['dependencies'],
     });
-    expect(component.id).toBe('agent-config');
-    expect(options.name).toBe('agent-config');
     expect(options.env).toBe(env);
-    expect(component.requirements).toHaveProperty('userEnv');
-    expect(options.supervision).toBeUndefined();
-    expect(options.shutdownGraceMs).toBeUndefined();
-    expect(component.configSchema.parse(options.config)).toEqual({});
   });
 });

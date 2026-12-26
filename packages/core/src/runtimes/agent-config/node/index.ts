@@ -5,8 +5,5 @@ export {
   createAgentConfigComponent,
 } from '#runtimes/agent-config/node/component';
 export { AgentConfigRuntime } from '#runtimes/agent-config/node/runtime/runtime';
-export type {
-  AgentConfigRuntimeDeps,
-  AgentConfigSpawnContext,
-} from '#runtimes/agent-config/node/runtime/types';
+export type { AgentConfigRuntimeDeps } from '#runtimes/agent-config/node/runtime/types';
 export { agentConfigWorkerSpec, type AgentConfigWorkerSpecInput } from './worker-spec';

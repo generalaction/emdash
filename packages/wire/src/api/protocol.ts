@@ -10,7 +10,6 @@ export type WireErrorCode =
   | 'NOT_FOUND'
   | 'MISSING_HANDLER'
   | 'CONTRACT_MISMATCH'
-  | 'ALREADY_EXISTS'
   | 'TIMEOUT'
   /** One message too large for a frame; only that call fails. Old peers pass it on as opaque. */
   | 'TOO_LARGE'
@@ -155,9 +154,9 @@ export type WireTransport = {
    * link can take many seconds to finish; byte arrival is still proof the peer is alive.
    *
    * A capability of one physical byte stream only (`streamTransport`). Wrappers that can switch
-   * between physical channels (`replaceableTransport`, `reconnectingTransport`) deliberately do
-   * not expose it (their types declare it `never`): activity above such a wrapper cannot say which
-   * channel or generation it came from. Observe each physical channel directly, before wrapping.
+   * between physical channels (`replaceableTransport`) deliberately do not expose it (their types
+   * declare it `never`): activity above such a wrapper cannot say which channel or generation it
+   * came from. Observe each physical channel directly, before wrapping.
    */
   onActivity?(cb: () => void): Unsubscribe;
   /**

@@ -1,12 +1,13 @@
 import { createManualClock } from '@emdash/shared/testing';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { connect, defineContract, liveModel, liveState, memoryTransportPair, serve } from '../api';
 import type { LiveSnapshot, LiveUpdate } from '../api/channel';
 import { WireError } from '../api/protocol';
+import { connect, defineContract, liveModel, liveState, memoryTransportPair, serve } from '../rpc';
 import { client as wireClient } from '../rpc/client';
 import { createController } from '../rpc/controller';
 import { resyncRetry } from './follower';
+import { random, settleTransport, turns } from './follower-test-support';
 import type { LeasedLiveModelProvider } from './replica/leased-provider';
 import { ReplicaState } from './replica/state';
 import { LiveStateClient, LiveStateSource } from './state';
@@ -17,19 +18,6 @@ import { LiveStateClient, LiveStateSource } from './state';
 
 const stateSchema = z.object({ count: z.number(), log: z.array(z.number()) });
 type State = z.infer<typeof stateSchema>;
-
-/** Runs `turns` microtask turns. */
-async function turns(count = 20): Promise<void> {
-  for (let i = 0; i < count; i += 1) await Promise.resolve();
-}
-
-/** Lets the memory transport and every promise chain run to completion. */
-async function settleTransport(): Promise<void> {
-  for (let i = 0; i < 10; i += 1) {
-    await turns();
-    await new Promise<void>((resolve) => setImmediate(resolve));
-  }
-}
 
 /** Records the follower's cursor transitions so order and duplication can be checked. */
 function recorder() {
@@ -356,17 +344,6 @@ describe('live follower: updates around the end of a resync', () => {
 });
 
 describe('live follower: randomized interleavings', () => {
-  // A deterministic generator, so every failure reproduces from its seed.
-  function random(seed: number) {
-    let state = seed >>> 0 || 1;
-    return () => {
-      state ^= state << 13;
-      state ^= state >>> 17;
-      state ^= state << 5;
-      return (state >>> 0) / 0x1_0000_0000;
-    };
-  }
-
   it.each(Array.from({ length: 60 }, (_, seed) => seed + 1))(
     'converges with every update applied once, in order (seed %i)',
     async (seed) => {

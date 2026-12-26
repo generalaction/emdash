@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,26 +13,12 @@ import {
 import { WorkspaceRegistryRuntime } from '#runtimes/workspace-registry/node/runtime';
 import { executeUpdateWorktree } from '#runtimes/workspace-registry/node/update-worktree';
 import { LocalAttachmentStore } from '#services/attachments/node/local-attachment-store';
+import { git } from '../registry-test-support';
 import { createWorkspaceRegistryController } from './controller';
 
 // Contract-seam tests for updateWorktree (pr-workspace-model spec, Staleness — manual
 // update): instruction-as-input fetch + ff-only under the per-worktree writer lock,
 // with host-side guards that each refuse distinctly and move nothing.
-
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: 'Test',
-      GIT_AUTHOR_EMAIL: 'test@example.com',
-      GIT_COMMITTER_NAME: 'Test',
-      GIT_COMMITTER_EMAIL: 'test@example.com',
-      GIT_TERMINAL_PROMPT: '0',
-    },
-  }).trim();
-}
 
 async function commitFile(repoPath: string, name: string, contents: string): Promise<string> {
   await fs.writeFile(path.join(repoPath, name), contents);
@@ -103,6 +88,14 @@ describe('workspace registry updateWorktree', () => {
     return { id: result.data.id, path: result.data.path };
   }
 
+  async function updateFromMain(workspaceId: string) {
+    return wire.client.updateWorktree({
+      workspaceId,
+      remote: 'origin',
+      sourceRef: 'refs/heads/main',
+    });
+  }
+
   it('fast-forwards a clean, stale, sessionless checkout to the fetched OID — hygienically', async () => {
     const worktree = await createWorktree('stale');
     const staleOid = git(worktree.path, 'rev-parse', 'HEAD');
@@ -144,11 +137,7 @@ describe('workspace registry updateWorktree', () => {
     await commitFile(originPath, 'feature.txt', 'new work\n');
     await fs.writeFile(path.join(worktree.path, 'scratch.txt'), 'uncommitted');
 
-    const updated = await wire.client.updateWorktree({
-      workspaceId: worktree.id,
-      remote: 'origin',
-      sourceRef: 'refs/heads/main',
-    });
+    const updated = await updateFromMain(worktree.id);
     expect(updated).toEqual({
       success: false,
       error: { type: 'worktree-dirty', workspaceId: worktree.id },
@@ -164,11 +153,7 @@ describe('workspace registry updateWorktree', () => {
     const beforeOid = git(worktree.path, 'rev-parse', 'HEAD');
     await fs.writeFile(path.join(worktree.path, 'scratch.txt'), 'uncommitted');
 
-    const updated = await wire.client.updateWorktree({
-      workspaceId: worktree.id,
-      remote: 'origin',
-      sourceRef: 'refs/heads/main',
-    });
+    const updated = await updateFromMain(worktree.id);
 
     expect(updated).toEqual({ success: true, data: undefined });
     expect(git(worktree.path, 'rev-parse', 'HEAD')).toBe(beforeOid);
@@ -183,11 +168,7 @@ describe('workspace registry updateWorktree', () => {
     await commitFile(originPath, 'feature.txt', 'new work\n');
     sessionCount = 1;
 
-    const updated = await wire.client.updateWorktree({
-      workspaceId: worktree.id,
-      remote: 'origin',
-      sourceRef: 'refs/heads/main',
-    });
+    const updated = await updateFromMain(worktree.id);
     expect(updated).toEqual({
       success: false,
       error: { type: 'workspace-active', workspaceId: worktree.id },
@@ -196,11 +177,7 @@ describe('workspace registry updateWorktree', () => {
 
     // The same call succeeds once the sessions are gone — the guard is the only stop.
     sessionCount = 0;
-    const retried = await wire.client.updateWorktree({
-      workspaceId: worktree.id,
-      remote: 'origin',
-      sourceRef: 'refs/heads/main',
-    });
+    const retried = await updateFromMain(worktree.id);
     expect(retried).toEqual({ success: true, data: undefined });
   });
 
@@ -209,11 +186,7 @@ describe('workspace registry updateWorktree', () => {
     const beforeOid = git(worktree.path, 'rev-parse', 'HEAD');
     sessionCount = 1;
 
-    const updated = await wire.client.updateWorktree({
-      workspaceId: worktree.id,
-      remote: 'origin',
-      sourceRef: 'refs/heads/main',
-    });
+    const updated = await updateFromMain(worktree.id);
 
     expect(updated).toEqual({ success: true, data: undefined });
     expect(git(worktree.path, 'rev-parse', 'HEAD')).toBe(beforeOid);
@@ -224,11 +197,7 @@ describe('workspace registry updateWorktree', () => {
     const localOid = await commitFile(worktree.path, 'local.txt', 'local commit\n');
     await commitFile(originPath, 'remote.txt', 'remote commit\n');
 
-    const updated = await wire.client.updateWorktree({
-      workspaceId: worktree.id,
-      remote: 'origin',
-      sourceRef: 'refs/heads/main',
-    });
+    const updated = await updateFromMain(worktree.id);
     if (updated.success) throw new Error('expected the diverged update to fail');
     expect(updated.error).toEqual({
       type: 'diverged',
@@ -242,11 +211,7 @@ describe('workspace registry updateWorktree', () => {
     const worktree = await createWorktree('ahead');
     const localOid = await commitFile(worktree.path, 'local.txt', 'local commit\n');
 
-    const updated = await wire.client.updateWorktree({
-      workspaceId: worktree.id,
-      remote: 'origin',
-      sourceRef: 'refs/heads/main',
-    });
+    const updated = await updateFromMain(worktree.id);
     expect(updated).toEqual({ success: true, data: undefined });
     expect(git(worktree.path, 'rev-parse', 'HEAD')).toBe(localOid);
   });

@@ -189,7 +189,10 @@ describe('lazy settings migrations in the provider', () => {
       getRepoFacts: async () => REPO_FACTS,
     });
 
-    await expect(provider.getStoredPlacementSettings()).resolves.toEqual({ tmux: true });
+    await expect(provider.resolveTmux()).resolves.toEqual({
+      value: true,
+      provenance: { kind: 'set' },
+    });
 
     // The row is physically rewritten: seeded values cleared (they match the
     // inference), legacy keys renamed and restructured.
@@ -282,7 +285,6 @@ describe('lazy settings migrations in the provider', () => {
     const { provider, projectId, rowStorage } = makeProvider({});
 
     await expect(provider.getStoredGitSettings()).resolves.toEqual({});
-    await expect(provider.getStoredPlacementSettings()).resolves.toEqual({});
     expect(rowStorage!.baseJson(projectId)).toEqual({ tmuxDefaultMigrated: true });
     await expect(provider.resolveTmux()).resolves.toEqual({
       value: false,
@@ -330,7 +332,10 @@ describe('lazy settings migrations in the provider', () => {
       hostTmux: true,
     });
 
-    await expect(provider.getStoredPlacementSettings()).resolves.toEqual({});
+    await expect(provider.resolveTmux()).resolves.toEqual({
+      value: true,
+      provenance: { kind: 'inferred', from: 'host default' },
+    });
     expect(rowStorage!.baseJson(projectId)).toEqual({ tmuxDefaultMigrated: true });
 
     await expect(
@@ -338,7 +343,10 @@ describe('lazy settings migrations in the provider', () => {
     ).resolves.toMatchObject({
       success: true,
     });
-    await expect(provider.getStoredPlacementSettings()).resolves.toEqual({ tmux: true });
+    await expect(provider.resolveTmux()).resolves.toEqual({
+      value: true,
+      provenance: { kind: 'set' },
+    });
     expect(rowStorage!.baseJson(projectId)).toEqual({
       tmux: true,
       tmuxDefaultMigrated: true,
@@ -351,37 +359,13 @@ describe('lazy settings migrations in the provider', () => {
       hostTmux: true,
     });
 
-    await expect(provider.getStoredPlacementSettings()).resolves.toEqual({ tmux: false });
-    expect(rowStorage!.baseJson(projectId)).toEqual({
-      tmux: false,
-      tmuxDefaultMigrated: true,
-    });
-  });
-
-  it('follows host-default changes until a project override is set, then inherits again on reset', async () => {
-    const options = { hostTmux: false as boolean | null };
-    const { provider, projectId, authority } = makeProvider(options);
-
-    await expect(provider.resolveTmux()).resolves.toEqual({
-      value: false,
-      provenance: { kind: 'inferred', from: 'host default' },
-    });
-    options.hostTmux = true;
-    await expect(provider.resolveTmux()).resolves.toEqual({
-      value: true,
-      provenance: { kind: 'inferred', from: 'host default' },
-    });
-
-    await authority.patch(projectId, { placement: { stored: { tmux: false } } });
     await expect(provider.resolveTmux()).resolves.toEqual({
       value: false,
       provenance: { kind: 'set' },
     });
-
-    await authority.patch(projectId, { placement: { stored: { tmux: null } } });
-    await expect(provider.resolveTmux()).resolves.toEqual({
-      value: true,
-      provenance: { kind: 'inferred', from: 'host default' },
+    expect(rowStorage!.baseJson(projectId)).toEqual({
+      tmux: false,
+      tmuxDefaultMigrated: true,
     });
   });
 

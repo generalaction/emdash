@@ -1,6 +1,5 @@
 import type { HostRef } from '@emdash/core/primitives/host/api';
 import type { AgentConfigList, AuthStatusModelState } from '@emdash/core/runtimes/agent-config/api';
-import type { Result } from '@emdash/shared';
 import { createScope, type Run, type Scope } from '@emdash/shared/concurrency';
 import { ReplicaLog } from '@emdash/wire/live';
 import { WireError } from '@emdash/wire/rpc';
@@ -19,7 +18,6 @@ type AuthStatusHandle = {
   loginSucceeded(): boolean;
   canSkipOutput(): boolean;
   trackLogin(): void;
-  dispose(): Promise<void>;
 };
 
 export class AcpAuthLoginBinding {
@@ -84,7 +82,7 @@ export class AcpAuthLoginBinding {
         },
         { signal: scope.signal }
       );
-      if (!result.success) throw new Error(errorMessage(result));
+      if (!result.success) throw new Error(errorMessage(result.error));
 
       const output = new ReplicaLog(client.loginOutput.handle(key), {
         store: createXtermLogSink(args.terminal),
@@ -195,7 +193,6 @@ function createAuthStatusHandle(
       const previous = read();
       login = { before: previous.login?.startedAt, previous, succeeded: false };
     },
-    dispose: () => scope.dispose(),
   };
 }
 
@@ -227,7 +224,6 @@ function trackLoginOutcome(login: LoginTracking, state: AuthStatusModelState): v
   login.verifiedExit = login.succeeded && Boolean(exit);
 }
 
-function errorMessage(result: Result<unknown, { type: string; message?: string }>): string {
-  if (result.success) return '';
-  return result.error.message ?? result.error.type;
+function errorMessage(error: { type: string; message?: string }): string {
+  return error.message ?? error.type;
 }

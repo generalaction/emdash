@@ -1,7 +1,7 @@
 import { copyFileSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { parse, stringify } from 'yaml';
-import { ARTIFACT_PREFIX, RELEASE_DIR, UPDATE_CHANNEL } from './config.ts';
+import { RELEASE_DIR, UPDATE_CHANNEL } from './config.ts';
 import { manifestMinimumSystemVersion } from './macos-requirements.ts';
 
 interface UpdateManifestFile {
@@ -41,19 +41,6 @@ function matchFiles(pattern: RegExp, dir = RELEASE_DIR): string[] {
 
 export function findManifests(channel = UPDATE_CHANNEL, dir = RELEASE_DIR): string[] {
   return matchFiles(new RegExp(`^${channel}.*\\.yml$`), dir);
-}
-
-export function findInstallers(prefix = ARTIFACT_PREFIX): string[] {
-  return matchFiles(new RegExp(`^${prefix}-.*\\.(dmg|zip|exe|AppImage|deb|rpm)$`));
-}
-
-export function findBlockmaps(): string[] {
-  return matchFiles(/\.blockmap$/);
-}
-
-export function findArtifacts(patterns: string[]): string[] {
-  const combined = new RegExp(patterns.map((p) => `(?:${p})`).join('|'));
-  return matchFiles(combined);
 }
 
 /**

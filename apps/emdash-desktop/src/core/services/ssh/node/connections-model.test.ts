@@ -30,37 +30,6 @@ describe('SshConnectionsModel', () => {
     model.dispose();
   });
 
-  it('merges health changes without losing state and retains healthy entries', () => {
-    const model = new SshConnectionsModel();
-
-    model.publishEvent({
-      type: 'health-changed',
-      connectionId: 'ssh-1',
-      health: { status: 'degraded' },
-    });
-    expect(model.snapshot()['ssh-1']).toEqual({
-      state: 'disconnected',
-      health: { status: 'degraded' },
-    });
-
-    model.publishEvent({ type: 'connected', connectionId: 'ssh-1' });
-    expect(model.snapshot()['ssh-1']).toEqual({
-      state: 'connected',
-      health: { status: 'degraded' },
-    });
-
-    model.publishEvent({
-      type: 'health-changed',
-      connectionId: 'ssh-1',
-      health: { status: 'ok' },
-    });
-    expect(model.snapshot()['ssh-1']).toEqual({
-      state: 'connected',
-      health: { status: 'ok' },
-    });
-    model.dispose();
-  });
-
   it('removes deleted connection runtime state', () => {
     const model = new SshConnectionsModel();
     model.publishEvent({ type: 'connected', connectionId: 'ssh-1' });

@@ -1,45 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getTerminalLinkAtBufferCell } from '@core/features/terminals/browser/pty/terminal-context-link';
-
-type MockCell = {
-  chars: string;
-  width: number;
-};
-
-class MockBufferLine {
-  readonly length: number;
-  readonly getCell?: (index: number) => { getChars(): string; getWidth(): number } | undefined;
-
-  constructor(
-    private readonly text: string,
-    readonly isWrapped = false,
-    cells?: MockCell[]
-  ) {
-    this.length = cells?.length ?? text.length;
-    if (cells) {
-      this.getCell = (index: number) => {
-        const cell = cells[index];
-        if (!cell) return undefined;
-        return {
-          getChars: () => cell.chars,
-          getWidth: () => cell.width,
-        };
-      };
-    }
-  }
-
-  translateToString(): string {
-    return this.text;
-  }
-}
-
-function makeBuffer(lines: MockBufferLine[]) {
-  return {
-    getLine(index: number): MockBufferLine | undefined {
-      return lines[index];
-    },
-  };
-}
+import { MockBufferLine, makeBuffer } from './xterm-buffer.test-helper';
 
 describe('terminal context link detection', () => {
   it('resolves file links at the clicked terminal column', () => {

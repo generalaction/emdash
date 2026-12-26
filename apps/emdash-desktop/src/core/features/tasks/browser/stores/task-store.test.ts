@@ -4,7 +4,7 @@ import {
   createUnprovisionedTask,
   createUnregisteredTask,
 } from '@core/features/tasks/api/browser/stores/task-store';
-import type { UnregisteredTaskData } from '@core/primitives/task-state/browser/task-state';
+import { makeTask, makeUnregisteredTask } from '@core/features/tasks/api/browser/testing';
 import type { Task } from '@core/primitives/tasks/api';
 
 const contributionMocks = vi.hoisted(() => ({
@@ -29,37 +29,6 @@ vi.mock('@core/manifests/browser/task-scoped-stores', () => ({
 vi.mock('@emdash/ui/react/primitives', () => ({
   toast: Object.assign(vi.fn(), { error: vi.fn() }),
 }));
-
-function makeTask(overrides: Partial<Task> = {}): Task {
-  return {
-    id: 'task-1',
-    projectId: 'project-1',
-    name: 'Task 1',
-    status: 'todo',
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-    statusChangedAt: '2026-01-01T00:00:00.000Z',
-    isPinned: false,
-    prs: [],
-    conversations: {},
-    workspaceId: 'workspace-1',
-    type: 'task',
-    ...overrides,
-  };
-}
-
-function makeUnregisteredTask(): UnregisteredTaskData {
-  return {
-    id: 'task-1',
-    name: 'Task 1',
-    status: 'todo',
-    createdAt: '2026-01-01T00:00:00.000Z',
-    lastInteractedAt: '2026-01-01T00:00:00.000Z',
-    statusChangedAt: '2026-01-01T00:00:00.000Z',
-    isPinned: false,
-    type: 'task',
-  };
-}
 
 describe('TaskStore provision state', () => {
   beforeEach(() => {

@@ -62,9 +62,7 @@ vi.mock('@core/primitives/logging/browser/logger', () => ({ log: { warn: vi.fn()
 
 type TypedToken = {
   readonly id: number;
-  readonly token: string;
   readonly burstId: number;
-  readonly at: number;
   /** True when the token was typed during initial startup before ever becoming ready while host stayed up. */
   initialStartup: boolean;
 };
@@ -81,8 +79,6 @@ type SpecModel = {
   lastUserAt: number | undefined;
   /** Tokens typed by the user (excluding terminal-generated replies). */
   typed: TypedToken[];
-  /** Highest token index already observed in `sent`. */
-  lastDeliveredIndex: number;
   /** Token IDs observed in `sent` so far. */
   deliveredIds: Set<number>;
   /** Burst IDs that have already emitted a refusal warning. */
@@ -136,7 +132,6 @@ function assertHistoryInvariants(m: SpecModel, r: Real): void {
     prevIndex = idx;
   }
   m.deliveredIds = seen;
-  m.lastDeliveredIndex = prevIndex;
 
   // I-1: within any non-initial-startup burst that is settled (session is ready and not holding),
   // a delivered token must never follow a missing token in the same burst.
@@ -301,10 +296,7 @@ class TypeUserCmd implements fc.AsyncCommand<SpecModel, Real> {
     return true;
   }
   async run(m: SpecModel, r: Real): Promise<void> {
-    const pty = r.session.pty as unknown as {
-      sendInput(data: string): void;
-      reportDroppedInput(data: string): void;
-    } | null;
+    const pty = r.session.pty;
     if (!pty) return;
 
     const wasPaused =
@@ -320,9 +312,7 @@ class TypeUserCmd implements fc.AsyncCommand<SpecModel, Real> {
       (!m.holdInputWhileConnecting || r.session.status === 'disconnected');
     m.typed.push({
       id,
-      token,
       burstId: m.currentBurstId,
-      at: m.monoClock,
       initialStartup,
     });
     if (!silentInitialDrop) m.lastUserAt = m.monoClock;
@@ -370,7 +360,7 @@ class SendCtrlCCmd implements fc.AsyncCommand<SpecModel, Real> {
     return m.ptyMounted;
   }
   async run(m: SpecModel, r: Real): Promise<void> {
-    const pty = r.session.pty as unknown as { sendInput(data: string): void } | null;
+    const pty = r.session.pty;
     if (!pty) return;
     const sentBefore = r.sent.length;
     const warningsBefore = r.warnings.length;
@@ -402,7 +392,7 @@ class SendEscapeCmd implements fc.AsyncCommand<SpecModel, Real> {
     return m.ptyMounted;
   }
   async run(m: SpecModel, r: Real): Promise<void> {
-    const pty = r.session.pty as unknown as { sendInput(data: string): void } | null;
+    const pty = r.session.pty;
     if (!pty) return;
     // I-4: Escape reaches the PTY iff canAcceptUserInput() is true right beforehand.
     const expectedAccepted = r.session.canAcceptUserInput();
@@ -435,7 +425,7 @@ class TerminalReplyCmd implements fc.AsyncCommand<SpecModel, Real> {
     return m.ptyMounted;
   }
   async run(m: SpecModel, r: Real): Promise<void> {
-    const pty = r.session.pty as unknown as { sendInput(data: string): void } | null;
+    const pty = r.session.pty;
     if (!pty) return;
     const sentBefore = r.sent.length;
     const warningsBefore = r.warnings.length;
@@ -558,7 +548,6 @@ describe('PtySession refused-burst guard property', () => {
             currentBurstId: 1,
             lastUserAt: undefined,
             typed: [],
-            lastDeliveredIndex: -1,
             deliveredIds: new Set(),
             warnedBursts: new Set(),
             pendingAttaches: 0,

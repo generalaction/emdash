@@ -51,31 +51,22 @@ export function useHostServerState({
   useEffect(() => {
     if (!enabled || !connected || !machineId || !runtimeState.ready) return;
     if (hasRecentLatestVersion(state)) return;
-    let cancelled = false;
     void getHostsClient()
       .then((client) => client.refreshServerState({ connectionId: machineId }))
-      .catch(() => {
-        if (cancelled) return;
-      });
-    return () => {
-      cancelled = true;
-    };
+      .catch(() => {}); // The server state model publishes the failure.
   }, [connected, enabled, machineId, runtimeState.ready, state]);
 
-  const runAction = useCallback(
-    async (action: ServerAction, label: string) => {
-      if (!machineId) return;
-      try {
-        const client = await getHostsClient();
-        await client[action]({ connectionId: machineId });
-      } catch (error) {
-        toast.error(`Failed to ${label} workspace server`, {
-          description: error instanceof Error ? error.message : String(error),
-        });
-      }
-    },
-    [machineId]
-  );
+  const runAction = async (action: ServerAction, label: string) => {
+    if (!machineId) return;
+    try {
+      const client = await getHostsClient();
+      await client[action]({ connectionId: machineId });
+    } catch (error) {
+      toast.error(`Failed to ${label} workspace server`, {
+        description: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
 
   const refresh = useCallback(async () => {
     if (!machineId) return;
@@ -112,10 +103,4 @@ function getServerStatesRemote(): Promise<RemoteModel<typeof hostsContract.serve
     })
   );
   return serverStatesRemotePromise;
-}
-
-export async function resetHostServerStateForTests(): Promise<void> {
-  const remoteModel = await serverStatesRemotePromise;
-  serverStatesRemotePromise = undefined;
-  await remoteModel?.dispose();
 }

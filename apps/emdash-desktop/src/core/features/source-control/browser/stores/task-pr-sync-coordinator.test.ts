@@ -71,31 +71,8 @@ function prs(tasks: TaskManagerStore, taskId: string): readonly Task['prs'][numb
   return store ? getTaskPrAssociationStore(store).pullRequests : undefined;
 }
 
-function makeRepository(input: {
-  repositoryUrl: string | null;
-  observation:
-    | { kind: 'unavailable' }
-    | {
-        kind: 'fresh';
-        value:
-          | { success: false; error: { type: 'no_remote' } }
-          | {
-              success: true;
-              data: {
-                provider: 'github';
-                host: string;
-                repositoryUrl: string;
-                nameWithOwner: string;
-                capabilities: { pullRequests: boolean; issues: boolean };
-              };
-            };
-        observedAt: number;
-      };
-}): GitRepositoryStore {
-  return observable({
-    pullRequestRepositoryUrl: input.repositoryUrl,
-    providerRepositoryObservation: input.observation,
-  }) as unknown as GitRepositoryStore;
+function makeRepository(repositoryUrl: string | null): GitRepositoryStore {
+  return observable({ pullRequestRepositoryUrl: repositoryUrl }) as unknown as GitRepositoryStore;
 }
 
 function start(tasks: TaskManagerStore, repository: GitRepositoryStore): TaskPrSyncCoordinator {
@@ -108,27 +85,7 @@ describe('TaskPrSyncCoordinator association preservation', () => {
   it('preserves the last-known PR when the base remote is removed', () => {
     const task = makeTask();
     const tasks = makeTasks(task);
-    const repository = makeRepository({
-      repositoryUrl: null,
-      observation: {
-        kind: 'fresh',
-        value: { success: false, error: { type: 'no_remote' } },
-        observedAt: 1,
-      },
-    });
-
-    start(tasks, repository);
-
-    expect(prs(tasks, task.id)).toHaveLength(1);
-  });
-
-  it('preserves a stale PR while repository capability is transiently unavailable', () => {
-    const task = makeTask();
-    const tasks = makeTasks(task);
-    const repository = makeRepository({
-      repositoryUrl: null,
-      observation: { kind: 'unavailable' },
-    });
+    const repository = makeRepository(null);
 
     start(tasks, repository);
 
@@ -139,23 +96,7 @@ describe('TaskPrSyncCoordinator association preservation', () => {
     const task = makeTask({ workspaceId: undefined });
     const tasks = makeTasks(task);
     const repositoryUrl = 'https://github.com/emdash/emdash';
-    const repository = makeRepository({
-      repositoryUrl,
-      observation: {
-        kind: 'fresh',
-        value: {
-          success: true,
-          data: {
-            provider: 'github',
-            host: 'github.com',
-            repositoryUrl,
-            nameWithOwner: 'emdash/emdash',
-            capabilities: { pullRequests: true, issues: true },
-          },
-        },
-        observedAt: 1,
-      },
-    });
+    const repository = makeRepository(repositoryUrl);
 
     start(tasks, repository);
 
@@ -166,23 +107,7 @@ describe('TaskPrSyncCoordinator association preservation', () => {
     const task = makeTask();
     const tasks = makeTasks(task);
     const repositoryUrl = 'https://github.com/emdash/emdash';
-    const repository = makeRepository({
-      repositoryUrl,
-      observation: {
-        kind: 'fresh',
-        value: {
-          success: true,
-          data: {
-            provider: 'github',
-            host: 'github.com',
-            repositoryUrl,
-            nameWithOwner: 'emdash/emdash',
-            capabilities: { pullRequests: true, issues: true },
-          },
-        },
-        observedAt: 1,
-      },
-    });
+    const repository = makeRepository(repositoryUrl);
 
     start(tasks, repository);
 
@@ -207,23 +132,7 @@ describe('TaskPrSyncCoordinator association preservation', () => {
       }
     });
     const repositoryUrl = 'https://github.com/emdash/emdash';
-    const repository = makeRepository({
-      repositoryUrl,
-      observation: {
-        kind: 'fresh',
-        value: {
-          success: true,
-          data: {
-            provider: 'github',
-            host: 'github.com',
-            repositoryUrl,
-            nameWithOwner: 'emdash/emdash',
-            capabilities: { pullRequests: true, issues: true },
-          },
-        },
-        observedAt: 1,
-      },
-    });
+    const repository = makeRepository(repositoryUrl);
 
     start(tasks, repository);
 
@@ -241,23 +150,7 @@ describe('TaskPrSyncCoordinator association preservation', () => {
     });
     const tasks = makeTasks(task);
     const repositoryUrl = 'https://github.com/emdash/new-repository';
-    const repository = makeRepository({
-      repositoryUrl,
-      observation: {
-        kind: 'fresh',
-        value: {
-          success: true,
-          data: {
-            provider: 'github',
-            host: 'github.com',
-            repositoryUrl,
-            nameWithOwner: 'emdash/new-repository',
-            capabilities: { pullRequests: true, issues: true },
-          },
-        },
-        observedAt: 1,
-      },
-    });
+    const repository = makeRepository(repositoryUrl);
 
     start(tasks, repository);
 
@@ -268,23 +161,7 @@ describe('TaskPrSyncCoordinator association preservation', () => {
     const task = makeTask();
     const tasks = makeTasks(task);
     const repositoryUrl = 'https://github.com/emdash/emdash';
-    const repository = makeRepository({
-      repositoryUrl,
-      observation: {
-        kind: 'fresh',
-        value: {
-          success: true,
-          data: {
-            provider: 'github',
-            host: 'github.com',
-            repositoryUrl,
-            nameWithOwner: 'emdash/emdash',
-            capabilities: { pullRequests: true, issues: true },
-          },
-        },
-        observedAt: 1,
-      },
-    });
+    const repository = makeRepository(repositoryUrl);
     start(tasks, repository);
 
     runInAction(() => {

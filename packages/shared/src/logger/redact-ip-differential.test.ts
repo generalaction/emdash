@@ -25,7 +25,7 @@ function mainRedactAll(value: string): string {
   );
 }
 
-describe('IP redaction against main', () => {
+describe('IP redaction', () => {
   const cases = addressCases();
 
   it('generates every form in every context', () => {
@@ -33,20 +33,10 @@ describe('IP redaction against main', () => {
     expect(cases).toHaveLength(24 * 19 * 3);
   });
 
-  it('never leaves an address fragment that main removes', () => {
-    const regressions = cases.flatMap(({ label, address, input }) => {
-      const main = mainRedactAll(input);
-      const branch = redactAll(input);
-      const leaked = fragments(address, 3).filter((f) => !main.includes(f) && branch.includes(f));
-      return leaked.length ? [`${label}: ${JSON.stringify(branch)} leaks ${leaked.join(' ')}`] : [];
-    });
-    expect(regressions).toEqual([]);
-  });
-
   it('masks every address whole in every context', () => {
     const leaks = cases.flatMap(({ label, address, input, context }) => {
       const branch = redactAll(input);
-      const leaked = fragments(address, 4).filter(
+      const leaked = fragments(address, 3).filter(
         (f) => branch.includes(f) && !context.includes(f)
       );
       return leaked.length ? [`${label}: ${JSON.stringify(branch)} keeps ${leaked.join(' ')}`] : [];

@@ -1,4 +1,5 @@
 import { decodeResourceUri, formatAbsolute } from '@emdash/core/primitives/path/api';
+import { deferred } from '@emdash/shared/testing';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -33,14 +34,6 @@ function nativePathFromUri(uri: string): string {
   const decoded = decodeResourceUri(uri as never);
   if (!decoded.success) throw new Error(decoded.error.message);
   return formatAbsolute(decoded.data.path);
-}
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((res) => {
-    resolve = res;
-  });
-  return { promise, resolve };
 }
 
 beforeEach(() => {

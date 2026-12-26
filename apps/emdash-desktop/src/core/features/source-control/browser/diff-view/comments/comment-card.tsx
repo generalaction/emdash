@@ -34,65 +34,33 @@ export function useTextareaAutoFocus(
   }, [active, ref]);
 }
 
-const CommentRoot = forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
-  ({ className, ...props }, ref) => (
-    <div
-      ref={ref}
-      className={cn(
-        'flex h-[140px] w-full flex-col rounded-lg border border-border bg-background text-foreground shadow-sm',
-        className
-      )}
-      {...props}
-    />
-  )
+const CommentRoot = ({ children }: { children: React.ReactNode }) => (
+  <div className="flex h-[140px] w-full flex-col rounded-lg border border-border bg-background text-foreground shadow-sm">
+    {children}
+  </div>
 );
-CommentRoot.displayName = 'CommentRoot';
 
-const CommentHeader = forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
-  ({ className, ...props }, ref) => (
-    <div
-      ref={ref}
-      className={cn(
-        'flex flex-row items-center justify-between space-y-0 px-6 py-4 pb-3',
-        className
-      )}
-      {...props}
-    />
-  )
+const CommentHeader = ({ children }: { children: React.ReactNode }) => (
+  <div className="flex flex-row items-center justify-between space-y-0 px-6 py-4 pb-3">
+    {children}
+  </div>
 );
-CommentHeader.displayName = 'CommentHeader';
 
-const CommentTitle = forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
-  ({ className, ...props }, ref) => (
-    <div ref={ref} className={cn('text-sm font-semibold leading-none', className)} {...props} />
-  )
+const CommentTitle = ({ children }: { children: React.ReactNode }) => (
+  <div className="text-sm leading-none font-semibold">{children}</div>
 );
-CommentTitle.displayName = 'CommentTitle';
 
-const CommentMeta = forwardRef<HTMLSpanElement, React.HTMLAttributes<HTMLSpanElement>>(
-  ({ className, ...props }, ref) => (
-    <span
-      ref={ref}
-      className={cn('text-xs font-normal text-muted-foreground', className)}
-      {...props}
-    />
-  )
+const CommentMeta = ({ children }: { children: React.ReactNode }) => (
+  <span className="ml-2 text-xs font-normal text-muted-foreground">{children}</span>
 );
-CommentMeta.displayName = 'CommentMeta';
 
-const CommentActions = forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
-  ({ className, ...props }, ref) => (
-    <div ref={ref} className={cn('flex items-center gap-1.5', className)} {...props} />
-  )
+const CommentActions = ({ children }: { children: React.ReactNode }) => (
+  <div className="flex items-center gap-1.5">{children}</div>
 );
-CommentActions.displayName = 'CommentActions';
 
-const CommentBody = forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
-  ({ className, ...props }, ref) => (
-    <div ref={ref} className={cn('flex-1 overflow-hidden px-6 pb-5 pt-0', className)} {...props} />
-  )
+const CommentBody = ({ children }: { children: React.ReactNode }) => (
+  <div className="flex-1 overflow-hidden px-6 pt-0 pb-5">{children}</div>
 );
-CommentBody.displayName = 'CommentBody';
 
 const CommentTextarea = forwardRef<HTMLTextAreaElement, TextareaProps>(
   ({ className, ...props }, ref) => (

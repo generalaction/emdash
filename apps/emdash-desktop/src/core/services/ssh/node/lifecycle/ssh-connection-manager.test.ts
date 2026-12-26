@@ -3,14 +3,29 @@ import { createServer, type Server, type Socket } from 'node:net';
 import { PassThrough } from 'node:stream';
 import type { Client } from 'ssh2';
 import { describe, expect, it, vi } from 'vitest';
+import { SshAuthError, SshConnectionManager, SshTimeoutError } from './ssh-connection-manager';
 
 class TestClient extends PassThrough {
   setNoDelay() {}
 }
 
+/** Never finishes the handshake on its own. */
+class IdleClient extends TestClient {
+  connect() {}
+}
+
+class ReadyClient extends TestClient {
+  connect() {
+    queueMicrotask(() => this.emit('ready'));
+  }
+  end() {
+    this.emit('close');
+    return this;
+  }
+}
+
 describe('SshConnectionManager', () => {
   it('cleans up a proxied transport when dropped during handshake', async () => {
-    const { SshConnectionManager } = await import('./ssh-connection-manager');
     const manager = new SshConnectionManager();
     const sockets: Socket[] = [];
     const server: Server = createServer((socket) => {
@@ -51,10 +66,7 @@ describe('SshConnectionManager', () => {
   });
 
   it("reports why the host key verifier refused the server instead of ssh2's generic error", async () => {
-    const { SshConnectionManager } = await import('./ssh-connection-manager');
-    const client = new (class extends TestClient {
-      connect() {}
-    })();
+    const client = new IdleClient();
     const manager = new SshConnectionManager({ createClient: () => client as unknown as Client });
     const message = 'SSH host key for dev.example.com has changed: refusing to connect.';
 
@@ -76,10 +88,7 @@ describe('SshConnectionManager', () => {
   });
 
   it("classifies ssh2's host denial as a host-key failure even without verifier detail", async () => {
-    const { SshConnectionManager } = await import('./ssh-connection-manager');
-    const client = new (class extends TestClient {
-      connect() {}
-    })();
+    const client = new IdleClient();
     const manager = new SshConnectionManager({ createClient: () => client as unknown as Client });
 
     const connect = manager.createConnection('ssh-1', async () => ({
@@ -95,10 +104,7 @@ describe('SshConnectionManager', () => {
   });
 
   it("never reports a server's DISCONNECT text as a local host-key refusal", async () => {
-    const { SshConnectionManager } = await import('./ssh-connection-manager');
-    const client = new (class extends TestClient {
-      connect() {}
-    })();
+    const client = new IdleClient();
     const manager = new SshConnectionManager({ createClient: () => client as unknown as Client });
 
     const connect = manager.createConnection('ssh-1', async () => ({
@@ -124,7 +130,6 @@ describe('SshConnectionManager', () => {
   });
 
   it('coalesces concurrent creates before resolving proxy transports', async () => {
-    const { SshConnectionManager } = await import('./ssh-connection-manager');
     const cleanupCalls: string[] = [];
     let releaseResolver!: () => void;
     const resolverGate = new Promise<void>((resolve) => {
@@ -163,7 +168,6 @@ describe('SshConnectionManager', () => {
   });
 
   it('does not let a stale resolver create a client after drop and recreate', async () => {
-    const { SshConnectionManager } = await import('./ssh-connection-manager');
     const cleanupCalls: string[] = [];
     const createClientCalls: string[] = [];
     let releaseFirstResolver!: () => void;
@@ -222,7 +226,6 @@ describe('SshConnectionManager', () => {
   });
 
   it('cleans up transport state when client.connect throws synchronously', async () => {
-    const { SshConnectionManager } = await import('./ssh-connection-manager');
     const cleanupCalls: string[] = [];
     const manager = new SshConnectionManager({
       createClient: () =>
@@ -248,7 +251,6 @@ describe('SshConnectionManager', () => {
   it('destroys a client when graceful drop times out', async () => {
     vi.useFakeTimers();
     try {
-      const { SshConnectionManager } = await import('./ssh-connection-manager');
       class StuckCloseClient extends TestClient {
         destroyCalls = 0;
         connect() {
@@ -286,7 +288,6 @@ describe('SshConnectionManager', () => {
   });
 
   it('destroys a pending client when dropped before ready', async () => {
-    const { SshConnectionManager } = await import('./ssh-connection-manager');
     class StuckHandshakeClient extends TestClient {
       destroyCalls = 0;
       connect() {}
@@ -319,7 +320,6 @@ describe('SshConnectionManager', () => {
   });
 
   it('disconnectAll drops pending connections before they create clients', async () => {
-    const { SshConnectionManager } = await import('./ssh-connection-manager');
     const cleanupCalls: string[] = [];
     const createClientCalls: string[] = [];
     let releaseResolver!: () => void;
@@ -345,7 +345,7 @@ describe('SshConnectionManager', () => {
     connectPromise.catch(() => {});
     await new Promise((resolveImmediate) => setImmediate(resolveImmediate));
 
-    expect(manager.getAllConnectionStates()).toEqual({ 'ssh-1': 'connecting' });
+    expect(manager.getConnectionState('ssh-1')).toBe('connecting');
     await manager.disconnectAll();
     releaseResolver();
 
@@ -358,7 +358,6 @@ describe('SshConnectionManager', () => {
   it('re-resolves fresh config and cleanup while preserving the proxy on reconnect', async () => {
     vi.useFakeTimers();
     try {
-      const { SshConnectionManager } = await import('./ssh-connection-manager');
       class FakeReadyClient extends TestClient {
         connectedUsername: string | undefined;
         connect(config: { username?: string }) {
@@ -421,64 +420,7 @@ describe('SshConnectionManager', () => {
     }
   });
 
-  it('does not re-enter reconnecting after dropping an in-flight reconnect', async () => {
-    vi.useFakeTimers();
-    try {
-      const { SshConnectionManager } = await import('./ssh-connection-manager');
-      class FakeReadyClient extends TestClient {
-        connect() {
-          queueMicrotask(() => this.emit('ready'));
-        }
-        end() {
-          this.emit('close');
-          return this;
-        }
-      }
-      const client = new FakeReadyClient();
-      const events: string[] = [];
-      let resolveCalls = 0;
-      let releaseReconnect!: () => void;
-      const reconnectGate = new Promise<void>((resolve) => {
-        releaseReconnect = resolve;
-      });
-      const resolve = async () => {
-        resolveCalls += 1;
-        if (resolveCalls > 1) {
-          await reconnectGate;
-          throw new Error('reconnect failed after drop');
-        }
-        return {
-          config: { sock: new PassThrough(), username: 'alice' },
-          cleanup: () => {},
-          debugLogs: [],
-        };
-      };
-      const manager = new SshConnectionManager({
-        createClient: () => client as unknown as Client,
-      });
-      manager.on('connection-event', (event) => events.push(event.type));
-
-      await manager.createConnection('ssh-1', resolve);
-      client.emit('error', new Error('transport failed'));
-      client.emit('close');
-      await vi.advanceTimersByTimeAsync(1_000);
-
-      await manager.dropConnection('ssh-1');
-      const reconnectingBeforeRelease = events.filter((event) => event === 'reconnecting').length;
-      releaseReconnect();
-      await vi.advanceTimersByTimeAsync(0);
-
-      expect(events.filter((event) => event === 'reconnecting')).toHaveLength(
-        reconnectingBeforeRelease
-      );
-      expect(manager.getConnectionState('ssh-1')).toBe('disconnected');
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it('rejects a stale in-flight handshake that becomes ready after drop and recreate', async () => {
-    const { SshConnectionManager } = await import('./ssh-connection-manager');
     class ManualReadyClient extends TestClient {
       connect() {}
       destroy() {
@@ -523,8 +465,6 @@ describe('SshConnectionManager', () => {
   });
 
   it('classifies handshake authentication and timeout errors', async () => {
-    const { SshAuthError, SshConnectionManager, SshTimeoutError } =
-      await import('./ssh-connection-manager');
     class ErrorClient extends TestClient {
       constructor(private readonly error: Error) {
         super();
@@ -555,17 +495,7 @@ describe('SshConnectionManager', () => {
   it('stops reconnecting immediately after an auth failure during reconnect', async () => {
     vi.useFakeTimers();
     try {
-      const { SshAuthError, SshConnectionManager } = await import('./ssh-connection-manager');
-      class FakeReadyClient extends TestClient {
-        connect() {
-          queueMicrotask(() => this.emit('ready'));
-        }
-        end() {
-          this.emit('close');
-          return this;
-        }
-      }
-      const client = new FakeReadyClient();
+      const client = new ReadyClient();
       const events: string[] = [];
       let resolveCalls = 0;
       const resolve = async () => {
@@ -597,20 +527,10 @@ describe('SshConnectionManager', () => {
     }
   });
 
-  it('suppresses ephemeral events, snapshots, and automatic reconnects', async () => {
+  it('suppresses ephemeral events and automatic reconnects', async () => {
     vi.useFakeTimers();
     try {
-      const { SshConnectionManager } = await import('./ssh-connection-manager');
-      class FakeReadyClient extends TestClient {
-        connect() {
-          queueMicrotask(() => this.emit('ready'));
-        }
-        end() {
-          this.emit('close');
-          return this;
-        }
-      }
-      const clients: FakeReadyClient[] = [];
+      const clients: ReadyClient[] = [];
       const internalEvents: string[] = [];
       const publishEvent = vi.fn();
       const resolve = vi.fn(async () => ({
@@ -620,7 +540,7 @@ describe('SshConnectionManager', () => {
       }));
       const manager = new SshConnectionManager({
         createClient: () => {
-          const client = new FakeReadyClient();
+          const client = new ReadyClient();
           clients.push(client);
           return client as unknown as Client;
         },
@@ -636,9 +556,6 @@ describe('SshConnectionManager', () => {
       expect(manager.getProxy('temporary-check')).toBe(proxy);
       expect(manager.isConnected('temporary-check')).toBe(true);
       expect(manager.getConnectionState('temporary-check')).toBe('connected');
-      expect(manager.getConnectionIds()).toEqual([]);
-      expect(manager.getAllConnectionStates()).toEqual({});
-      expect(manager.getAllHealthStates()).toEqual({});
       expect(internalEvents).toEqual([]);
       expect(publishEvent).not.toHaveBeenCalled();
 

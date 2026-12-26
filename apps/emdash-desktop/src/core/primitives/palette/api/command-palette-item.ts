@@ -5,13 +5,8 @@ export interface CommandPaletteItemDef<TCommand extends CommandDef = CommandDef>
   readonly aliases?: readonly string[];
 }
 
-export interface DefineCommandPaletteItemOptions<TCommand extends CommandDef> {
-  readonly command: TCommand;
-  readonly aliases?: readonly string[];
-}
-
 export function defineCommandPaletteItem<TCommand extends CommandDef>(
-  options: DefineCommandPaletteItemOptions<TCommand>
+  options: CommandPaletteItemDef<TCommand>
 ): CommandPaletteItemDef<TCommand> {
   return Object.freeze({
     command: options.command,

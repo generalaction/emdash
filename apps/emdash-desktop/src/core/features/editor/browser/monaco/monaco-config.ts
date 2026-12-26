@@ -14,7 +14,6 @@ const DIAGNOSTICS_OPTIONS: monaco.typescript.DiagnosticsOptions = {
 
 /**
  * Configure syntax services; overlapping providers are registered by the editor router.
- * @param monacoInstance - Monaco namespace
  */
 export function configureMonacoLanguages(monacoInstance: typeof monaco): void {
   try {
@@ -42,9 +41,6 @@ export function configureMonacoLanguages(monacoInstance: typeof monaco): void {
   }
 }
 
-/**
- * Configure TypeScript language defaults
- */
 function configureTypeScriptDefaults(monacoInstance: typeof monaco): void {
   const ts = monacoInstance.typescript;
 
@@ -63,14 +59,6 @@ function configureTypeScriptDefaults(monacoInstance: typeof monaco): void {
     isolatedModules: true,
     noEmit: true,
     jsx: ts.JsxEmit.ReactJSX,
-    baseUrl: '.',
-    paths: {
-      '@/*': ['./src/renderer/*'],
-      '@core/*': ['./src/core/*'],
-      '@renderer/*': ['./src/renderer/*'],
-      '#types/*': ['./src/types/*'],
-      '#types': ['./src/types/index.ts'],
-    },
     typeRoots: ['./node_modules/@types'],
     types: ['react', 'react-dom', 'node'],
   });
@@ -78,9 +66,6 @@ function configureTypeScriptDefaults(monacoInstance: typeof monaco): void {
   ts.typescriptDefaults.setEagerModelSync(true);
 }
 
-/**
- * Configure JavaScript language defaults
- */
 function configureJavaScriptDefaults(monacoInstance: typeof monaco): void {
   const ts = monacoInstance.typescript;
 
@@ -97,10 +82,6 @@ function configureJavaScriptDefaults(monacoInstance: typeof monaco): void {
   ts.javascriptDefaults.setEagerModelSync(true);
 }
 
-/**
- * Configure Monaco editor instance options
- * @param editor - Monaco editor instance
- */
 export function configureMonacoEditor(editor: monaco.editor.IStandaloneCodeEditor): void {
   editor.updateOptions({
     quickSuggestions: {
@@ -123,28 +104,17 @@ export function configureMonacoEditor(editor: monaco.editor.IStandaloneCodeEdito
   });
 }
 
-/**
- * Add keyboard shortcuts to editor
- * @param editor - Monaco editor instance
- * @param monacoInstance - Monaco namespace
- * @param handlers - Keyboard shortcut handlers
- */
 export function addMonacoKeyboardShortcuts(
   editor: monaco.editor.IStandaloneCodeEditor,
   monacoInstance: typeof monaco,
   handlers: {
-    onSave?: () => void;
-    onSaveAll?: () => void;
+    onSave: () => void;
+    onSaveAll: () => void;
   }
 ): void {
-  if (handlers.onSave) {
-    editor.addCommand(monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyCode.KeyS, handlers.onSave);
-  }
-
-  if (handlers.onSaveAll) {
-    editor.addCommand(
-      monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyMod.Shift | monacoInstance.KeyCode.KeyS,
-      handlers.onSaveAll
-    );
-  }
+  editor.addCommand(monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyCode.KeyS, handlers.onSave);
+  editor.addCommand(
+    monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyMod.Shift | monacoInstance.KeyCode.KeyS,
+    handlers.onSaveAll
+  );
 }

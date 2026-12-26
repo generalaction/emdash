@@ -1,4 +1,4 @@
-import type { ConnectionState, SshHealthState } from '../ssh';
+import type { ConnectionState } from '../ssh';
 import type { SshClientProxy } from './ssh-client-proxy';
 
 /**
@@ -29,23 +29,15 @@ export interface SshConnectionManager {
   /** Returns true if the connection is currently live. */
   isConnected(id: string): boolean;
 
-  /** IDs of all connections that have a proxy (connected or reconnecting). */
-  getConnectionIds(): string[];
-
   /** Returns the current ConnectionState for a single connection ID. */
   getConnectionState(id: string): ConnectionState;
-
-  /** Returns the current ConnectionState for every tracked connection. */
-  getAllConnectionStates(): Record<string, ConnectionState>;
-
-  getAllHealthStates(): Record<string, SshHealthState>;
 
   /** Retire physical transport while retaining the stable proxy. Does not reconnect. */
   resetConnection(id: string): void;
 
   /**
-   * Gracefully close a connection and permanently stop reconnection for it.
-   * This is an intentional teardown — auto-reconnect will NOT fire afterward.
+   * Retire physical transport and forget the stable proxy; a later connect creates a new one.
+   * Does not reconnect.
    */
   dropConnection(id: string): Promise<void>;
 

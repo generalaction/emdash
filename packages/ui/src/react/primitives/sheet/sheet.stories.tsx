@@ -2,7 +2,6 @@ import { Box } from '@react/primitives/box';
 import { Button } from '@react/primitives/button';
 import { Sheet } from '@react/primitives/sheet';
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { cx } from '@styles/utilities/cx';
 import { sx } from '@styles/utilities/sprinkles.css';
 
 const meta: Meta = {
@@ -22,7 +21,7 @@ export const Default: Story = {
           <Sheet.Title>Sheet title</Sheet.Title>
         </Sheet.Header>
         <Sheet.Body>
-          <p className={cx(sx({ color: 'foregroundMuted' }))}>
+          <p className={sx({ color: 'foregroundMuted' })}>
             This is the sheet body. Place forms, content, or any composition here. The body scrolls
             independently when it overflows, with a top fade when scrolled down.
           </p>
@@ -45,7 +44,7 @@ export const LeftSide: Story = {
           <Sheet.Title>Navigation</Sheet.Title>
         </Sheet.Header>
         <Sheet.Body>
-          <p className={cx(sx({ color: 'foregroundMuted' }))}>
+          <p className={sx({ color: 'foregroundMuted' })}>
             This sheet slides in from the left. Use it for navigation drawers, sidebars, or
             secondary panels.
           </p>
@@ -54,17 +53,15 @@ export const LeftSide: Story = {
               <button
                 key={item}
                 type="button"
-                className={cx(
-                  sx({
-                    background: 'surfaceBaseEmphasis',
-                    rounded: 'lg',
-                    px: '3',
-                    py: '2',
-                    textAlign: 'left',
-                    fontSize: 'sm',
-                    color: 'foreground',
-                  })
-                )}
+                className={sx({
+                  background: 'surfaceBaseEmphasis',
+                  rounded: 'lg',
+                  px: '3',
+                  py: '2',
+                  textAlign: 'left',
+                  fontSize: 'sm',
+                  color: 'foreground',
+                })}
               >
                 {item}
               </button>
@@ -88,7 +85,7 @@ export const TopSide: Story = {
           <Sheet.Title>Announcement</Sheet.Title>
         </Sheet.Header>
         <Sheet.Body>
-          <p className={cx(sx({ color: 'foregroundMuted' }))}>
+          <p className={sx({ color: 'foregroundMuted' })}>
             This sheet slides in from the top and spans the full width. It sizes to its content up
             to 75% of the viewport height.
           </p>
@@ -107,7 +104,7 @@ export const BottomSide: Story = {
           <Sheet.Title>Quick actions</Sheet.Title>
         </Sheet.Header>
         <Sheet.Body>
-          <p className={cx(sx({ color: 'foregroundMuted' }))}>
+          <p className={sx({ color: 'foregroundMuted' })}>
             This sheet slides in from the bottom and spans the full width. Use it for action trays
             or transient panels anchored to the bottom edge.
           </p>
@@ -130,7 +127,7 @@ export const ScrollableBody: Story = {
         </Sheet.Header>
         <Sheet.Body>
           {Array.from({ length: 20 }, (_, i) => (
-            <p key={i} className={cx(sx({ color: 'foregroundMuted' }))}>
+            <p key={i} className={sx({ color: 'foregroundMuted' })}>
               {i + 1}. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod
               tempor incididunt ut labore et dolore magna aliqua.
             </p>
@@ -153,7 +150,7 @@ export const WithoutFooter: Story = {
           <Sheet.Title>Details</Sheet.Title>
         </Sheet.Header>
         <Sheet.Body>
-          <p className={cx(sx({ color: 'foregroundMuted' }))}>
+          <p className={sx({ color: 'foregroundMuted' })}>
             This sheet has no footer — the close button in the header is the only dismiss
             affordance. Useful for detail panels, previews, or read-only views.
           </p>
@@ -167,7 +164,7 @@ export const WithoutFooter: Story = {
             fontSize="xs"
             style={{ color: 'var(--em-foreground-muted)' }}
           >
-            <p className={cx(sx({ color: 'foreground' }))}>Component</p>
+            <p className={sx({ color: 'foreground' })}>Component</p>
             <p>packages/ui/src/primitives/sheet.tsx</p>
           </Box>
         </Sheet.Body>

@@ -128,7 +128,7 @@ describe('deleteProjectWorkspaces', () => {
       forgetEditorBuffers: vi.fn(),
     };
     // As in production, one session manager (with no task mounted) serves both.
-    const sessions = { getTask: () => undefined, forceRemoveTask: vi.fn(async () => {}) };
+    const sessions = { getTask: () => undefined };
     return {
       db: fixture.db,
       runtimes,

@@ -1,10 +1,9 @@
 /**
- * Streaming text smoothing stories — visualize the per-word fade-in animation
- * and the optional cadence smoother.
+ * Streaming text stories — visualize the per-word fade-in animation.
  *
- * Playground   — full controls: chunk delay, chunk size, fade duration, smoother.
- * WordFadeIn   — per-word fade at a steady word cadence (Part A only).
- * BurstyRaw / BurstySmoothed — same bursty feed, raw vs. cadence-smoothed.
+ * Playground   — full controls: chunk delay, chunk size, fade duration.
+ * WordFadeIn   — per-word fade at a steady word cadence.
+ * BurstyRaw    — bursty feed: words arrive in batches.
  * SlowMotion   — slow word cadence so the fade is easy to inspect.
  */
 
@@ -33,9 +32,9 @@ the previous render remain static.
 zero overhead once the message is committed.`;
 
 const BURSTY_TEXT = `\
-Bursty network: large chunks arrive at irregular intervals. The raw feed shows \
-words popping in batches while the smoothed feed releases one word per tick for \
-an even reading cadence.\n\nBoth feeds end with the same complete message.`;
+Bursty network: large chunks arrive at irregular intervals, so words pop in \
+batches instead of appearing at an even reading cadence.\n\nOnce the feed ends \
+the complete message is static.`;
 
 // ── Playground ────────────────────────────────────────────────────────────────
 
@@ -46,21 +45,19 @@ type PlaygroundArgs = {
   chunkSize: number;
   /** Fade-in animation duration, ms. */
   animationDurationMs: number;
-  /** Wrap the transcript with the cadence smoother. */
-  smoothed: boolean;
 };
 
 /**
  * Reads args reactively (storybook-solidjs reconciles the args store in place
  * rather than remounting). The fade duration is applied as a live CSS variable;
- * the timing/smoother args feed a keyed <Show> that re-creates ScriptedChat so
- * the stream restarts when they change.
+ * the timing args key a <For> that re-creates ScriptedChat so the stream
+ * restarts when they change.
  */
 function StreamingPlayground(args: PlaygroundArgs) {
   // Restart key: changing any of these recreates the chat and replays the stream
   // (the <For> reconciles by value, so a changed key disposes + remounts the row).
   // animationDurationMs is intentionally excluded — it applies live via the CSS var.
-  const restartKey = createMemo(() => `${args.chunkMs}|${args.chunkSize}|${args.smoothed}`);
+  const restartKey = createMemo(() => `${args.chunkMs}|${args.chunkSize}`);
 
   return (
     <div
@@ -103,23 +100,18 @@ const meta: Meta<PlaygroundArgs> = {
       control: { type: 'range', min: 0, max: 1000, step: 10 },
       description: 'Per-word fade-in duration (ms). Applies live.',
     },
-    smoothed: {
-      control: 'boolean',
-      description: 'Wrap the transcript with the cadence smoother.',
-    },
   },
   args: {
     chunkMs: 10,
     chunkSize: 1,
     animationDurationMs: 200,
-    smoothed: false,
   },
 };
 export default meta;
 
 type Story = StoryObj<PlaygroundArgs>;
 
-/** Full controls playground — adjust delay, chunk size, fade duration, smoother. */
+/** Full controls playground — adjust delay, chunk size, fade duration. */
 export const Playground: Story = {};
 
 // ── WordFadeIn ────────────────────────────────────────────────────────────────
@@ -144,7 +136,7 @@ export const WordFadeIn: Story = {
   ),
 };
 
-// ── BurstyVsSmoothed ─────────────────────────────────────────────────────────
+// ── BurstyRaw ──────────────────────────────────────────────────────────────
 
 /**
  * Bursty feed rendered raw: chunks of 8 words arrive every 350 ms, so words pop
@@ -157,26 +149,6 @@ export const BurstyRaw: Story = {
       height={260}
       script={streamMessage({
         id: 'msg-raw',
-        role: 'assistant',
-        text: BURSTY_TEXT,
-        chunkMs: 350,
-        chunk: { mode: 'word', size: 8 },
-      })}
-    />
-  ),
-};
-
-/**
- * Same bursty feed wrapped with `createStreamSmoother`, which re-times the
- * deltas to a steady one-word-per-tick cadence.
- */
-export const BurstySmoothed: Story = {
-  name: 'Bursty (Smoothed)',
-  render: () => (
-    <ScriptedChat
-      height={260}
-      script={streamMessage({
-        id: 'msg-smooth',
         role: 'assistant',
         text: BURSTY_TEXT,
         chunkMs: 350,

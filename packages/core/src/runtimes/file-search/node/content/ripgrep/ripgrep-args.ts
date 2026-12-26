@@ -1,10 +1,10 @@
 import path from 'node:path';
-import type { FileSearchExclusions } from '../../exclusions';
+import type { ExclusionMatcher } from '#primitives/exclusion-policy/api';
 import type { ResolvedContentSearchInput } from '../content-searcher';
 
 export function createRipgrepContentSearchArgs(
   input: ResolvedContentSearchInput,
-  exclusions: FileSearchExclusions
+  exclusions: ExclusionMatcher
 ): string[] {
   const args = [
     '--hidden',

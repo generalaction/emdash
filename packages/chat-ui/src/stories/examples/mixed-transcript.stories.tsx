@@ -197,8 +197,6 @@ export const PinnedOverflow: Story = {
           id: 'ex1',
           command: 'pnpm run test:auth',
           status: 'done',
-          startedAt: Date.now() - 30000,
-          durationMs: 8200,
         },
         {
           kind: 'message',
@@ -223,16 +221,12 @@ export const Execute: Story = {
           id: 'ex6',
           command: 'ls -a',
           status: 'done',
-          startedAt: Date.now() - 10000,
-          durationMs: 1000,
         },
         {
           kind: 'execute',
           id: 'ex7',
           command: 'pnpm run test',
           status: 'done',
-          startedAt: Date.now() - 8000,
-          durationMs: 4120,
         },
         {
           kind: 'message',

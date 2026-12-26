@@ -1,4 +1,3 @@
-import { observer } from 'mobx-react-lite';
 import { conversationRegistry } from '@core/features/conversations/api/browser/stores/conversation-registry';
 import type { TaskTabContext } from '@core/features/workbench/api/browser/tabs/task-tab-context';
 import type {
@@ -7,7 +6,6 @@ import type {
   TabProvider,
   TabViewContext,
 } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
-import { createTabProvider } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider-registry';
 import type { MissingConversationTab } from './close-tab-on-membership-loss';
 import { ConversationTabBarItem, ConversationTabBarItemDragPreview } from './conversation-tab-item';
 import { ConversationTabResource } from './conversation-tab-resource';
@@ -18,31 +16,18 @@ export interface ConversationState {
   conversationId: string;
 }
 
-export interface ConversationOpenArgs {
-  conversationId: string;
-}
-
-/**
- * Mounts ConversationsPanel unconditionally. Visibility is managed by PaneContent
- * via visibility:hidden + inert so PTY sessions survive tab switches.
- */
-const ConversationTabContent = observer(function ConversationTabContent() {
-  return <ConversationsPanel />;
-});
-
 export type ConversationTab = ConversationTabResource | MissingConversationTab;
 
 export const conversationTabProvider: TabProvider<
   'conversation',
   ConversationState,
-  ConversationTab,
-  ConversationOpenArgs
-> = createTabProvider({
+  ConversationTab
+> = {
   kind: 'conversation',
   mount: 'single',
   resourceKey: (s: ConversationState) => s.conversationId,
 
-  onBeforeOpen: (args: ConversationOpenArgs): ConversationState | null => {
+  onBeforeOpen: (args: ConversationState): ConversationState | null => {
     return { conversationId: args.conversationId };
   },
 
@@ -76,16 +61,15 @@ export const conversationTabProvider: TabProvider<
     getConversationSessionManager(taskCtx.taskId).release(entry.state.conversationId);
   },
 
-  commands: {
-    rename: {
-      label: 'Rename',
-      exec: (resource: ConversationTab, name?: string) => {
-        if (name && resource.store) resource.rename(name);
-      },
-    },
+  rename(resource: ConversationTab, name: string): void {
+    if (name && resource.store) resource.rename(name);
   },
 
   TabBarItem: ConversationTabBarItem,
   TabBarItemDragPreview: ConversationTabBarItemDragPreview,
-  TabContent: ConversationTabContent,
-});
+  /**
+   * Mounts ConversationsPanel unconditionally. Visibility is managed by PaneContent
+   * via visibility:hidden + inert so PTY sessions survive tab switches.
+   */
+  TabContent: ConversationsPanel,
+};

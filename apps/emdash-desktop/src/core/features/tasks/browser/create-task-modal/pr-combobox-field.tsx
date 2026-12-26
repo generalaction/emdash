@@ -1,11 +1,7 @@
 import { parseRepositoryRef } from '@emdash/core/primitives/repository/api';
 import type { PullRequest } from '@emdash/plugins/pull-requests/schemas';
 import { IntegrationIcon } from '@core/features/integrations/contributions/browser/integration-icon';
-import {
-  PrSelector,
-  SelectedPrValue,
-} from '@core/features/tasks/browser/components/pr-selector/pr-selector';
-import { cn } from '@core/primitives/styling/browser/cn';
+import { PrRow, PrSelector } from '@core/features/tasks/browser/components/pr-selector/pr-selector';
 
 interface PrComboboxFieldProps {
   value: PullRequest | null;
@@ -13,8 +9,6 @@ interface PrComboboxFieldProps {
   projectId?: string;
   repositoryUrl?: string;
   provider?: string;
-  disabled?: boolean;
-  className?: string;
 }
 
 export function PrComboboxField({
@@ -23,8 +17,6 @@ export function PrComboboxField({
   projectId,
   repositoryUrl,
   provider = 'github',
-  disabled,
-  className,
 }: PrComboboxFieldProps) {
   const repoRef = repositoryUrl ? parseRepositoryRef(repositoryUrl) : null;
 
@@ -35,20 +27,13 @@ export function PrComboboxField({
       onValueChange={onValueChange}
       projectId={projectId}
       repositoryUrl={repositoryUrl}
-      disabled={disabled}
       renderSelectedValue={(pr) => (
-        <div
-          className={cn(
-            'flex w-full items-center justify-between gap-2 p-2 text-sm hover:bg-background-1 data-popup-open:bg-background-1 h-14',
-            disabled && 'pointer-events-none opacity-50',
-            className
-          )}
-        >
-          <SelectedPrValue pr={pr} />
+        <div className="flex h-14 w-full items-center justify-between gap-2 p-2 text-sm hover:bg-background-1 data-popup-open:bg-background-1">
+          <PrRow pr={pr} />
         </div>
       )}
       renderPlaceholder={() => (
-        <div className={cn('w-full h-14', disabled && 'pointer-events-none opacity-50', className)}>
+        <div className="h-14 w-full">
           <span className="flex h-full w-full items-center justify-center gap-2 p-2 text-sm text-foreground-passive transition-colors hover:bg-background-2">
             {repoRef ? (
               <span className="flex h-8 items-center gap-1 text-foreground-passive">

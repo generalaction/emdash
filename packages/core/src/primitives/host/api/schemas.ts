@@ -25,6 +25,3 @@ export const serializedHostRefSchema = z.string().transform((value, context) => 
     return z.NEVER;
   }
 });
-
-export type HostRefInput = z.input<typeof hostRefSchema>;
-export type HostRefOutput = z.output<typeof hostRefSchema>;

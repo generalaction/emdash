@@ -1,18 +1,18 @@
 /**
  * generate/syntax.ts
  *
- * Generates a Shiki/VSCode-format syntax theme from the resolved palette scales.
+ * Generates the per-theme `--syntax-*` CSS vars from the resolved palette scales.
  *
  * Strategy:
  *   - Each SyntaxRole has a default palette assignment per polarity (from syntax-template.ts).
  *   - The assignment is resolved to a concrete color from the appropriate scale.step.
  *   - Minimum APCA contrast against the code background is enforced.
- *   - Roles are emitted as tokenColors scopes in VSCode theme format.
+ *   - Each role is emitted as a hex color in its `--syntax-<role>` var.
  *
  * Calibration target: the default light/dark assignments reproduce the visual
  * character of github-light / github-dark, adapted to our palette's hue choices.
  *
- * Explicit VSCode themes (imported JSON) pass through unmodified.
+ * Explicit VSCode themes and bundled Shiki theme names emit no vars.
  */
 
 import Color from 'colorjs.io';
@@ -28,8 +28,6 @@ export type SyntaxThemeInput =
   | { generate: true; roleOverrides?: Partial<Record<SyntaxRole, string>> }
   | { vscodeTheme: object }
   | string; // bundled Shiki theme name passthrough
-
-export type GeneratedSyntaxTheme = object; // VSCode theme JSON format
 
 // ── Palette ref resolution ────────────────────────────────────────────────────
 
@@ -121,92 +119,4 @@ export function generateSyntaxVars(
   vars[nsName('syntax-editor-scrollbar-hover')] = colorToHex(scales.neutral.steps[6]) + '80';
 
   return vars;
-}
-
-// ── Main export ───────────────────────────────────────────────────────────────
-
-/**
- * Generate a Shiki/VSCode-format syntax theme from the resolved palette.
- *
- * Returns the theme object ready to pass to shiki's createHighlighterCoreSync.
- */
-export function generateSyntaxTheme(
-  scales: Scales,
-  polarity: Polarity,
-  input: SyntaxThemeInput
-): GeneratedSyntaxTheme {
-  // Pass through explicit themes unchanged
-  if (typeof input === 'string') {
-    return { name: input } as GeneratedSyntaxTheme;
-  }
-  if ('vscodeTheme' in input) {
-    return input.vscodeTheme as GeneratedSyntaxTheme;
-  }
-
-  const { roleOverrides = {} } = input;
-
-  // Code background = neutral scale step 1 (which is also --background in our template)
-  const bgColorStr = scales.neutral.steps[0];
-  const bgColor = new Color(bgColorStr);
-
-  // Foreground = neutral step 12
-  const fgColorStr = scales.neutral.steps[11];
-
-  const tokenColors: Array<{
-    scope: string | string[];
-    settings: { foreground?: string; fontStyle?: string };
-  }> = [];
-
-  for (const [role, entry] of Object.entries(SYNTAX_TEMPLATE) as Array<
-    [SyntaxRole, (typeof SYNTAX_TEMPLATE)[SyntaxRole]]
-  >) {
-    // Resolve the palette ref
-    const defaultRef = polarity === 'light' ? entry.lightDefault : entry.darkDefault;
-    const ref = roleOverrides[role] ?? defaultRef;
-
-    const minLc = SYNTAX_MIN_APCA[role] ?? SYNTAX_MIN_APCA['default'] ?? 45;
-    const resolvedColor = resolveWithMinContrast(ref, scales, bgColor, minLc, polarity);
-    const hexColor = colorToHex(resolvedColor);
-
-    const settings: { foreground?: string; fontStyle?: string } = { foreground: hexColor };
-
-    // Comments get italic by convention (matching gh-dark style)
-    if (role === 'comment') {
-      settings.fontStyle = 'italic';
-    }
-
-    tokenColors.push({
-      scope: entry.scopes,
-      settings,
-    });
-  }
-
-  const themeName = `em-${polarity}`;
-  const bgHex = colorToHex(bgColorStr);
-  const fgHex = colorToHex(fgColorStr);
-  const selectionHex = colorToHex(scales.blue.steps[5]); // blue.6
-  const cursorHex = fgHex;
-
-  return {
-    name: themeName,
-    type: polarity,
-    colors: {
-      'editor.background': bgHex,
-      'editor.foreground': fgHex,
-      'editor.selectionBackground': colorToHex(scales.blue.steps[5]) + '40', // with alpha
-      'editor.lineHighlightBackground': colorToHex(scales.neutral.steps[1]),
-      'editorCursor.foreground': cursorHex,
-      'editor.findMatchBackground': selectionHex + '60',
-      'editor.findMatchHighlightBackground': selectionHex + '30',
-      'editorLineNumber.foreground': colorToHex(scales.neutral.steps[8]),
-      'editorLineNumber.activeForeground': colorToHex(scales.neutral.steps[11]),
-      'editorIndentGuide.background': colorToHex(scales.neutral.steps[4]),
-      'editorBracketMatch.background': colorToHex(scales.blue.steps[3]),
-      'editorBracketMatch.border': colorToHex(scales.blue.steps[6]),
-      'scrollbarSlider.background': colorToHex(scales.neutral.steps[5]) + '60',
-      'scrollbarSlider.hoverBackground': colorToHex(scales.neutral.steps[6]) + '80',
-    },
-    tokenColors,
-    semanticHighlighting: true,
-  };
 }

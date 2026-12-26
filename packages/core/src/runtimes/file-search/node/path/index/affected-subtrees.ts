@@ -1,14 +1,14 @@
 import path from 'node:path';
+import type { ExclusionMatcher } from '#primitives/exclusion-policy/api';
 import { ROOT_RELATIVE_PATH, type PortableRelativePath } from '#primitives/path/api';
 import type { WatchEvent } from '#services/fs-watch/api';
-import type { FileSearchExclusions } from '../../exclusions';
 import { containsNativePath, portableRelativePathFromNative } from '../../native-paths';
 
 /** Reduces watcher events to the smallest set of root-relative subtrees that need rescanning. */
 export function affectedSubtrees(
   events: readonly WatchEvent[],
   rootPath: string,
-  exclusions: FileSearchExclusions
+  exclusions: ExclusionMatcher
 ): PortableRelativePath[] {
   const paths = new Set<PortableRelativePath>();
   for (const event of events) {

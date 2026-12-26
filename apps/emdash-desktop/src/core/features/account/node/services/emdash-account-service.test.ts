@@ -118,7 +118,7 @@ describe('EmdashAccountService', () => {
         lastValidated: '2026-01-01',
       });
 
-      unwrapResult(await service.loadSessionToken());
+      unwrapResult(await service.initialize());
       const session = unwrapResult(await service.getSession());
 
       expect(session.user).toEqual({
@@ -166,14 +166,6 @@ describe('EmdashAccountService', () => {
     });
   });
 
-  describe('loadSessionToken()', () => {
-    it('loads token from credential store', async () => {
-      mockCredGet.mockResolvedValue(ok('token-123'));
-      unwrapResult(await service.loadSessionToken());
-      expect(mockCredGet).toHaveBeenCalled();
-    });
-  });
-
   describe('signIn()', () => {
     it('calls executeOAuthFlow and stores session', async () => {
       const oauthResponse = {
@@ -192,7 +184,9 @@ describe('EmdashAccountService', () => {
 
       const result = unwrapResult(await service.signIn());
 
-      expect(mockExecuteOAuthFlow).toHaveBeenCalledWith(expect.objectContaining({}));
+      expect(mockExecuteOAuthFlow).toHaveBeenCalledWith(
+        expect.objectContaining({ extraParams: { provider_id: 'github' } })
+      );
       expect(mockCredSet).toHaveBeenCalledWith('session-abc');
       expect(mockKvSet).toHaveBeenCalledWith(
         'profile',
@@ -201,20 +195,6 @@ describe('EmdashAccountService', () => {
       expect(result).toEqual({
         user: oauthResponse.user,
       });
-    });
-
-    it('passes provider as extraParam when specified', async () => {
-      const oauthResponse = {
-        sessionToken: 'session-abc',
-        accessToken: 'ghp_123',
-        providerId: 'github',
-        user: { userId: 'u1', username: 'test', avatarUrl: '', email: '' },
-      };
-      mockExecuteOAuthFlow.mockResolvedValue(oauthResponse);
-
-      unwrapResult(await service.signIn('github'));
-
-      expect(mockExecuteOAuthFlow).toHaveBeenCalledWith(expect.objectContaining({}));
     });
 
     it('stores the provider token when the auth server issues one', async () => {
@@ -385,38 +365,6 @@ describe('EmdashAccountService', () => {
           login: 'octocat',
           avatarUrl: 'https://avatars.githubusercontent.com/u/84',
         },
-      });
-    });
-
-    it('reports when the linked provider account already exists', async () => {
-      mockCredGet.mockResolvedValue(ok('session-abc'));
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ accountLinkState: 'account-link-state' }),
-      });
-      const providerAccount = {
-        providerId: 'github',
-        providerAccountId: '84',
-        host: 'github.com',
-        login: 'octocat',
-        avatarUrl: 'https://avatars.githubusercontent.com/u/84',
-      };
-      mockExecuteOAuthFlow.mockResolvedValue({
-        accessToken: 'ghp_linked',
-        providerId: 'github',
-        providerAccount,
-      });
-      mockDispatch.mockResolvedValueOnce({
-        providerAccountStatus: 'updated',
-        providerAccount,
-      });
-
-      const result = unwrapResult(await service.linkProviderAccount());
-
-      expect(result).toEqual({
-        provider: 'github',
-        providerAccountStatus: 'updated',
-        providerAccount,
       });
     });
 
@@ -789,53 +737,6 @@ describe('EmdashAccountService', () => {
       const session = unwrapResult(await service.getSession());
       expect(session.isSignedIn).toBe(true);
       expect(session.hasAccount).toBe(true);
-    });
-  });
-
-  describe('validateSession()', () => {
-    it('returns false when no session token', async () => {
-      const result = unwrapResult(await service.validateSession());
-      expect(result).toBe('invalid');
-      expect(mockFetch).not.toHaveBeenCalled();
-    });
-
-    it('clears session on 401 and preserves hasAccount', async () => {
-      const exchangeResult = {
-        sessionToken: 'session-abc',
-        accessToken: 'ghp_123',
-        providerId: 'github',
-        user: { userId: 'u1', username: 'test', avatarUrl: '', email: '' },
-      };
-      mockExecuteOAuthFlow.mockResolvedValue(exchangeResult);
-      unwrapResult(await service.signIn());
-      vi.clearAllMocks();
-      mockKvSet.mockResolvedValue(undefined);
-
-      mockFetch.mockResolvedValue({ ok: false, status: 401 });
-      const result = unwrapResult(await service.validateSession());
-
-      expect(result).toBe('invalid');
-      expect(mockCredClear).toHaveBeenCalled();
-      expect(mockKvSet).toHaveBeenCalledWith(
-        'profile',
-        expect.objectContaining({ hasAccount: true })
-      );
-    });
-
-    it('returns true on network error (optimistic)', async () => {
-      const exchangeResult = {
-        sessionToken: 'session-abc',
-        accessToken: 'ghp_123',
-        providerId: 'github',
-        user: { userId: 'u1', username: 'test', avatarUrl: '', email: '' },
-      };
-      mockExecuteOAuthFlow.mockResolvedValue(exchangeResult);
-      unwrapResult(await service.signIn());
-      vi.clearAllMocks();
-
-      mockFetch.mockRejectedValue(new Error('network error'));
-      const result = unwrapResult(await service.validateSession());
-      expect(result).toBe('unknown');
     });
   });
 

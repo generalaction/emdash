@@ -51,9 +51,6 @@ export function parseCursorHookEvent(
 
   const event = defaultHookEventParser(eventType, body);
   if (event.kind === 'ignore') return event;
-  if (event.kind === 'session') {
-    return providerSessionId ? { kind: 'session', providerSessionId } : event;
-  }
   return providerSessionId ? { ...event, providerSessionId } : event;
 }
 

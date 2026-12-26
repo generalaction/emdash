@@ -2,7 +2,7 @@ import { encodeResourceUri } from '@emdash/core/primitives/path/api';
 import { describe, expect, it } from 'vitest';
 import { hostFileRefFromNativePath } from '@core/primitives/desktop-runtime/api';
 import { commitRef, HEAD_REF, STAGED_REF } from '@core/primitives/git/api';
-import { diffFacetSpecKey, diffSideSpecs, specToFacet, workspaceDiffFileRef } from './diff-facets';
+import { diffFacetSpecKey, diffSideSpecs, workspaceDiffFileRef } from './diff-facets';
 
 describe('diffSideSpecs', () => {
   it('maps unstaged (disk) diffs to index snapshot vs the editable buffer', () => {
@@ -40,14 +40,6 @@ describe('diffSideSpecs', () => {
       modifiedRef: commitRef('bbb222'),
     });
     expect(diffFacetSpecKey(specs.original)).not.toBe(diffFacetSpecKey(specs.modified));
-  });
-
-  it('round-trips specs into store facets', () => {
-    expect(specToFacet({ kind: 'buffer' })).toEqual({ kind: 'buffer' });
-    expect(specToFacet({ kind: 'git', ref: STAGED_REF })).toEqual({
-      kind: 'git',
-      ref: STAGED_REF,
-    });
   });
 });
 

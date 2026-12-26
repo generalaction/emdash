@@ -19,10 +19,7 @@ export const CsvRenderer = observer(function CsvRenderer({ tab }: CsvRendererPro
   const content = tab.bufferText();
   const parsed = useMemo(() => parseCsv(content), [content]);
   const [header, ...bodyRows] = parsed.rows;
-  const columnCount = Math.max(
-    1,
-    ...(parsed.rows.length ? parsed.rows.map((row) => row.length) : [1])
-  );
+  const columnCount = Math.max(1, ...parsed.rows.map((row) => row.length));
 
   return (
     <div className="h-full w-full overflow-hidden bg-(--em-surface)">

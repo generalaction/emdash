@@ -7,14 +7,7 @@ import {
   isFullyQualifiedWindowsPath,
   withWindowsSafeExeSearchEnv,
 } from '@emdash/core/primitives/exec/node';
-
-function getWindowsEnvValue(env: NodeJS.ProcessEnv, key: string): string | undefined {
-  if (env[key] !== undefined) return env[key];
-  const lower = key.toLowerCase();
-  return Object.entries(env).find(
-    ([name, value]) => name.toLowerCase() === lower && value !== undefined
-  )?.[1];
-}
+import { getWindowsEnvValue } from '@main/core/utils/exec';
 
 const execFileAsync = promisify(execFile);
 const UNINSTALL_ROOT = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall';
@@ -196,5 +189,3 @@ export async function detectLegacyMsiInstall(
   if (atLocation.some((entry) => isNsisEntry(entry, productName))) return true;
   return (options.hasNsisUninstaller ?? defaultHasNsisUninstaller)(location, productName);
 }
-
-export { parseRegistryExport, parseRegistryValue };

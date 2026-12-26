@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  collectDescendantPids,
-  collectDescendantProcesses,
-  parsePidPpidPairs,
-  parseProcessTable,
-} from './process-tree';
+import { collectDescendantProcesses, parseProcessTable } from './process-tree';
 
 describe('parseProcessTable', () => {
   it('parses process identity columns from `ps` output', () => {
@@ -27,31 +22,12 @@ describe('parseProcessTable', () => {
     ]);
   });
 
-  it('tolerates output with only pid and ppid', () => {
-    expect(parseProcessTable('  10   3\n')).toEqual([{ pid: 10, ppid: 3 }]);
-  });
-});
-
-describe('parsePidPpidPairs', () => {
-  it('parses `ps -o pid=,ppid=` output', () => {
-    const output = '  1 0\n  2 1\n 100 2\n';
-    expect(parsePidPpidPairs(output)).toEqual([
-      { pid: 1, ppid: 0 },
-      { pid: 2, ppid: 1 },
-      { pid: 100, ppid: 2 },
-    ]);
-  });
-
   it('skips blank lines and non-numeric rows (e.g. a stray header)', () => {
     const output = 'PID PPID\n\n  10   3\n garbage line\n  11   10\n';
-    expect(parsePidPpidPairs(output)).toEqual([
+    expect(parseProcessTable(output)).toEqual([
       { pid: 10, ppid: 3 },
       { pid: 11, ppid: 10 },
     ]);
-  });
-
-  it('returns [] for empty output', () => {
-    expect(parsePidPpidPairs('')).toEqual([]);
   });
 });
 
@@ -99,19 +75,5 @@ describe('collectDescendantProcesses', () => {
       { pid: 100, ppid: 200 },
     ];
     expect(collectDescendantProcesses(pairs, [100]).map(({ pid }) => pid)).toEqual([200]);
-  });
-});
-
-describe('collectDescendantPids', () => {
-  it('projects collected descendants to pid values', () => {
-    expect(
-      collectDescendantPids(
-        [
-          { pid: 200, ppid: 100 },
-          { pid: 300, ppid: 200 },
-        ],
-        [100]
-      )
-    ).toEqual([200, 300]);
   });
 });

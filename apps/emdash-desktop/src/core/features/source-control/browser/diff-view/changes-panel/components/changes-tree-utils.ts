@@ -1,7 +1,7 @@
 import type { GitChange } from '@emdash/core/runtimes/git/api';
+import { normalizeFileTreePath } from '@emdash/ui/react/components';
 import {
   makeNode,
-  normalizeFileTreePath,
   sortFileNodes,
   type NestedFileNode,
 } from '@core/features/editor/api/browser/file-tree/tree-utils';
@@ -62,7 +62,6 @@ export function displayPathForChange(identityPath: string, rootPath?: string | n
   const normalizedPath = normalizeFileTreePath(identityPath);
   if (!rootPath) return normalizedPath;
   const normalizedRoot = normalizeFileTreePath(rootPath);
-  if (normalizedPath === normalizedRoot) return normalizedPath;
   const prefix = `${normalizedRoot}/`;
   return normalizedPath.startsWith(prefix) ? normalizedPath.slice(prefix.length) : normalizedPath;
 }

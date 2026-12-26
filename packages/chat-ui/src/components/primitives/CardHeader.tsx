@@ -1,6 +1,7 @@
 import type { JSX } from 'solid-js';
 import { Show } from 'solid-js';
-import { IconError, IconShieldAlert } from './icons';
+import { IconError } from './icons/IconError';
+import { IconShieldAlert } from './icons/IconShieldAlert';
 import {
   cardChevronExpanded,
   cardErrorIcon,
@@ -39,8 +40,6 @@ export type CardHeaderProps = {
   errorTitle?: string;
   /** When true, renders the awaiting-permission icon in the right-side status slot. */
   awaitingPermission?: boolean;
-  /** Optional right-aligned content beside the status icon. */
-  right?: JSX.Element;
 };
 
 export function CardHeader(props: CardHeaderProps) {
@@ -69,7 +68,6 @@ export function CardHeader(props: CardHeaderProps) {
         </span>
       </span>
       <span class={cardHeaderRight}>
-        {props.right}
         <Show
           when={props.awaitingPermission}
           fallback={

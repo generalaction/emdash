@@ -1,35 +1,12 @@
 import { useAppSettingsKey } from '@core/features/settings/api/browser/use-app-settings-key';
+import type { TaskSettings } from '@core/primitives/app-settings/api';
 
-export interface TaskSettingsModel {
-  autoGenerateName: boolean;
-  autoTrustWorktrees: boolean;
-  createBranchAndWorktree: boolean;
-  deleteBranchByDefault: boolean;
-  preserveNameCapitalization: boolean;
-  includeIssueContextByDefault: boolean;
+export interface TaskSettingsModel extends TaskSettings {
   loading: boolean;
   saving: boolean;
-  isFieldOverridden: (
-    field:
-      | 'autoGenerateName'
-      | 'autoTrustWorktrees'
-      | 'createBranchAndWorktree'
-      | 'deleteBranchByDefault'
-      | 'preserveNameCapitalization'
-      | 'includeIssueContextByDefault'
-  ) => boolean;
-  updateAutoGenerateName: (next: boolean) => void;
-  updateAutoTrustWorktrees: (next: boolean) => void;
-  updateCreateBranchAndWorktree: (next: boolean) => void;
-  updateDeleteBranchByDefault: (next: boolean) => void;
-  updatePreserveNameCapitalization: (next: boolean) => void;
-  updateIncludeIssueContextByDefault: (next: boolean) => void;
-  resetAutoGenerateName: () => void;
-  resetAutoTrustWorktrees: () => void;
-  resetCreateBranchAndWorktree: () => void;
-  resetDeleteBranchByDefault: () => void;
-  resetPreserveNameCapitalization: () => void;
-  resetIncludeIssueContextByDefault: () => void;
+  isFieldOverridden: (field: keyof TaskSettings) => boolean;
+  update: (partial: Partial<TaskSettings>) => void;
+  resetField: (field: keyof TaskSettings) => void;
 }
 
 export function useTaskSettings(): TaskSettingsModel {
@@ -52,17 +29,7 @@ export function useTaskSettings(): TaskSettingsModel {
     loading,
     saving,
     isFieldOverridden,
-    updateAutoGenerateName: (next) => update({ autoGenerateName: next }),
-    updateAutoTrustWorktrees: (next) => update({ autoTrustWorktrees: next }),
-    updateCreateBranchAndWorktree: (next) => update({ createBranchAndWorktree: next }),
-    updateDeleteBranchByDefault: (next) => update({ deleteBranchByDefault: next }),
-    updatePreserveNameCapitalization: (next) => update({ preserveNameCapitalization: next }),
-    updateIncludeIssueContextByDefault: (next) => update({ includeIssueContextByDefault: next }),
-    resetAutoGenerateName: () => resetField('autoGenerateName'),
-    resetAutoTrustWorktrees: () => resetField('autoTrustWorktrees'),
-    resetCreateBranchAndWorktree: () => resetField('createBranchAndWorktree'),
-    resetDeleteBranchByDefault: () => resetField('deleteBranchByDefault'),
-    resetPreserveNameCapitalization: () => resetField('preserveNameCapitalization'),
-    resetIncludeIssueContextByDefault: () => resetField('includeIssueContextByDefault'),
+    update,
+    resetField,
   };
 }

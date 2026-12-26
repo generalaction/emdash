@@ -13,10 +13,6 @@ import { cn } from '@core/primitives/styling/browser/cn';
 import type { WorkspacePresetId, WorkspacePresetMeta } from '@core/primitives/workspaces/api';
 import { WORKSPACE_PRESETS } from '@core/primitives/workspaces/api';
 
-// ---------------------------------------------------------------------------
-// Icons
-// ---------------------------------------------------------------------------
-
 const PRESET_ICONS: Record<WorkspacePresetId, React.ReactNode> = {
   'new-worktree': <GitBranch className="size-3.5 shrink-0" />,
   'repo-root': <FolderGit2 className="size-3.5 shrink-0" />,
@@ -24,10 +20,6 @@ const PRESET_ICONS: Record<WorkspacePresetId, React.ReactNode> = {
   'checkout-pr': <GitPullRequest className="size-3.5 shrink-0" />,
   'pr-new-branch': <GitPullRequestArrow className="size-3.5 shrink-0" />,
 };
-
-// ---------------------------------------------------------------------------
-// Component
-// ---------------------------------------------------------------------------
 
 type PresetOption = WorkspacePresetMeta & {
   disabled: boolean;
@@ -41,7 +33,6 @@ interface WorkspacePresetPickerProps {
   requestProvider?: string;
   hasExistingWorkspaces: boolean;
   worktreesDisabledReason?: string;
-  disabled?: boolean;
 }
 
 export function WorkspacePresetPicker({
@@ -51,7 +42,6 @@ export function WorkspacePresetPicker({
   requestProvider,
   hasExistingWorkspaces,
   worktreesDisabledReason,
-  disabled,
 }: WorkspacePresetPickerProps) {
   const { showPrPresets } = useTaskConfig();
 
@@ -82,16 +72,12 @@ export function WorkspacePresetPicker({
     <Select.Root
       value={value}
       onValueChange={(nextValue) => onValueChange(nextValue as WorkspacePresetId)}
-      disabled={disabled}
     >
       <Select.Trigger
         appearance="input"
         showChevron={false}
         style={{ height: 'auto', minHeight: '4.25rem' }}
-        className={cn(
-          'data-popup-open:border-ring flex w-full items-center justify-between gap-2 rounded-lg border border-border py-2 px-2.5  text-sm outline-none transition-colors hover:bg-background-2',
-          disabled && 'cursor-not-allowed opacity-50'
-        )}
+        className="data-popup-open:border-ring flex w-full items-center justify-between gap-2 rounded-lg border border-border px-2.5 py-2 text-sm transition-colors outline-none hover:bg-background-2"
       >
         <span className="flex min-w-0 flex-col gap-1.5">
           <div className="flex items-center gap-2">

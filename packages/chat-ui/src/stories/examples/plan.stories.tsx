@@ -4,7 +4,7 @@
 
 import type { Meta, StoryObj } from 'storybook-solidjs-vite';
 import type { ChatPlanEntry } from '@/model';
-import { ChatHost, ChatHostExpanded, ScriptedChat } from '@/stories/_harness/chat-host';
+import { ChatHost, ScriptedChat } from '@/stories/_harness/chat-host';
 import type { ScriptStep } from '@/stories/_harness/chat-host';
 import { applyTurnEvent } from '@/stories/_harness/turn-reducer';
 
@@ -19,7 +19,7 @@ type Story = StoryObj;
 /** Plan with mixed statuses, pre-expanded to show the full task list. */
 export const InProgress: Story = {
   render: () => (
-    <ChatHostExpanded
+    <ChatHost
       expandId="plan-1"
       items={[
         { kind: 'message', id: 'u1', role: 'user', text: 'Refactor the chat-ui package' },
@@ -157,7 +157,7 @@ export const MixedPriorities: Story = {
 /**
  * Streaming plan: tasks are appended one-by-one via `plan_update` dispatches.
  * Starts collapsed so the capped preview window auto-scrolls to each new task,
- * then settles on `turn_done`. Click the header to expand the full list.
+ * then settles when the turn commits. Click the header to expand the full list.
  */
 export const Streaming: Story = {
   render: () => {

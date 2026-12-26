@@ -15,7 +15,7 @@ import {
 } from '@main/core/app/persist-terminal-attachment';
 import { submitFeedbackToRelay, type FeedbackAttachment } from '@main/core/app/submit-feedback';
 import { getDiagnosticLogAttachment } from '@main/host/file-logger';
-import { setApplicationMenuKeybindings } from '@main/host/menu';
+import { setupApplicationMenu } from '@main/host/menu';
 import { log } from '@main/lib/logger';
 import { telemetryService } from '@main/lib/telemetry';
 import { appService } from './service';
@@ -127,7 +127,7 @@ export const appOperations = {
       return { success: false, error: error instanceof Error ? error.message : String(error) };
     }
   },
-  setMenuKeybindings: setApplicationMenuKeybindings,
+  setMenuKeybindings: setupApplicationMenu,
   quit: () => {
     try {
       appService.quit();
@@ -157,8 +157,8 @@ export const appOperations = {
   },
   checkInstalledApps: () => appService.checkInstalledApps(),
   checkLegacyMsiInstall: () => appService.checkLegacyMsiInstall(),
-  listInstalledFonts: async (args?: { refresh?: boolean }) => {
-    const { fonts, cached, error } = await appService.listInstalledFonts(args?.refresh);
+  listInstalledFonts: async () => {
+    const { fonts, cached, error } = await appService.listInstalledFonts();
     return { success: !error, fonts, cached, ...(error ? { error } : {}) };
   },
   openSelectDirectoryDialog: (args: { title: string; message: string; defaultPath?: string }) =>
@@ -195,8 +195,6 @@ export const appOperations = {
     return { success: true };
   },
   isWindowMaximized: () => appService.isWindowMaximized(),
-  getAppVersion: () => appService.getCachedAppVersion(),
-  getElectronVersion: () => process.versions.electron,
   getPlatform: () => process.platform,
   getPlatformDisplayName,
   getDiagnosticLogAttachment,

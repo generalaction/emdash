@@ -290,7 +290,7 @@ export function createLoginTerminal(
 }
 
 function styleLoginTerminal(terminal: Terminal): void {
-  const element = (terminal as unknown as { element?: HTMLElement }).element;
+  const { element } = terminal;
   if (!element) return;
   element.style.width = '100%';
   element.style.height = '100%';

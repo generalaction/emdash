@@ -147,12 +147,12 @@ describe('checkEscapeHatches', () => {
   it('surfaces every active hatch by name', () => {
     const result = checkEscapeHatches({
       EMDASH_DB_FILE: '/tmp/x.db',
-      EMDASH_DISABLE_PTY: '1',
+      EMDASH_DISABLE_NATIVE_DB: '1',
       HOME: '/Users/dev',
     });
     expect(result.status).toBe('warn');
     expect(result.detail).toContain('EMDASH_DB_FILE');
-    expect(result.detail).toContain('EMDASH_DISABLE_PTY');
+    expect(result.detail).toContain('EMDASH_DISABLE_NATIVE_DB');
     expect(result.detail).not.toContain('HOME');
   });
 });

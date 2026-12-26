@@ -1,6 +1,6 @@
-import { ok } from '@emdash/shared';
+import { err, ok } from '@emdash/shared';
 import { noopLogger } from '@emdash/shared/logger';
-import { createManualClock, type ManualClock } from '@emdash/shared/testing';
+import { createManualClock, mulberry32, type ManualClock } from '@emdash/shared/testing';
 import { peek } from '@emdash/wire/state';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TuiAgentStartInput } from '#runtimes/tui-agents/api';
@@ -23,21 +23,11 @@ import { TuiAgentsRuntime } from './runtime';
 const SEEDS = Number(process.env.TUI_INTERLEAVING_SEEDS ?? 3000);
 const STEPS = 32;
 const KEYS = ['k1', 'k2'] as const;
-type Key = (typeof KEYS)[number];
+const VARIED_KEYS = ['k1', 'k2', 'k3'] as const;
+type Key = (typeof VARIED_KEYS)[number];
 type OpKind = 'start' | 'resume' | 'delete' | 'kill' | 'deactivate' | 'idle' | 'stop' | 'resize';
 /** Idle threshold given to the runtime; idle sweeps run at random points. */
 const IDLE_MS = 1_000;
-
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 interface Gate {
   label: string;
@@ -112,8 +102,6 @@ class Harness {
         this.gate('command', true, () => ok({ command: 'agent', args: ['run'], env: {} })),
     } as unknown as AgentPluginHost;
     const exec = {
-      root: '',
-      supportsLocalSpawn: true,
       exec: () => this.gate('exec', false, () => ({ stdout: '', stderr: '' })),
       execStreaming: () => Promise.resolve({ exitCode: 0 }),
       dispose: () => undefined,
@@ -588,6 +576,265 @@ describe('TuiAgentsRuntime randomized interleavings', () => {
             cause: error,
           }
         );
+      }
+    }
+  }, 600_000);
+
+  it(`preserves invariants across ${SEEDS} seeds with shared nonces, exitOnKill, gated env/trust, and command err`, async () => {
+    for (let seed = 1; seed <= SEEDS; seed += 1) {
+      const random = mulberry32(seed + 100_000);
+      const gates: Array<{ canReject: boolean; settle(fail: boolean): void }> = [];
+      const gate = <T>(label: string, canReject: boolean, value: () => T): Promise<T> =>
+        new Promise<T>((resolve, reject) => {
+          gates.push({
+            canReject,
+            settle: (fail) => (fail ? reject(new Error(`${label} failed`)) : resolve(value())),
+          });
+        });
+
+      const ops: Array<{
+        id: number;
+        key: Key;
+        kind: OpKind;
+        nonce?: string;
+        done: boolean;
+      }> = [];
+      const spawned: Array<{
+        proc: FakePtyProcess;
+        key: Key;
+        opId: number;
+        generation: number | undefined;
+        exitEmitted: boolean;
+      }> = [];
+      const spills: Array<{ id: string; opId: number; cleanups: number }> = [];
+      const releases = new Map<string, number>();
+      const handedIn = new Set<string>();
+      const lastNonceByKey = new Map<Key, string>();
+      const reports = createRecordingConversationLifecycleReporter();
+      const clock: ManualClock = createManualClock();
+      let nextPid = 1;
+      let nextOp = 0;
+
+      const provider: ResolvedTuiProvider = {
+        name: 'Test Agent',
+        prompt: { kind: 'argv' },
+        hooks: { kind: 'none' },
+        buildCommand: () => ({ command: 'agent', args: ['run'], env: {} }),
+      };
+      const agentHost = {
+        homeDir: '/home/test-user',
+        resolveTuiProvider: () => provider,
+        get: () => ({
+          capabilities: { hooks: { kind: 'none' } },
+          behavior: {
+            trust: {
+              trustWorkspace: () => gate('trust', true, () => undefined),
+            },
+          },
+        }),
+        buildPromptCommand: () =>
+          gate('command', true, () =>
+            random() < 0.15
+              ? err({ type: 'command-failed' as const, message: 'bad command' })
+              : ok({ command: 'agent', args: ['run'], env: {} })
+          ),
+      } as unknown as AgentPluginHost;
+      const exec = {
+        exec: () => gate('exec', false, () => ({ stdout: '', stderr: '' })),
+        execStreaming: () => Promise.resolve({ exitCode: 0 }),
+        dispose: () => undefined,
+      } as unknown as IExecutionContext;
+      const spawner: PtySpawner = {
+        spawn: (spec) => {
+          const key = spec.cwd.slice('/workspace/'.length) as Key;
+          const opId = Number(spec.env?.TEST_OP ?? -1);
+          return gate('spawn', true, () => {
+            const proc = new FakePtyProcess(nextPid++, { exitOnKill: random() < 0.5 });
+            spawned.push({
+              proc,
+              key,
+              opId,
+              generation: (
+                runtime as unknown as { generations: Map<string, number> }
+              ).generations.get(key),
+              exitEmitted: false,
+            });
+            return proc;
+          });
+        },
+      };
+
+      const runtime = new TuiAgentsRuntime({
+        agentHost,
+        env: () => gate('env', true, () => ({ PATH: '/bin', SHELL: '/bin/bash' })),
+        exec,
+        intents: createMemorySessionIntentStore(),
+        conversationReports: reports,
+        spawner,
+        clock,
+        platform: 'linux',
+        spillPrompt: async (prompt) => {
+          const opId = Number(/op-(\d+)/.exec(prompt)?.[1] ?? -1);
+          return gate('spill', false, () => {
+            if (random() < 0.2) {
+              return { spilled: false, prompt, cleanup: async () => {} };
+            }
+            const spill = { id: `spill-${spills.length + 1}`, opId, cleanups: 0 };
+            spills.push(spill);
+            return {
+              spilled: true,
+              prompt: `read ${spill.id}`,
+              cleanup: () => {
+                spill.cleanups += 1;
+                return gate('spill-cleanup', false, () => undefined);
+              },
+            };
+          });
+        },
+        releaseGitCredentialChannel: (nonce) => {
+          releases.set(nonce, (releases.get(nonce) ?? 0) + 1);
+          return gate('release', false, () => undefined);
+        },
+        logger: noopLogger,
+      });
+
+      const list = () =>
+        peek(runtime.sessionsLiveModel.get(undefined)!.states.list) as Record<
+          string,
+          { status: string; pid?: number } | undefined
+        >;
+
+      const issue = (kind: OpKind, key: Key) => {
+        const id = ++nextOp;
+        const op: (typeof ops)[number] = { id, key, kind, done: false };
+        ops.push(op);
+        let run: Promise<unknown>;
+        if (kind === 'start' || kind === 'resume') {
+          // Reuse the previous nonce for this key 40% of the time (as the desktop does for live sessions).
+          const reuse = lastNonceByKey.get(key);
+          const nonce = reuse && random() < 0.4 ? reuse : `nonce-${id}`;
+          lastNonceByKey.set(key, nonce);
+          op.nonce = nonce;
+          handedIn.add(nonce);
+          const input: TuiAgentStartInput = {
+            conversationId: key,
+            providerId: 'test',
+            cwd: `/workspace/${key}`,
+            sessionId: kind === 'resume' && random() < 0.5 ? `provider-${id}` : null,
+            model: null,
+            initialPrompt: random() < 0.8 ? `prompt op-${id}` : undefined,
+            trustWorkspace: random() < 0.3,
+            cols: 120,
+            rows: 30,
+            providerVars: { TEST_OP: String(id) },
+            gitCredentials: {
+              mode: 'effective-account',
+              channel: { port: 4000, nonce },
+              hosts: ['github.com'],
+            },
+            ...(key === 'k2' ? { tmux: { identity: `id-${key}` } } : {}),
+          };
+          run = kind === 'start' ? runtime.startSession(input) : runtime.resumeSession(input);
+        } else if (kind === 'delete') {
+          run = runtime.deleteSession(key);
+        } else if (kind === 'kill') {
+          run = runtime.killSession(key);
+        } else if (kind === 'deactivate') {
+          run = runtime.deactivateSession(key, 'workspace-deactivated');
+        } else {
+          run = runtime.stopSession(key);
+        }
+        void run.then(() => {
+          op.done = true;
+        });
+      };
+
+      const quiesce = async () => {
+        for (let round = 0; round < 600; round += 1) {
+          await settleAll();
+          if (gates.length > 0) {
+            gates.shift()!.settle(false);
+            continue;
+          }
+          if (vi.getTimerCount() > 0) {
+            vi.advanceTimersByTime(500);
+            continue;
+          }
+          if (ops.every((o) => o.done)) return;
+        }
+        throw new Error('did not quiesce');
+      };
+
+      try {
+        for (let step = 0; step < STEPS; step += 1) {
+          const r = random();
+          if (r < 0.34) {
+            const kinds: OpKind[] = [
+              'start',
+              'start',
+              'resume',
+              'delete',
+              'kill',
+              'deactivate',
+              'stop',
+            ];
+            issue(
+              kinds[Math.floor(random() * kinds.length)]!,
+              VARIED_KEYS[Math.floor(random() * VARIED_KEYS.length)]!
+            );
+            await settleAll();
+          } else if (r < 0.78) {
+            if (gates.length > 0) {
+              const [g] = gates.splice(Math.floor(random() * gates.length), 1);
+              g!.settle(g!.canReject && random() < 0.2);
+              await settleAll();
+            }
+          } else if (r < 0.9) {
+            if (spawned.length > 0) {
+              const s = spawned[Math.floor(random() * spawned.length)]!;
+              s.proc.emitData('chunk');
+              await settleAll();
+            }
+          } else if (r < 0.96) {
+            if (spawned.length > 0) {
+              const s = spawned[Math.floor(random() * spawned.length)]!;
+              if (!s.proc.isExited) {
+                s.exitEmitted = true;
+                s.proc.emitExit(
+                  random() < 0.5 ? { exitCode: 0, signal: null } : { exitCode: 1, signal: null }
+                );
+                await settleAll();
+              }
+            }
+          } else {
+            await clock.advanceBy(1);
+            vi.advanceTimersByTime(500);
+            await settleAll();
+          }
+
+          for (const spill of spills) expect(spill.cleanups, spill.id).toBeLessThanOrEqual(1);
+          for (const s of spawned) expect(s.proc.killCount).toBeLessThanOrEqual(1);
+        }
+
+        await quiesce();
+        for (const key of VARIED_KEYS) issue('delete', key);
+        await quiesce();
+        for (const key of VARIED_KEYS) expect(list()[key]).toBeUndefined();
+        await runtime.dispose();
+        await quiesce();
+
+        for (const s of spawned) {
+          expect(s.proc.killCount, `pid ${s.proc.getPid()} op ${s.opId}`).toBe(1);
+        }
+        for (const spill of spills) expect(spill.cleanups, spill.id).toBe(1);
+        for (const nonce of handedIn) {
+          // A shared nonce can be released and re-handed-in across separate non-overlapping lifecycles,
+          // so it must be released at least once (never leaked).
+          expect(releases.get(nonce) ?? 0, `nonce ${nonce} leaked`).toBeGreaterThanOrEqual(1);
+        }
+      } catch (error) {
+        const trail = ops.map((o) => `${o.kind}(${o.key})#${o.id}`).join(' ');
+        throw new Error(`seed ${seed}: ${String(error)}\nops: ${trail}`, { cause: error });
       }
     }
   }, 600_000);

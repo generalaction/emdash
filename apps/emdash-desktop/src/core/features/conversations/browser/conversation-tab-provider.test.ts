@@ -84,7 +84,7 @@ describe('conversation tabs', () => {
       expect(pane.resolvedTabs).toHaveLength(1);
       const tab = pane.resolvedTabs[0] as ResolvedTab<ConversationTab>;
       const { TabBarItem, TabBarItemDragPreview } = conversationTabProvider;
-      const item = createElement(TabBarItem, { tab, host: pane, ctx: pane.ctx });
+      const item = createElement(TabBarItem, { tab, host: pane });
       const preview = createElement(TabBarItemDragPreview, { tab });
       expect(renderToStaticMarkup(item)).toBe('');
       expect(renderToStaticMarkup(preview)).toBe('');

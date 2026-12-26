@@ -73,7 +73,7 @@ function SurfaceCard({ level }: { level: SurfaceScopeName }) {
       borderColor="border"
       padding="4"
     >
-      <p className={cx(sx({ fontFamily: 'mono', fontSize: 'xs', color: 'foregroundMuted' }))}>
+      <p className={sx({ fontFamily: 'mono', fontSize: 'xs', color: 'foregroundMuted' })}>
         .surface-{level}
       </p>
       <Input placeholder="Search…" />
@@ -86,7 +86,7 @@ function SurfaceCard({ level }: { level: SurfaceScopeName }) {
         </Button>
       </Box>
       <Select.Root>
-        <Select.Trigger className={cx(sx({ width: 'full' }))}>
+        <Select.Trigger className={sx({ width: 'full' })}>
           <Select.Value placeholder="Pick one…" />
         </Select.Trigger>
         <Select.Content>
@@ -108,17 +108,15 @@ function SurfaceTabs({ level }: { level: SurfaceScopeName }) {
   return (
     <Surface
       level={level}
-      className={cx(
-        sx({
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '0',
-          rounded: 'lg',
-          borderWidth: '1',
-          borderStyle: 'solid',
-          borderColor: 'border',
-        })
-      )}
+      className={sx({
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '0',
+        rounded: 'lg',
+        borderWidth: '1',
+        borderStyle: 'solid',
+        borderColor: 'border',
+      })}
     >
       <Box
         background="surface"
@@ -144,9 +142,9 @@ function SurfaceTabs({ level }: { level: SurfaceScopeName }) {
         ))}
       </Box>
       <Box surface="emphasis" roundedBottom="lg" padding="4">
-        <p className={cx(sx({ fontSize: 'sm', color: 'foregroundMuted' }))}>
-          Content for <strong className={cx(sx({ color: 'foreground' }))}>{active}</strong> tab on{' '}
-          <code className={cx(sx({ fontFamily: 'mono', fontSize: 'xs' }))}>.surface-{level}</code>
+        <p className={sx({ fontSize: 'sm', color: 'foregroundMuted' })}>
+          Content for <strong className={sx({ color: 'foreground' })}>{active}</strong> tab on{' '}
+          <code className={sx({ fontFamily: 'mono', fontSize: 'xs' })}>.surface-{level}</code>
         </p>
       </Box>
     </Surface>
@@ -157,20 +155,18 @@ function SurfaceButtons({ level }: { level: SurfaceScopeName }) {
   return (
     <Surface
       level={level}
-      className={cx(
-        sx({
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '2',
-          rounded: 'lg',
-          borderWidth: '1',
-          borderStyle: 'solid',
-          borderColor: 'border',
-          padding: '4',
-        })
-      )}
+      className={sx({
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '2',
+        rounded: 'lg',
+        borderWidth: '1',
+        borderStyle: 'solid',
+        borderColor: 'border',
+        padding: '4',
+      })}
     >
-      <p className={cx(sx({ fontFamily: 'mono', fontSize: 'xs', color: 'foregroundMuted' }))}>
+      <p className={sx({ fontFamily: 'mono', fontSize: 'xs', color: 'foregroundMuted' })}>
         .surface-{level}
       </p>
       <Box display="flex" flexWrap="wrap" gap="2">
@@ -202,7 +198,7 @@ function SurfaceButtons({ level }: { level: SurfaceScopeName }) {
 export const Ladder: Story = {
   render: () => (
     <Box className={s.spaceY4} padding="6">
-      <p className={cx(sx({ fontSize: 'sm', color: 'foregroundMuted' }))}>
+      <p className={sx({ fontSize: 'sm', color: 'foregroundMuted' })}>
         Swatches: base → hover → selected for each elevation.
       </p>
       <Box display="grid" className={s.cols5} gap="4">
@@ -228,14 +224,14 @@ export const Cascade: Story = {
           rounded="xl"
           padding="4"
         >
-          <p className={cx(sx({ fontFamily: 'mono', fontSize: 'xs', color: 'foregroundMuted' }))}>
+          <p className={sx({ fontFamily: 'mono', fontSize: 'xs', color: 'foregroundMuted' })}>
             .surface-{level}
           </p>
           <Box surface="emphasis" rounded="lg" padding="3">
-            <p className={cx(sx({ fontSize: 'xs', color: 'foregroundMuted' }))}>
+            <p className={sx({ fontSize: 'xs', color: 'foregroundMuted' })}>
               .surface-emphasis (card)
             </p>
-            <p className={cx(sx({ marginTop: '1', fontSize: 'sm', color: 'foreground' }))}>
+            <p className={sx({ marginTop: '1', fontSize: 'sm', color: 'foreground' })}>
               Card content adapts automatically.
             </p>
           </Box>
@@ -318,16 +314,12 @@ function StatusRoom({ status }: { status: SurfaceStatusName }) {
         style={{ borderColor: `var(--em-surface-${status}-border)` }}
       >
         <span
-          className={cx(sx({ flex: '1', fontSize: 'sm' }))}
+          className={sx({ flex: '1', fontSize: 'sm' })}
           style={{ color: `var(--em-surface-${status}-foreground)` }}
         >
           Controls inside a status surface
         </span>
-        <Toggle
-          pressed={pressed}
-          onPressedChange={setPressed}
-          className={cx(sx({ flexShrink: 0 }))}
-        >
+        <Toggle pressed={pressed} onPressedChange={setPressed} className={sx({ flexShrink: 0 })}>
           {pressed ? 'Active' : 'Toggle'}
         </Toggle>
         <Button variant="ghost" tone="neutral">
@@ -342,22 +334,22 @@ function StatusRoom({ status }: { status: SurfaceStatusName }) {
 }
 
 /**
- * Status surface variants (destructive / warning / info). Each is a tinted
- * "room" — ghost controls inside automatically pick up the tinted hover/selected
+ * Status surface variants (destructive / warning / info / success). Each is a
+ * tinted "room" — ghost controls inside automatically pick up the tinted hover/selected
  * states from the cascade without any per-component override.
  */
 export const StatusSurfaces: Story = {
   render: () => (
     <Box display="grid" className={s.cols1} gap="6" padding="6">
       <Box>
-        <p className={cx(sx({ marginBottom: '1', fontSize: 'sm', color: 'foreground' }))}>
+        <p className={sx({ marginBottom: '1', fontSize: 'sm', color: 'foreground' })}>
           Status surfaces — tinted rooms using the cascade
         </p>
-        <p className={cx(sx({ fontSize: 'xs', color: 'foregroundMuted' }))}>
+        <p className={sx({ fontSize: 'xs', color: 'foregroundMuted' })}>
           Each status box rebinds{' '}
-          <code className={cx(sx({ fontFamily: 'mono' }))}>--surface-hover</code> and{' '}
-          <code className={cx(sx({ fontFamily: 'mono' }))}>--surface-selected</code> so any ghost
-          Button / Toggle inside already hovers/selects with the correct tint.
+          <code className={sx({ fontFamily: 'mono' })}>--surface-hover</code> and{' '}
+          <code className={sx({ fontFamily: 'mono' })}>--surface-selected</code> so any ghost Button
+          / Toggle inside already hovers/selects with the correct tint.
         </p>
       </Box>
       {SURFACE_STATUSES.map((status) => (
@@ -365,13 +357,11 @@ export const StatusSurfaces: Story = {
       ))}
       <Box>
         <p
-          className={cx(
-            sx({
-              marginBottom: '3',
-              fontSize: 'sm',
-              color: 'foregroundMuted',
-            })
-          )}
+          className={sx({
+            marginBottom: '3',
+            fontSize: 'sm',
+            color: 'foregroundMuted',
+          })}
         >
           Swatches — base / hover / selected per status
         </p>
@@ -419,7 +409,7 @@ function PaperRoom() {
   return (
     <Box background="background" padding="6" className={s.spaceY6}>
       <Box>
-        <p className={cx(sx({ fontSize: 'sm', color: 'foreground' }))}>
+        <p className={sx({ fontSize: 'sm', color: 'foreground' })}>
           Paper — primary content / tab background
         </p>
         <p
@@ -429,10 +419,10 @@ function PaperRoom() {
           )}
         >
           White-ish in light mode (matches{' '}
-          <code className={cx(sx({ fontFamily: 'mono' }))}>elevated</code>) and flat with{' '}
-          <code className={cx(sx({ fontFamily: 'mono' }))}>base</code> in dark mode. Use it for the
+          <code className={sx({ fontFamily: 'mono' })}>elevated</code>) and flat with{' '}
+          <code className={sx({ fontFamily: 'mono' })}>base</code> in dark mode. Use it for the
           surface tabbed content sits on. Cards/tabs on paper use{' '}
-          <code className={cx(sx({ fontFamily: 'mono' }))}>base-emphasis</code>.
+          <code className={sx({ fontFamily: 'mono' })}>base-emphasis</code>.
         </p>
       </Box>
       <div style={{ display: 'grid', gridTemplateColumns: '12rem 1fr', gap: '1.5rem' }}>
@@ -454,10 +444,10 @@ function PaperRoom() {
 export const Paper: Story = {
   render: () => (
     <Box display="flex" className={s.minHScreen}>
-      <ThemeProvider theme="light" className={cx(sx({ flex: '1' }))}>
+      <ThemeProvider theme="light" className={sx({ flex: '1' })}>
         <PaperRoom />
       </ThemeProvider>
-      <ThemeProvider theme="dark" className={cx(sx({ flex: '1' }))}>
+      <ThemeProvider theme="dark" className={sx({ flex: '1' })}>
         <PaperRoom />
       </ThemeProvider>
     </Box>
@@ -469,34 +459,29 @@ export const Paper: Story = {
  *
  * Each cell renders a status room on a given elevation scope so you can
  * visually verify that the generated per-level tints track the canvas lightness
- * correctly. In dark mode each row should get progressively lighter left-to-right;
- * in light mode they should get slightly darker. The x1.0 track_delta is the
- * baseline — tune the shift multiplier in resolve.ts if rooms wash out.
+ * correctly: each row follows its column's neutral surface lightness (dark: lighter
+ * left to right across the levels; light: lighter up to `elevated`, then darker at
+ * `elevated-emphasis`). The shift is the OKLab L difference from `base`, computed
+ * in @emdash/theme generate/resolve.ts.
  */
 export const StatusLevelMatrix: Story = {
   render: () => (
     <Box display="flex" className={s.minHScreen}>
       {(['light', 'dark'] as const).map((theme) => (
-        <ThemeProvider key={theme} theme={theme} className={cx(sx({ flex: '1', padding: '4' }))}>
+        <ThemeProvider key={theme} theme={theme} className={sx({ flex: '1', padding: '4' })}>
           <Box background="background" padding="4" className={s.spaceY4}>
             <p
-              className={cx(
-                sx({
-                  fontSize: 'sm',
-                  color: 'foreground',
-                  marginBottom: '3',
-                })
-              )}
+              className={sx({
+                fontSize: 'sm',
+                color: 'foreground',
+                marginBottom: '3',
+              })}
             >
               {theme} — status × elevation
             </p>
             {SURFACE_STATUSES.map((status) => (
               <Box key={status} className={s.spaceY4}>
-                <p
-                  className={cx(
-                    sx({ fontFamily: 'mono', fontSize: 'xs', color: 'foregroundMuted' })
-                  )}
-                >
+                <p className={sx({ fontFamily: 'mono', fontSize: 'xs', color: 'foregroundMuted' })}>
                   {status}
                 </p>
                 <Box
@@ -559,7 +544,7 @@ export const BothModes: Story = {
         defaultTheme="light"
         className={cx(sx({ flex: '1', background: 'background', padding: '6' }), s.spaceY6)}
       >
-        <p className={cx(sx({ fontSize: 'sm', color: 'foreground' }))}>Light mode</p>
+        <p className={sx({ fontSize: 'sm', color: 'foreground' })}>Light mode</p>
         <Box display="grid" className={s.cols3} gap="4">
           {SURFACE_LEVELS.map((level) => (
             <ElevationSwatch key={level} level={level} label={level} />
@@ -575,7 +560,7 @@ export const BothModes: Story = {
         defaultTheme="dark"
         className={cx(sx({ flex: '1', background: 'background', padding: '6' }), s.spaceY6)}
       >
-        <p className={cx(sx({ fontSize: 'sm', color: 'foreground' }))}>Dark mode</p>
+        <p className={sx({ fontSize: 'sm', color: 'foreground' })}>Dark mode</p>
         <Box display="grid" className={s.cols3} gap="4">
           {SURFACE_LEVELS.map((level) => (
             <ElevationSwatch key={level} level={level} label={level} />

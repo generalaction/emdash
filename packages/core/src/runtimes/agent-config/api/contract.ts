@@ -7,26 +7,28 @@ import {
   procedure,
 } from '@emdash/wire/rpc';
 import { z } from 'zod';
+import { mcpServerSchema } from '#primitives/mcp/api';
+import {
+  createSkillInputSchema,
+  skillFolderNameSchema,
+  skillInstallPayloadSchema,
+} from '#primitives/skills/api';
 import { agentAuthStatusSchema } from '#services/agent-plugins/api/plugins/capabilities/auth';
 import {
   agentConfigAuthErrorSchema,
   agentConfigListSchema,
   agentConfigMcpErrorSchema,
   agentConfigSkillsErrorSchema,
-  createSkillInputSchema,
   installedSkillsSchema,
   hooksStatusSchema,
   markUrlHandledCommandSchema,
   mcpServerListSchema,
-  mcpServerSchema,
   providerCommandSchema,
   providerEnvCommandSchema,
   providerEnvsSchema,
   agentEnvSchema,
   resizeLoginCommandSchema,
   sendLoginInputCommandSchema,
-  skillInstallPayloadSchema,
-  skillFolderNameSchema,
   startLoginCommandSchema,
 } from './schemas';
 

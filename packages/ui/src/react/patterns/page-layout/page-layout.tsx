@@ -12,12 +12,6 @@ export interface PageLayoutProps {
   sidebar?: React.ReactNode;
   /** Pair with SidebarMenu.compactMenu to use the sticky header inset on narrow panes. */
   responsiveSidebar?: boolean;
-  /**
-   * Adds an Electron window drag region to the scroll container so the
-   * titlebar area remains draggable when the cursor is over the layout.
-   * Default: false.
-   */
-  draggable?: boolean;
   className?: string;
   children: React.ReactNode;
 }
@@ -42,16 +36,10 @@ export interface PageLayoutProps {
  * </PageLayout>
  * ```
  */
-function PageLayoutRoot({
-  sidebar,
-  responsiveSidebar,
-  draggable = false,
-  className,
-  children,
-}: PageLayoutProps) {
+function PageLayoutRoot({ sidebar, responsiveSidebar, className, children }: PageLayoutProps) {
   return (
     <div className={cx(styles.outer, sidebar && responsiveSidebar && styles.responsive, className)}>
-      <div className={cx(styles.scroll, draggable && styles.dragRegion)}>
+      <div className={styles.scroll}>
         {sidebar ? (
           <div className={styles.containerGrid}>
             {sidebar}
@@ -61,33 +49,6 @@ function PageLayoutRoot({
           <div className={styles.containerSingle}>{children}</div>
         )}
       </div>
-    </div>
-  );
-}
-
-// ── Sidebar (bare slot) ───────────────────────────────────────────────────────
-
-export interface PageSidebarProps extends React.HTMLAttributes<HTMLDivElement> {
-  /**
-   * Adds an Electron window drag region so the sidebar is draggable.
-   * Default: false.
-   */
-  draggable?: boolean;
-}
-
-/**
- * PageLayout.Sidebar — a bare sticky wrapper for custom sidebar content.
- *
- * Use this when you need full control over the sidebar contents.
- * For a standard nav-item list, prefer `PageLayout.SidebarMenu` instead.
- */
-function Sidebar({ draggable = false, className, children, ...props }: PageSidebarProps) {
-  return (
-    <div
-      className={cx(styles.sidebarWrapper, draggable && styles.dragRegion, className)}
-      {...props}
-    >
-      {children}
     </div>
   );
 }
@@ -112,4 +73,4 @@ function Content({ maxWidth = '4xl', className, ...props }: PageContentProps) {
   return <div className={cx(styles.content({ maxWidth }), className)} {...props} />;
 }
 
-export { PageLayoutRoot, Sidebar, Content };
+export { PageLayoutRoot, Content };

@@ -10,24 +10,27 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { encodeResourceUri, type ResourceUri } from '@emdash/core/primitives/path/api';
-import type { FileContentModel } from '@emdash/core/runtimes/files/api';
-import { err, ok } from '@emdash/shared';
+import { ok } from '@emdash/shared';
 import { createManualClock, type ManualClock } from '@emdash/shared/testing';
-import { stableStringify } from '@emdash/shared/util';
 import { defineContract } from '@emdash/wire/rpc';
-import { cell, expose, snapshot, type Cell } from '@emdash/wire/state';
 import { createTestWire } from '@emdash/wire/testing';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { filesWireContract, type FilesContentKey } from '@core/features/files/api';
-import { hostFileRefFromNativePath, portablePath } from '@core/primitives/desktop-runtime/api';
-import type { FacetDescriptor, FacetHandle } from '../api/browser/open-file-store/facet-handle';
+import { filesWireContract } from '@core/features/files/api';
+import { hostFileRefFromNativePath } from '@core/primitives/desktop-runtime/api';
 import {
   BACKUP_LOOKUP_RETRY_MS,
   BUFFER_AUTOSAVE_DEBOUNCE_MS,
   OpenFileStore,
   type OpenFileEntry,
 } from '../api/browser/open-file-store/open-file-store';
+import {
+  createContentCells,
+  exposeWritableContent,
+  FakeFacetHandle,
+  textContent,
+  type ContentCells,
+} from '../api/browser/open-file-store/testing/fakes';
 import { createEditorBufferService, type EditorBufferService } from './editor-buffer-service';
 
 const wireClient = vi.hoisted(() => ({ current: undefined as unknown }));
@@ -44,42 +47,6 @@ vi.mock('@emdash/ui/react/primitives', () => ({ toast: { info: toastInfo } }));
 
 const BUFFER = { kind: 'buffer' } as const;
 const DISK = { kind: 'disk' } as const;
-
-class FakeFacetHandle implements FacetHandle {
-  private text: string;
-  private readonly listeners = new Set<() => void>();
-  constructor(descriptor: FacetDescriptor) {
-    this.text = descriptor.initialText;
-  }
-  getText(): string {
-    return this.text;
-  }
-  setReadOnly(): void {}
-  setText(text: string): void {
-    if (text === this.text) return;
-    this.text = text;
-    for (const listener of [...this.listeners]) listener();
-  }
-  onDidChange(listener: () => void): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  }
-  dispose(): void {
-    this.listeners.clear();
-  }
-}
-
-function textContent(content: string, etag: string): FileContentModel {
-  return {
-    kind: 'text',
-    path: portablePath('file.ts'),
-    etag,
-    byteSize: content.length,
-    readonly: false,
-    content,
-    eol: 'lf',
-  };
-}
 
 const settle = async (turns = 200) => {
   for (let i = 0; i < turns; i += 1) await new Promise((resolve) => setImmediate(resolve));
@@ -106,51 +73,11 @@ const stores: OpenFileStore[] = [];
 let writeAttempts = 0;
 
 /** One run of the app: an open-file store over the files wire, backed by the real service. */
-function startApp(disk: Map<string, Cell<FileContentModel | undefined>>) {
+function startApp(disk: ContentCells) {
   const clock: ManualClock = createManualClock();
-  const cellFor = (key: FilesContentKey) => {
-    const id = stableStringify(key);
-    let existing = disk.get(id);
-    if (!existing) {
-      existing = cell<FileContentModel | undefined>(undefined);
-      existing.set(undefined, { status: 'loading', notify: false });
-      disk.set(id, existing);
-    }
-    return existing;
-  };
-  let writes = 0;
-  const provider = expose(
-    filesWireContract.content,
-    { content: (key) => cellFor(key) },
-    {
-      lingerMs: 0,
-      mutations: {
-        write: async (context) => {
-          const contentCell = cellFor(context.key);
-          const current = snapshot(contentCell).value;
-          const etag = current?.kind === 'text' ? current.etag : '';
-          const precondition = context.input.precondition;
-          if (precondition.kind === 'etag' && precondition.etag !== etag) {
-            return err({
-              type: 'etag-mismatch' as const,
-              path: 'file.ts',
-              expected: precondition.etag,
-              actual: etag,
-            });
-          }
-          writes += 1;
-          const revision = contentCell.update(
-            () => textContent(context.input.content, `write-${writes}`),
-            { mutationIds: [context.mutationId] }
-          );
-          await context.observed('content', revision);
-          return ok(undefined);
-        },
-      },
-    }
-  );
+  const cellFor = createContentCells(disk);
   wireClient.current = createTestWire(defineContract({ content: filesWireContract.content }), {
-    content: provider,
+    content: exposeWritableContent(cellFor),
   }).client;
   editorClient.current = {
     saveBuffer: (input: { uri: ResourceUri; content: string; baseEtag?: string }) => {

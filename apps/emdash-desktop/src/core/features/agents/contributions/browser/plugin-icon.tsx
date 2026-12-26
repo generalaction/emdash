@@ -8,10 +8,9 @@ type PluginIconProps = {
   icon: PluginIconAsset;
   size?: number;
   className?: string;
-  grayscale?: boolean;
 };
 
-export function PluginIcon({ id, icon, size = 16, className, grayscale }: PluginIconProps) {
+export function PluginIcon({ id, icon, size = 16, className }: PluginIconProps) {
   const { effectiveTheme } = useTheme();
   const mode = effectiveTheme === 'emdark' ? 'dark' : 'light';
   const variant = pickIconVariant(icon.variants, size);
@@ -22,7 +21,6 @@ export function PluginIcon({ id, icon, size = 16, className, grayscale }: Plugin
 
   const wrapperClass = cn(
     'inline-flex shrink-0 items-center justify-center [&>svg]:h-full [&>svg]:w-full',
-    grayscale && 'grayscale',
     shouldInvert && 'invert',
     className
   );

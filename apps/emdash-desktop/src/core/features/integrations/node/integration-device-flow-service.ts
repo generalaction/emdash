@@ -106,9 +106,7 @@ export class IntegrationDeviceFlowService {
       return {
         success: true,
         accountId: connection.accountId,
-        ...(connection.displayName ? { displayName: connection.displayName } : {}),
         ...(connection.account.login ? { login: connection.account.login } : {}),
-        ...(connection.account.avatarUrl ? { avatarUrl: connection.account.avatarUrl } : {}),
       };
     } catch (error) {
       this.deps.logger.error('Integration device sign-in failed', {

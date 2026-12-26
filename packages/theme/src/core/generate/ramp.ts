@@ -78,6 +78,15 @@ const APCA_SOLVE_TOLERANCE = 0.5;
 /**
  * APCA targets for the text zone (steps 7–12) per polarity.
  * These are achievable because they are well above the APCA threshold (~8 Lc).
+ *
+ * Calibrated from the Radix Color P3 neutral + jade scales so generated ramps stay
+ * visually close to them. Measured Lc for steps 1–12:
+ *
+ *   Light neutral:  0, 0, 0, -11, -16, -21, -28, -39, -64, -69, -83, -104
+ *   Dark  neutral:  0, 0, 0, 0, 0, 0, 12, 22, 28, 34, 63, 95
+ *
+ * The light targets follow the measured values within 1 Lc; the dark targets were
+ * tuned away from them.
  */
 const TEXT_ZONE_APCA: Record<Polarity, readonly number[]> = {
   light: [-28, -40, -64, -69, -84, -104], // steps 7-12
@@ -88,7 +97,7 @@ const TEXT_ZONE_APCA: Record<Polarity, readonly number[]> = {
  * OKLab L endpoints for the background zone boundary (step 6's target L).
  * Step 1 is at bgL; step 6 linearly interpolates toward this boundary.
  *
- * Light: bg ≈ 0.97, bg zone ends ≈ 0.83 (subtle border territory)
+ * Light: bg ≈ 0.99, bg zone ends ≈ 0.82 (subtle border territory)
  * Dark:  bg ≈ 0.18, bg zone ends ≈ 0.34 (just below APCA threshold)
  */
 const BG_ZONE_END_L: Record<Polarity, number> = {
@@ -100,25 +109,17 @@ const BG_ZONE_END_L: Record<Polarity, number> = {
 
 function extractHue(seed: HueSeed): number {
   if (typeof seed === 'number') return seed;
-  try {
-    const c = new Color(seed).to('oklch');
-    const h = c.coords[2];
-    return typeof h === 'number' && !Number.isNaN(h) ? h : 0;
-  } catch {
-    return 0;
-  }
+  const c = new Color(seed).to('oklch');
+  const h = c.coords[2];
+  return typeof h === 'number' && !Number.isNaN(h) ? h : 0;
 }
 
 function inferChromaPeak(seed: HueSeed): number {
   if (typeof seed === 'string') {
-    try {
-      const c = new Color(seed).to('oklch');
-      const ch = c.coords[1];
-      if (typeof ch === 'number' && !Number.isNaN(ch) && ch > 0) {
-        return Math.max(0.06, Math.min(0.35, ch));
-      }
-    } catch {
-      // fall through
+    const c = new Color(seed).to('oklch');
+    const ch = c.coords[1];
+    if (typeof ch === 'number' && !Number.isNaN(ch) && ch > 0) {
+      return Math.max(0.06, Math.min(0.35, ch));
     }
   }
   return DEFAULT_CHROMA_PEAK;

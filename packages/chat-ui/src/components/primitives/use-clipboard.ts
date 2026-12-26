@@ -1,13 +1,6 @@
 /**
  * createClipboard — Solid primitive for copy-to-clipboard interactions.
  *
- * Returns { copied, failed, copy } where:
- *   copied — a reactive accessor; true for `resetMs` ms after a successful copy.
- *   failed — a reactive accessor; true for `resetMs` ms after a rejected copy.
- *   copy   — writes text to the clipboard and sets copied or failed.
- *
- * The reset timer is cleaned up on component disposal via onCleanup.
- *
  * @example
  * const { copied, copy } = createClipboard();
  * <button onClick={() => copy(text)}>

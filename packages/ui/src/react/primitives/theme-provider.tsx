@@ -5,7 +5,7 @@
  * --------
  * import = CSS loaded: just importing this module pulls in the full CSS
  * stack as side-effects (palette vars, semantic aliases, VE globals, fonts,
- * typography, overflow-fade). No separate CSS import is required.
+ * overflow-fade). No separate CSS import is required.
  *
  * mount  = theme applied: mounting the component applies the active theme's
  * selector class. All @emdash/ui primitives work immediately within the tree.
@@ -32,8 +32,8 @@
  *
  * SSR NOTE
  * --------
- * documentElement mode is guarded with typeof document checks and is safe
- * to render on the server (no class will be applied server-side).
+ * documentElement mode sets the class in a layout effect, which React does not
+ * run on the server, so server rendering is safe (no class is applied there).
  *
  * SINGLE-PROVIDER ASSUMPTION
  * --------------------------
@@ -52,14 +52,10 @@
 import '@styles/global.css';
 // Generated palette ramps + per-theme semantic aliases (wrapped in @layer tokens).
 import '@emdash/theme/theme.css';
-import '@emdash/theme/semantic.css';
-// JetBrains Mono variable font + structural keyframes (accordion, panel-blur).
+// JetBrains Mono variable font.
 import '@styles/theme.base.css';
-// Semantic typography role classes (.text-role-body, .text-role-h1, etc.).
-import '@styles/typography.css';
 // Scroll-aware overflow-fade utility (.scroll-fade / .scroll-fade__viewport).
 import '@styles/effects/overflow-fade.css';
-// ── Component ────────────────────────────────────────────────────────────────
 import { DENSITY_MANIFEST } from '@emdash/theme/densities';
 import type { DensityId } from '@emdash/theme/densities';
 import { THEME_MANIFEST } from '@emdash/theme/manifest';
@@ -106,32 +102,12 @@ export function useTheme(): ThemeContextValue {
 }
 
 /**
- * Non-throwing variant of {@link useTheme} for components that accept a prop
- * fallback when rendered outside a ThemeProvider (e.g. Toaster). Returns null
- * when no provider is mounted.
+ * Non-throwing variant of {@link useTheme} for components that may render
+ * outside a ThemeProvider (e.g. Toaster). Returns null when no provider is
+ * mounted.
  */
 export function useThemeOptional(): ThemeContextValue | null {
   return useContext(ThemeContext);
-}
-
-/**
- * Returns the CSS selector class for the active theme (e.g. `"emlight"` or
- * `"emdark"`), or an empty string when called outside a ThemeProvider.
- *
- * Designed for portal elements that need to inherit the theme when they render
- * outside the ThemeProvider's wrapper element. Apply the returned class to the
- * outermost element of the portal so theme-scoped CSS tokens resolve correctly.
- *
- * In documentElement mode (the default) the theme class is already on <html>,
- * so all portals inherit it automatically — this hook returns an empty string
- * and has no effect in that case.
- */
-export function usePortalThemeClass(): string {
-  const ctx = useContext(ThemeContext);
-  if (!ctx) return '';
-  const themeEntry = THEME_MANIFEST.find((e) => e.id === ctx.themeId) ?? THEME_MANIFEST[0]!;
-  const densityEntry = DENSITY_MANIFEST.find((e) => e.id === ctx.densityId) ?? DENSITY_MANIFEST[0]!;
-  return cx(themeEntry.selector.replace(/^\./, ''), densityEntry.selector.replace(/^\./, ''));
 }
 
 export interface ThemeProviderProps {
@@ -164,8 +140,8 @@ export interface ThemeProviderProps {
    * automatically. Children are rendered as-is; className/style props are
    * forwarded to the optional wrapper element rendered when either is present.
    *
-   * "wrapper" — applies the class to the wrapper element (controlled by `as`).
-   * Portals that render outside the wrapper must use usePortalThemeClass().
+   * "wrapper" — applies the class to a wrapper div.
+   * Portals that render outside the wrapper do not get the class.
    *
    * "none" — context-only mode. No theme class is written to the DOM at all.
    * Use when the host application's own provider is the sole DOM class writer
@@ -173,8 +149,6 @@ export interface ThemeProviderProps {
    * embedding @emdash/ui components inside an app that manages themes itself).
    */
   target?: 'documentElement' | 'wrapper' | 'none';
-  /** Element type for the wrapper (only used when target="wrapper" or className/style are supplied). Defaults to 'div'. */
-  as?: React.ElementType;
   className?: string;
   style?: React.CSSProperties;
   children?: React.ReactNode;
@@ -194,7 +168,6 @@ export function ThemeProvider({
   defaultTheme,
   defaultDensity,
   target = 'documentElement',
-  as: As = 'div',
   className,
   style,
   children,
@@ -246,7 +219,6 @@ export function ThemeProvider({
   // Apply theme class to <html> in documentElement mode.
   useLayoutEffect(() => {
     if (target !== 'documentElement') return;
-    if (typeof document === 'undefined') return;
     const root = document.documentElement;
     root.classList.remove(...ALL_THEME_CLASSES, ...ALL_DENSITY_CLASSES);
     root.classList.add(themeClass, densityClass);
@@ -277,9 +249,9 @@ export function ThemeProvider({
     if (className !== undefined || style !== undefined) {
       return (
         <ThemeContext.Provider value={ctx}>
-          <As className={className} style={style}>
+          <div className={className} style={style}>
             {children}
-          </As>
+          </div>
         </ThemeContext.Provider>
       );
     }
@@ -289,9 +261,9 @@ export function ThemeProvider({
   // wrapper mode: apply the theme class to the wrapper element.
   return (
     <ThemeContext.Provider value={ctx}>
-      <As className={cx(themeClass, densityClass, className)} style={style}>
+      <div className={cx(themeClass, densityClass, className)} style={style}>
         {children}
-      </As>
+      </div>
     </ThemeContext.Provider>
   );
 }

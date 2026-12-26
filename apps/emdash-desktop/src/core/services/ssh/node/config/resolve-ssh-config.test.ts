@@ -9,11 +9,12 @@ import { PassThrough } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import {
   createExecFileSshConfigRunner,
+  expandAgentSocketValue,
   parseSshGOutput,
   splitKnownHostsFileList,
-  resolveAgentSocketFromSshConfig,
-  resolveIdentityAgentFromSshConfig,
+  resolveAgentSocketFromResolved,
   resolveSshConfig,
+  resolveWindowsSshExecutable,
 } from './resolve-ssh-config';
 
 vi.mock('node:child_process', async (original) => {
@@ -22,6 +23,18 @@ vi.mock('node:child_process', async (original) => {
 });
 
 const hasSsh = spawnSync('ssh', ['-V'], { stdio: 'ignore' }).error === undefined;
+
+describe('expandAgentSocketValue', () => {
+  it.each([
+    ['SSH_AUTH_SOCK', { SSH_AUTH_SOCK: '/tmp/default.sock' }, '/tmp/default.sock'],
+    ['$WORK_AGENT', { WORK_AGENT: '/tmp/work.sock' }, '/tmp/work.sock'],
+    ['${WORK_AGENT}', { WORK_AGENT: '/tmp/work.sock' }, '/tmp/work.sock'],
+    ['${MISSING_AGENT}', {}, undefined],
+    ['/tmp/literal.sock', {}, '/tmp/literal.sock'],
+  ])('expands %s', (value, env, expected) => {
+    expect(expandAgentSocketValue(value, env)).toBe(expected);
+  });
+});
 describe('parseSshGOutput', () => {
   it('parses effective OpenSSH config output including repeated and none values', () => {
     const config = parseSshGOutput(`
@@ -298,59 +311,50 @@ Host corp-dev
       proxyJump: 'bastion',
       forwardAgent: true,
     });
-    await expect(
-      resolveIdentityAgentFromSshConfig('corp-dev', { runner })
-    ).resolves.toBeUndefined();
-    await expect(resolveAgentSocketFromSshConfig('corp-dev', { runner })).resolves.toEqual({
+    expect(
+      resolveAgentSocketFromResolved(await resolveSshConfig('corp-dev', { runner }), process.env)
+    ).toEqual({
       kind: 'disabled',
     });
   });
 
   it('expands IdentityAgent environment variable values when resolving agent sockets', async () => {
-    await expect(
-      resolveAgentSocketFromSshConfig('corp-dev', {
+    const cases = [
+      {
         env: { WORK_AGENT: '/tmp/work-agent.sock' },
-        runner: async () => ({
-          stdout: `
-hostname dev.internal
-user alice
-port 22
-identityagent $WORK_AGENT
-`,
-          stderr: '',
-        }),
-      })
-    ).resolves.toEqual({ kind: 'socket', path: '/tmp/work-agent.sock' });
-
-    await expect(
-      resolveAgentSocketFromSshConfig('corp-dev', {
+        setting: 'identityagent $WORK_AGENT',
+        expected: { kind: 'socket', path: '/tmp/work-agent.sock' },
+      },
+      {
         env: { SSH_AUTH_SOCK: '/tmp/default-agent.sock' },
-        runner: async () => ({
-          stdout: `
-hostname dev.internal
-user alice
-port 22
-identityagent SSH_AUTH_SOCK
-`,
-          stderr: '',
-        }),
-      })
-    ).resolves.toEqual({ kind: 'socket', path: '/tmp/default-agent.sock' });
+        setting: 'identityagent SSH_AUTH_SOCK',
+        expected: { kind: 'socket', path: '/tmp/default-agent.sock' },
+      },
+      { env: {}, setting: 'identityagent ${MISSING_AGENT}', expected: { kind: 'unset' } },
+    ] as const;
+    for (const { env, setting, expected } of cases) {
+      const runner = async () => ({
+        stdout: `hostname dev.internal\nuser alice\nport 22\n${setting}\n`,
+        stderr: '',
+      });
+      expect(
+        resolveAgentSocketFromResolved(await resolveSshConfig('corp-dev', { runner }), env)
+      ).toEqual(expected);
+    }
+  });
+});
 
-    await expect(
-      resolveAgentSocketFromSshConfig('corp-dev', {
-        env: {},
-        runner: async () => ({
-          stdout: `
-hostname dev.internal
-user alice
-port 22
-identityagent \${MISSING_AGENT}
-`,
-          stderr: '',
-        }),
-      })
-    ).resolves.toEqual({ kind: 'unset' });
+describe('resolveWindowsSshExecutable', () => {
+  it.each([
+    [{ SystemRoot: 'D:\\Windows' }, 'D:\\Windows\\System32\\OpenSSH\\ssh.exe'],
+    [{ SYSTEMROOT: 'E:\\Windows' }, 'E:\\Windows\\System32\\OpenSSH\\ssh.exe'],
+    [{ SystemRoot: '/invalid' }, 'C:\\Windows\\System32\\OpenSSH\\ssh.exe'],
+  ])('uses the Windows system root when OpenSSH exists', (env, expected) => {
+    expect(resolveWindowsSshExecutable(env, (candidate) => candidate === expected)).toBe(expected);
+  });
+
+  it('leaves a missing fallback as a plain ssh spawn failure', () => {
+    expect(resolveWindowsSshExecutable({ SystemRoot: 'C:\\Windows' }, () => false)).toBe('ssh');
   });
 });
 

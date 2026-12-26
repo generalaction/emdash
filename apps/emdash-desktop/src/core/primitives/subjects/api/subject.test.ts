@@ -26,8 +26,6 @@ describe('defineSubject', () => {
     const subject = taskSubject({ taskId: 'f326e4c9-7106-46b4-87d4-3c2cd5813765' });
 
     expectTypeOf(subject).toEqualTypeOf<Subject<'task'>>();
-    expect(taskSubject.is(subject)).toBe(true);
-    expect(taskSubject.is(appSubject({}))).toBe(false);
   });
 
   it('round-trips subjects through the wire schema', () => {

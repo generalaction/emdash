@@ -9,9 +9,7 @@ import {
 import { useConnectedIssueProviders } from '@core/features/integrations/api/browser/use-connected-issue-providers';
 import {
   firstAvailableProjectId,
-  getProjectStore,
   getProjectViewStore,
-  projectData as selectProjectData,
 } from '@core/features/projects/api/browser/stores/project-selectors';
 import { getGitRepositoryStore } from '@core/features/source-control/api/browser/stores/source-control-selectors';
 import { useProjectGitContext } from '@core/features/tasks/api/browser/create-task-modal/use-project-git-context';
@@ -68,10 +66,6 @@ export const CreateTaskModal = observer(function CreateTaskModal({
   const { complete } = useModalController('taskModal');
   const selectedProjectId = useDefaultProjectId(projectId);
 
-  const projectData = selectedProjectId
-    ? selectProjectData(getProjectStore(selectedProjectId))
-    : null;
-
   const { defaultBranch, isUnborn, hasRepository, currentBranch, repositoryWorkspaceId } =
     useProjectGitContext(selectedProjectId);
 
@@ -79,13 +73,10 @@ export const CreateTaskModal = observer(function CreateTaskModal({
   const pullRequestRepositoryUrl = repositoryStore?.pullRequestRepositoryUrl ?? undefined;
   const repositoryUrl = repositoryStore?.canonicalRepositoryUrl ?? pullRequestRepositoryUrl;
 
-  const projectPath = projectData?.path;
-
   const repositoryProvider = repositoryStore?.providerRepository?.provider;
   const { connectedProviders, hasAnyIssueIntegration } = useConnectedIssueProviders({
     projectId: selectedProjectId,
     repositoryUrl,
-    projectPath,
     repositoryProvider,
   });
   const issueProvider = preferredIssueProvider(
@@ -172,7 +163,6 @@ export const CreateTaskModal = observer(function CreateTaskModal({
             issueLabel={issueTerms(issueProvider ?? repositoryProvider).title}
             projectId={selectedProjectId}
             repositoryUrl={repositoryUrl}
-            projectPath={projectPath}
           />
           <TaskStateProvider
             workspaceConfig={state.workspaceConfig}

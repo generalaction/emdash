@@ -1,10 +1,9 @@
-import { SettingsCard } from '@emdash/ui/react/patterns';
+import { SettingsCard, SettingsRow } from '@emdash/ui/react/patterns';
 import { Input, SeparatedList, Switch } from '@emdash/ui/react/primitives';
 import React from 'react';
 import { useAppSettingsKey } from '@core/features/settings/api/browser/use-app-settings-key';
 import { normalizeBranchPrefix } from '@core/primitives/tasks/api';
 import { ResetToDefaultButton } from './ResetToDefaultButton';
-import { SettingRow } from './SettingRow';
 
 const RepositorySettingsCard: React.FC = () => {
   const {
@@ -22,7 +21,7 @@ const RepositorySettingsCard: React.FC = () => {
 
   return (
     <SettingsCard>
-      <SeparatedList gap="1rem" direction="column">
+      <SeparatedList gap="1rem">
         <div className="grid gap-2">
           <div className="flex items-center gap-2">
             <Input
@@ -51,8 +50,8 @@ const RepositorySettingsCard: React.FC = () => {
             Leave empty to create branches without a prefix.
           </div>
         </div>
-        <SettingRow
-          title="Random branch suffix"
+        <SettingsRow
+          label="Random branch suffix"
           description="Add a random suffix to branch names."
           control={
             <>
@@ -71,8 +70,8 @@ const RepositorySettingsCard: React.FC = () => {
             </>
           }
         />
-        <SettingRow
-          title="Auto-push on create"
+        <SettingsRow
+          label="Auto-push on create"
           description="Push the new branch to the selected project remote and set upstream after creation."
           control={
             <>

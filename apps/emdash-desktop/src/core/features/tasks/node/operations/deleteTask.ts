@@ -44,10 +44,9 @@ import type { MementosRuntimeClient } from '@core/services/runtime-broker/api/cl
  * immediately in one transaction and never block on a host. The host-artifact half
  * rides the workspace removal verbs: a reachable host removes the worktree now, while
  * a mid-call disconnect leaves the workspace row unchanged for an explicit retry.
- * Nothing submits to the operations kernel.
  */
 
-export type DeleteTaskInput = {
+type DeleteTaskInput = {
   taskId: string;
   deleteWorktree?: boolean;
   deleteBranch?: boolean;
@@ -61,7 +60,7 @@ export type DeleteTaskInput = {
 };
 
 /** `worktreeRemoved`: this deletion removed the task's worktree from disk. */
-export type TaskDeletionResult = Result<{ worktreeRemoved: boolean }, MutationError>;
+type TaskDeletionResult = Result<{ worktreeRemoved: boolean }, MutationError>;
 
 export type TaskDeletionDependencies = {
   db: AppDb;
@@ -263,7 +262,7 @@ export async function purgeTaskLocalState(
   const result = await client.deleteBySubject(taskSubject({ taskId: task.id }));
   if (!result.success) throw new Error(result.error.message);
   dependencies.telemetry.capture('task_deleted', {
-    project_id: task.projectId ?? undefined,
+    project_id: task.projectId,
     task_id: task.id,
   });
 }

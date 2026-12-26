@@ -80,14 +80,6 @@ export function useFeedbackSubmit({
     setContactEmailError(null);
   }, []);
 
-  const reset = useCallback(() => {
-    setFeedbackDetails('');
-    setContactEmail('');
-    setSubmitting(false);
-    setErrorMessage(null);
-    setContactEmailError(null);
-  }, []);
-
   const handleSubmit = useCallback(
     async (attachments: File[], loadDiagnosticLog?: () => Promise<File | null>) => {
       const trimmedFeedback = feedbackDetails.trim();
@@ -187,7 +179,6 @@ export function useFeedbackSubmit({
     contactEmailError,
     clearError,
     clearContactEmailError,
-    reset,
     handleSubmit,
     canSubmit: feedbackDetails.trim().length > 0 && !submitting && !contactEmailError,
   };

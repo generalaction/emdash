@@ -28,8 +28,6 @@ export type ResolvedPtyShellProfile = {
   interactiveArgs: string[];
   commandArgs: string[];
   envCaptureArgs?: string[];
-  capturedEnv?: Record<string, string>;
-  remotePathLookup?: boolean;
 };
 
 export type PtySpawnIntent =

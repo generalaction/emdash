@@ -8,10 +8,10 @@ export type WorkspaceSessionClients = Pick<HostRuntimesClient, 'acp' | 'terminal
 export type SessionKiller = (workspacePath: string) => Promise<void>;
 
 /**
- * The staleness guards' session probe (pr-workspace-model spec): how many live
- * ACP/TUI/terminal sessions run under the workspace path — exactly the set
- * deactivateWorkspace would kill. "Active" for the update/follow guards means
- * this count is non-zero.
+ * The staleness guards' session probe (pr-workspace-model spec): how many
+ * ACP/TUI/terminal sessions run under the workspace path, not counting suspended ACP
+ * sessions (deactivateWorkspace still terminates those). "Active" for the update/follow
+ * guards and for cleanArtifacts means this count is non-zero.
  */
 export type SessionCounter = (workspacePath: string) => Promise<number>;
 
@@ -65,31 +65,49 @@ export function createSessionKiller(
 
     for (const session of Object.values(acpSnapshot.data)) {
       if (!cwdUnder(root, session.cwd)) continue;
-      const result = await clients.acp.terminate({ conversationId: session.conversationId });
-      if (!result.success) {
-        logger?.warn?.(`failed to kill ACP session ${session.conversationId}`, {
-          error: result.error,
-        });
+      try {
+        const result = await clients.acp.terminate({ conversationId: session.conversationId });
+        if (!result.success && !isMissingError(result.error)) {
+          logger?.warn?.(`failed to kill ACP session ${session.conversationId}`, {
+            error: result.error,
+          });
+        }
+      } catch (error) {
+        if (!isMissingError(error)) {
+          logger?.warn?.(`failed to kill ACP session ${session.conversationId}`, { error });
+        }
       }
     }
 
     for (const session of Object.values(tuiSnapshot.data)) {
       if (!cwdUnder(root, session.cwd)) continue;
-      const result = await clients.tuiAgents.delete({ conversationId: session.conversationId });
-      if (!result.success) {
-        logger?.warn?.(`failed to delete TUI session ${session.conversationId}`, {
-          error: result.error,
-        });
+      try {
+        const result = await clients.tuiAgents.delete({ conversationId: session.conversationId });
+        if (!result.success && !isMissingError(result.error)) {
+          logger?.warn?.(`failed to delete TUI session ${session.conversationId}`, {
+            error: result.error,
+          });
+        }
+      } catch (error) {
+        if (!isMissingError(error)) {
+          logger?.warn?.(`failed to delete TUI session ${session.conversationId}`, { error });
+        }
       }
     }
 
     for (const session of Object.values(terminalSnapshot.data)) {
       if (!containsAbsolute(root, session.key.workspace.path)) continue;
-      const result = await clients.terminals.kill({ key: session.key });
-      if (!result.success) {
-        logger?.warn?.(`failed to kill terminal session ${session.key.id}`, {
-          error: result.error,
-        });
+      try {
+        const result = await clients.terminals.kill({ key: session.key });
+        if (!result.success && !isMissingError(result.error)) {
+          logger?.warn?.(`failed to kill terminal session ${session.key.id}`, {
+            error: result.error,
+          });
+        }
+      } catch (error) {
+        if (!isMissingError(error)) {
+          logger?.warn?.(`failed to kill terminal session ${session.key.id}`, { error });
+        }
       }
     }
   };
@@ -99,4 +117,10 @@ function cwdUnder(root: HostAbsolutePath, cwd: string | null | undefined): boole
   if (!cwd) return false;
   const parsed = parseNativeAbsolute(cwd);
   return parsed.success && containsAbsolute(root, parsed.data);
+}
+
+function isMissingError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null || !('type' in error)) return false;
+  const type = String((error as { type?: unknown }).type);
+  return type === 'not-found' || type === 'workspace-not-found' || type === 'missing-workspace';
 }

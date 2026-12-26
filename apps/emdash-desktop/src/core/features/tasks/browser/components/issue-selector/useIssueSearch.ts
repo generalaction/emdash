@@ -6,15 +6,13 @@ import { getProjectViewStore } from '@core/features/projects/api/browser/stores/
 import { getGitRepositoryStore } from '@core/features/source-control/api/browser/stores/source-control-selectors';
 import type { LinkedIssue } from '@core/primitives/linked-issues/api';
 
-export type UseIssueSearchResult = ReturnType<typeof useIssueSearch>;
-
-export function useIssueSearch(repositoryUrl: string, projectPath = '', projectId?: string) {
+export function useIssueSearch(repositoryUrl: string, projectId?: string) {
   const repositoryProvider = projectId
     ? getGitRepositoryStore(projectId)?.providerRepository?.provider
     : undefined;
   const context = useMemo(
-    () => ({ projectId, projectPath, repositoryUrl, repositoryProvider }),
-    [projectId, projectPath, repositoryUrl, repositoryProvider]
+    () => ({ projectId, repositoryUrl, repositoryProvider }),
+    [projectId, repositoryUrl, repositoryProvider]
   );
 
   const {
@@ -44,24 +42,22 @@ export function useIssueSearch(repositoryUrl: string, projectPath = '', projectI
     [projectView]
   );
 
-  const issueProvider = useMemo(() => {
-    return preferredIssueProvider(selectedIssueProvider, connectedProviders, repositoryProvider);
-  }, [connectedProviders, repositoryProvider, selectedIssueProvider]);
+  const issueProvider = preferredIssueProvider(
+    selectedIssueProvider,
+    connectedProviders,
+    repositoryProvider
+  );
 
   const issuesHook = useIssues(issueProvider, {
     projectId,
     repositoryUrl,
-    projectPath,
     enabled: !!issueProvider,
   });
 
-  const handleSetSearchTerm = useCallback(
-    (term: string) => {
-      if (!issueProvider) return;
-      issuesHook.setSearchTerm(term);
-    },
-    [issueProvider, issuesHook]
-  );
+  const handleSetSearchTerm = (term: string) => {
+    if (!issueProvider) return;
+    issuesHook.setSearchTerm(term);
+  };
 
   const isProviderDisabled = useCallback(
     (provider: LinkedIssue['provider']) => !isProviderUsable(provider),

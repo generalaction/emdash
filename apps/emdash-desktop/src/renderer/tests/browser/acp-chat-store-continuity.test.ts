@@ -116,24 +116,21 @@ describe('history response ordering', () => {
     }
   );
 
-  it.each(['done', 'cancelled', 'error'] as const)(
-    'keeps a settled %s turn visible while its history response is delayed',
-    async (outcome) => {
-      harness = createContinuityHarness(fixture, [makeTurn(0)]);
-      await harness.bootstrap();
-      const first = makeTurn(1);
-      harness.publish(first);
-      await harness.observe(first);
-      harness.setHistory([makeTurn(0), { ...first, outcome: { kind: outcome } }]);
-      const held = harness.holdNextHistory();
-      harness.publish(null);
-      await harness.observe(null);
-      await held.started;
-      expect(harness.texts).toContain('Prompt 1');
-      expect(harness.texts).toContain('Answer 1');
-      held.release();
-    }
-  );
+  it('keeps a settled turn visible while its history response is delayed', async () => {
+    harness = createContinuityHarness(fixture, [makeTurn(0)]);
+    await harness.bootstrap();
+    const first = makeTurn(1);
+    harness.publish(first);
+    await harness.observe(first);
+    harness.setHistory([makeTurn(0), { ...first, outcome: { kind: 'done' } }]);
+    const held = harness.holdNextHistory();
+    harness.publish(null);
+    await harness.observe(null);
+    await held.started;
+    expect(harness.texts).toContain('Prompt 1');
+    expect(harness.texts).toContain('Answer 1');
+    held.release();
+  });
 
   it('installs final content that was coalesced away when the next turn is already active', async () => {
     harness = createContinuityHarness(fixture, [makeTurn(0)]);
@@ -207,6 +204,7 @@ describe('history response ordering', () => {
     harness.publish(first);
     await harness.bootstrap();
     expect(harness.active).toBeNull();
+    expect(harness.committed.map((turn) => turn.id)).toEqual([first.id]);
     harness.publish({
       ...first,
       items: [
@@ -265,15 +263,6 @@ describe('history response ordering', () => {
       expect.objectContaining({ before: 5 }),
       expect.anything()
     );
-  });
-
-  it('does not duplicate a live turn already present in the initial history response', async () => {
-    const first = makeTurn(1);
-    harness = createContinuityHarness(fixture, [{ ...first, outcome: { kind: 'done' } }]);
-    harness.publish(first);
-    await harness.bootstrap();
-    expect(harness.committed.map((turn) => turn.id)).toEqual([first.id]);
-    expect(harness.active).toBeNull();
   });
 
   it.each(['before-subscription', 'after-subscription'] as const)(

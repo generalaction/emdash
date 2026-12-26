@@ -109,8 +109,8 @@ Settings pages follow one canonical anatomy, built from the settings pattern fam
 `packages/ui/src/react/patterns/settings/settings.stories.tsx`.
 
 - **Header**: every settings page starts with `PageLayout.Header sticky` with a `title`
-  and a `description`. If the page needs an Electron window drag region, use its
-  `draggable` prop; do not hand-roll `WebkitAppRegion` divs.
+  and a `description`. Its title block is always an Electron window drag region and its
+  actions never are; do not hand-roll `WebkitAppRegion` divs.
 - **Section stack**: the page owns the spacing between sections (a vertical stack with
   `space-y-8` or equivalent). Sections do not space themselves.
 - **Sections**: each group of settings is a `SettingsSection`. The optional `title`
@@ -119,9 +119,8 @@ Settings pages follow one canonical anatomy, built from the settings pattern fam
   surface — a custom card component, a tile grid — uses the `bare` prop and renders its
   surface itself. Do not compose raw `h3` headings or ad-hoc bordered divs.
 - **Rows**: each setting is a `SettingsRow` (label, optional description, right-aligned
-  control). The desktop app's local `SettingRow` wrapper (settings feature slice) adapts
-  the `title` prop name; either is fine app-side. Controls come from `@emdash/ui`
-  primitives (`Switch`, `Select`, `Input`, `Button`, …).
+  control). Controls come from `@emdash/ui` primitives (`Switch`, `Select`, `Input`,
+  `Button`, …).
 - **Tile pickers**: a small set of visual, mutually exclusive choices rendered as tiles
   (for example the color mode switcher) uses `SelectableCard` per tile inside a `bare`
   section — not hand-rolled `<button>`s.

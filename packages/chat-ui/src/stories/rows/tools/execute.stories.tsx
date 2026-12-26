@@ -3,7 +3,7 @@
  */
 
 import type { Meta, StoryObj } from 'storybook-solidjs-vite';
-import { ChatHost, ChatHostExpanded, ScriptedChat } from '@/stories/_harness/chat-host';
+import { ChatHost, ScriptedChat } from '@/stories/_harness/chat-host';
 import { ToolStateMatrix } from '@/stories/_harness/state-matrix';
 import { scenario, seedStep, streamExecute } from '@/stories/_harness/streaming/scenario';
 
@@ -24,8 +24,6 @@ export const StateMatrix: Story = {
         id: `ex-matrix-${status}`,
         command: 'pnpm run build',
         status,
-        startedAt: Date.now() - 3000,
-        ...(status !== 'running' ? { durationMs: 3000 } : {}),
       })}
     />
   ),
@@ -40,7 +38,6 @@ export const Running: Story = {
           id: 'ex1',
           command: 'ls -a',
           status: 'running',
-          startedAt: Date.now() - 3000,
         },
       ]}
       height={120}
@@ -58,7 +55,6 @@ export const DescriptionHeader: Story = {
           inputSummary: 'Installing Dependencies',
           command: 'pnpm install',
           status: 'running',
-          startedAt: Date.now() - 1800,
         },
       ]}
       height={120}
@@ -88,8 +84,6 @@ export const Done: Story = {
           id: 'ex2',
           command: 'ls -a',
           status: 'done',
-          startedAt: Date.now() - 5000,
-          durationMs: 5000,
         },
       ]}
       height={120}
@@ -109,8 +103,6 @@ export const DoneCompactWithDescription: Story = {
           command: 'git status',
           outputLines: ['On branch main', 'nothing to commit, working tree clean'],
           status: 'done',
-          startedAt: Date.now() - 900,
-          durationMs: 900,
         },
       ]}
       height={120}
@@ -121,7 +113,7 @@ export const DoneCompactWithDescription: Story = {
 /** Same row expanded: the header keeps the description, the body shows command and output. */
 export const DoneExpandedWithDescription: Story = {
   render: () => (
-    <ChatHostExpanded
+    <ChatHost
       expandId="ex-expanded-desc"
       items={[
         {
@@ -131,29 +123,9 @@ export const DoneExpandedWithDescription: Story = {
           command: 'git status',
           outputLines: ['On branch main', 'nothing to commit, working tree clean'],
           status: 'done',
-          startedAt: Date.now() - 900,
-          durationMs: 900,
         },
       ]}
       height={200}
-    />
-  ),
-};
-
-/** Duration omitted — e.g. when replaying from a stored transcript with no durationMs. */
-export const DoneNoDuration: Story = {
-  render: () => (
-    <ChatHost
-      items={[
-        {
-          kind: 'execute',
-          id: 'ex3',
-          command: 'ls -a',
-          status: 'done',
-          startedAt: 0,
-        },
-      ]}
-      height={120}
     />
   ),
 };
@@ -168,8 +140,6 @@ export const Error: Story = {
           command: 'pnpm run test',
           status: 'error',
           error: 'Test command failed with exit code 1',
-          startedAt: Date.now() - 8000,
-          durationMs: 8000,
         },
       ]}
       height={120}
@@ -187,8 +157,6 @@ export const LongCommand: Story = {
           id: 'ex5',
           command: 'find . -type f -name "*.ts" | xargs grep -l "import.*from.*solid-js"',
           status: 'done',
-          startedAt: Date.now() - 2000,
-          durationMs: 2000,
         },
       ]}
       height={120}
@@ -220,8 +188,6 @@ export const MultiLineCommand: Story = {
             'echo "All checks passed"',
           ].join('\n'),
           status: 'done',
-          startedAt: Date.now() - 12000,
-          durationMs: 12000,
         },
       ]}
       height={300}
@@ -245,29 +211,9 @@ export const ManyLines: Story = {
             (_, i) => `echo "Step ${i + 1}: processing item ${i + 1} of 24"`
           ).join('\n'),
           status: 'done',
-          startedAt: Date.now() - 5000,
-          durationMs: 5000,
         },
       ]}
       height={500}
-    />
-  ),
-};
-
-/** Permission request beneath a running execute row. */
-export const RequestingPermission: Story = {
-  render: () => (
-    <ChatHost
-      items={[
-        {
-          kind: 'execute',
-          id: 'ex-perm',
-          command: 'pnpm run build --filter=emdash-desktop',
-          status: 'running',
-          startedAt: Date.now() - 1200,
-        },
-      ]}
-      height={160}
     />
   ),
 };

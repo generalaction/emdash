@@ -6,6 +6,22 @@ import { settleAsync } from '../testing';
 import { family } from './family';
 import { cell, observe, snapshot } from './index';
 
+/** A family with a 10 ms linger that records which members were disposed. */
+function recordingFamily() {
+  const clock = createManualClock();
+  const disposed: string[] = [];
+  const members = family(
+    (key: string, scope) => {
+      scope.add(() => {
+        disposed.push(key);
+      });
+      return { key };
+    },
+    { clock, lingerMs: 10 }
+  );
+  return { clock, disposed, members };
+}
+
 describe('state family', () => {
   it('never disposes a member while one of its cells is observed', async () => {
     const clock = createManualClock();
@@ -67,22 +83,6 @@ describe('state family', () => {
     await members.dispose();
   });
 
-  it('retain keeps an unobserved member warm until released', async () => {
-    const clock = createManualClock();
-    const members = family((key: string) => ({ value: cell(key) }), { clock, lingerMs: 10 });
-
-    const release = members.retain('one');
-    const member = members.peekMember('one');
-    expect(member).toBeDefined();
-    await clock.advanceBy(100);
-    expect(members.peekMember('one')).toBe(member);
-
-    release();
-    await clock.advanceBy(10);
-    expect(members.peekMember('one')).toBeUndefined();
-    await members.dispose();
-  });
-
   it('keeps an observed keyed query alive across the linger window (README example)', async () => {
     const clock = createManualClock();
     let fetches = 0;
@@ -134,17 +134,7 @@ describe('state family', () => {
   });
 
   it('disposes unretained entries after their linger window', async () => {
-    const clock = createManualClock();
-    const disposed: string[] = [];
-    const members = family(
-      (key: string, scope) => {
-        scope.add(() => {
-          disposed.push(key);
-        });
-        return { key };
-      },
-      { clock, lingerMs: 10 }
-    );
+    const { clock, disposed, members } = recordingFamily();
 
     const member = members('one');
     expect(members.peekMember('one')).toBe(member);
@@ -159,17 +149,7 @@ describe('state family', () => {
   });
 
   it('re-arms linger when an unretained entry is accessed during its linger window', async () => {
-    const clock = createManualClock();
-    const disposed: string[] = [];
-    const members = family(
-      (key: string, scope) => {
-        scope.add(() => {
-          disposed.push(key);
-        });
-        return { key };
-      },
-      { clock, lingerMs: 10 }
-    );
+    const { clock, disposed, members } = recordingFamily();
 
     const member = members('one');
     await clock.advanceBy(5);
@@ -184,17 +164,7 @@ describe('state family', () => {
   });
 
   it('keeps retained entries alive until the retain handle is released', async () => {
-    const clock = createManualClock();
-    const disposed: string[] = [];
-    const members = family(
-      (key: string, scope) => {
-        scope.add(() => {
-          disposed.push(key);
-        });
-        return { key };
-      },
-      { clock, lingerMs: 10 }
-    );
+    const { clock, disposed, members } = recordingFamily();
 
     const release = members.retain('one');
     const member = members.peekMember('one');

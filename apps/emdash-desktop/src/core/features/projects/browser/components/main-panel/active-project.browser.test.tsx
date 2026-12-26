@@ -158,7 +158,6 @@ function createHandle(activeView: ProjectViewState['activeView']): MementoHandle
       return value.get();
     },
     ready: Promise.resolve(),
-    isPending: false,
     hasStoredValue: true,
     read: () => value.get(),
     update: (next) => {

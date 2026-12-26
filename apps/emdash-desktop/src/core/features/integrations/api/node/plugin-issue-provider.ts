@@ -3,11 +3,7 @@ import type { IntegrationCredentials } from '@emdash/plugins/integrations';
 import type { IssuesPluginProvider } from '@emdash/plugins/issues';
 import { err, ok, type Result } from '@emdash/shared';
 import { log } from '@emdash/shared/logger';
-import type {
-  IssueContextOpts,
-  IssueProvider,
-  IssueQueryOpts,
-} from '@core/features/issues/api/node/issue-provider';
+import type { IssueProvider } from '@core/features/issues/api/node/issue-provider';
 import {
   createIssueListOperations,
   toIssueProviderCapabilities,
@@ -15,9 +11,11 @@ import {
 } from '@core/features/issues/api/node/plugin-issue-adapter';
 import { classifyProjectAccountResolution } from '@core/features/issues/api/node/project-account-context';
 import type {
+  IssueContextOpts,
   IssueContextResult,
   IssueListError,
   IssueProviderType,
+  IssueQueryOpts,
 } from '@core/primitives/issue-providers/api';
 import { linkedIssueResourcesMatch } from '@core/primitives/linked-issues/api/linked-issue';
 import {
@@ -141,6 +139,8 @@ export function createPluginIssueProvider(
     return err({ type: 'auth_required', message: `${provider} is not connected.` });
   }
 
+  const getIssue = plugin.behavior.issues?.getIssue;
+
   return {
     type: provider,
     capabilities,
@@ -159,7 +159,7 @@ export function createPluginIssueProvider(
         : account;
     }),
 
-    getIssueContext: plugin.behavior.issues?.getIssue
+    getIssueContext: getIssue
       ? async (opts: IssueContextOpts): Promise<IssueContextResult> => {
           const term = String(opts.identifier || '').trim();
           if (!term) {
@@ -169,19 +169,13 @@ export function createPluginIssueProvider(
           const account = await getConnectedAccount(opts, opts.accountId);
           if (!account.success) return account;
 
-          const result = await plugin.behavior.issues?.getIssue?.(
+          const result = await getIssue(
             { log: pluginLog, credentials: account.data.credentials },
             {
               identifier: term,
               repositoryUrl: repositoryUrl(opts),
             }
           );
-          if (!result) {
-            return err({
-              type: 'generic',
-              message: `${provider} does not support issue context.`,
-            });
-          }
           if (!result.success) return err(result.error);
           if (
             opts.issueUrl &&

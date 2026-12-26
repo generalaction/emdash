@@ -8,7 +8,7 @@
 /** Discriminator for the three inline-chip syntax forms. */
 export type MentionSyntax = 'at-bare' | 'at-bracket' | 'slash';
 
-/** Semantic category for a mention, mirrors the composer's MentionKind. */
+/** Semantic category for a mention, shared by the composer and the transcript parser. */
 export type MentionKind = 'file' | 'issue' | 'symbol' | 'custom';
 
 /**

@@ -4,7 +4,6 @@ import {
   createRequestScheduler,
   createTokenBucketGate,
   requestPriorities,
-  type CreateRequestSchedulerOptions,
   type RateGate,
   type RequestScheduler,
 } from '@emdash/shared/requests';
@@ -107,7 +106,6 @@ type Repository = {
 
 export type GitLabPullRequestClientOptions = {
   fetch?: typeof fetch;
-  createScheduler?: (options: CreateRequestSchedulerOptions) => RequestScheduler;
   createRateGate?: () => RateGate;
 };
 
@@ -172,7 +170,7 @@ export class GitLabPullRequestClient implements PullRequestClient {
         gate:
           this.options.createRateGate?.() ??
           createTokenBucketGate({ capacity: 34, refillPerSec: 2_000 / 60 }),
-        scheduler: (this.options.createScheduler ?? createRequestScheduler)({
+        scheduler: createRequestScheduler({
           scope: this.host.scope,
           maxConcurrency: 3,
           label: `gitlab:${laneKey}`,
@@ -450,25 +448,17 @@ export class GitLabPullRequestClient implements PullRequestClient {
           requestPriorities.interactive
         )
       ).data;
-      const checks: PullRequestCheck[] = [];
       if (mr.head_pipeline) {
-        let path: string | null =
-          `projects/${mr.head_pipeline.project_id ?? repo.projectId}/pipelines/${mr.head_pipeline.id}/jobs?per_page=100`;
-        const seen = new Set<string>();
-        while (path) {
-          if (seen.has(path)) throw new Error('Incomplete GitLab job pagination');
-          seen.add(path);
-          const page: Page<Job[]> = await this.request<Job[]>(
-            repo,
-            path,
-            signal,
-            requestPriorities.interactive
-          );
-          checks.push(...page.data.map((job) => mapJob(repo, mr, job)));
-          path = page.next;
-        }
+        const jobs = await this.collectPages<Job>(
+          repo,
+          `projects/${mr.head_pipeline.project_id ?? repo.projectId}/pipelines/${mr.head_pipeline.id}/jobs?per_page=100`,
+          signal,
+          requestPriorities.interactive
+        );
+        const checks = jobs.map((job) => mapJob(repo, mr, job));
+        return ok({ fetchedAt, data: { headRefOid: mr.sha, checks } });
       }
-      return ok({ fetchedAt, data: { headRefOid: mr.sha, checks } });
+      return ok({ fetchedAt, data: { headRefOid: mr.sha, checks: [] } });
     } catch (error) {
       return err(mapError(error, repo.host, 'Unable to read pipeline jobs', 'checks_failed'));
     }
@@ -482,37 +472,30 @@ export class GitLabPullRequestClient implements PullRequestClient {
     const fetchedAt = Date.now();
     try {
       const comments: PullRequestComment[] = [];
-      let path: string | null =
-        `projects/${repo.projectId}/merge_requests/${number}/discussions?per_page=100`;
-      const seen = new Set<string>();
-      while (path) {
-        if (seen.has(path)) throw new Error('Incomplete GitLab discussions pagination');
-        seen.add(path);
-        const page: Page<Discussion[]> = await this.request<Discussion[]>(
-          repo,
-          path,
-          signal,
-          requestPriorities.interactive
-        );
-        for (const discussion of page.data)
-          for (const note of discussion.notes) {
-            if (note.system) continue;
-            comments.push({
-              id: `${discussion.id}:${note.id}`,
-              pullRequestUrl: mergeRequestKey(repo, number),
-              kind: note.position ? 'review' : 'issue',
-              body: note.body,
-              url: note.web_url ?? `${repo.webUrl}/-/merge_requests/${number}#note_${note.id}`,
-              author: note.author ? mapUser(note.author, repo.host) : null,
-              path: note.position?.new_path ?? note.position?.old_path ?? null,
-              line: note.position?.new_line ?? note.position?.old_line ?? null,
-              isResolved: note.resolvable ? !!note.resolved : false,
-              isOutdated: false,
-              createdAt: note.created_at,
-              updatedAt: note.updated_at,
-            });
-          }
-        path = page.next;
+      const discussions = await this.collectPages<Discussion>(
+        repo,
+        `projects/${repo.projectId}/merge_requests/${number}/discussions?per_page=100`,
+        signal,
+        requestPriorities.interactive
+      );
+      for (const discussion of discussions) {
+        for (const note of discussion.notes) {
+          if (note.system) continue;
+          comments.push({
+            id: `${discussion.id}:${note.id}`,
+            pullRequestUrl: mergeRequestKey(repo, number),
+            kind: note.position ? 'review' : 'issue',
+            body: note.body,
+            url: note.web_url ?? `${repo.webUrl}/-/merge_requests/${number}#note_${note.id}`,
+            author: note.author ? mapUser(note.author, repo.host) : null,
+            path: note.position?.new_path ?? note.position?.old_path ?? null,
+            line: note.position?.new_line ?? note.position?.old_line ?? null,
+            isResolved: note.resolvable ? !!note.resolved : false,
+            isOutdated: false,
+            createdAt: note.created_at,
+            updatedAt: note.updated_at,
+          });
+        }
       }
       return ok({ fetchedAt, data: comments });
     } catch (error) {

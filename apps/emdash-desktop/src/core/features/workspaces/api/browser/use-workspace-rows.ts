@@ -32,11 +32,7 @@ export function useWorkspaceRows({ scope, projectId, enabled }: WorkspaceRowsOpt
     () => sourceRows.filter((row) => row.pathState === 'measured').map((row) => row.path),
     [sourceRows]
   );
-  const usageQuery = useProjectWorkspaceUsage(
-    projectId,
-    measuredPaths,
-    enabled && !!projectId && sourceRows.length > 0
-  );
+  const usageQuery = useProjectWorkspaceUsage(projectId, measuredPaths, enabled);
   const joinedRows = useMemo(
     () =>
       joinWorkspaceRows({

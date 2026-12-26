@@ -1,15 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import { ok } from '@emdash/shared';
-import { noopLogger } from '@emdash/shared/logger';
 import fc from 'fast-check';
-import { describe, expect, it, vi } from 'vitest';
-import type { AgentPluginHost } from '#services/agent-plugins/api/plugins';
+import { describe, expect, it } from 'vitest';
 import { resolveLocalPtySpawn } from '#services/pty/api';
-import { FakePtySpawner } from '#services/pty/testing';
-import { createMemorySessionIntentStore } from '#services/session-intents/node';
 import type { TuiAgentStartInput } from '../../api';
 import { deliversExactly, simulateCmdLaunch } from '../testing/cmd-line';
-import { TuiAgentsRuntime } from './runtime';
+import { createRuntime } from '../testing/runtime';
 
 // Law: for every Windows launch plan and first prompt, the prompt reaches the agent exactly. The
 // expectation comes from the plan alone: the line goes through cmd.exe when the agent resolves
@@ -61,45 +57,23 @@ describe('TuiAgentsRuntime on Windows (property)', () => {
       await fc.assert(
         fc.asyncProperty(planArb, promptArb, async (plan, prompt) => {
           const env = { Path: 'C:\\Windows\\System32', a: 'x y', ComSpec: plan.comSpec };
-          const spawner = new FakePtySpawner();
-          const buildPromptCommand = vi.fn((_id: string, context: { initialPrompt?: string }) =>
-            Promise.resolve(
-              ok({
-                command: plan.agent.command,
-                args: [
-                  '--session',
-                  'abc',
-                  ...(context.initialPrompt ? [context.initialPrompt] : []),
-                ],
-                env: {},
-              })
-            )
-          );
-          const runtime = new TuiAgentsRuntime({
-            agentHost: {
-              homeDir: 'C:\\Users\\test',
-              resolveTuiProvider: vi.fn(() => ({
-                name: 'Test Agent',
-                prompt: { kind: 'argv' },
-                hooks: { kind: 'none' },
-                buildCommand: () => ({ command: 'agent', args: [], env: {} }),
-              })),
-              get: vi.fn(() => ({ capabilities: { hooks: { kind: 'none' } }, behavior: {} })),
-              buildPromptCommand,
-            } as unknown as AgentPluginHost,
-            env: async () => env,
-            exec: {
-              root: '',
-              supportsLocalSpawn: true,
-              exec: vi.fn(() => Promise.resolve({ stdout: '', stderr: '' })),
-              execStreaming: vi.fn(() => Promise.resolve({ exitCode: 0 })),
-              dispose: vi.fn(),
-            },
-            intents: createMemorySessionIntentStore(),
-            spawner,
+          const { runtime, spawner, buildPromptCommand } = createRuntime({
             platform: 'win32',
+            env,
+            command: plan.agent.command,
             fileExists: (path) => path.toLowerCase() === plan.agent.file.toLowerCase(),
-            logger: noopLogger,
+            build: (context) =>
+              Promise.resolve(
+                ok({
+                  command: plan.agent.command,
+                  args: [
+                    '--session',
+                    'abc',
+                    ...(context.initialPrompt ? [context.initialPrompt] : []),
+                  ],
+                  env: {},
+                })
+              ),
           });
           try {
             const input: TuiAgentStartInput = {

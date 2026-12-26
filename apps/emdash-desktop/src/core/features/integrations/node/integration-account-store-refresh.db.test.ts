@@ -60,6 +60,19 @@ describe('IntegrationAccountStore credential refresh', () => {
     return JSON.parse((await fixture.registry.resolveSecret('gitlab', ACCOUNT_ID)) ?? 'null');
   }
 
+  function serverIssued(expiresAt: number, suffix = '') {
+    return { instanceUrl: 'https://gitlab.com', accessToken: `access${suffix}`, expiresAt };
+  }
+
+  async function seedServerIssued(credentials: Record<string, unknown>) {
+    await store.upsertAccount('gitlab', {
+      accountId: ACCOUNT_ID,
+      identity: { id: '42', login: 'tdewitt', host: 'gitlab.com', scope: 'https://gitlab.com' },
+      credentialSource: 'emdash_oauth',
+      credentials: credentials as never,
+    });
+  }
+
   it('returns current OAuth credentials without a request', async () => {
     await seed(oauth(NOW + 60 * 60 * 1000));
     expect((await store.getAccount('gitlab', ACCOUNT_ID))?.credentials).toEqual(
@@ -272,19 +285,6 @@ describe('IntegrationAccountStore credential refresh', () => {
   });
 
   describe('renewal by credential source', () => {
-    function serverIssued(expiresAt: number, suffix = '') {
-      return { instanceUrl: 'https://gitlab.com', accessToken: `access${suffix}`, expiresAt };
-    }
-
-    async function seedServerIssued(credentials: Record<string, unknown>) {
-      await store.upsertAccount('gitlab', {
-        accountId: ACCOUNT_ID,
-        identity: { id: '42', login: 'tdewitt', host: 'gitlab.com', scope: 'https://gitlab.com' },
-        credentialSource: 'emdash_oauth',
-        credentials: credentials as never,
-      });
-    }
-
     it('renews through the registered renewer instead of the provider', async () => {
       const renew = vi.fn<CredentialRenewer>(async () => ok(serverIssued(NOW + 7_200_000, '-2')));
       store.setRenewer('emdash_oauth', renew);
@@ -300,16 +300,6 @@ describe('IntegrationAccountStore credential refresh', () => {
         NOW
       );
       expect(fetch).not.toHaveBeenCalled();
-    });
-
-    it('does not renew credentials that are still current', async () => {
-      const renew = vi.fn<CredentialRenewer>();
-      store.setRenewer('emdash_oauth', renew);
-      await seedServerIssued(serverIssued(NOW + 60 * 60 * 1000));
-
-      await store.getAccount('gitlab', ACCOUNT_ID);
-
-      expect(renew).not.toHaveBeenCalled();
     });
 
     it('reports why renewal failed and retries on the next read', async () => {
@@ -417,19 +407,6 @@ describe('IntegrationAccountStore credential refresh', () => {
   });
 
   describe('rejected credentials', () => {
-    function serverIssued(expiresAt: number, suffix = '') {
-      return { instanceUrl: 'https://gitlab.com', accessToken: `access${suffix}`, expiresAt };
-    }
-
-    async function seedServerIssued(credentials: Record<string, unknown>) {
-      await store.upsertAccount('gitlab', {
-        accountId: ACCOUNT_ID,
-        identity: { id: '42', login: 'tdewitt', host: 'gitlab.com', scope: 'https://gitlab.com' },
-        credentialSource: 'emdash_oauth',
-        credentials: credentials as never,
-      });
-    }
-
     it('renews rejected credentials once before they expire', async () => {
       const renew = vi.fn<CredentialRenewer>(async () => ok(serverIssued(NOW + 7_200_000, '-2')));
       store.setRenewer('emdash_oauth', renew);

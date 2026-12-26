@@ -318,7 +318,6 @@ export function useWorkspaceConfig(opts: {
         presetId,
         {
           defaultBranch,
-          currentBranch: currentBranch ?? undefined,
           pr: pr ?? undefined,
           repositoryWorkspaceId: repositoryWorkspaceId ?? undefined,
           existingWorkspaceId: selectedWorkspaceId ?? undefined,
@@ -344,7 +343,6 @@ export function useWorkspaceConfig(opts: {
   }, [
     presetId,
     defaultBranch,
-    currentBranch,
     pr,
     repositoryWorkspaceId,
     selectedWorkspaceId,

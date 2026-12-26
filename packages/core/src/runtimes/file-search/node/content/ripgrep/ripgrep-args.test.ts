@@ -1,16 +1,17 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DefaultFileSearchExclusions } from '../../exclusions';
-import { hostPath as absolute, relativePath as relative } from '../../testing/paths';
+import { DEFAULT_SEARCH_EXCLUDE, ExclusionPolicy } from '#primitives/exclusion-policy/api';
+import { hostAbsolutePathFromNative } from '../../native-paths';
+import { relativePath as relative } from '../../testing/paths';
 import { createRipgrepContentSearchArgs } from './ripgrep-args';
 
 describe('createRipgrepContentSearchArgs', () => {
-  const exclusions = new DefaultFileSearchExclusions({ caseSensitive: true });
+  const exclusions = new ExclusionPolicy(DEFAULT_SEARCH_EXCLUDE, { caseSensitive: true });
 
   it('uses literal case-insensitive JSON search, hard exclusions, and an argument boundary', () => {
     const args = createRipgrepContentSearchArgs(
       {
-        root: absolute('/workspace'),
+        root: hostAbsolutePathFromNative('/workspace'),
         rootPath: '/workspace',
         searchPath: path.join('/workspace', 'src', 'nested'),
         query: '-needle',
@@ -38,7 +39,7 @@ describe('createRipgrepContentSearchArgs', () => {
     expect(
       createRipgrepContentSearchArgs(
         {
-          root: absolute('/tmp/workspace'),
+          root: hostAbsolutePathFromNative('/tmp/workspace'),
           rootPath: '/tmp/workspace',
           searchPath: '/tmp/workspace',
           query: 'needle',
@@ -50,7 +51,7 @@ describe('createRipgrepContentSearchArgs', () => {
     expect(() =>
       createRipgrepContentSearchArgs(
         {
-          root: absolute('/workspace'),
+          root: hostAbsolutePathFromNative('/workspace'),
           rootPath: '/workspace',
           searchPath: '/outside',
           query: 'needle',
@@ -64,7 +65,7 @@ describe('createRipgrepContentSearchArgs', () => {
   it('compiles the supplied domain exclusions instead of maintaining a second list', () => {
     const args = createRipgrepContentSearchArgs(
       {
-        root: absolute('/workspace'),
+        root: hostAbsolutePathFromNative('/workspace'),
         rootPath: '/workspace',
         searchPath: '/workspace',
         query: 'needle',

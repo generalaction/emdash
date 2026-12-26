@@ -18,12 +18,6 @@ export const plugin = definePlugin(
     acp: {
       kind: 'supported',
     },
-    autoApprove: {
-      kind: 'none',
-    },
-    effort: {
-      kind: 'none',
-    },
     hooks: {
       kind: 'config',
       scope: 'global',
@@ -48,25 +42,6 @@ export const plugin = definePlugin(
           },
         ],
       },
-      updates: {
-        kind: 'supported',
-        releaseSource: {
-          kind: 'github',
-          repo: 'aaif-goose/goose',
-        },
-        update: {
-          kind: 'package-manager',
-        },
-      },
-    },
-    mcp: {
-      kind: 'none',
-    },
-    models: {
-      kind: 'none',
-    },
-    plugins: {
-      kind: 'none',
     },
     prompt: {
       kind: 'argv',

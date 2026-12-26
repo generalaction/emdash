@@ -44,7 +44,6 @@ vi.mock('@core/features/projects/api/browser/stores/project-selectors', () => ({
 }));
 
 type ProbeState = {
-  isCheckingConnections: boolean;
   linearIsMutating: boolean;
   isLoadingAccounts: boolean;
   accountsError: Error | null;
@@ -57,22 +56,16 @@ function Probe({
   onActions,
   onRender,
 }: {
-  onActions?: (actions: ProbeActions) => void;
+  onActions: (actions: ProbeActions) => void;
   onRender: (state: ProbeState) => void;
 }) {
-  const {
-    connectIntegration,
-    isCheckingConnections,
-    isIntegrationMutating,
-    isLoadingAccounts,
-    accountsError,
-  } = useIntegrationsContext();
+  const { connectIntegration, isIntegrationMutating, isLoadingAccounts, accountsError } =
+    useIntegrationsContext();
   const { connectedProviders } = useConnectedIssueProviders();
 
-  onActions?.({ connectIntegration });
+  onActions({ connectIntegration });
 
   onRender({
-    isCheckingConnections,
     linearIsMutating: isIntegrationMutating('linear'),
     isLoadingAccounts,
     accountsError,
@@ -133,7 +126,7 @@ describe('IntegrationsProvider', () => {
     dom.window.close();
   });
 
-  it('does not mark integrations as mutating during the initial live connection check', async () => {
+  async function renderProvider() {
     await act(async () => {
       root.render(
         React.createElement(
@@ -142,14 +135,20 @@ describe('IntegrationsProvider', () => {
           React.createElement(
             IntegrationsProvider,
             null,
-            React.createElement(Probe, { onRender: (state) => (latest = state) })
+            React.createElement(Probe, {
+              onActions: (probeActions) => (actions = probeActions),
+              onRender: (state) => (latest = state),
+            })
           )
         )
       );
     });
+  }
+
+  it('does not mark integrations as mutating during the initial live connection check', async () => {
+    await renderProvider();
 
     expect(mocks.checkAllConnections).toHaveBeenCalled();
-    expect(latest?.isCheckingConnections).toBe(true);
     expect(latest?.linearIsMutating).toBe(false);
   });
 
@@ -169,19 +168,7 @@ describe('IntegrationsProvider', () => {
       errors: {},
     });
 
-    await act(async () => {
-      root.render(
-        React.createElement(
-          QueryClientProvider,
-          { client: queryClient },
-          React.createElement(
-            IntegrationsProvider,
-            null,
-            React.createElement(Probe, { onRender: (state) => (latest = state) })
-          )
-        )
-      );
-    });
+    await renderProvider();
     expect(latest?.isLoadingAccounts).toBe(true);
     expect(latest?.connectedProviders).toEqual([]);
 
@@ -199,7 +186,6 @@ describe('IntegrationsProvider', () => {
     });
     expect(latest?.accountsError).toBeNull();
     expect(latest?.connectedProviders).toEqual(['linear']);
-    expect(latest?.isCheckingConnections).toBe(true);
 
     mocks.listAccounts.mockResolvedValue({ accounts: {}, errors: {} });
     await act(async () => {
@@ -212,22 +198,7 @@ describe('IntegrationsProvider', () => {
   it('returns expected connection failures without throwing', async () => {
     mocks.connectIntegration.mockResolvedValue({ success: false, error: 'Invalid token' });
 
-    await act(async () => {
-      root.render(
-        React.createElement(
-          QueryClientProvider,
-          { client: queryClient },
-          React.createElement(
-            IntegrationsProvider,
-            null,
-            React.createElement(Probe, {
-              onActions: (probeActions) => (actions = probeActions),
-              onRender: (state) => (latest = state),
-            })
-          )
-        )
-      );
-    });
+    await renderProvider();
 
     let result: Awaited<ReturnType<ProbeActions['connectIntegration']>> | undefined;
     await act(async () => {
@@ -239,22 +210,7 @@ describe('IntegrationsProvider', () => {
   });
 
   it('forwards the selected authentication method outside the credential payload', async () => {
-    await act(async () => {
-      root.render(
-        React.createElement(
-          QueryClientProvider,
-          { client: queryClient },
-          React.createElement(
-            IntegrationsProvider,
-            null,
-            React.createElement(Probe, {
-              onActions: (probeActions) => (actions = probeActions),
-              onRender: (state) => (latest = state),
-            })
-          )
-        )
-      );
-    });
+    await renderProvider();
     const credentials = { siteUrl: 'https://example.atlassian.net', accessToken: 'oauth-token' };
     await act(async () => {
       await actions?.connectIntegration('jira', credentials, { authMethodId: 'bearer' });
@@ -270,22 +226,7 @@ describe('IntegrationsProvider', () => {
     const unexpectedError = new Error('IPC failed');
     mocks.connectIntegration.mockRejectedValue(unexpectedError);
 
-    await act(async () => {
-      root.render(
-        React.createElement(
-          QueryClientProvider,
-          { client: queryClient },
-          React.createElement(
-            IntegrationsProvider,
-            null,
-            React.createElement(Probe, {
-              onActions: (probeActions) => (actions = probeActions),
-              onRender: (state) => (latest = state),
-            })
-          )
-        )
-      );
-    });
+    await renderProvider();
 
     let thrown: unknown;
     await act(async () => {

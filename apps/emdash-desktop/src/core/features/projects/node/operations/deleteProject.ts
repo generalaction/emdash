@@ -36,8 +36,7 @@ import type { MementosRuntimeClient } from '@core/services/runtime-broker/api/cl
  * desktop-local cascade — per-task session kill and row purge — completes immediately,
  * and the host-artifact halves ride the workspace removal surface: reachable
  * provenance worktrees remove through the fail-fast verb, unreachable ones get durable
- * deletion tombstones for the reconcile sweep (ADR 0006). Nothing submits to the
- * operations kernel.
+ * deletion tombstones for the reconcile sweep (ADR 0006).
  */
 
 export type ProjectDeletionResult = Result<void, MutationError>;
@@ -92,7 +91,6 @@ async function runProjectDeletion(
   const [project] = await db
     .select({
       id: projects.id,
-      name: projects.name,
       deletedAt: projects.deletedAt,
       repositoryWorkspaceId: projects.repositoryWorkspaceId,
       repositoryLocation: workspaces.location,

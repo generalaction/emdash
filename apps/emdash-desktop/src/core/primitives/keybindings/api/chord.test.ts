@@ -4,7 +4,6 @@ import {
   chord,
   chordsEqual,
   code,
-  isValidChord,
   parseChord,
   resolveChordSpec,
   toElectronAccelerator,
@@ -32,8 +31,6 @@ describe('chord', () => {
     expect(() => chord('g i')).toThrow('Chord sequences are not supported');
     expect(() => chord('$mod++')).toThrow('Shifted character');
     expect(() => chord('$mod+Alt+K')).toThrow('must use a code token');
-    expect(isValidChord('$mod+BracketLeft')).toBe(true);
-    expect(isValidChord('$mod+Braket')).toBe(false);
   });
 
   it('authors positional chords with a typed code helper', () => {

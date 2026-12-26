@@ -1,5 +1,5 @@
 import type { GitChange, GitChangeStatus } from '@emdash/core/runtimes/git/api';
-import { normalizeFileTreePath } from '@core/features/editor/api/browser/file-tree/tree-utils';
+import { normalizeFileTreePath } from '@emdash/ui/react/components';
 
 export interface FileTreeGitDecorations {
   fileStatusByPath: ReadonlyMap<string, GitChangeStatus>;

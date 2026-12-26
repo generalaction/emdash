@@ -14,7 +14,6 @@ import {
   parseAdapterAssetInfos,
   parsePackageArgs,
   parsePackageTarget,
-  releaseBuildMatrix,
   releaseMetadataOutput,
   resolveReleaseVersion,
   ripgrepArchiveChecksum,
@@ -126,16 +125,6 @@ describe('workspace-server package helpers', () => {
     expect(resolveReleaseVersion('canary', '0.1.0', 42)).toBe('0.1.1-canary.42');
     expect(resolveReleaseVersion('canary', '1.2.3-rc.1', 43)).toBe('1.2.4-canary.43');
     expect(() => resolveReleaseVersion('canary', '0.1.0', 0)).toThrow(/positive safe integer/);
-  });
-
-  it('derives the release build matrix from the shared target list', () => {
-    expect(releaseBuildMatrix()).toEqual({
-      include: [
-        { target: 'linux-x64', runner: 'ubuntu-latest' },
-        { target: 'linux-arm64', runner: 'ubuntu-24.04-arm' },
-        { target: 'darwin-arm64', runner: 'macos-latest' },
-      ],
-    });
   });
 
   it('prints one-line GitHub release metadata outputs', () => {

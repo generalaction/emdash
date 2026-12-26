@@ -77,9 +77,7 @@ describe('IntegrationDeviceFlowService', () => {
     await expect(service.complete(started.flowId)).resolves.toEqual({
       success: true,
       accountId: 'https://gitlab.com:42',
-      displayName: 'Tucker',
       login: 'tdewitt',
-      avatarUrl: 'https://gitlab.com/avatar.png',
     });
     expect(verify).toHaveBeenCalledWith(expect.anything(), credentials);
     expect(connectVerified).toHaveBeenCalledWith(

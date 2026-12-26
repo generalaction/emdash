@@ -109,7 +109,7 @@ type HoveredLink = { text: string; range: IBufferRange };
  *  - mount()   → appends ownedContainer to the visible mount target
  *  - unmount() → moves ownedContainer back to the off-screen host
  *
- * Lifecycle: created and owned by PtySession (stores/pty-session.ts), one per
+ * Lifecycle: created and owned by PtySession (./pty-session.ts), one per
  * live session. Survives React component unmounts (e.g. navigating away from a
  * task), and is disposed only when the entity (terminal or conversation) is
  * explicitly deleted.

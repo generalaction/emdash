@@ -11,8 +11,6 @@
  *   - margin: 0 on block elements used in chat (p, h1-h6, etc.)
  *   - list-style: none on ul/ol
  * These are the rules Tailwind's preflight sets that affect layout height.
- *
- * Font-face @imports stay in chat.module.css (to be renamed chat-fonts.css).
  */
 
 import { globalStyle } from '@vanilla-extract/css';

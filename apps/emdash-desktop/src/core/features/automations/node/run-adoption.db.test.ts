@@ -119,6 +119,20 @@ describe('remote automation run adoption', () => {
   afterEach(() => {
     fixture?.close();
   });
+  const resolveProject = async (projectId: string) =>
+    projectId === 'project-1'
+      ? {
+          id: projectId,
+          type: 'ssh' as const,
+          name: 'Remote project',
+          path: '/repo',
+          baseRef: 'main',
+          connectionId: 'ssh-1',
+          repositoryWorkspaceId: null,
+          createdAt: '2026-01-01',
+          updatedAt: '2026-01-01',
+        }
+      : undefined;
   it('persists the runtime workspace host and creates a desktop task', async () => {
     if (!fixture) throw new Error('Database fixture was not initialized');
     const getRun = vi.fn().mockResolvedValue(ok({ run: remoteRunFixture() }));
@@ -129,20 +143,6 @@ describe('remote automation run adoption', () => {
       .fn()
       .mockResolvedValue(ok({ automations: { getRun }, workspaceRegistry: { createWorkspace } }));
     const notifyTaskCreated = vi.fn();
-    const resolveProject = async (projectId: string) =>
-      projectId === 'project-1'
-        ? {
-            id: projectId,
-            type: 'ssh' as const,
-            name: 'Remote project',
-            path: '/repo',
-            baseRef: 'main',
-            connectionId: 'ssh-1',
-            repositoryWorkspaceId: null,
-            createdAt: '2026-01-01',
-            updatedAt: '2026-01-01',
-          }
-        : undefined;
     const result = await adoptRun(
       {
         db: fixture.db,
@@ -205,20 +205,6 @@ describe('remote automation run adoption', () => {
     const client = vi
       .fn()
       .mockResolvedValue(ok({ automations: { getRun }, workspaceRegistry: { createWorkspace } }));
-    const resolveProject = async (projectId: string) =>
-      projectId === 'project-1'
-        ? {
-            id: projectId,
-            type: 'ssh' as const,
-            name: 'Remote project',
-            path: '/repo',
-            baseRef: 'main',
-            connectionId: 'ssh-1',
-            repositoryWorkspaceId: null,
-            createdAt: '2026-01-01',
-            updatedAt: '2026-01-01',
-          }
-        : undefined;
     const result = await adoptRun(
       {
         db: fixture.db,

@@ -11,7 +11,6 @@ import { CheckCircle2 } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
 import type { Automation } from '@core/primitives/automations/api';
-import { assertValidCronTrigger } from '@core/primitives/automations/api';
 import { ConfirmButton } from '@core/primitives/keybindings/browser/confirm-button';
 import { useLocalStorage } from '@core/primitives/react-hooks/browser/useLocalStorage';
 import { formatAutomationError } from '../automation-run-format';
@@ -50,7 +49,6 @@ export const CreateAutomationView = observer(function CreateAutomationView({
   } = formState;
 
   const [error, setError] = useState<string | null>(null);
-  const [cronError, setCronError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [templatesCollapsed, setTemplatesCollapsed] = useLocalStorage(
     TEMPLATE_SECTION_COLLAPSED_KEY,
@@ -68,14 +66,6 @@ export const CreateAutomationView = observer(function CreateAutomationView({
     if (!effectiveProjectId || !provider || !canCreate || isPending) return;
     setError(null);
     const taskConfig = buildTaskConfig();
-    if (!taskConfig) return;
-    try {
-      assertValidCronTrigger(triggerConfig);
-    } catch (validationError) {
-      setCronError(formatAutomationError(validationError));
-      return;
-    }
-    setCronError(null);
     const conversationConfig = formState.buildConversationConfig();
     if (!conversationConfig) return;
     setIsSaving(true);
@@ -104,7 +94,6 @@ export const CreateAutomationView = observer(function CreateAutomationView({
   function handleTemplateSelect(template: BuiltinAutomationTemplate) {
     applyTemplate(template);
     setError(null);
-    setCronError(null);
   }
 
   return (
@@ -125,9 +114,7 @@ export const CreateAutomationView = observer(function CreateAutomationView({
           </Field.Root>
           <AutomationSettingsFields
             state={formState}
-            cronError={cronError}
             onCronExprChange={(expr) => formState.setCronExpr(expr)}
-            onCronErrorClear={() => setCronError(null)}
             error={error}
           />
           {availability.data?.available === false && effectiveProjectId && (
@@ -150,7 +137,6 @@ export const CreateAutomationView = observer(function CreateAutomationView({
           <AutomationTemplateRail
             templates={emptyStateAutomationTemplates}
             onSelect={handleTemplateSelect}
-            compact
           />
         </Collapsible.Panel>
       </Collapsible.Root>

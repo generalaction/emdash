@@ -6,7 +6,6 @@ import { TeamConfigNotice } from '@core/features/projects/contributions/browser/
 import {
   getTaskManagerStore,
   getTaskStore,
-  taskHostActionAvailability,
   taskErrorMessage,
   taskViewKind,
 } from '@core/features/tasks/api/browser/task-state/task-selectors';
@@ -45,12 +44,8 @@ const TaskMainPanelContent = observer(function TaskMainPanelContent() {
   const { projectId, taskId } = useTaskViewContext();
   const taskStore = getTaskStore(projectId, taskId);
   const kind = taskViewKind(taskStore, projectId);
-  const hostAction = taskHostActionAvailability(projectId);
   const hostActionDisabledReason =
-    hostAction.kind === 'disabled'
-      ? (projectAvailabilityUi.getLiveActionDisabledReason(projectId) ??
-        projectAvailabilityUi.defaultLiveActionDisabledReason)
-      : undefined;
+    projectAvailabilityUi.getLiveActionDisabledReason(projectId) ?? undefined;
   const workspaceId =
     taskStore && 'workspaceId' in taskStore.data ? taskStore.data.workspaceId : undefined;
 
@@ -73,7 +68,7 @@ const TaskMainPanelContent = observer(function TaskMainPanelContent() {
               <Button
                 variant="secondary"
                 size="sm"
-                disabled={hostAction.kind === 'disabled'}
+                disabled={!!hostActionDisabledReason}
                 title={hostActionDisabledReason}
                 onClick={() => {
                   void taskManager?.retryFailedCreate(taskId).catch(() => {});
@@ -145,21 +140,8 @@ const TaskMainPanelContent = observer(function TaskMainPanelContent() {
     );
   }
 
-  if (kind === 'idle' || kind === 'teardown') {
+  if (kind === 'idle') {
     return <TaskViewLoadingState label="Setting up workspace…" />;
-  }
-
-  if (kind === 'teardown-error') {
-    return (
-      <div className="flex h-full w-full flex-col items-center justify-center p-8">
-        <div className="flex max-w-xs flex-col items-center gap-2 text-center">
-          <p className="font-sans text-sm font-medium text-foreground-destructive">
-            Failed to tear down workspace
-          </p>
-          <p className="font-sans text-xs text-foreground-muted">{taskErrorMessage(taskStore)}</p>
-        </div>
-      </div>
-    );
   }
 
   if (kind === 'missing') {
@@ -291,12 +273,8 @@ const TaskProvisionLoader = observer(function TaskProvisionLoader({
   const retry = () => {
     void getTaskManagerStore(projectId)?.provisionTask(taskId);
   };
-  const action = taskHostActionAvailability(projectId);
   const retryDisabledReason =
-    action.kind === 'disabled'
-      ? (projectAvailabilityUi.getLiveActionDisabledReason(projectId) ??
-        projectAvailabilityUi.defaultLiveActionDisabledReason)
-      : undefined;
+    projectAvailabilityUi.getLiveActionDisabledReason(projectId) ?? undefined;
 
   if (!showLoader) {
     return null;

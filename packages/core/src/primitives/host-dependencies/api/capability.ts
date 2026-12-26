@@ -21,7 +21,8 @@ export const INSTALL_METHODS = [
 export const installMethodSchema = z.enum(INSTALL_METHODS);
 export type InstallMethod = (typeof INSTALL_METHODS)[number];
 
-export type DependencyStatus = 'available' | 'missing' | 'error';
+export const dependencyStatusSchema = z.enum(['available', 'missing', 'error']);
+export type DependencyStatus = z.output<typeof dependencyStatusSchema>;
 
 export const elevationPolicySchema = z.enum(['never', 'always', 'on-failure']);
 export type ElevationPolicy = z.output<typeof elevationPolicySchema>;
@@ -52,13 +53,11 @@ export const installCommandOptionSchema = z.object({
   uninstallCommand: z.string().optional(),
 });
 export type InstallCommandOption = z.output<typeof installCommandOptionSchema>;
-export type InstallCommandOptionInput = z.input<typeof installCommandOptionSchema>;
 
 export const installCommandsSchema = z.partialRecord(
   z.enum(PLATFORMS),
   z.array(installCommandOptionSchema)
 );
-export type InstallCommands = z.output<typeof installCommandsSchema>;
 export type InstallCommandsInput = z.input<typeof installCommandsSchema>;
 
 export const hostDependencyDescriptorSchema = z

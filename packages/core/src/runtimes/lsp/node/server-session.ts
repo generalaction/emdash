@@ -68,7 +68,6 @@ export class LanguageServerSession {
       rootUri: string;
       connect: () => Promise<LanguageServerTransport>;
       onState?: (state: ServerSessionState) => void;
-      initializationOptions?: unknown;
       logger?: Logger;
     },
     private readonly windows = process.platform === 'win32'
@@ -304,8 +303,7 @@ export class LanguageServerSession {
               publishDiagnostics: { versionSupport: true, relatedInformation: false },
             },
           },
-          initializationOptions:
-            this.options.initializationOptions ?? transport.initializationOptions,
+          initializationOptions: transport.initializationOptions,
         },
         this.lifetime.signal
       );

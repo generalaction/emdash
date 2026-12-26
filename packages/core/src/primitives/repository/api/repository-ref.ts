@@ -1,4 +1,3 @@
-import { err, ok, type Result } from '@emdash/shared';
 import { isOneOf, trimWhile } from '@emdash/shared/util';
 
 export type RepositoryRef = {
@@ -7,11 +6,6 @@ export type RepositoryRef = {
   repo: string;
   nameWithOwner: string;
   repositoryUrl: string;
-};
-
-export type RepositoryRefParseError = {
-  type: 'invalid-repository-ref';
-  input: string;
 };
 
 export function isGitHubDotComHost(host: string): boolean {
@@ -77,7 +71,6 @@ export function parseRepositoryRef(
     if (sshMatch) return toRepositoryRef(sshMatch[1], sshMatch[2]);
     try {
       const parsed = new URL(value);
-      if (!parsed.hostname) return null;
       return toRepositoryRef(parsed.hostname, parsed.pathname);
     } catch {
       return null;
@@ -87,7 +80,6 @@ export function parseRepositoryRef(
   if (value.startsWith('http://') || value.startsWith('https://')) {
     try {
       const parsed = new URL(value);
-      if (!parsed.host) return null;
       return toRepositoryRef(parsed.host, parsed.pathname);
     } catch {
       return null;
@@ -127,19 +119,6 @@ function isSameInstanceHost(left: string, right: string): boolean {
     return { name, port };
   });
   return a.name === b.name && (!a.port || !b.port || a.port === b.port);
-}
-
-export function parseRepositoryRefResult(
-  input: string,
-  options: { defaultHost?: string } = {}
-): Result<RepositoryRef, RepositoryRefParseError> {
-  const repository = parseRepositoryRef(input, options);
-  return repository
-    ? ok(repository)
-    : err({
-        type: 'invalid-repository-ref',
-        input,
-      });
 }
 
 export function splitNameWithOwner(nameWithOwner: string): { owner: string; repo: string } {

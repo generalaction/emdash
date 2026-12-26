@@ -74,8 +74,8 @@ type ExposedMutationContext<Def, Name> = Readonly<{
 
 A mutation handler:
 
-1. Performs the external write (through the same `lane` the affected queries
-   use, when the source needs serialization).
+1. Performs the external write (through the same lane the affected queries'
+   fetches use, when the source needs serialization).
 2. Applies the result — `q.settle(reducer, { mutationIds: [ctx.mutationId] })`
    when the outcome is known (file tree), or `channel.poke()` +
    `q.refresh({ mutationIds: [ctx.mutationId] })` when it must be re-read
@@ -172,10 +172,8 @@ package). Two rules define it:
    but the atom's `onBecomeObserved`/`onBecomeUnobserved` do **not** drive
    kernel demand. Retention comes from `pin`s owned by view-scope lifetimes
    (view-scope instantiation pins the models the view needs, before render;
-   disposal releases them; `prefetch` warms on navigation intent). This keeps
-   expensive fetches off the render path and gives pending state one owner —
-   the boundary's `PinSet.status` — instead of scattered per-component
-   spinners. Rationale in
+   disposal releases them). This keeps expensive fetches off the render path.
+   Rationale in
    [01-concepts.md §6](./01-concepts.md#demand-is-a-policy-not-a-rendering-accident).
 2. **Reconcile for granularity.** Because the replica applies Immer patches,
    consecutive snapshots are structurally shared; a generic reconciler feeds
@@ -199,7 +197,7 @@ needing bespoke code.
 | `live/replica/` transport (`ReplicaState`, gap handling, stores) | Network realities: reconnects, resync, validation, persistence. `remote` wraps it. |
 | `live/state/server.ts` (`LiveStateSource`) | Reused *inside* `expose` as the patch publisher. Direct feature use is what migrates. |
 | `live/log/`, `live/event-stream/`, `live/job/` | Append-only / job-shaped data; value semantics would lose functionality. |
-| `live/mutations/` envelope types + settled-cursor client machinery | Idempotency envelope and read-your-writes transport; reused by `expose`/`remote`. The mutation result cache lives beside `expose` in `state/bridge/result-cache.ts`. |
+| `live/replica/` envelope types + settled-cursor client machinery | Idempotency envelope and read-your-writes transport; reused by `expose`/`remote`. The mutation result cache lives beside `expose` in `state/bridge/result-cache.ts`. |
 
 What `expose`/`remote` make obsolete is listed in
 [05-migration.md](./05-migration.md).

@@ -148,42 +148,6 @@ describe('createDebounced', () => {
     });
   });
 
-  describe('flush', () => {
-    it('invokes pending work immediately and clears the timer', async () => {
-      const clock = createManualClock();
-      const fn = vi.fn();
-      const debounced = createDebounced<number>(fn, { delayMs: 60, clock });
-
-      debounced.call(1);
-      debounced.flush();
-      expect(fn.mock.calls.map((c) => c[0])).toEqual([1]);
-
-      await clock.advanceBy(120);
-      expect(fn).toHaveBeenCalledTimes(1);
-    });
-
-    it('does nothing when no work is pending', () => {
-      const clock = createManualClock();
-      const fn = vi.fn();
-      const debounced = createDebounced<number>(fn, { delayMs: 60, clock });
-
-      debounced.flush();
-      expect(fn).not.toHaveBeenCalled();
-    });
-  });
-
-  it('reports whether a trailing flush is pending', async () => {
-    const clock = createManualClock();
-    const fn = vi.fn();
-    const debounced = createDebounced<number>(fn, { delayMs: 60, clock });
-
-    expect(debounced.pending).toBe(false);
-    debounced.call(1);
-    expect(debounced.pending).toBe(true);
-    await clock.advanceBy(60);
-    expect(debounced.pending).toBe(false);
-  });
-
   it('defaults to the system clock', async () => {
     vi.useFakeTimers();
     try {

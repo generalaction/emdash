@@ -20,14 +20,14 @@ export { SearchInput, type SearchInputProps } from './search-input';
 export { ScrollContainer, type ScrollContainerProps } from './scroll-container';
 export { SeparatedList, type SeparatedListProps } from './separated-list';
 export { SelectableCard, type SelectableCardProps } from './selectable-card';
-export { Surface, useSurfaceLevel, type SurfaceProps } from './surface/surface';
+export { Surface, type SurfaceProps } from './surface/surface';
 export { TriggerButton, type TriggerButtonProps } from './trigger-button';
 export { Text, type TextProps } from './typography/Text';
 export { AbsoluteTime, type AbsoluteTimeProps } from './time/absolute-time';
 export { CountdownTime, type CountdownTimeProps } from './time/countdown-time';
 export { RelativeTime, type RelativeTimeProps } from './time/relative-time';
 export { Heading, type HeadingProps } from './typography/Heading';
-export { textVariants, type TextVariantProps } from './typography/typography.variants';
+export { textVariants, type TextVariantProps } from './typography/typography.variants.css';
 
 // ── Toggle (standalone) + ToggleGroup namespace ───────────────────────────────
 export { Toggle, ToggleGroup, type ToggleProps, type ToggleGroupProps } from './toggle';
@@ -41,7 +41,7 @@ export { Popover } from './popover';
 export { Tooltip } from './tooltip';
 export { DropdownMenu } from './dropdown-menu';
 export { ContextMenu } from './context-menu';
-export { Combobox, useComboboxAnchor } from './combobox/combobox';
+export { Combobox } from './combobox/combobox';
 export { Tabs, type TabsTabProps } from './tabs/tabs';
 export { Collapsible, type CollapsibleTriggerProps } from './collapsible';
 export { InputGroup, type InputGroupAddonAlign } from './input-group';
@@ -62,7 +62,6 @@ export {
 // ── Non-namespaced compound helpers (remain as named exports) ─────────────────
 export {
   ComboboxPopup,
-  ComboboxPopupDismiss,
   type ComboboxPopupItem,
   type ComboboxPopupHandle,
 } from './combobox/combobox-popup';
@@ -74,12 +73,7 @@ export {
   type HoverCardRowProps,
   type HoverCardProps,
 } from './hover-card';
-export {
-  SplitButton,
-  type SplitButtonProps,
-  type SplitButtonOption,
-  type SplitButtonOptionTone,
-} from './split-button';
+export { SplitButton, type SplitButtonProps, type SplitButtonOption } from './split-button';
 
 export { SegmentedSpinnerIcon, type SegmentedSpinnerIconProps } from './segmented-spinner';
 export {
@@ -97,25 +91,22 @@ export {
   type ToastId,
   type ToastOptions,
   type ToastPromiseMessages,
-  type ToastTone,
-  type ToasterProps,
 } from './toast';
 
 // ── Theme / provider ──────────────────────────────────────────────────────────
 export {
   ThemeProvider,
   useTheme,
-  usePortalThemeClass,
   THEME_MANIFEST,
   type ThemeId,
   type ThemeProviderProps,
 } from './theme-provider';
 
 // ── Utility / recipe re-exports ───────────────────────────────────────────────
-export { resolveFileIconClass } from '../lib/file-icons';
+export { resolveFileIconClass } from '@emdash/shared/util';
 // Relative re-exports: the dts emitter rewrites aliased (`@styles/*`) imports
 // to a dangling relative path, silently degrading the exported types.
-export { controlVariants, type ControlVariantProps } from '../../styles/recipes/control';
-export { inputVariants, type InputVariantProps } from '../../styles/recipes/input';
+export { controlVariants, type ControlVariantProps } from '../../styles/recipes/control.css';
+export { inputVariants, type InputVariantProps } from '../../styles/recipes/input.css';
 
 export { Meter, type MeterProps } from './meter';

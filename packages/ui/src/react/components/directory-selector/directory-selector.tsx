@@ -40,8 +40,6 @@ export interface DirectorySelectorProps {
   onNavigate(path: string): void;
   onSelect(path: string | null): void;
   onCreateFolder?(parentPath: string, name: string): void;
-  onCancel?(): void;
-  onConfirm?(path: string): void;
   separator?: '/' | '\\';
   className?: string;
 }
@@ -58,8 +56,6 @@ export function DirectorySelector({
   onNavigate,
   onSelect,
   onCreateFolder,
-  onCancel,
-  onConfirm,
   separator = '/',
   className,
 }: DirectorySelectorProps) {
@@ -80,7 +76,6 @@ export function DirectorySelector({
     () => pathToBreadcrumbs(path, separator, onNavigate, navigationRoot),
     [navigationRoot, onNavigate, path, separator]
   );
-  const hasFooterActions = !!onCreateFolder || !!onCancel || !!onConfirm;
 
   return (
     <section className={cx(styles.root, className)} aria-label="Directory selector">
@@ -179,40 +174,18 @@ export function DirectorySelector({
 
       <footer className={styles.footer}>
         <Breadcrumbs items={breadcrumbs} label="Current directory path" />
-        {hasFooterActions && (
+        {onCreateFolder && (
           <div className={styles.footerActions}>
-            {onCreateFolder && (
-              <Button
-                type="button"
-                variant="secondary"
-                size="xs"
-                disabled={isCreatingFolder}
-                onClick={() => setIsCreatingFolder(true)}
-              >
-                <FolderPlusIcon aria-hidden />
-                New Folder
-              </Button>
-            )}
-            <div className={styles.footerActionsRight}>
-              {onCancel && (
-                <Button type="button" variant="secondary" size="xs" onClick={onCancel}>
-                  Cancel
-                </Button>
-              )}
-              {onConfirm && (
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="xs"
-                  disabled={!selectedPath}
-                  onClick={() => {
-                    if (selectedPath) onConfirm(selectedPath);
-                  }}
-                >
-                  Confirm
-                </Button>
-              )}
-            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="xs"
+              disabled={isCreatingFolder}
+              onClick={() => setIsCreatingFolder(true)}
+            >
+              <FolderPlusIcon aria-hidden />
+              New Folder
+            </Button>
           </div>
         )}
       </footer>
@@ -438,8 +411,7 @@ export function splitDirectorySelectorPath(
     const root = isUnc ? raw.splice(0, 2).join('\\') : (raw.shift() ?? '');
     const rootPath = isUnc ? `\\\\${root}` : /^[A-Za-z]:$/u.test(root) ? `${root}\\` : root;
     const parts = root ? [{ label: isUnc ? rootPath : root, path: rootPath }] : [];
-    const rest = raw;
-    for (const segment of rest) {
+    for (const segment of raw) {
       const previous = parts.at(-1)?.path ?? rootPath;
       parts.push({ label: segment, path: joinPath(previous, segment, '\\') });
     }
@@ -450,7 +422,7 @@ export function splitDirectorySelectorPath(
   const rootLabel = path.startsWith('/') ? '/' : segments.shift();
   if (!rootLabel) return [];
 
-  const parts = [{ label: rootLabel, path: rootLabel === '/' ? '/' : rootLabel }];
+  const parts = [{ label: rootLabel, path: rootLabel }];
   for (const segment of segments) {
     const previous = parts.at(-1)!.path;
     parts.push({

@@ -1,13 +1,7 @@
-import { ok } from '@emdash/shared';
 import { defineContract, fallible, liveModel, liveState, mutation } from '@emdash/wire/rpc';
 import { z } from 'zod';
 import { subjectSchema } from '@core/primitives/subjects/api';
-import {
-  mementoMutationErrorSchema,
-  mementoModelKeySchema,
-  mementoRowSchema,
-  type MementoRow,
-} from './schemas';
+import { mementoMutationErrorSchema, mementoModelKeySchema, mementoRowSchema } from './schemas';
 
 export const mementosDomain = 'mementos' as const;
 
@@ -18,28 +12,16 @@ export const mementosWireContract = defineContract({
       value: liveState({ data: mementoRowSchema.nullable() }),
     },
     mutations: {
-      save: mutation(
-        {
-          input: mementoRowSchema,
-          data: z.void(),
-          error: mementoMutationErrorSchema,
-        },
-        (ctx, row) => {
-          ctx.produce('value', () => row as MementoRow);
-          return ok<void>();
-        }
-      ),
-      reset: mutation(
-        {
-          input: z.void(),
-          data: z.void(),
-          error: mementoMutationErrorSchema,
-        },
-        (ctx) => {
-          ctx.produce('value', () => null);
-          return ok<void>();
-        }
-      ),
+      save: mutation({
+        input: mementoRowSchema,
+        data: z.void(),
+        error: mementoMutationErrorSchema,
+      }),
+      reset: mutation({
+        input: z.void(),
+        data: z.void(),
+        error: mementoMutationErrorSchema,
+      }),
     },
   }),
   deleteBySubject: fallible({

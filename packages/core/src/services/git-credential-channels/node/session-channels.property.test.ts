@@ -27,7 +27,7 @@ function spec(nonce: string): GitCredentialsSessionSpec {
   return { mode: 'effective-account', channel: { port: 1, nonce }, hosts: ['github.com'] };
 }
 
-type Request = { id: number; nonce: string; settle: () => void; settled: boolean };
+type Request = { nonce: string; settle: () => void; settled: boolean };
 
 class Model {
   readonly requests: Request[] = [];
@@ -36,7 +36,6 @@ class Model {
   readonly handedIn = new Set<string>();
   readonly released: string[] = [];
   readonly violations: string[] = [];
-  nextId = 0;
 
   pending(nonce: string): boolean {
     return this.requests.some((r) => !r.settled && r.nonce === nonce);
@@ -66,7 +65,6 @@ class HandIn implements fc.AsyncCommand<Model, Real> {
     const m = r.model;
     let settle!: () => void;
     const request: Request = {
-      id: m.nextId++,
       nonce: this.nonce,
       settle: () => settle(),
       settled: false,

@@ -1,14 +1,10 @@
 import { shell, type BrowserWindow } from 'electron';
-import { desktopHostEvents } from '@core/features/workbench/node';
+import { desktopHostEvents } from '@core/features/workbench/node/event-host';
 import { isInternalAppUrl } from '@main/host/external-link-policy';
 import { getMainWindow } from '@main/host/window';
 import { log } from '@main/lib/logger';
 
-/**
- * Ensure any external HTTP(S) links open in the user's default browser
- * rather than inside the Electron window. Keeps app navigation scoped
- * to our renderer while preserving expected link behavior.
- */
+/** Asks the renderer how to open the link; opens it directly only when no main window exists. */
 function requestExternalLinkOpen(url: string) {
   const mainWindow = getMainWindow();
   if (mainWindow && !mainWindow.isDestroyed()) {

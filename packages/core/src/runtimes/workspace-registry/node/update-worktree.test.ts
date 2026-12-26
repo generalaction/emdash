@@ -7,6 +7,8 @@ const head = 'a'.repeat(40);
 const first = 'b'.repeat(40);
 const latest = 'c'.repeat(40);
 const mismatch = `error: cannot lock ref 'refs/remotes/origin/topic': is at ${first} but expected ${head}`;
+const incorrectOldValue =
+  'error: fetching ref refs/remotes/origin/topic failed: incorrect old value provided';
 const failure = (stderr: string, code: number | null = 1) =>
   new ExecError('git', ['fetch'], code, '', stderr);
 
@@ -41,6 +43,43 @@ it('fetches again after a tracking ref race and fast-forwards only to the fresh 
   expect(exec).toHaveBeenCalledWith(['merge', '--ff-only', latest]);
 });
 
+it('fetches again after Git reports an incorrect old value', async () => {
+  const { exec, run } = setup();
+  exec
+    .mockRejectedValueOnce(failure(incorrectOldValue))
+    .mockResolvedValueOnce({ stdout: '', stderr: '' })
+    .mockResolvedValueOnce({ stdout: latest, stderr: '' })
+    .mockResolvedValueOnce({ stdout: head, stderr: '' })
+    .mockRejectedValueOnce(failure('')); // latest is not already contained in HEAD
+  expect(await run()).toEqual({ status: 'updated', fromOid: head, toOid: latest });
+  expect(exec.mock.calls[1]).toEqual(exec.mock.calls[0]);
+});
+
+it('ignores remote progress output alongside an incorrect old value', async () => {
+  const { exec, run } = setup();
+  exec
+    .mockRejectedValueOnce(failure(`${incorrectOldValue}\nremote: Enumerating objects: 5, done.`))
+    .mockResolvedValueOnce({ stdout: '', stderr: '' })
+    .mockResolvedValueOnce({ stdout: latest, stderr: '' })
+    .mockResolvedValueOnce({ stdout: head, stderr: '' })
+    .mockRejectedValueOnce(failure('')); // latest is not already contained in HEAD
+  expect(await run()).toEqual({ status: 'updated', fromOid: head, toOid: latest });
+  expect(exec.mock.calls[1]).toEqual(exec.mock.calls[0]);
+});
+
+it('retries when several mapped refs report an incorrect old value', async () => {
+  const { exec, run } = setup();
+  const secondRef = incorrectOldValue.replace('/topic ', '/other ');
+  exec
+    .mockRejectedValueOnce(failure(`${incorrectOldValue}\n${secondRef}`))
+    .mockResolvedValueOnce({ stdout: '', stderr: '' })
+    .mockResolvedValueOnce({ stdout: latest, stderr: '' })
+    .mockResolvedValueOnce({ stdout: head, stderr: '' })
+    .mockRejectedValueOnce(failure(''));
+  expect(await run()).toEqual({ status: 'updated', fromOid: head, toOid: latest });
+  expect(exec.mock.calls[1]).toEqual(exec.mock.calls[0]);
+});
+
 it.each([mismatch, 'fatal: could not read from remote repository'])(
   'never resolves the private ref if the second fetch fails with %s',
   async (stderr) => {
@@ -54,9 +93,13 @@ it.each([mismatch, 'fatal: could not read from remote repository'])(
 
 it.each([
   failure(`remote: ${mismatch}`),
+  failure(`remote: ${incorrectOldValue}`),
+  failure(incorrectOldValue.replace('error:', 'fatal:')),
+  failure(incorrectOldValue.replace('refs/remotes/', 'refs/heads/')),
   failure(mismatch.replace('refs/remotes/', 'refs/heads/')),
   failure("error: cannot lock ref 'refs/remotes/origin/topic': File exists"),
   failure(`${mismatch}\nfatal: permission denied`),
+  failure(`${incorrectOldValue}\nfatal: permission denied`),
   failure(mismatch, null),
   new ExecError('git', ['fetch', mismatch], 1, '', 'fatal: missing remote ref'),
   new Error(mismatch),

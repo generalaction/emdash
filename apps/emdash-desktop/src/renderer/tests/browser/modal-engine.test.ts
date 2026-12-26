@@ -4,7 +4,7 @@ import { openModal } from '@core/manifests/browser/modal-api';
 import { modalStore } from '@core/primitives/modals/react/modal-store';
 
 afterEach(async () => {
-  modalStore.dismiss();
+  modalStore.dismissAll();
   await Promise.resolve();
 });
 
@@ -12,8 +12,8 @@ describe('modal engine', () => {
   it('connects the typed API to the modal store and resolves completed outcomes', async () => {
     const outcome = openModal('feedbackModal');
 
-    expect(modalStore.activeModalId).toBe('feedbackModal');
-    modalStore.complete(undefined);
+    expect(modalStore.topEntry?.id).toBe('feedbackModal');
+    modalStore.completeEntry(modalStore.topEntry!.key, undefined);
 
     await expect(outcome).resolves.toEqual(ok(undefined));
   });

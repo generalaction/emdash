@@ -211,17 +211,6 @@ export function createAcpSessionsLiveHost(): AcpSessionsLiveHost {
   );
 }
 
-export type {
-  AgentState,
-  PlanState,
-  SessionConfigState,
-  SessionMcpServer,
-  SessionState,
-  SessionSummary,
-  SessionUsage,
-  TerminalState,
-};
-
 // Session and child projections are shared by all clients. Keep the 13.3 field readable
 // even when two desktops with different protocol minors observe the same worker.
 function wireConfig(source: Readable<SessionConfigState | undefined>) {

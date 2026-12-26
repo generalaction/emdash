@@ -18,18 +18,9 @@ export function createFileDropPlugin(opts: {
       await fs.write(opts.relativePath, content);
       return [opts.relativePath];
     },
-    async uninstallPlugin(fs: PluginFs, _scope: PluginScope): Promise<void> {
-      await fs.delete(opts.relativePath);
-    },
     async isPluginInstalled(fs: PluginFs, _scope: PluginScope): Promise<boolean> {
       const current = await fs.read(opts.relativePath);
       return current === getManagedContent({ platform: process.platform });
-    },
-    async getPluginVersion(_fs: PluginFs, _scope: PluginScope): Promise<string> {
-      return '1.0.0';
-    },
-    async getPluginPath(_fs: PluginFs, _scope: PluginScope): Promise<string> {
-      return opts.relativePath;
     },
   };
 }

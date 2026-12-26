@@ -73,16 +73,14 @@ export function createTabView<const P extends readonly AnyTabProvider[]>(provide
   }
 
   /**
-   * Per-row selection hook. Returns isOpen / isActive / isActiveAnyPane flags
-   * and a typed open() for the given kind + resourceKey.
+   * Per-row selection hook. Returns the isActive flag and a typed
+   * open() for the given kind + resourceKey.
    * Must be called inside a TabLayoutProvider.
    */
   function useTabSelection<K extends KindOf<R>>(kind: K, resourceKey: string) {
     const layout = useTabLayout();
     return {
-      isOpen: layout.isOpen(kind, resourceKey),
       isActive: layout.isActiveInFocusedPane(kind, resourceKey),
-      isActiveAnyPane: layout.isActiveInAnyPane(kind, resourceKey),
       open: (args: OpenArgsOf<R, K>, config?: TabOpenOptions) => layout.open(kind, args, config),
     };
   }

@@ -39,14 +39,4 @@ describe('forwardLiveModel', () => {
       "Live model 'state' has no mutations"
     );
   });
-
-  it('rejects mutations with a configured message', async () => {
-    const provider = forwardLiveModel(contract.state, async () => stubSource(1), {
-      mutationMessage: 'Use the tree mutations endpoint instead',
-    });
-
-    await expect(provider.runMutation('anything' as never, {} as never)).rejects.toThrow(
-      'Use the tree mutations endpoint instead'
-    );
-  });
 });

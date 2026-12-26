@@ -4,11 +4,13 @@ import { withCompensation } from './compensation';
 describe('withCompensation', () => {
   it('returns the action result when the action succeeds', async () => {
     const compensate = vi.fn();
+    const onCompensationError = vi.fn();
 
     await expect(
       withCompensation({
         action: async () => 'ok',
         compensate,
+        onCompensationError,
       })
     ).resolves.toBe('ok');
 
@@ -18,6 +20,7 @@ describe('withCompensation', () => {
   it('runs compensation and rethrows when the action fails', async () => {
     const error = new Error('action failed');
     const compensate = vi.fn(async () => {});
+    const onCompensationError = vi.fn();
 
     await expect(
       withCompensation({
@@ -25,6 +28,7 @@ describe('withCompensation', () => {
           throw error;
         },
         compensate,
+        onCompensationError,
       })
     ).rejects.toBe(error);
 

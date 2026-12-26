@@ -3,15 +3,11 @@ import { Combobox, Tooltip } from '@emdash/ui/react/primitives';
 import { ChevronsUpDown, FolderGit2, GitBranch, Link } from 'lucide-react';
 import { useState } from 'react';
 import type { ProjectWorkspaceOption } from '@core/features/tasks/api/browser/create-task-modal/project-workspace-options';
-import { cn } from '@core/primitives/styling/browser/cn';
+import { basenameFromAnyPath } from '@core/primitives/path-name/api/path-name';
 
 function workspaceLabel(ws: ProjectWorkspaceOption): string {
   if (ws.kind === 'repository') return 'Repository root';
-  if (ws.path) {
-    const lastSegment = ws.path.split('/').at(-1);
-    return lastSegment || (ws.branchName ?? ws.workspaceId ?? ws.path);
-  }
-  return ws.branchName ?? ws.workspaceId ?? ws.path;
+  return basenameFromAnyPath(ws.path) || (ws.branchName ?? ws.workspaceId ?? ws.path);
 }
 
 function WorkspaceItemContent({ ws }: { ws: ProjectWorkspaceOption }) {
@@ -21,7 +17,7 @@ function WorkspaceItemContent({ ws }: { ws: ProjectWorkspaceOption }) {
 
   return (
     <span className="flex min-w-0 flex-1 flex-col gap-1.5">
-      <span className={cn('shrink-0 flex items-center gap-1.5')}>
+      <span className="flex shrink-0 items-center gap-1.5">
         {isRoot ? <FolderGit2 className="size-3.5" /> : <GitBranch className="size-3.5" />}
         <span className="truncate text-sm leading-none">{label}</span>
         {hasDiff && (

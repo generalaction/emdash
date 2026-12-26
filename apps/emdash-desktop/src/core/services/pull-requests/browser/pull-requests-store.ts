@@ -1,17 +1,14 @@
-import type { PullRequestMergeOptions } from '@emdash/plugins/pull-requests/schemas';
 import { createScope, type Scope } from '@emdash/shared/concurrency';
 import type { ContractClient } from '@emdash/wire/rpc';
 import { observe, remote, whenReady, type RemoteModel } from '@emdash/wire/state';
-import { action, makeObservable, observable, runInAction } from 'mobx';
+import { makeObservable, observable, runInAction } from 'mobx';
 import {
   normalizeRepositoryUrl,
   pullRequestsContract,
-  type CreatePullRequestInput,
   type PullRequestFilterOptions,
   type PullRequestsContract,
   type SyncState,
 } from '../api';
-import type { PullRequestError } from '../api/errors';
 import { createPullRequestListView } from './pull-request-list-view';
 
 type SyncRemote = RemoteModel<typeof pullRequestsContract.syncState>;
@@ -63,17 +60,8 @@ export class PullRequestsStore {
       filterOptions: observable.ref,
       syncModels: observable.shallow,
       historyRuns: observable.shallow,
-      setRepositoryUrls: action,
     });
     this.ready = this.initialize();
-  }
-
-  setRepositoryUrls(repositoryUrls: string[]): void {
-    if (this.disposed) return;
-    this.repositoryUrls = unique(repositoryUrls);
-    void this.reconcileSyncModels();
-    void this.loadFilterOptions();
-    void this.listView.store.reload();
   }
 
   syncState(repositoryUrl: string): SyncState | undefined {
@@ -83,22 +71,6 @@ export class PullRequestsStore {
 
   async reload(): Promise<void> {
     await Promise.all([this.listView.store.reload(), this.loadFilterOptions()]);
-  }
-
-  async registerRepository(repositoryUrl: string) {
-    const normalizedUrl = normalizeRepositoryUrl(repositoryUrl) ?? repositoryUrl;
-    const result = await this.client.registerRepository({ repositoryUrl: normalizedUrl });
-    if (result.success) this.setRepositoryUrls([...this.repositoryUrls, normalizedUrl]);
-    return result;
-  }
-
-  async unregisterRepository(repositoryUrl: string) {
-    const normalizedUrl = normalizeRepositoryUrl(repositoryUrl) ?? repositoryUrl;
-    const result = await this.client.unregisterRepository({ repositoryUrl: normalizedUrl });
-    if (result.success) {
-      this.setRepositoryUrls(this.repositoryUrls.filter((url) => url !== normalizedUrl));
-    }
-    return result;
   }
 
   async refreshRepository(repositoryUrl: string) {
@@ -141,48 +113,6 @@ export class PullRequestsStore {
     run.controller.abort();
   }
 
-  async getPullRequestsForBranch(repositoryUrl: string, branch: string) {
-    return await this.client.getPullRequestsForBranch({
-      repositoryUrl: normalizeRepositoryUrl(repositoryUrl) ?? repositoryUrl,
-      branch,
-    });
-  }
-
-  async getPullRequestFiles(repositoryUrl: string, number: number) {
-    return await this.client.getPullRequestFiles({
-      repositoryUrl: normalizeRepositoryUrl(repositoryUrl) ?? repositoryUrl,
-      number,
-    });
-  }
-
-  async createPullRequest(input: CreatePullRequestInput) {
-    const result = await this.client.createPullRequest({
-      ...input,
-      repositoryUrl: normalizeRepositoryUrl(input.repositoryUrl) ?? input.repositoryUrl,
-    });
-    if (result.success) await this.reload();
-    return result;
-  }
-
-  async mergePullRequest(repositoryUrl: string, number: number, options: PullRequestMergeOptions) {
-    const result = await this.client.mergePullRequest({
-      repositoryUrl: normalizeRepositoryUrl(repositoryUrl) ?? repositoryUrl,
-      number,
-      options,
-    });
-    if (result.success) await this.reload();
-    return result;
-  }
-
-  async markReadyForReview(repositoryUrl: string, number: number) {
-    const result = await this.client.markReadyForReview({
-      repositoryUrl: normalizeRepositoryUrl(repositoryUrl) ?? repositoryUrl,
-      number,
-    });
-    if (result.success) await this.reload();
-    return result;
-  }
-
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
@@ -202,12 +132,6 @@ export class PullRequestsStore {
 
   private async reconcileSyncModels(): Promise<void> {
     const wanted = new Set(this.repositoryUrls);
-    const removals: Promise<void>[] = [];
-    for (const [repositoryUrl, entry] of this.syncModels) {
-      if (wanted.has(repositoryUrl)) continue;
-      this.syncModels.delete(repositoryUrl);
-      removals.push(entry.scope.dispose());
-    }
     const additions: Promise<void>[] = [];
     for (const repositoryUrl of wanted) {
       if (this.syncModels.has(repositoryUrl)) continue;
@@ -242,7 +166,7 @@ export class PullRequestsStore {
       );
       additions.push(whenReady(member.states.state, { scope }).then(() => undefined));
     }
-    await Promise.all([...removals, ...additions]);
+    await Promise.all(additions);
   }
 
   private async loadFilterOptions(): Promise<void> {
@@ -263,10 +187,6 @@ export class PullRequestsStore {
     });
   }
 }
-
-export type PullRequestStoreResult<T> =
-  | { success: true; data: T }
-  | { success: false; error: PullRequestError };
 
 function unique(values: string[]): string[] {
   return [...new Set(values.map((value) => normalizeRepositoryUrl(value) ?? value))];

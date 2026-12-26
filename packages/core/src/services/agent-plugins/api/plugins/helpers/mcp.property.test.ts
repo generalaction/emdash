@@ -30,6 +30,7 @@ import {
 } from '#primitives/mcp/api';
 import type { PluginFs } from '#primitives/plugin-fs/api';
 import * as adapters from './mcp';
+import { memoryFs } from './test-support';
 
 // The time limit follows agents/workflows/testing.md.
 const timeoutMs = Math.max(15_000, 30 * (fc.readConfigureGlobal().numRuns ?? 100));
@@ -38,65 +39,51 @@ const CONFIG_PATH = 'cfg/mcp-config';
 
 type Adapter = ReturnType<typeof adapters.createMcpAdapter>;
 
-const ADAPTERS: Array<{ id: string; adapter: Adapter; format: 'json' | 'toml'; key: string }> = [
+const ADAPTERS: Array<{ id: string; adapter: Adapter; format: 'json' | 'toml' }> = [
   {
     id: 'passthrough',
     adapter: adapters.passthroughMcpAdapter(CONFIG_PATH),
     format: 'json',
-    key: 'mcpServers',
   },
   {
     id: 'cursor',
     adapter: adapters.cursorMcpAdapter(CONFIG_PATH),
     format: 'json',
-    key: 'mcpServers',
   },
-  { id: 'bob', adapter: adapters.bobMcpAdapter(CONFIG_PATH), format: 'json', key: 'mcpServers' },
+  { id: 'bob', adapter: adapters.bobMcpAdapter(CONFIG_PATH), format: 'json' },
   {
     id: 'codex',
     adapter: adapters.codexMcpAdapter(CONFIG_PATH),
     format: 'toml',
-    key: 'mcp_servers',
   },
-  { id: 'grok', adapter: adapters.grokMcpAdapter(CONFIG_PATH), format: 'toml', key: 'mcp_servers' },
-  {
-    id: 'gemini',
-    adapter: adapters.geminiMcpAdapter(CONFIG_PATH),
-    format: 'json',
-    key: 'mcpServers',
-  },
-  { id: 'qwen', adapter: adapters.qwenMcpAdapter(CONFIG_PATH), format: 'json', key: 'mcpServers' },
+  { id: 'grok', adapter: adapters.grokMcpAdapter(CONFIG_PATH), format: 'toml' },
+  { id: 'qwen', adapter: adapters.qwenMcpAdapter(CONFIG_PATH), format: 'json' },
   {
     id: 'opencode',
     adapter: adapters.opencodeMcpAdapter(CONFIG_PATH, []),
     format: 'json',
-    key: 'mcp',
   },
   {
     id: 'mimocode',
     adapter: adapters.mimocodeMcpAdapter(CONFIG_PATH, []),
     format: 'json',
-    key: 'mcp',
   },
   {
     id: 'copilot',
     adapter: adapters.copilotMcpAdapter(CONFIG_PATH, []),
     format: 'json',
-    key: 'mcpServers',
   },
   {
     id: 'droid',
     adapter: adapters.droidMcpAdapter(CONFIG_PATH, []),
     format: 'json',
-    key: 'mcpServers',
   },
   {
     id: 'amp',
     adapter: adapters.ampMcpAdapter(CONFIG_PATH, []),
     format: 'json',
-    key: 'amp.mcpServers',
   },
-  { id: 'crush', adapter: adapters.crushMcpAdapter(CONFIG_PATH), format: 'json', key: 'mcp' },
+  { id: 'crush', adapter: adapters.crushMcpAdapter(CONFIG_PATH), format: 'json' },
 ];
 
 /** HTTP-server fields an adapter does not keep. Bob: its HTTP shape has no `env`, by design. */
@@ -112,22 +99,6 @@ function droppedFields(id: string, s: McpServer): Array<keyof McpServer> {
   const dropped = [...(HTTP_DROPPED[id] ?? [])];
   if (s.oauth === false && OAUTH_FALSE_DROPPED.has(id)) dropped.push('oauth');
   return dropped;
-}
-
-function memoryFs(initial: Record<string, string> = {}): PluginFs & { files: Map<string, string> } {
-  const files = new Map(Object.entries(initial));
-  return {
-    files,
-    read: async (path) => files.get(path) ?? null,
-    write: async (path, content) => {
-      files.set(path, content);
-    },
-    delete: async (path) => {
-      files.delete(path);
-    },
-    exists: async (path) => files.has(path),
-    list: async () => [],
-  };
 }
 
 // Any text a user can type: spaces, quotes, backslashes, newlines and non-ASCII included.
@@ -214,7 +185,7 @@ const otherTopLevel = fc.dictionary(
   { maxKeys: 3, noNullPrototype: true }
 );
 
-describe.each(ADAPTERS)('MCP adapter $id', ({ id, adapter, format, key }) => {
+describe.each(ADAPTERS)('MCP adapter $id', ({ id, adapter, format }) => {
   it(
     'round-trips every canonical server list',
     async () => {
@@ -270,7 +241,6 @@ describe.each(ADAPTERS)('MCP adapter $id', ({ id, adapter, format, key }) => {
             }
             const parsed = parseFile(format, fs.files.get(CONFIG_PATH)!);
             for (const [k, v] of Object.entries(rest)) {
-              if (k === key) continue;
               expect(parsed[k]).toEqual(v);
             }
           }

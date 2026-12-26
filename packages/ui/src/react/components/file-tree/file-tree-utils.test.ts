@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   ancestorPathsFor,
-  buildFileTreeNodes,
-  buildFlatFileRows,
   canMoveNode,
   creationTargetPath,
   dedupeDescendantPaths,
@@ -12,7 +10,6 @@ import {
   resolveDropTargetDir,
   selectionRange,
   sortFileNodes,
-  type ChildrenById,
   type FileTreeNode,
 } from './file-tree-utils';
 
@@ -24,6 +21,7 @@ describe('file tree host path normalization', () => {
     ['C:\\repo\\src\\', 'C:/repo/src'],
     ['/', '/'],
     ['.', ''],
+    ['src\\components//button.tsx/', 'src/components/button.tsx'],
   ])('preserves host identity for %s', (input, expected) => {
     expect(normalizeFileTreePath(input)).toBe(expected);
   });
@@ -41,7 +39,6 @@ const src: FileTreeNode = {
   name: 'src',
   parentId: null,
   parentPath: '',
-  depth: 0,
   type: 'directory',
 };
 
@@ -51,7 +48,6 @@ const components: FileTreeNode = {
   name: 'components',
   parentId: 'src',
   parentPath: 'src',
-  depth: 1,
   type: 'directory',
 };
 
@@ -61,7 +57,6 @@ const app: FileTreeNode = {
   name: 'app.tsx',
   parentId: 'src',
   parentPath: 'src',
-  depth: 1,
   type: 'file',
 };
 
@@ -71,7 +66,6 @@ const button: FileTreeNode = {
   name: 'button.tsx',
   parentId: 'src/components',
   parentPath: 'src/components',
-  depth: 2,
   type: 'file',
 };
 
@@ -81,15 +75,8 @@ const readme: FileTreeNode = {
   name: 'README.md',
   parentId: null,
   parentPath: '',
-  depth: 0,
   type: 'file',
 };
-
-const childrenById: ChildrenById = new Map([
-  [null, [readme, src]],
-  ['src', [app, components]],
-  ['src/components', [button]],
-]);
 
 describe('file-tree utils', () => {
   it('sorts directories before files and compares names naturally', () => {
@@ -98,31 +85,10 @@ describe('file-tree utils', () => {
     expect(nodes.map((node) => node.name)).toEqual(['components', 'src', 'app.tsx', 'README.md']);
   });
 
-  it('builds generic tree nodes from a flat children map', () => {
-    const nodes = buildFileTreeNodes([readme, src], childrenById);
-
-    expect(nodes.map((node) => node.id)).toEqual(['src', 'README.md']);
-    expect(nodes[0]?.children?.map((node) => node.id)).toEqual(['src/components', 'src/app.tsx']);
-  });
-
-  it('builds flat file rows with directory labels', () => {
-    const rows = buildFlatFileRows([readme, src], childrenById);
-
-    expect(rows.map((row) => [row.node.path, row.directory])).toEqual([
-      ['src/components/button.tsx', 'src/components'],
-      ['src/app.tsx', 'src'],
-      ['README.md', ''],
-    ]);
-  });
-
   it('resolves creation targets from selection', () => {
     expect(creationTargetPath(null, '')).toBe('');
     expect(creationTargetPath(src, '')).toBe('src');
     expect(creationTargetPath(app, '')).toBe('src');
-  });
-
-  it('normalizes platform-specific separators without using host path APIs', () => {
-    expect(normalizeFileTreePath('src\\components//button.tsx/')).toBe('src/components/button.tsx');
   });
 
   it('treats symlinks according to their target kind', () => {
@@ -133,9 +99,7 @@ describe('file-tree utils', () => {
       name: 'linked-components',
       parentId: null,
       parentPath: '',
-      depth: 0,
       type: 'symlink',
-      symlink: true,
       symlinkTargetKind: 'directory',
     };
     const fileLink: FileTreeNode = {
@@ -144,7 +108,6 @@ describe('file-tree utils', () => {
       path: 'README-link.md',
       name: 'README-link.md',
       type: 'symlink',
-      symlink: true,
       symlinkTargetKind: 'file',
     };
 
@@ -152,7 +115,7 @@ describe('file-tree utils', () => {
     expect(isOpenableFileTreeNode(directoryLink)).toBe(false);
     expect(isExpandableFileTreeNode(fileLink)).toBe(false);
     expect(isOpenableFileTreeNode(fileLink)).toBe(true);
-    for (const symlinkTargetKind of ['missing', 'other', 'outside-root'] as const) {
+    for (const symlinkTargetKind of ['missing', 'other'] as const) {
       expect(isOpenableFileTreeNode({ ...fileLink, symlinkTargetKind })).toBe(false);
     }
   });

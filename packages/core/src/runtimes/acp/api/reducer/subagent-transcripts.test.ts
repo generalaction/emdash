@@ -1,9 +1,10 @@
 import type { SessionUpdate } from '@agentclientprotocol/sdk';
 import { describe, expect, it, vi } from 'vitest';
+import type { NormalizedEvent } from '#primitives/acp-transcript/api';
+import { rng } from '#runtimes/acp/node/acp-test-support';
 import type { TranscriptSubagent } from '../models/turns';
 import { decodeSessionUpdate } from './decode';
 import { isToolEvent } from './event-routing';
-import type { NormalizedEvent } from './normalized-event';
 import { AcpTranscriptParser } from './parser';
 import { SubagentTranscripts } from './subagent-transcripts';
 
@@ -283,8 +284,6 @@ interface ReferenceTranscript {
  */
 class ReferenceTranscripts {
   private readonly children = new Map<string, ReferenceTranscript>();
-  /** While the conversation replays, so is every child, nested ones too. */
-  private replaying = false;
 
   constructor(
     private readonly conversationId: string,
@@ -325,7 +324,7 @@ class ReferenceTranscripts {
   /** Folds one update the child sent on its own session. */
   push(sessionId: string, event: NormalizedEvent, at = Date.now()): void {
     if (event.kind === 'ignored' || event.kind === 'mcp_startup_failure') return;
-    const child = this.child(sessionId, at);
+    const child = this.child(sessionId);
     // A child's call can name the parent's launching call as its parent; that call is
     // not part of the child's transcript.
     const own =
@@ -356,22 +355,7 @@ class ReferenceTranscripts {
     this.onChanged(event.sessionId);
   }
 
-  clear(): void {
-    this.children.clear();
-  }
-
-  /** The conversation replays: every child reports again and is folded as replayed. */
-  beginReplay(): void {
-    this.children.clear();
-    this.replaying = true;
-  }
-
-  endReplay(at = Date.now()): void {
-    this.replaying = false;
-    for (const { parser } of this.children.values()) parser.endReplay(at);
-  }
-
-  private child(sessionId: string, at: number): ReferenceTranscript {
+  private child(sessionId: string): ReferenceTranscript {
     let child = this.children.get(sessionId);
     if (!child) {
       child = {
@@ -381,7 +365,6 @@ class ReferenceTranscripts {
         }),
         tools: new Set(),
       };
-      if (this.replaying) child.parser.beginReplay(at);
       this.children.set(sessionId, child);
     }
     return child;
@@ -398,22 +381,6 @@ function referenceRowIn(parser: AcpTranscriptParser, sessionId: string): Transcr
     if (row) return row;
   }
   return null;
-}
-
-/** Seeded PRNG (mulberry32): each seed replays the same interleaving. */
-function rng(seed: number) {
-  let a = seed >>> 0;
-  const next = () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-  return {
-    int: (n: number) => Math.floor(next() * n),
-    pick: <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!,
-  };
 }
 
 describe('SubagentTranscripts differential vs main reference', () => {

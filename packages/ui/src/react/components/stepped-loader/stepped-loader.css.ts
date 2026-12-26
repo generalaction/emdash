@@ -12,12 +12,6 @@ export const root = style({
   color: vars.foreground,
 });
 
-export const label = style({
-  fontSize: tokenVars.textXs,
-  fontWeight: 400,
-  color: vars.foregroundMuted,
-});
-
 export const progressHeader = style({
   display: 'flex',
   alignItems: 'center',
@@ -81,8 +75,6 @@ export const stepName = style({
   fontWeight: 400,
   color: vars.foreground,
 });
-
-export const stepChildren = style({});
 
 export const footer = style({
   // Pushes the footer to the bottom of the container when extra vertical space

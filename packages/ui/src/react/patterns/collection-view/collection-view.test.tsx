@@ -2,6 +2,7 @@
  * @vitest-environment jsdom
  */
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { observable, runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import * as React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -291,10 +292,15 @@ describe('CollectionView state mode', () => {
     expect(screen.getByText('Two:1')).toBeTruthy();
   });
 
-  it('defaults the error slot to a bare EmptyState with the error message', async () => {
+  it('defaults the error slot to a bare EmptyState with the error message', () => {
     const view = createListView({
       getItemId: (item: Fixture) => item.id,
-      source: { kind: 'async', load: () => Promise.reject(new Error('boom')) },
+      source: {
+        kind: 'external',
+        items: () => [],
+        status: () => 'error',
+        error: () => new Error('boom'),
+      },
     });
 
     render(
@@ -303,27 +309,26 @@ describe('CollectionView state mode', () => {
       </view.Root>
     );
 
-    const label = await screen.findByText('Something went wrong');
+    const label = screen.getByText('Something went wrong');
     expect(screen.getByText('boom')).toBeTruthy();
     const slot = label.closest('[data-slot="empty-state"]');
     expect(slot?.className).toContain(emptyStateStyles.bare);
   });
 
-  it('grouped layout keeps rows when a refetch fails', async () => {
-    let fail = false;
+  it('grouped layout keeps rows when a refetch fails', () => {
+    const refetch = observable({ status: 'idle' as 'idle' | 'error' });
     const view = createListView({
       getItemId: (item: Fixture) => item.id,
       source: {
-        kind: 'async',
-        load: () => (fail ? Promise.reject(new Error('boom')) : Promise.resolve(ITEMS)),
+        kind: 'external',
+        items: () => ITEMS,
+        status: () => refetch.status,
+        error: () => new Error('boom'),
       },
     });
-    let reload = () => Promise.resolve();
     let status = '';
     const Probe = observer(function Probe() {
-      const list = view.useListView();
-      reload = list.reload;
-      status = list.status;
+      status = view.useListView().status;
       return null;
     });
 
@@ -333,10 +338,9 @@ describe('CollectionView state mode', () => {
         <CollectionView view={view} columns={NAME_COLUMNS} layout="grouped" />
       </view.Root>
     );
-    await screen.findByText('Alpha');
+    expect(screen.getByText('Alpha')).toBeTruthy();
 
-    fail = true;
-    await act(() => reload());
+    act(() => runInAction(() => void (refetch.status = 'error')));
     expect(status).toBe('error');
     expect(screen.getByText('Alpha')).toBeTruthy();
     expect(screen.queryByText('Something went wrong')).toBeNull();
@@ -366,7 +370,7 @@ describe('CollectionViewCell', () => {
 });
 
 describe('SortSelect', () => {
-  it('shows the current key label and lists all keys', () => {
+  it('shows the current key label, lists all keys and sets the picked one', async () => {
     const sort: SortApi<'name' | 'date'> = {
       key: 'name',
       dir: 'asc',
@@ -378,5 +382,13 @@ describe('SortSelect', () => {
 
     const trigger = screen.getByRole('combobox', { name: 'Sort' });
     expect(trigger.textContent).toContain('Name');
+
+    fireEvent.click(trigger);
+    expect(await screen.findByRole('option', { name: 'Name' })).toBeTruthy();
+    const date = await screen.findByRole('option', { name: 'Date' });
+    // Base UI only accepts a mouse click that began with a press on the item.
+    fireEvent.pointerDown(date);
+    fireEvent.click(date);
+    expect(sort.setKey).toHaveBeenCalledWith('date');
   });
 });

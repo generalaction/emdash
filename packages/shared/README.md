@@ -29,7 +29,7 @@ cross-cutting core:
   `toPendingLease`, `once`.
 - `createEmitter` and the `Emitter<T>` interface.
 - `isDeepEqual`.
-- `Secret`: `secret`, `isSecret`, `reveal`, `REDACTED`.
+- `Secret`: `secret`, `isSecret`, `REDACTED`.
 
 Every symbol has exactly one home package-wide: prelude symbols come from the
 root, domain symbols from their subpath. Nothing is exported from both.
@@ -55,7 +55,7 @@ root, domain symbols from their subpath. Nothing is exported from both.
 - `@emdash/shared/plugins`: the plugin framework — capabilities, assets,
   registries, and `PluginIconAsset` (the one icon-asset type; never re-alias it).
 - `@emdash/shared/testing`: `deferred`, `createManualClock`,
-  `createStubLogger`, and `waitFor`.
+  `createStubLogger`, `waitFor`, and `mulberry32`.
 - `@emdash/shared/util`: stable utility helpers such as `stableStringify`.
 - `@emdash/shared/markdown`: mention grammar helpers.
 - `@emdash/shared/config`: layered config parsing with zod schemas.

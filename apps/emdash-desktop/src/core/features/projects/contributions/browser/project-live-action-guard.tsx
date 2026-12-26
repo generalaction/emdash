@@ -2,14 +2,12 @@ import { Tooltip } from '@emdash/ui/react/primitives';
 import { observer } from 'mobx-react-lite';
 import type { ReactElement } from 'react';
 import { getMachinesStore } from '@core/features/machines/contributions/app-stores';
+import { PROJECT_LIVE_ACCESS_REQUIRED_MESSAGE } from '@core/features/projects/api/attachments';
 import {
   asAvailableProject,
   getProjectStore,
 } from '@core/features/projects/api/browser/stores/project-selectors';
-import {
-  DEFAULT_PROJECT_LIVE_ACTION_DISABLED_REASON,
-  projectLiveActionDisabledReason,
-} from '@core/features/projects/browser/project-availability-presentation';
+import { projectLiveActionDisabledReason } from '@core/features/projects/browser/project-availability-presentation';
 
 export const ProjectLiveActionGuard = observer(function ProjectLiveActionGuard({
   children,
@@ -35,7 +33,7 @@ export const ProjectLiveActionGuard = observer(function ProjectLiveActionGuard({
 
 export function getProjectLiveActionDisabledReason(projectId: string): string | null {
   const context = asAvailableProject(getProjectStore(projectId));
-  if (!context) return DEFAULT_PROJECT_LIVE_ACTION_DISABLED_REASON;
+  if (!context) return PROJECT_LIVE_ACCESS_REQUIRED_MESSAGE;
   if (context.host.state.kind === 'ready') return null;
   const project = context.project;
   const machine =

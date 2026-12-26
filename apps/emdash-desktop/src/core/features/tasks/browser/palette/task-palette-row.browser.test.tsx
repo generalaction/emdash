@@ -112,7 +112,6 @@ describe('TaskPaletteRow', () => {
                 projectId: 'project-1',
                 taskId: 'task-1',
                 conversationId: 'conversation-1',
-                keepCurrentTask: true,
               },
             }}
           />

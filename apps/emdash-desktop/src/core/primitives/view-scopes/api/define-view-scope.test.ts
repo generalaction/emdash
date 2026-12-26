@@ -4,8 +4,6 @@ import { defineCommand } from '@core/primitives/commands/api';
 import {
   defineViewScope,
   disabled,
-  enabled,
-  hidden,
   viewScopeDefFor,
   type ViewScopeImpl,
   type ViewScopeParams,
@@ -60,7 +58,18 @@ describe('defineViewScope', () => {
     );
   });
 
-  it('makes empty params optional and rejects invalid params', () => {
+  it('gives params with the same entries one default key, whatever their order', () => {
+    const scope = defineViewScope({
+      id: 'filters',
+      params: z.record(z.string(), z.string()),
+      commands: [],
+      activation: 'logical',
+    });
+
+    expect(scope({ b: '1', B: '2', a: '3' }).key).toBe(scope({ a: '3', B: '2', b: '1' }).key);
+  });
+
+  it('makes empty params optional', () => {
     const windowScope = defineViewScope({
       id: 'window',
       params: z.object({}),
@@ -73,6 +82,18 @@ describe('defineViewScope', () => {
     expectTypeOf<Parameters<typeof windowScope>>().toEqualTypeOf<
       [params?: Record<string, never>]
     >();
+  });
+
+  it('rejects invalid params', () => {
+    const scope = defineViewScope({
+      id: 'view.task',
+      params: z.object({ taskId: z.string() }),
+      commands: [],
+      activation: 'logical',
+    });
+
+    expect(() => scope({ taskId: 1 } as never)).toThrow();
+    expect(scope.safeRef({ taskId: 1 })).toBeUndefined();
   });
 
   it('rejects duplicate command ids', () => {
@@ -112,8 +133,6 @@ describe('defineViewScope', () => {
   });
 
   it('provides frozen availability values', () => {
-    expect(enabled).toEqual({ kind: 'enabled' });
-    expect(hidden).toEqual({ kind: 'hidden' });
     expect(disabled('Unavailable')).toEqual({ kind: 'disabled', reason: 'Unavailable' });
     expect(Object.isFrozen(disabled('Unavailable'))).toBe(true);
   });

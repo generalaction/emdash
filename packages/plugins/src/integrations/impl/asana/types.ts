@@ -1,6 +1,5 @@
 import type { TasksApi, UsersApi } from 'asana';
 import z from 'zod';
-import type { VerifiedAccountIdentity } from '../../capabilities/auth';
 import { credentialString } from '../../helpers/credentials';
 
 export const asanaCredentialsSchema = z.object({
@@ -64,13 +63,6 @@ export type AsanaSearchTasksOpts = NonNullable<
   Parameters<TasksApi['searchTasksForWorkspace']>[1]
 > & {
   limit: number;
-};
-
-export type AsanaVerifiedConnection = {
-  account?: VerifiedAccountIdentity;
-  displayName?: string;
-  displayDetail?: string;
-  credentials: AsanaCredentials;
 };
 
 export type AsanaResponse<T> = {

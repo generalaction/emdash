@@ -66,13 +66,3 @@ export function useAccountHealth() {
     staleTime: 60_000,
   });
 }
-
-export function useFetchAccountHealth() {
-  const queryClient = useQueryClient();
-  return () =>
-    queryClient.fetchQuery({
-      queryKey: ACCOUNT_HEALTH_KEY,
-      queryFn: async () => (await getAccountClient()).checkHealth(),
-      staleTime: 0,
-    });
-}

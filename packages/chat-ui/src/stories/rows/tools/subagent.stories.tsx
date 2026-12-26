@@ -5,7 +5,7 @@
 
 import type { Meta, StoryObj } from 'storybook-solidjs-vite';
 import type { ToolNode, ToolStatus } from '@/model';
-import { ChatHost, ChatHostExpanded, ScriptedChat } from '@/stories/_harness/chat-host';
+import { ChatHost, ScriptedChat } from '@/stories/_harness/chat-host';
 import { type MatrixRow, ToolNodeStateMatrix } from '@/stories/_harness/state-matrix';
 import { streamToolNode, toolNodeTurn } from './tool-node-story-helpers';
 
@@ -151,7 +151,7 @@ export const SpawningCollapsedShimmer: Story = {
 
 export const RunningExpanded: Story = {
   render: () => (
-    <ChatHostExpanded
+    <ChatHost
       height={220}
       expandId="subagent-running-expanded"
       items={[toolNodeTurn(runningSubagentWithChildren('subagent-running-expanded'))]}
@@ -170,7 +170,7 @@ export const CompletedWithChildrenCollapsed: Story = {
 
 export const CompletedWithChildrenExpanded: Story = {
   render: () => (
-    <ChatHostExpanded
+    <ChatHost
       height={220}
       expandId="subagent-completed-expanded"
       items={[toolNodeTurn(completedSubagentWithChildren('subagent-completed-expanded'))]}

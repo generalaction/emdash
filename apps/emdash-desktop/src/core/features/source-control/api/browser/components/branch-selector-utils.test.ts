@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { GitBranchRef } from '@core/primitives/git/api';
-import { filterBranchesForPicker, prioritizeExactBranchMatches } from './branch-selector-utils';
+import {
+  filterBranchesForPicker,
+  getBranchLabel,
+  prioritizeExactBranchItems,
+} from './branch-selector-utils';
 
 const origin = { name: 'origin', url: 'git@github.com:example/repo.git' };
 const upstream = { name: 'upstream', url: 'git@github.com:example/upstream.git' };
@@ -39,7 +43,7 @@ describe('filterBranchesForPicker', () => {
   });
 });
 
-describe('prioritizeExactBranchMatches', () => {
+describe('prioritizeExactBranchItems', () => {
   it('moves exact branch-name matches before partial matches', () => {
     const matchingBranches: GitBranchRef[] = [
       { type: 'local', branch: 'feature/main' },
@@ -47,7 +51,7 @@ describe('prioritizeExactBranchMatches', () => {
       { type: 'local', branch: 'maintenance/main' },
     ];
 
-    expect(prioritizeExactBranchMatches(matchingBranches, 'main')).toEqual([
+    expect(prioritizeExactBranchItems(matchingBranches, 'main', (b) => b, getBranchLabel)).toEqual([
       { type: 'local', branch: 'main' },
       { type: 'local', branch: 'feature/main' },
       { type: 'local', branch: 'maintenance/main' },
@@ -60,7 +64,7 @@ describe('prioritizeExactBranchMatches', () => {
       { type: 'remote', branch: 'main', remote: origin },
     ];
 
-    expect(prioritizeExactBranchMatches(matchingBranches, 'main')).toEqual([
+    expect(prioritizeExactBranchItems(matchingBranches, 'main', (b) => b, getBranchLabel)).toEqual([
       { type: 'remote', branch: 'main', remote: origin },
       { type: 'remote', branch: 'feature/main', remote: origin },
     ]);
@@ -72,13 +76,15 @@ describe('prioritizeExactBranchMatches', () => {
       { type: 'remote', branch: 'main', remote: origin },
     ];
 
-    expect(prioritizeExactBranchMatches(matchingBranches, 'origin/main')).toEqual([
+    expect(
+      prioritizeExactBranchItems(matchingBranches, 'origin/main', (b) => b, getBranchLabel)
+    ).toEqual([
       { type: 'remote', branch: 'main', remote: origin },
       { type: 'remote', branch: 'feature/origin-main', remote: origin },
     ]);
   });
 
   it('preserves branch order when there is no search query', () => {
-    expect(prioritizeExactBranchMatches(branches, '  ')).toEqual(branches);
+    expect(prioritizeExactBranchItems(branches, '  ', (b) => b, getBranchLabel)).toEqual(branches);
   });
 });

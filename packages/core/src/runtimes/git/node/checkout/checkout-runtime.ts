@@ -31,14 +31,12 @@ type CheckoutStateName = 'status' | 'head';
 
 export class GitCheckoutRuntime {
   readonly model: LeasedLiveModelProvider<CheckoutModel>;
-  readonly fileContentModel: LeasedLiveModelProvider<FileContentModel>;
 
   private readonly modelHosts = new Map<string, LeasedLiveModelProvider<CheckoutModel>>();
   private readonly fileContentHosts = new Map<string, LeasedLiveModelProvider<FileContentModel>>();
 
   constructor(private readonly allocations: GitAllocationGraph) {
     this.model = this.modelHost(gitContract.checkout.model);
-    this.fileContentModel = this.fileContentHost(gitContract.checkout.content);
   }
 
   modelHost(contract: CheckoutModel = gitContract.checkout.model) {
@@ -47,8 +45,8 @@ export class GitCheckoutRuntime {
     const host = expose(
       contract,
       {
-        status: (key, scope) => this.checkoutState<CheckoutStatusState>(key, 'status', scope),
-        head: (key, scope) => this.checkoutState<CheckoutHeadState>(key, 'head', scope),
+        status: (key, scope) => this.checkoutState(key, 'status', scope),
+        head: (key, scope) => this.checkoutState(key, 'head', scope),
       },
       {
         mutations: {
@@ -168,19 +166,29 @@ export class GitCheckoutRuntime {
     );
   }
 
-  private async checkoutState<T>(
+  private async checkoutState(
+    selector: CheckoutSelector,
+    name: 'status',
+    scope: Scope
+  ): Promise<Query<CheckoutStatusState>>;
+  private async checkoutState(
+    selector: CheckoutSelector,
+    name: 'head',
+    scope: Scope
+  ): Promise<Query<CheckoutHeadState>>;
+  private async checkoutState(
     selector: CheckoutSelector,
     name: CheckoutStateName,
     scope: Scope
-  ): Promise<Query<T>> {
+  ): Promise<Query<CheckoutStatusState> | Query<CheckoutHeadState>> {
     const lease = this.allocations.acquireCheckout(selector);
     scope.add(() => lease.release());
     const checkout = await lease.ready();
     switch (name) {
       case 'status':
-        return checkout.state('status') as unknown as Query<T>;
+        return checkout.state('status');
       case 'head':
-        return checkout.state('head') as unknown as Query<T>;
+        return checkout.state('head');
     }
   }
 

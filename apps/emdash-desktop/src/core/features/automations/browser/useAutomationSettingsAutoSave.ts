@@ -6,8 +6,6 @@ import { formatAutomationError } from './automation-run-format';
 import { useAutomationTargetAvailability, useUpdateAutomation } from './use-automations';
 import { useAutomationFormState, type AutomationFormState } from './useAutomationFormState';
 
-export type AutomationSettingsAutoSave = ReturnType<typeof useAutomationSettingsAutoSave>;
-
 export function useAutomationSettingsAutoSave(automation: Automation, editable = true) {
   const formState = useAutomationFormState(automation);
   const update = useUpdateAutomation();
@@ -45,13 +43,12 @@ export function useAutomationSettingsAutoSave(automation: Automation, editable =
     });
   }
 
+  /** Both callers check `editable` and `canSave`, which covers the name, prompt and schedule. */
   function savePatch() {
-    if (!editable) return;
     if (!effectiveProjectId || !provider) return;
     const taskConfig = buildTaskConfig();
     const conversationConfig = formState.buildConversationConfig();
-    // canSave covers these, the schedule included, and says why when they fail.
-    if (!taskConfig || !conversationConfig || !name.trim() || !prompt.trim()) return;
+    if (!conversationConfig) return;
     savedPrompt.current = conversationConfig.prompt;
     send(
       {
@@ -196,7 +193,6 @@ export function useAutomationSettingsAutoSave(automation: Automation, editable =
     setCronExpr,
     handlePromptBlur,
     handleNameBlur,
-    isSaving: update.isPending,
     saveError,
   };
 }

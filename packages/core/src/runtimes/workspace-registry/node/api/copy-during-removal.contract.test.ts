@@ -1,10 +1,8 @@
-import { execFileSync } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { SleepOptions } from '@emdash/shared/scheduling';
 import { ManualClock } from '@emdash/shared/testing';
-import { remote, snapshot } from '@emdash/wire/state';
 import { createTestWire, type TestWire } from '@emdash/wire/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { TempStoreHandle } from '#primitives/sqlite-store/api';
@@ -19,6 +17,7 @@ import {
 } from '#runtimes/workspace-registry/node/persistence/store';
 import { WorkspaceRegistryRuntime } from '#runtimes/workspace-registry/node/runtime';
 import { LocalAttachmentStore } from '#services/attachments/node/local-attachment-store';
+import { exists, git, readRecords } from '../registry-test-support';
 import { createWorkspaceRegistryController } from './controller';
 
 // The background artifact copy against the verbs that remove or stop a worktree: a delete
@@ -26,28 +25,6 @@ import { createWorkspaceRegistryController } from './controller';
 // the worktree afterwards. Deterministic: every background-tier budget slot (the copy's
 // check-ignore and each entry's clone) waits for the test's gate, and the verb is known
 // to be waiting for the copy when it starts its bounded wait on the manual clock.
-
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: 'Test',
-      GIT_AUTHOR_EMAIL: 'test@example.com',
-      GIT_COMMITTER_NAME: 'Test',
-      GIT_COMMITTER_EMAIL: 'test@example.com',
-      GIT_TERMINAL_PROMPT: '0',
-    },
-  }).trim();
-}
-
-function exists(target: string): Promise<boolean> {
-  return fs.lstat(target).then(
-    () => true,
-    () => false
-  );
-}
 
 describe('workspace registry: artifact copy during removal', () => {
   let root: string;
@@ -154,14 +131,7 @@ describe('workspace registry: artifact copy during removal', () => {
   }
 
   async function records() {
-    const live = remote(workspaceRegistryContract.records, wire.client.records);
-    const model = live(undefined);
-    try {
-      await model.states.list.refresh();
-      return snapshot(model.states.list).value ?? {};
-    } finally {
-      await live.dispose();
-    }
+    return readRecords(wire.client);
   }
 
   it('a delete during the copy removes worktree, branch and record, and nothing comes back', async () => {
@@ -225,11 +195,11 @@ describe('workspace registry: artifact copy during removal', () => {
   });
 
   it('deactivating with setup scripts settles even while the copy cannot stop', async () => {
-    await fs.writeFile(
-      path.join(worktreePath, '.emdash.json'),
-      JSON.stringify({ scripts: { setup: 'true', run: 'true' } })
-    );
-    await wire.client.refresh({ workspaceId: 'ws-wt' });
+    const patched = await wire.client.patchPersonalProjectConfig({
+      workspaceId: 'ws-repo',
+      patch: { scripts: { setup: 'true', run: 'true' } },
+    });
+    expect(patched).toMatchObject({ success: true });
     expect(await wire.client.activateWorkspace({ workspaceId: 'ws-wt' })).toMatchObject({
       success: true,
     });

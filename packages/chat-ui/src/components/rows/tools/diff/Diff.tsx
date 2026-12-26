@@ -1,19 +1,19 @@
 import { useCaches } from '@components/contexts/CachesContext';
 import { useCommands } from '@components/contexts/CommandsContext';
 import { cancelIdle, scheduleIdle } from '@components/engine/dom-utils';
-import { GenericFileIcon, IconError, IconShieldAlert } from '@components/primitives/icons';
+import { GenericFileIcon } from '@components/primitives/icons/GenericFileIcon';
+import { IconError } from '@components/primitives/icons/IconError';
+import { IconShieldAlert } from '@components/primitives/icons/IconShieldAlert';
 import { applyTokensToElement } from '@core/highlight/apply-tokens';
 import type { CodeToken } from '@core/highlight/highlighter';
-import { resolveFileIconClass } from '@lib/file-icons';
+import { resolveFileIconClass } from '@emdash/shared/util';
 import { basename } from '@lib/path';
-import { assignInlineVars } from '@vanilla-extract/dynamic';
 import { For, Show, createEffect, onCleanup } from 'solid-js';
 import type { ChatDiff } from '@/model';
 import type { DiffLayout } from './diff.def';
 import {
   diffAddsCount,
   diffBodyCard,
-  diffCardVars,
   diffDelsCount,
   diffErrorIcon,
   diffFileName,
@@ -33,7 +33,6 @@ export type DiffHeaderProps = {
   item: ChatDiff;
   adds: number;
   dels: number;
-  headerH: number;
   /**
    * Whether a diff body is rendered below this header. Controls the border
    * shape: with a body the header owns the top + side edges and the separator
@@ -56,12 +55,7 @@ export function DiffHeader(props: DiffHeaderProps) {
   };
 
   return (
-    <div
-      class={diffHeader({ hasBody: props.hasBody })}
-      style={assignInlineVars({ [diffCardVars.headerH]: `${props.headerH}px` })}
-      role="button"
-      onClick={handleClick}
-    >
+    <div class={diffHeader({ hasBody: props.hasBody })} role="button" onClick={handleClick}>
       {iconClass() ? (
         <i
           class={`${iconClass()} shrink-0`}
@@ -144,7 +138,7 @@ export function DiffLines(props: DiffLinesProps) {
     const newHl = caches.peekHighlight(newCode, lang);
     const oldHl = props.item.oldText
       ? caches.peekHighlight(oldCode, lang)
-      : { lines: [] as CodeToken[][], rootStyle: '' };
+      : { lines: [] as CodeToken[][] };
     if (newHl && oldHl) {
       paint(newHl.lines, oldHl.lines);
       return;
@@ -166,7 +160,7 @@ export function DiffLines(props: DiffLinesProps) {
   });
 
   // Geometry source of truth: each row is pinned to the exact line height that
-  // diffDef.measure() reserved (theme.fonts.code.lineHeight). Applied inline so
+  // diffUnitDef.measure() reserved (theme.fonts.code.lineHeight). Applied inline so
   // the rendered height never drifts from the measured height via a CSS variable.
   const lineH = () => props.codeLineHeight();
 
@@ -190,30 +184,6 @@ export function DiffLines(props: DiffLinesProps) {
           )}
         </For>
       </div>
-    </div>
-  );
-}
-
-// ── Diff (legacy combined component for contract tests) ───────────────────────
-
-/** @deprecated Use diffDef.Render via Project instead. Kept for open-file.contract.test.tsx. */
-export type DiffProps = {
-  item: ChatDiff;
-  layout: DiffLayout;
-  codeLineHeight: () => number;
-};
-
-export function Diff(props: DiffProps) {
-  return (
-    <div>
-      <DiffHeader
-        item={props.item}
-        adds={props.layout.adds}
-        dels={props.layout.dels}
-        headerH={32}
-        hasBody
-      />
-      <DiffLines item={props.item} layout={props.layout} codeLineHeight={props.codeLineHeight} />
     </div>
   );
 }

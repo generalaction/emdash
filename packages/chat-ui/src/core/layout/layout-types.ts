@@ -4,12 +4,6 @@
  * These are plain data structures (no React, no MobX).
  * Leaf block layout types (ProseLaidOut, CodeLaidOut, TableLaidOut) are
  * consumed by Prose/Code/Table renderers and by BlockFrame for positioning.
- * They are also extended with a `raw` back-reference in BlockLeafLayout
- * (Project.tsx) so renderBlockLeaf can access source block data without a
- * separate lookup.
- *
- * Row-level layout aggregates (formerly MessageLayout) are now expressed as
- * compose trees (core/compose.ts) returned by each ComponentDef.measure().
  */
 
 /** A single fragment on a line: the text to render and its x offset. */
@@ -49,7 +43,7 @@ export type ProseLaidOut = {
   height: number;
   /**
    * Widest line right-edge in px (textLeft + occupiedWidth of all fragments).
-   * Used by MessageLayout to compute the user bubble hug-width.
+   * Used to compute the user bubble hug-width.
    */
   contentWidth: number;
   /**
@@ -95,8 +89,8 @@ export type BlockLaidOut = ProseLaidOut | CodeLaidOut | TableLaidOut;
 // ── Block leaf layout (produced by block-stack.ts) ────────────────────────────
 //
 // Extended leaf layout types that carry a back-reference to the source Block.
-// Produced by `measureBlockCached` in `core/layout/block-stack.ts`.
-// Used by `renderBlockLeaf` and `BlockStackView` to render without a lookup.
+// Produced by `measureBlockCached` in `components/rows/markdown/block-stack.ts`.
+// Used by `BlockStackView` to render without a lookup.
 
 import type {
   Block,

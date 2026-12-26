@@ -4,8 +4,6 @@ import { AcpTranscriptParser, decodeSessionUpdate } from '@emdash/core/runtimes/
 import { describe, expect, it } from 'vitest';
 import { enrichClaudeUpdate } from './acp-transform';
 
-// ── fixtures ──────────────────────────────────────────────────────────────────
-
 function makeToolCall(
   overrides: Partial<NormalizedEvent & { kind: 'tool_call' }> = {}
 ): NormalizedEvent {
@@ -45,8 +43,6 @@ function makeRaw(meta?: Record<string, unknown>): SessionUpdate {
     ...(meta !== undefined ? { _meta: meta } : {}),
   };
 }
-
-// ── enrichClaudeUpdate ────────────────────────────────────────────────────────
 
 describe('enrichClaudeUpdate', () => {
   it('preserves start/update provenance and content continuity through Agent enrichment', () => {
@@ -106,18 +102,6 @@ describe('enrichClaudeUpdate', () => {
       messageId: 'assistant',
       text: 'hello',
     };
-    const raw = makeRaw({ claudeCode: { parentToolUseId: 'parent-1' } });
-    expect(enrichClaudeUpdate(update, raw)).toBe(update);
-  });
-
-  it('is identity for thinking kind', () => {
-    const update: NormalizedEvent = { kind: 'thinking', messageId: 'main', text: 'thinking...' };
-    const raw = makeRaw({ claudeCode: { parentToolUseId: 'parent-1' } });
-    expect(enrichClaudeUpdate(update, raw)).toBe(update);
-  });
-
-  it('is identity for ignored kind', () => {
-    const update: NormalizedEvent = { kind: 'ignored' };
     const raw = makeRaw({ claudeCode: { parentToolUseId: 'parent-1' } });
     expect(enrichClaudeUpdate(update, raw)).toBe(update);
   });

@@ -1,4 +1,4 @@
-import type { Logger } from '@emdash/shared/logger';
+import { noopLogger } from '@emdash/shared/logger';
 import type * as MondayApi from '@mondaydotcomorg/api';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ConnectedIntegrationHostContext } from '../../../integrations/host';
@@ -18,15 +18,6 @@ vi.mock('@mondaydotcomorg/api', async (importOriginal) => {
   };
 });
 
-const logger: Logger = {
-  level: 'error',
-  debug: () => {},
-  info: () => {},
-  warn: () => {},
-  error: () => {},
-  child: () => logger,
-};
-
 const issues = provider.behavior.issues;
 if (!issues?.getIssue) throw new Error('Monday issues behavior is not registered.');
 const getIssue = issues.getIssue;
@@ -36,7 +27,7 @@ const CREDENTIALS = { apiToken: 'tok' };
 function host(
   credentials: ConnectedIntegrationHostContext['credentials']
 ): ConnectedIntegrationHostContext {
-  return { log: logger, credentials };
+  return { log: noopLogger, credentials };
 }
 
 function requestBody(callIndex = 0): { query: string; variables: Record<string, unknown> } {

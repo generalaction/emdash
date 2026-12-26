@@ -56,7 +56,7 @@ export type FaultChannel = {
   stall(): void;
   unstall(): void;
   /**
-   * Replies to these request ids are held back; `flushHeldReplies()` releases one at a time, as a
+   * Replies to these request ids are held back; `flushHeldReply()` releases one at a time, as a
    * half-open stream flushing old buffered results would.
    */
   holdRepliesFor(ids: Iterable<string>): void;

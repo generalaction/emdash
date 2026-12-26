@@ -1,4 +1,4 @@
-import { autorun, isObservableMap } from 'mobx';
+import { autorun } from 'mobx';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DraftCommentsStore } from '@core/features/source-control/api/browser/diff-view/stores/draft-comments-store';
 import type { DraftCommentTarget } from '@core/primitives/line-comments/api';
@@ -13,15 +13,8 @@ describe('DraftCommentsStore reactivity', () => {
     );
   });
 
-  it('exposes observable map state', () => {
-    const store = new DraftCommentsStore('task-1');
-    expect(isObservableMap((store as unknown as { commentsById: unknown }).commentsById)).toBe(
-      true
-    );
-  });
-
   it('reacts to add/delete from autorun consumers', () => {
-    const store = new DraftCommentsStore('task-1');
+    const store = new DraftCommentsStore();
     const seen: number[] = [];
     const dispose = autorun(() => {
       seen.push(store.count);

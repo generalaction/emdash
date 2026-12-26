@@ -23,14 +23,6 @@ export const skillIdInputSchema = z.object({
   skillId: z.string(),
 });
 
-export const mcpCatalogInputSchema = z
-  .object({
-    registryBaseUrl: z.url().optional(),
-    search: z.string().optional(),
-    featuredOnly: z.boolean().optional(),
-  })
-  .optional();
-
 export const catalogDomain = 'catalog' as const;
 
 export const catalogWireContract = defineContract({
@@ -60,12 +52,10 @@ export const catalogWireContract = defineContract({
     error: catalogErrorSchema,
   }),
   getMcpCatalog: fallible({
-    input: mcpCatalogInputSchema,
+    input: catalogVoidInputSchema,
     data: z.array(mcpCatalogEntrySchema),
     error: catalogErrorSchema,
   }),
 });
 
 export type CatalogError = z.infer<typeof catalogErrorSchema>;
-export type McpCatalogInput = z.infer<typeof mcpCatalogInputSchema>;
-export type CatalogWireContract = typeof catalogWireContract;

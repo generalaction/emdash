@@ -18,12 +18,11 @@ export async function commandAuthStatus(
   options: {
     authenticatedPattern?: RegExp;
     unauthenticatedPattern?: RegExp;
-    timeout?: number;
   } = {}
 ): Promise<AgentAuthStatus> {
   try {
     const { stdout, stderr } = await ctx.exec(ctx.cli, args, {
-      timeout: options.timeout ?? 5000,
+      timeout: 5000,
     });
     const output = `${stdout}\n${stderr}`;
     if (options.unauthenticatedPattern?.test(output)) {
@@ -45,7 +44,7 @@ export async function commandAuthStatus(
   }
 }
 
-function outputFromExecError(error: unknown): string {
+export function outputFromExecError(error: unknown): string {
   if (typeof error !== 'object' || error === null) return String(error);
   const withOutput = error as { stdout?: unknown; stderr?: unknown; message?: unknown };
   return [withOutput.stdout, withOutput.stderr, withOutput.message]

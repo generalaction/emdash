@@ -1,3 +1,4 @@
+import { nativePathIdentityKey } from '@emdash/core/primitives/path/api';
 /**
  * Review of PR #3607 (issue #3595): deleting a project must never remove, untrack or
  * delete anything that another live project, or a live task or automation of another live
@@ -18,29 +19,18 @@ import {
   type ProjectDeletionDependencies,
 } from '@core/features/projects/node/operations/deleteProject';
 import { createWorkspaceRegistry } from '@core/features/workspaces/api/node/registry';
-import { workspacePathIdentityKey } from '@core/features/workspaces/api/workspace-path-identity';
 import { consolidateWorkspaceBackfill } from '@core/features/workspaces/node/sync/consolidate-workspace-backfill';
 import type { WorkspaceRow } from '@core/services/app-db/node/schema';
 import type { MementosRuntimeClient } from '@core/services/runtime-broker/api/clients';
+import { provenanceConfig } from './project-delete.test-helper';
 
 type Fixture = Awaited<ReturnType<typeof openFixture>>;
-
-const provenanceConfig = JSON.stringify({
-  version: '2',
-  git: {
-    kind: 'create-branch',
-    branchName: 'feature/example',
-    fromBranch: { type: 'local', branch: 'main' },
-    pushBranch: false,
-  },
-  workspace: { kind: 'new-worktree' },
-});
 
 /** Worktree directories on the (fake) host disk, by path identity. */
 function makeDisk(fixture: Fixture) {
   const paths = new Set(
     (fixture.sqlite.prepare(`SELECT path FROM workspaces`).all() as { path: string }[]).map((row) =>
-      workspacePathIdentityKey(row.path)
+      nativePathIdentityKey(row.path)
     )
   );
   return paths;
@@ -52,7 +42,7 @@ function makeDependencies(fixture: Fixture, disk: Set<string>) {
     const row = fixture.sqlite
       .prepare(`SELECT path FROM workspaces WHERE id = ?`)
       .get(workspaceId) as { path: string } | undefined;
-    if (row) disk.delete(workspacePathIdentityKey(row.path));
+    if (row) disk.delete(nativePathIdentityKey(row.path));
     return ok;
   });
   const client = {
@@ -164,7 +154,7 @@ describe('deleteProject never touches what another live project references', () 
     expect(registry.getLive('ws-a')?.id).toBe('ws-a');
     expect(registry.getLive('ws-w')?.id).toBe('ws-w');
     expect(deleteWorktree).not.toHaveBeenCalled();
-    expect(disk.has(workspacePathIdentityKey('/wt/s'))).toBe(true);
+    expect(disk.has(nativePathIdentityKey('/wt/s'))).toBe(true);
     expect(fixture.sqlite.prepare(`SELECT id FROM projects`).all()).toEqual([{ id: 'survivor' }]);
     expect(fixture.sqlite.prepare(`SELECT id FROM tasks`).all()).toEqual([{ id: 'task-s' }]);
   });
@@ -194,7 +184,7 @@ describe('deleteProject never touches what another live project references', () 
     expect(registry.getLive('repo-root')?.id).toBe('repo-root');
     expect(registry.getLive('ws-1')?.deletionTombstone ?? null).toBeNull();
     expect(deleteWorktree).not.toHaveBeenCalled();
-    expect(disk.has(workspacePathIdentityKey('/wt/1'))).toBe(true);
+    expect(disk.has(nativePathIdentityKey('/wt/1'))).toBe(true);
     expect(fixture.sqlite.prepare(`SELECT id FROM tasks`).all()).toEqual([{ id: 'task-b1' }]);
   });
 });

@@ -1,6 +1,5 @@
 import type { ContractDefinitions } from '../../api/define';
-import { createWireComponentInstance, type CreateWireComponentInstanceOptions } from './instance';
-import type { InternalWireComponentInstance } from './internal';
+import { createWireComponentInstance } from './instance';
 import { assertExactRequirementKeys } from './requirements';
 import type {
   DefineWireComponentOptions,
@@ -37,21 +36,14 @@ export function defineWireComponent<
           dependencies: options.dependencies,
           config,
           logger: options.logger ?? componentScope.log,
-          signal: componentScope.signal,
           fatal: (error) => {
             if (fatalReported || componentScope.disposed) return;
             fatalReported = true;
             void componentScope.dispose(error);
             options.onFatal?.(error);
           },
-          instance: ({ scope, controller }) => {
-            const instance = createInstance({
-              contract: definition.contract,
-              controller,
-              scope,
-            });
-            return instance;
-          },
+          instance: ({ scope, controller }) =>
+            createWireComponentInstance({ contract: definition.contract, controller, scope }),
         });
       } catch (error) {
         void componentScope.dispose(error);
@@ -59,10 +51,4 @@ export function defineWireComponent<
       }
     },
   });
-}
-
-function createInstance<Defs extends ContractDefinitions>(
-  options: CreateWireComponentInstanceOptions<Defs>
-): InternalWireComponentInstance<Defs> {
-  return createWireComponentInstance(options);
 }

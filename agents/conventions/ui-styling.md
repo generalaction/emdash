@@ -106,7 +106,6 @@ Use the shared helpers from `@styles/effects/svg-helpers.css` instead of hand-ro
 | `svgContainer` | `svg { pointer-events: none; flex-shrink: 0 }` |
 | `svgDefaultSize` | `svg:not([class*='size-']) { width: 1rem; height: 1rem }` |
 | `svgSmSize` | `svg:not([class*='size-']) { width: 0.75rem; height: 0.75rem }` |
-| `svgTextSize` | same as default (alias for inline text contexts) |
 
 ```ts
 export const menuItem = style([svgContainer, svgDefaultSize, { /* ... */ }]);
@@ -168,9 +167,10 @@ Shadow variants: `popupShadowSm` (tooltips, comboboxes), `popupShadowMd` (menus,
 
 The layer order is: `reset < tokens < base < recipes < utilities`.
 
-- `reset` / `base` — `globalStyle` rules in `reset.css.ts` and `base.css.ts`
+- `reset` / `base` — `globalStyle` rules in `reset.css.ts` and the opt-in plain-CSS `base.css`
 - `recipes` — component `style()` and `recipe()` output (target destination)
-- `utilities` — `sx()` sprinkles; always overrides component styles
+- `utilities` — explicit overrides (see below). `sx()` sprinkles are unlayered: they beat every
+  layered style, and have no guaranteed precedence over unlayered recipes.
 
 **Migration path:** To place a style in the `recipes` layer, wrap properties inside
 `'@layer': { recipes: { ... } }`:

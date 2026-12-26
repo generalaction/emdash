@@ -38,7 +38,7 @@ export class ContentSearchAccumulator {
       return true;
     }
 
-    const locations = match.locations.slice(0, remaining).map(cloneLocation);
+    const locations = match.locations.slice(0, remaining);
     const lineMatch: ContentSearchLineMatch = {
       lineNumber: match.lineNumber,
       previewText: match.previewText,
@@ -47,7 +47,7 @@ export class ContentSearchAccumulator {
     appendLineMatch(this.files, path, lineMatch);
     appendLineMatch(this.progress, path, {
       ...lineMatch,
-      locations: lineMatch.locations.map(cloneLocation),
+      locations: [...lineMatch.locations],
     });
     this.textLength += match.previewText.length;
     this.occurrenceCount += locations.length;
@@ -90,14 +90,6 @@ function toFileResults(
     path,
     matches: matches.map((match) => ({
       ...match,
-      locations: match.locations.map(cloneLocation),
     })),
   }));
-}
-
-function cloneLocation(location: ContentSearchLineMatch['locations'][number]) {
-  return {
-    sourceRange: { ...location.sourceRange },
-    previewRange: { ...location.previewRange },
-  };
 }

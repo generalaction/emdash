@@ -1,5 +1,5 @@
 import { Button } from '@emdash/ui/react/primitives';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import {
   useLegacyPortImport,
   useLegacyPortPreview,
@@ -12,12 +12,7 @@ import { ImportHeader } from './components/import-header';
 import { ImportProgress } from './components/import-progress';
 import { ImportSourceSelector } from './components/import-source-selector';
 import { ProjectConflicts } from './components/project-conflicts';
-import {
-  availableSources,
-  shouldCenterImportContent,
-  shouldShowSourceSelector,
-  singleAvailableSource,
-} from './import-state';
+import { availableSources, singleAvailableSource } from './import-state';
 
 function toggleSourceSelection(
   sources: LegacyImportSource[],
@@ -35,7 +30,7 @@ export function ImportStep({ onComplete }: { onComplete: () => void }) {
   const startFreshMutation = useLegacyPortStartFresh();
   const importProgress = useImportProgress();
 
-  const sourceOptions = useMemo(() => availableSources(preview), [preview]);
+  const sourceOptions = availableSources(preview);
   const [selectedSourcesOverride, setSelectedSourcesOverride] = useState<
     LegacyImportSource[] | null
   >(null);
@@ -45,17 +40,17 @@ export function ImportStep({ onComplete }: { onComplete: () => void }) {
   const [startFreshError, setStartFreshError] = useState<string | null>(null);
 
   const selectedSources = selectedSourcesOverride ?? sourceOptions;
-  const visibleConflicts = useMemo(() => {
-    if (!selectedSources.includes('v0') || !selectedSources.includes('v1-beta')) return [];
-    return preview?.conflicts ?? [];
-  }, [preview?.conflicts, selectedSources]);
+  const visibleConflicts =
+    selectedSources.includes('v0') && selectedSources.includes('v1-beta')
+      ? (preview?.conflicts ?? [])
+      : [];
 
   const v0Preview = preview?.sources.v0 ?? { available: false, projects: 0, tasks: 0 };
   const betaPreview = preview?.sources.v1Beta ?? { available: false, projects: 0, tasks: 0 };
   const canImport = selectedSources.length > 0 && !previewLoading;
   const singleSource = singleAvailableSource(preview);
-  const showSourceSelector = shouldShowSourceSelector(preview);
-  const centerContent = shouldCenterImportContent(preview);
+  const showSourceSelector = sourceOptions.length > 1;
+  const centerContent = singleSource !== null;
 
   const toggleSource = (source: LegacyImportSource) => {
     setSelectedSourcesOverride((current) =>
@@ -127,7 +122,6 @@ export function ImportStep({ onComplete }: { onComplete: () => void }) {
 
       {!previewLoading && showSourceSelector && (
         <ImportSourceSelector
-          sources={sourceOptions}
           v0Preview={v0Preview}
           betaPreview={betaPreview}
           selectedSources={selectedSources}

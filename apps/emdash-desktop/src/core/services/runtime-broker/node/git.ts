@@ -3,7 +3,6 @@ import type {
   GitFilePath,
   RepositorySelector,
 } from '@emdash/core/runtimes/git/api';
-import { ok, type Result } from '@emdash/shared';
 import { hostPathFromNative, portablePath } from '@core/primitives/desktop-runtime/api';
 
 export function repositorySelector(nativePath: string): RepositorySelector {
@@ -16,13 +15,6 @@ export function checkoutSelector(nativePath: string): CheckoutSelector {
 
 export function gitFilePath(relativePath: string): GitFilePath {
   return portablePath(relativePath.replaceAll('\\', '/')) as GitFilePath;
-}
-
-export async function mutationResult<Data, Error>(
-  pending: Promise<Result<{ data: Data }, Error>>
-): Promise<Result<Data, Error>> {
-  const result = await pending;
-  return result.success ? ok(result.data.data) : result;
 }
 
 export function gitErrorMessage(error: unknown): string {

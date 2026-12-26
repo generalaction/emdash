@@ -2,18 +2,13 @@ import { z } from 'zod';
 
 export const rawServerEntrySchema = z.record(z.string(), z.unknown());
 
-export const credentialKeySchema = z.object({
-  key: z.string(),
-  required: z.boolean(),
-});
-
 export const mcpCatalogEntrySchema = z.object({
   key: z.string(),
   name: z.string(),
   description: z.string(),
   docsUrl: z.string(),
   defaultConfig: rawServerEntrySchema,
-  credentialKeys: z.array(credentialKeySchema),
+  credentialKeys: z.array(z.object({ key: z.string(), required: z.boolean() })),
   _meta: z.record(z.string(), z.unknown()).optional(),
 });
 
@@ -34,13 +29,7 @@ export const mcpServerSchema = z.object({
 
 export type McpServer = z.infer<typeof mcpServerSchema>;
 export type RawServerEntry = z.infer<typeof rawServerEntrySchema>;
-export type CredentialKey = z.infer<typeof credentialKeySchema>;
 export type McpCatalogEntry = z.infer<typeof mcpCatalogEntrySchema>;
-
-export interface McpLoadAllResponse {
-  installed: McpServer[];
-  catalog: McpCatalogEntry[];
-}
 
 export interface McpProvidersResponse {
   id: string;

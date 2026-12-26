@@ -21,11 +21,6 @@ export interface PageHeaderProps {
    * Default: false.
    */
   sticky?: boolean;
-  /**
-   * Adds an Electron window drag region to the title block.
-   * Default: false.
-   */
-  draggable?: boolean;
   className?: string;
 }
 
@@ -35,10 +30,9 @@ export interface PageHeaderProps {
  * PageLayout.Header — a page-section heading with an optional description,
  * action slot, and bottom separator.
  *
- * Generalizes `PageHeader` from the desktop app: title + description + actions
- * (e.g. SearchInput + Button) + a 1px separator. The `sticky` variant pins the
- * header to `top: 0` so it stays visible during scroll, matching the behavior
- * of Library and Settings tab headers.
+ * Title + description + actions (e.g. SearchInput + Button) + a 1px separator.
+ * The `sticky` variant pins the header to `top: 0` so it stays visible during
+ * scroll, matching the behavior of Library and Settings tab headers.
  *
  * Usage:
  * ```tsx
@@ -50,28 +44,10 @@ export interface PageHeaderProps {
  * />
  * ```
  */
-function PageHeader({
-  title,
-  description,
-  actions,
-  sticky = false,
-  draggable = false,
-  className,
-}: PageHeaderProps) {
-  // The title block always gets the drag class if draggable; it is reset on
-  // the actions slot so interactive controls inside remain clickable.
-  // When not draggable the extra inline style is omitted entirely.
-  const titleBlockStyle: React.CSSProperties = draggable
-    ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties)
-    : {};
-
-  const actionsStyle: React.CSSProperties = draggable
-    ? ({ WebkitAppRegion: 'no-drag' } as React.CSSProperties)
-    : {};
-
+function PageHeader({ title, description, actions, sticky = false, className }: PageHeaderProps) {
   const body = (
     <div className={styles.header}>
-      <div className={styles.titleBlock} style={titleBlockStyle}>
+      <div className={styles.titleBlock}>
         <Text as="h2" variant="h1" tone="default">
           {title}
         </Text>
@@ -82,11 +58,7 @@ function PageHeader({
         )}
       </div>
       <div className={styles.separator} />
-      {actions && (
-        <div className={styles.actions} style={actionsStyle}>
-          {actions}
-        </div>
-      )}
+      {actions && <div className={styles.actions}>{actions}</div>}
     </div>
   );
 

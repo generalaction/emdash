@@ -32,7 +32,7 @@ describe('BoundExec', () => {
     const chunks: string[] = [];
 
     await createBoundExec({ file: process.execPath, cwd }).execStreaming(
-      ['-e', "console.log('one'); console.log('two');"],
+      ['-e', "console.log('one'); setInterval(() => {}, 10_000);"],
       (chunk) => {
         chunks.push(chunk);
         return false;

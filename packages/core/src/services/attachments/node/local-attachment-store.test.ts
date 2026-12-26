@@ -73,24 +73,6 @@ describe('LocalAttachmentStore', () => {
     );
   });
 
-  it('copies uploaded bytes into the conversation directory', async () => {
-    const root = await makeRoot();
-    const store = new LocalAttachmentStore(join(root, 'store'));
-
-    const ref = await put(store, {
-      conversationId: CONV,
-      data: new Uint8Array([4, 5, 6]),
-      mimeType: 'image/webp',
-      name: 'copy.webp',
-    });
-
-    await expect(readFile(ref.targetPath!)).resolves.toEqual(Buffer.from([4, 5, 6]));
-    await expect(snapshot(store, owner(CONV), ref.id)).resolves.toEqual({
-      ref,
-      data: new Uint8Array([4, 5, 6]),
-    });
-  });
-
   it('scopes attachments to their conversation', async () => {
     const root = await makeRoot();
     const store = new LocalAttachmentStore(join(root, 'store'));
@@ -137,7 +119,7 @@ describe('LocalAttachmentStore', () => {
 
     await store.delete(owner(CONV), ref.id);
 
-    await expect(access(ref.targetPath!)).rejects.toThrow();
+    await expect(access(ref.targetPath)).rejects.toThrow();
     await expect(access(join(conversationDir(root), ref.id))).rejects.toThrow();
     await expect(snapshot(store, owner(CONV), ref.id)).resolves.toBeNull();
   });

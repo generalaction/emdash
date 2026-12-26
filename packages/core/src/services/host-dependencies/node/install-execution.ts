@@ -173,7 +173,7 @@ export function installExecutionError(
   logger?.error(`Host dependency ${context.commandKind} command failed`, {
     id: context.id,
     command: context.command,
-    exitCode: execution.exitCode ?? null,
+    exitCode: execution.exitCode,
     output,
   });
   return {
@@ -182,15 +182,14 @@ export function installExecutionError(
       execution.message ??
       `${context.commandKind === 'update' ? 'Update' : 'Install'} command exited with code ${execution.exitCode ?? 'unknown'}`,
     output,
-    exitCode: execution.exitCode ?? null,
+    exitCode: execution.exitCode,
   };
 }
 
 export function installOptionsForPlatform(
-  definition: HostDependencyDefinition,
-  platform: Platform = currentPlatform()
+  definition: HostDependencyDefinition
 ): InstallCommandOption[] {
-  return definition.installCommands?.[platform] ?? [];
+  return definition.installCommands?.[currentPlatform()] ?? [];
 }
 
 export function selectInstallOption(

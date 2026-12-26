@@ -53,10 +53,7 @@ export const agentAuthStatusSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 
-export type AgentAuthStatus =
-  | { kind: 'authenticated'; account?: string }
-  | { kind: 'unauthenticated'; message?: string }
-  | { kind: 'unknown'; message?: string };
+export type AgentAuthStatus = z.infer<typeof agentAuthStatusSchema>;
 
 export type AgentAuthContext = {
   cli: string;

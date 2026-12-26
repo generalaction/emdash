@@ -26,9 +26,9 @@ const HOOK_DEADLINE_MS = 2_000;
 
 /** `signal`: whether the plugin bounds each POST with a deadline (checked against a silent endpoint). */
 const PLUGINS = [
-  { id: 'opencode', content: OPENCODE_PLUGIN_CONTENT, signal: false },
+  { id: 'opencode', content: OPENCODE_PLUGIN_CONTENT, signal: true },
   { id: 'kilocode', content: KILOCODE_PLUGIN_CONTENT, signal: true },
-  { id: 'mimocode', content: MIMOCODE_PLUGIN_CONTENT, signal: false },
+  { id: 'mimocode', content: MIMOCODE_PLUGIN_CONTENT, signal: true },
 ];
 
 async function loadPlugin(content: string) {

@@ -52,10 +52,9 @@ expose(tasksContract.taskList, taskList);
 | `family` | Keyed instantiation of any reactive, refcounted with linger GC | [02](./02-primitives.md#family) |
 | `observe` | The only side-effect edge: subscribe a callback, owned by a `Scope` | [02](./02-primitives.md#observe) |
 | `peek` | Untracked read | [02](./02-primitives.md#peek-and-untracked-reads) |
-| `batch` | Group synchronous writes into one turn with shared metadata | [02](./02-primitives.md#batch) |
 | `pokeChannel` | Named invalidation channel connecting external change signals to queries | [02](./02-primitives.md#pokechannel) |
 | `optimistic` | Pending-edit overlay over an authoritative base: apply-now, ack-prune, rollback-for-free | [02](./02-primitives.md#optimistic) |
-| `pin` / `prefetch` | Explicit demand at lifecycle boundaries: fetch at mount/intent, not at render | [02](./02-primitives.md#pin-and-prefetch) |
+| `pin` | Explicit demand at lifecycle boundaries: fetch at mount/intent, not at render | [02](./02-primitives.md#pin) |
 | `expose` | Publish a reactive/family as a wire live model (generates the provider) | [04](./04-wire-integration.md#expose) |
 | `remote` | Consume a wire live model as a reactive family (wraps the replica) | [04](./04-wire-integration.md#remote) |
 

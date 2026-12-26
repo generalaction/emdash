@@ -4,10 +4,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { describe, expect, it, vi } from 'vitest';
-import type { RepositoryIdentity } from '#runtimes/git/node/allocation/identity';
 import { bindGitDir } from '#runtimes/git/node/exec/git-exec';
 import { hostPath } from '#runtimes/git/node/testing/paths';
-import { createBoundExec } from '#services/exec/api';
+import { createBoundExec, type BoundExec } from '#services/exec/api';
 import { GitRepository } from './git-repository';
 import { deleteHiddenPrRef } from './ops/hidden-pr-ref';
 
@@ -41,15 +40,7 @@ async function makeRepo(): Promise<string> {
 async function makeRepository() {
   const repo = await makeRepo();
   const gitCommonDir = await realpath(path.join(repo, '.git'));
-  const objectStoreDir = await realpath(path.join(gitCommonDir, 'objects'));
-  const identity = {
-    repositoryId: gitCommonDir,
-    objectStoreId: objectStoreDir,
-    gitCommonDir,
-    objectStoreDir,
-  } as RepositoryIdentity;
   const repository = new GitRepository({
-    identity,
     exec: bindGitDir(
       // LC_ALL=C keeps Git's diagnostics English, as in production, so a -z rejection is recognised.
       createBoundExec({ file: 'git', cwd: tmpdir(), env: { ...process.env, LC_ALL: 'C' } }),
@@ -198,6 +189,20 @@ describe('GitRepository', () => {
       await cleanup();
       await rm(remoteRepo, { recursive: true, force: true });
     }
+  });
+
+  it('throws the native abort reason before starting a fetch', async () => {
+    const controller = new AbortController();
+    const reason = new Error('cancelled');
+    controller.abort(reason);
+    const run = vi.fn();
+    const exec = { exec: run } as unknown as BoundExec;
+    const repository = new GitRepository({
+      exec,
+    });
+
+    await expect(repository.fetch('origin', { signal: controller.signal })).rejects.toBe(reason);
+    expect(run).not.toHaveBeenCalled();
   });
 
   it('fetches tracking refs without writing FETCH_HEAD or spawning auto-maintenance', async () => {

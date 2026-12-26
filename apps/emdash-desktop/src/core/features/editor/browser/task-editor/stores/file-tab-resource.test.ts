@@ -90,16 +90,18 @@ function createFakeStore() {
 
 const REF = hostFileRefFromNativePath('/repo/src/index.ts');
 
+function openResource(handle?: TabHandle) {
+  const fake = createFakeStore();
+  const resource = new FileTabResource(
+    { path: '/repo/src/index.ts' },
+    { ref: REF, store: fake.store, handle }
+  );
+  return { fake, resource };
+}
+
 describe('FileTabResource content leases', () => {
   it('acquires buffer+disk facets on construction and releases both on dispose', () => {
-    const fake = createFakeStore();
-    const resource = new FileTabResource(
-      { path: '/repo/src/index.ts' },
-      {
-        ref: REF,
-        store: fake.store,
-      }
-    );
+    const { fake, resource } = openResource();
 
     expect(fake.acquired.map((r) => r.facet).sort()).toEqual(['buffer', 'disk']);
     expect(resource.contentStatus).toEqual({ kind: 'loading' });
@@ -109,14 +111,7 @@ describe('FileTabResource content leases', () => {
   });
 
   it('renders content status and dirty state straight from the store entry', () => {
-    const fake = createFakeStore();
-    const resource = new FileTabResource(
-      { path: '/repo/src/index.ts' },
-      {
-        ref: REF,
-        store: fake.store,
-      }
-    );
+    const { fake, resource } = openResource();
 
     fake.setStatus({ kind: 'ready' });
     expect(resource.contentStatus).toEqual({ kind: 'ready' });
@@ -132,14 +127,7 @@ describe('FileTabResource content leases', () => {
   });
 
   it('bumps bufferVersion when the buffer handle appears and on every change', () => {
-    const fake = createFakeStore();
-    const resource = new FileTabResource(
-      { path: '/repo/src/index.ts' },
-      {
-        ref: REF,
-        store: fake.store,
-      }
-    );
+    const { fake, resource } = openResource();
     expect(resource.bufferVersion).toBe(0);
 
     const handle = fake.provideBufferHandle();
@@ -155,14 +143,7 @@ describe('FileTabResource content leases', () => {
   });
 
   it('retryLoad overlaps fresh leases with the old ones before releasing', () => {
-    const fake = createFakeStore();
-    const resource = new FileTabResource(
-      { path: '/repo/src/index.ts' },
-      {
-        ref: REF,
-        store: fake.store,
-      }
-    );
+    const { fake, resource } = openResource();
 
     resource.retryLoad();
 
@@ -208,16 +189,8 @@ describe('FileTabResource content leases', () => {
   });
 
   it('pins a preview tab once its buffer turns dirty', () => {
-    const fake = createFakeStore();
     const pin = vi.fn();
-    const resource = new FileTabResource(
-      { path: '/repo/src/index.ts' },
-      {
-        ref: REF,
-        store: fake.store,
-        handle: { pin } as unknown as TabHandle,
-      }
-    );
+    const { fake, resource } = openResource({ pin } as unknown as TabHandle);
 
     expect(pin).not.toHaveBeenCalled();
     fake.setDirty(true);

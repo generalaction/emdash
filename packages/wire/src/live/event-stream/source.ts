@@ -100,7 +100,7 @@ export class EventStreamSource<Event = unknown, Resourced extends boolean = fals
     };
 
     if (!this.activate) {
-      if (wasEmpty && this.emitter.size > 0) this.onFirst?.();
+      if (wasEmpty) this.onFirst?.();
       return unsubscribe as EventStreamSourceSubscribeResult<Resourced>;
     }
 
@@ -226,17 +226,15 @@ export function createEventStreamHost<Def extends EventStreamEndpointDef>(
       const keyId = keyOf(key);
       let source = sources.get(keyId);
       if (!source) {
-        const sourceKey = key;
         const created = new EventStreamSource<EventStreamEvent<Def>, IsResourcedEventStream<Def>>({
           activate: def.resourced
-            ? (signal) =>
-                (options as ResourcedEventStreamHostOptions<Def>).activate(sourceKey, signal)
+            ? (signal) => (options as ResourcedEventStreamHostOptions<Def>).activate(key, signal)
             : undefined,
           onFirst: () => {
             if (sources.get(keyId) !== created) sources.set(keyId, created);
-            (options as PlainEventStreamHostOptions<Def>).onActive?.(sourceKey);
+            (options as PlainEventStreamHostOptions<Def>).onActive?.(key);
           },
-          onEmpty: () => removeIfEmpty(sourceKey, keyId, created),
+          onEmpty: () => removeIfEmpty(key, keyId, created),
         });
         source = created;
         sources.set(keyId, created);

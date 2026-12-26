@@ -18,8 +18,6 @@ export const fileSearchComponentConfigSchema = z.object({
       message: 'File-search database path must be absolute or :memory:',
     }),
   ripgrepPath: z.string().min(1).optional(),
-  maxConcurrentScans: z.number().int().positive().optional(),
-  maxConcurrentContentSearches: z.number().int().positive().optional(),
 });
 
 export type FileSearchComponentConfig = z.infer<typeof fileSearchComponentConfigSchema>;
@@ -47,8 +45,6 @@ export const fileSearchComponent = defineWireComponent({
       watcher,
       env: () => dependencies.userEnv.get(),
       ripgrepPath: config.ripgrepPath,
-      maxConcurrentScans: config.maxConcurrentScans,
-      maxConcurrentContentSearches: config.maxConcurrentContentSearches,
       onError: (context, error) => logger.warn(context, { error }),
     });
     scope.add(() => runtime.dispose());

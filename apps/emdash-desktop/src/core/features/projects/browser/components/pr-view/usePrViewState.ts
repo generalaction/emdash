@@ -1,5 +1,5 @@
 import { WireError } from '@emdash/wire/rpc';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useProjectAccount } from '@core/features/integrations/api/browser/use-project-account';
 import { getGitRepositoryStore } from '@core/features/source-control/api/browser/stores/source-control-selectors';
 import { pullRequestErrorMessage } from '@root/src/core/services/pull-requests/api';
@@ -35,43 +35,28 @@ export function usePrViewState(projectId: string, repositoryUrl: string, provide
     listView.filter?.set(filters);
   }, [listView, selectedAssigneeUserId, selectedAuthorUserId, selectedLabelNames, statusFilter]);
 
-  const authorItems: UserItem[] = useMemo(
-    () =>
-      usersWithLoginFirst(store.filterOptions.authors, account?.login).map((author) =>
-        toUserItem(author)
-      ),
-    [store.filterOptions.authors, account?.login]
+  const authorItems: UserItem[] = usersWithLoginFirst(
+    store.filterOptions.authors,
+    account?.login
+  ).map((author) => toUserItem(author));
+
+  const assigneeItems: UserItem[] = store.filterOptions.assignees.map((assignee) =>
+    toUserItem(assignee)
   );
 
-  const assigneeItems: UserItem[] = useMemo(
-    () => store.filterOptions.assignees.map((assignee) => toUserItem(assignee)),
-    [store.filterOptions.assignees]
-  );
-
-  const labelItems: LabelItem[] = useMemo(
-    () =>
-      store.filterOptions.labels.map((l) => ({
-        value: l.name,
-        label: l.name,
-        color: l.color ?? undefined,
-      })),
-    [store.filterOptions.labels]
-  );
+  const labelItems: LabelItem[] = store.filterOptions.labels.map((l) => ({
+    value: l.name,
+    label: l.name,
+    color: l.color ?? undefined,
+  }));
 
   const selectedAuthorItem = authorItems.find((a) => a.value === selectedAuthorUserId);
   const selectedAssigneeItem = assigneeItems.find((a) => a.value === selectedAssigneeUserId);
-  const selectedLabelItems = useMemo(
-    () => labelItems.filter((l) => selectedLabelNames.includes(l.value)),
-    [labelItems, selectedLabelNames]
-  );
+  const selectedLabelItems = labelItems.filter((l) => selectedLabelNames.includes(l.value));
 
   const hasPills = Boolean(
     selectedAuthorUserId || selectedAssigneeUserId || selectedLabelNames.length > 0
   );
-
-  const handleStatusChange = (value: StatusFilter) => {
-    setStatusFilter(value);
-  };
 
   function captureRefreshError(error: unknown): void {
     setRefreshError(error instanceof Error ? error.message : String(error));
@@ -127,6 +112,7 @@ export function usePrViewState(projectId: string, repositoryUrl: string, provide
   return {
     // filter state
     statusFilter,
+    setStatusFilter,
     syncing: isSyncing,
     selectedAuthorLogin: selectedAuthorUserId,
     setSelectedAuthorLogin: setSelectedAuthorUserId,
@@ -135,7 +121,6 @@ export function usePrViewState(projectId: string, repositoryUrl: string, provide
     selectedAssigneeLogin: selectedAssigneeUserId,
     setSelectedAssigneeLogin: setSelectedAssigneeUserId,
     // handlers
-    handleStatusChange,
     handleRefresh,
     handleRefreshHistory,
     removeLabel,

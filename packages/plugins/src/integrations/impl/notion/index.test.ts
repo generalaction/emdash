@@ -1,4 +1,4 @@
-import type { Logger } from '@emdash/shared/logger';
+import { noopLogger } from '@emdash/shared/logger';
 import { APIErrorCode, APIResponseError } from '@notionhq/client';
 import type * as NotionSdk from '@notionhq/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -26,19 +26,10 @@ vi.mock('@notionhq/client', async (importOriginal) => {
   };
 });
 
-const logger: Logger = {
-  level: 'error',
-  debug: () => {},
-  info: () => {},
-  warn: () => {},
-  error: () => {},
-  child: () => logger,
-};
-
 const auth = provider.behavior.auth;
 if (!auth) throw new Error('Notion auth behavior is not registered.');
 
-const host: IntegrationHostContext = { log: logger };
+const host: IntegrationHostContext = { log: noopLogger };
 
 afterEach(() => {
   notionSdk.constructor.mockReset();

@@ -64,11 +64,9 @@ describe('useConfirmDeleteProject', () => {
   });
 
   it('explains folder preservation and conditional Emdash worktree deletion when no automations exist', async () => {
-    const onDeleted = vi.fn();
     await confirmDeleteProject!({
       projectId: 'proj-1',
       projectLabel: 'My Repo',
-      onDeleted,
     });
 
     expect(mocks.openConfirm).toHaveBeenCalledWith({
@@ -78,7 +76,6 @@ describe('useConfirmDeleteProject', () => {
         '"My Repo" will be deleted from Emdash. The project folder stays on disk. Worktrees Emdash created for this project\'s tasks are deleted, including any uncommitted changes in them.',
     });
     expect(mocks.deleteProject).toHaveBeenCalledWith('proj-1');
-    expect(onDeleted).toHaveBeenCalledOnce();
   });
 
   it('renders the same summary alongside detached automations', async () => {
@@ -110,28 +107,23 @@ describe('useConfirmDeleteProject', () => {
 
   it('does not delete when the confirmation modal is cancelled', async () => {
     mocks.openConfirm.mockResolvedValue({ success: false });
-    const onDeleted = vi.fn();
 
     await confirmDeleteProject!({
       projectId: 'proj-1',
       projectLabel: 'My Repo',
-      onDeleted,
     });
 
     expect(mocks.deleteProject).not.toHaveBeenCalled();
-    expect(onDeleted).not.toHaveBeenCalled();
   });
 
   it('shows an error when deletion fails', async () => {
     mocks.deleteProject.mockRejectedValueOnce(new Error('database is locked'));
-    const onDeleted = vi.fn();
 
-    await confirmDeleteProject!({ projectId: 'proj-1', projectLabel: 'My Repo', onDeleted });
+    await confirmDeleteProject!({ projectId: 'proj-1', projectLabel: 'My Repo' });
 
     expect(mocks.toastError).toHaveBeenCalledExactlyOnceWith('Could not delete "My Repo"', {
       description: 'database is locked',
     });
-    expect(onDeleted).not.toHaveBeenCalled();
   });
 
   it('warns when automations cannot be listed', async () => {

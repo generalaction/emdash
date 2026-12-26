@@ -50,19 +50,14 @@ function memoryFs(initial: Record<string, string> = {}) {
   return { fs, store, writes };
 }
 
-/** Left out until their adapters keep every field: Qwen (HTTP servers) and Bob (`oauth`). */
-const KNOWN_LIVE = new Set(['qwen', 'bob']);
-
-const adapters = pluginRegistry
-  .getAll()
-  .filter((plugin) => plugin.capabilities.mcp.kind === 'supported' && plugin.behavior.mcp)
-  .map((plugin) => plugin.metadata.id)
-  .filter((id) => !KNOWN_LIVE.has(id));
+/** Left out: Bob stores `oauth: false` as `{ enabled: false }` and reads it back in that form, which canonical() does not treat as equal. */
+const KNOWN_LIVE = new Set(['bob']);
 
 const allMcpAdapters = pluginRegistry
   .getAll()
   .filter((plugin) => plugin.capabilities.mcp.kind === 'supported' && plugin.behavior.mcp)
   .map((plugin) => plugin.metadata.id);
+const adapters = allMcpAdapters.filter((id) => !KNOWN_LIVE.has(id));
 
 /** Agents that reject `oauth: false`, so their adapters leave the opt-out out. */
 const OAUTH_FALSE_DROPPED = new Set(['codex', 'claude', 'droid']);
@@ -206,7 +201,6 @@ describe('MCP config adapters', () => {
     const home = await mkdtemp(path.join(tmpdir(), 'emdash-mcp-runtime-'));
     const scope = createScope({ label: 'mcp-config-key-regression', logger: noopLogger });
     const exec = {
-      supportsLocalSpawn: true,
       exec: async () => ({ stdout: '', stderr: '' }),
       execStreaming: async () => ({ exitCode: 0 }),
       dispose: () => {},
@@ -263,9 +257,7 @@ describe('MCP config adapters', () => {
         const configPath = configFiles.find((file) => /\.(json|toml)$/.test(file));
         expect(configPath).toBeDefined();
         const original = await readFile(configPath!, 'utf8');
-        const parsed = configPath!.endsWith('.toml')
-          ? parseTOML(original)
-          : (JSON.parse(original) as Record<string, unknown>);
+        const parsed = parseFile(configPath!, original);
         const serverMap = findServerMap(parsed);
         expect(serverMap).toBeDefined();
         serverMap!.local.name = 'docs';

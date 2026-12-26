@@ -42,16 +42,7 @@ export function ManualForwardDialog({ onClose }: { onClose: () => void }) {
         ...(parsedLocalPort ? { preferredLocalPort: parsedLocalPort } : {}),
       });
       if (!result.success) {
-        switch (result.error.type) {
-          case 'not-ssh-workspace':
-          case 'host-unavailable':
-          case 'not-configured':
-          case 'project-unavailable':
-          case 'open-failed':
-          case 'cancelled':
-            setError(result.error.message);
-            break;
-        }
+        setError(result.error.message);
         return;
       }
       setRemotePort('');

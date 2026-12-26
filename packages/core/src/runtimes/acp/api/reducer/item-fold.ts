@@ -13,6 +13,12 @@
  * replaced; unchanged items are returned by reference.
  */
 
+import type {
+  NormalizedDiff,
+  NormalizedEvent,
+  NormalizedToolLocation,
+  NormalizedToolStatus,
+} from '#primitives/acp-transcript/api';
 import { SESSION_PLAN_ID } from '../models/plan';
 import type {
   CreateFileToolCall,
@@ -27,12 +33,6 @@ import type {
   ToolStatus,
 } from '../models/turns';
 import { makeDiffId, makePlanId, makeToolId } from './ids';
-import type {
-  NormalizedDiff,
-  NormalizedEvent,
-  NormalizedToolLocation,
-  NormalizedToolStatus,
-} from './normalized-event';
 import { toolRunStatus, wrapToolRuns } from './tool-runs';
 
 export type FoldEvent =

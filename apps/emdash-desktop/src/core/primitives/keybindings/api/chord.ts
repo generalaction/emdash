@@ -162,15 +162,6 @@ export function chord(value: string): Chord {
   return canonical;
 }
 
-export function isValidChord(value: string): boolean {
-  try {
-    chord(value);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export function chordParts(value: Chord): ChordParts {
   return parseSourceChord(value);
 }

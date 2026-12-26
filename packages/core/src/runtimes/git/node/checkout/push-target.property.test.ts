@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import type { CheckoutIdentity } from '#runtimes/git/node/allocation/identity';
+import { checkoutIdentity } from '#runtimes/git/node/testing/paths';
 import type { BoundExec } from '#services/exec/api';
 import { GitCheckout } from './git-checkout';
 
@@ -42,15 +42,7 @@ function recordingExec(calls: string[][], remotes: string[]): BoundExec {
   } as unknown as BoundExec;
 }
 
-const identity = {
-  repositoryId: '/repo/.git',
-  objectStoreId: '/repo/.git/objects',
-  checkoutId: '["/repo","/repo/.git"]',
-  checkoutRoot: '/repo',
-  gitDir: '/repo/.git',
-  gitCommonDir: '/repo/.git',
-  objectStoreDir: '/repo/.git/objects',
-} as CheckoutIdentity;
+const identity = checkoutIdentity('/repo');
 
 const nameArb = fc.oneof(
   fc.stringMatching(/^[a-z][a-z0-9._-]{0,10}$/),

@@ -66,6 +66,21 @@
   concurrent callers and cached for 5 minutes; a workspace nested inside another one measured in
   the same request counts only in its own row; closing the view cancels walks still running
 
+## Historical CoW benchmark
+
+The throwaway CoW worktree prototype measured these scenarios on APFS in August 2026.
+The shipped creation pipeline uses the simpler worktree flow described above.
+
+| Scenario | Total | Notes |
+|---|---:|---|
+| Baseline `git worktree add` | 0.6–1.6s | no node_modules — dependencies need a full install |
+| Full snapshot, `cp -cR` engine | 58s | userspace per-file clone is the bottleneck |
+| Full snapshot, `clonefile(2)` engine | 8.1s | kernel-recursive directory clone; Git plumbing is about 1s |
+| Full snapshot, clonefile plus copied-index/checkStat=minimal | 9.6s | refresh improves but reset pays the cost back |
+| Hybrid worktree plus clonefile of node_modules | 4.3s | no index tricks, clone only ignored artifacts |
+
+The measurements established that the hybrid approach was fastest and simplest.
+
 ## `.emdash.json`
 
 `.emdash.json` stores optional shareable project settings. Supported runtime keys:

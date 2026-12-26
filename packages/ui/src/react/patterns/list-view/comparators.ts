@@ -42,20 +42,3 @@ export function byField<T>(
     return dir === 'desc' ? -result : result;
   };
 }
-
-/**
- * Chains comparators left-to-right; the first non-zero result wins.
- *
- * ```ts
- * chainComparators(byField(a => a.status), byField(a => a.name))
- * ```
- */
-export function chainComparators<T>(...cmps: Comparator<T>[]): Comparator<T> {
-  return (a, b) => {
-    for (const cmp of cmps) {
-      const result = cmp(a, b);
-      if (result !== 0) return result;
-    }
-    return 0;
-  };
-}

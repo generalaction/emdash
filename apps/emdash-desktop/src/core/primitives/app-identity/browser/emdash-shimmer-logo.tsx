@@ -6,12 +6,10 @@ import {
 } from '@core/primitives/app-identity/browser/emdash-logo';
 
 export function EmdashShimmerLogo({
-  className,
   height = NATURAL_HEIGHT,
   color = 'currentColor',
   shimmerColor = 'white',
 }: {
-  className?: string;
   height?: number;
   color?: string;
   shimmerColor?: string;
@@ -28,7 +26,6 @@ export function EmdashShimmerLogo({
       height={height}
       viewBox="0 0 499 70"
       fill={`url(#${gradientId})`}
-      className={className}
       xmlns="http://www.w3.org/2000/svg"
     >
       <defs>

@@ -1,4 +1,6 @@
 import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
+import { gitContract } from '@emdash/core/runtimes/git/api';
+import type { RuntimeResolveError } from '@emdash/core/services/runtime-broker/api';
 import { err, ok } from '@emdash/shared';
 import { createLiveJobReplicaCache } from '@emdash/wire/live';
 import type { LiveSource } from '@emdash/wire/rpc';
@@ -7,10 +9,6 @@ import { createTestWire } from '@emdash/wire/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { hostPathFromNative } from '@core/primitives/desktop-runtime/api';
 import { sourceControlContract } from '../api';
-import {
-  sourceControlGitRuntimeContract as gitContract,
-  type SourceControlRuntimeResolveError as RuntimeResolveError,
-} from '../api/runtime-adapter';
 import {
   createSourceControlWireController,
   decidePushRemote,
@@ -40,17 +38,13 @@ describe('createSourceControlWireController', () => {
     const source = liveSource({ kind: 'ready', branches: [], tags: [], remoteHeads: [] });
     const state = vi.fn(() => ({ asLiveSource: () => source }));
     const client = vi.fn();
-    const resolveProject = vi.fn(async () => projectIdentity);
     const projects = attachedProjects({
       git: { repository: { model: { state } } },
       repository: { repository: hostPathFromNative(projectIdentity.path) },
     });
     const controller = createSourceControlWireController({
       runtimes: { client } as never,
-      workspaceIdentity: {
-        resolve: vi.fn(async () => checkoutIdentity),
-        resolveProject,
-      },
+      workspaceIdentity: { resolve: vi.fn(async () => checkoutIdentity) },
       projects,
       mintOperationCredentials: vi.fn(async () => undefined),
     });
@@ -63,7 +57,6 @@ describe('createSourceControlWireController', () => {
     await expect(lease?.ready()).resolves.toBe(source);
 
     expect(projects.requireAttached).toHaveBeenCalledWith(projectIdentity.projectId);
-    expect(resolveProject).not.toHaveBeenCalled();
     expect(client).not.toHaveBeenCalled();
     expect(state).toHaveBeenCalledWith(
       { repository: hostPathFromNative(projectIdentity.path) },
@@ -79,7 +72,7 @@ describe('createSourceControlWireController', () => {
     const resolve = vi.fn(async () => checkoutIdentity);
     const controller = createSourceControlWireController({
       runtimes: { client } as never,
-      workspaceIdentity: { resolve, resolveProject: vi.fn(async () => projectIdentity) },
+      workspaceIdentity: { resolve },
       projects: attachedProjects({}),
       mintOperationCredentials: vi.fn(async () => undefined),
     });
@@ -116,10 +109,7 @@ describe('createSourceControlWireController', () => {
         client: async () =>
           ok({ git: { repository: { model: { def: gitContract.repository.model, mutate } } } }),
       } as never,
-      workspaceIdentity: {
-        resolve: vi.fn(async () => checkoutIdentity),
-        resolveProject: vi.fn(async () => projectIdentity),
-      },
+      workspaceIdentity: { resolve: vi.fn(async () => checkoutIdentity) },
       projects: attachedProjects({
         git: {
           repository: {
@@ -174,10 +164,7 @@ describe('createSourceControlWireController', () => {
     const mutate = vi.fn(async () => ok({ data: undefined, cursors: [] }));
     const controller = createSourceControlWireController({
       runtimes: { client: vi.fn() } as never,
-      workspaceIdentity: {
-        resolve: vi.fn(async () => checkoutIdentity),
-        resolveProject: vi.fn(async () => projectIdentity),
-      },
+      workspaceIdentity: { resolve: vi.fn(async () => checkoutIdentity) },
       projects: attachedProjects({
         git: { repository: { model: { def: gitContract.repository.model, mutate } } },
         repository: { repository: hostPathFromNative(projectIdentity.path) },
@@ -198,10 +185,7 @@ describe('createSourceControlWireController', () => {
     const deletePrRef = vi.fn(async () => ok());
     const controller = createSourceControlWireController({
       runtimes: { client: vi.fn() } as never,
-      workspaceIdentity: {
-        resolve: vi.fn(async () => checkoutIdentity),
-        resolveProject: vi.fn(async () => projectIdentity),
-      },
+      workspaceIdentity: { resolve: vi.fn(async () => checkoutIdentity) },
       projects: attachedProjects({
         git: { repository: { deletePrRef } },
         repository: { repository: hostPathFromNative(projectIdentity.path) },
@@ -235,10 +219,7 @@ describe('createSourceControlWireController', () => {
       runtimes: {
         client: async () => err(resolveError),
       } as never,
-      workspaceIdentity: {
-        resolve: vi.fn(async () => checkoutIdentity),
-        resolveProject: vi.fn(async () => projectIdentity),
-      },
+      workspaceIdentity: { resolve: vi.fn(async () => checkoutIdentity) },
       projects: {
         requireAttached: vi.fn(() => err(resolveError)),
       },
@@ -265,10 +246,7 @@ describe('createSourceControlWireController', () => {
     };
     const controller = createSourceControlWireController({
       runtimes: { client: vi.fn() } as never,
-      workspaceIdentity: {
-        resolve: vi.fn(async () => checkoutIdentity),
-        resolveProject: vi.fn(async () => projectIdentity),
-      },
+      workspaceIdentity: { resolve: vi.fn(async () => checkoutIdentity) },
       projects: {
         requireAttached: vi.fn(() => err(unavailable)),
       },
@@ -286,8 +264,7 @@ describe('createSourceControlWireController', () => {
 });
 
 describe('pinned push remote decision', () => {
-  it('decides pass/force/refuse from the stored pin and live list', () => {
-    expect(decidePushRemote(undefined, ['origin'])).toEqual({ kind: 'pass' });
+  it('decides force/refuse from the stored pin and live list', () => {
     expect(decidePushRemote('fork', ['origin', 'fork'])).toEqual({
       kind: 'force',
       remote: 'fork',
@@ -395,11 +372,7 @@ describe('pinned push remote decision', () => {
     };
   }
 
-  function controllerHarness(options: {
-    pin?: string | Promise<string | undefined>;
-    remoteNames?: string[] | Error;
-    attached?: boolean;
-  }) {
+  function controllerHarness(options: { pin?: string; remoteNames?: string[] | Error }) {
     const upstreamInputs: Array<{ endpoint: string; input: unknown }> = [];
     const listRemoteNames = vi.fn(async () => {
       if (options.remoteNames instanceof Error) throw options.remoteNames;
@@ -416,16 +389,9 @@ describe('pinned push remote decision', () => {
     };
     const controller = createSourceControlWireController({
       runtimes: { client: async () => ok({ git: upstreamGit }) } as never,
-      workspaceIdentity: {
-        resolve: vi.fn(async () => checkoutIdentity),
-        resolveProject: vi.fn(async () => projectIdentity),
-      },
+      workspaceIdentity: { resolve: vi.fn(async () => checkoutIdentity) },
       projects: {
-        requireAttached: vi.fn(() =>
-          options.attached === false
-            ? err({ type: 'attachment-unavailable' } as never)
-            : ok({ gitRepository: { listRemoteNames } } as never)
-        ),
+        requireAttached: vi.fn(() => ok({ gitRepository: { listRemoteNames } } as never)),
       },
       mintOperationCredentials: mintOperationCredentials as never,
       loadStoredPushRemote,

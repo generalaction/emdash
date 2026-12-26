@@ -4,7 +4,6 @@ export type Terminal = {
   id: string;
   projectId: string;
   taskId: string;
-  ssh?: boolean;
   shellId: TerminalShellId;
   name: string;
 };

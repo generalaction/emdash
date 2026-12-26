@@ -85,10 +85,8 @@ export class ViewScopeInstance extends ScopeHandle {
   readonly parent: ViewScopeInstance | undefined;
   readonly children = new Set<ViewScopeInstance>();
   readonly attachRef: (element: HTMLElement | null) => void;
-  readonly attachFocusDelegate: (element: HTMLElement | null) => void;
   private readonly owner: ViewScopes;
   private attachedElement: HTMLElement | undefined;
-  private focusDelegate: HTMLElement | undefined;
   private focusDelegateAction: (() => void) | undefined;
   private disposed = false;
 
@@ -111,9 +109,6 @@ export class ViewScopeInstance extends ScopeHandle {
       if (element) this.owner.handleElementAttached(element);
       else this.owner.handleElementDetached(this);
     };
-    this.attachFocusDelegate = (element) => {
-      this.focusDelegate = element ?? undefined;
-    };
   }
 
   get isDisposed(): boolean {
@@ -126,10 +121,8 @@ export class ViewScopeInstance extends ScopeHandle {
       this.focusDelegateAction();
       return true;
     }
-    const target =
-      this.focusDelegate?.isConnected === true ? this.focusDelegate : this.attachedElement;
-    if (!target?.isConnected) return false;
-    target.focus({ preventScroll: true });
+    if (!this.attachedElement?.isConnected) return false;
+    this.attachedElement.focus({ preventScroll: true });
     return true;
   }
 
@@ -144,7 +137,6 @@ export class ViewScopeInstance extends ScopeHandle {
       child.dispose();
     }
     this.setFocusDelegate(undefined);
-    this.attachFocusDelegate(null);
     this.attachRef(null);
     this.owner.remove(this);
   }
@@ -353,13 +345,10 @@ export class ViewScopes {
 
   private nearestLiveAncestor(
     instance: ViewScopeInstance | undefined,
-    activation?: ViewScopeDefinition['activation']
+    activation: ViewScopeDefinition['activation']
   ): ViewScopeInstance | undefined {
     let current = instance;
-    while (
-      current &&
-      (current.isDisposed || (activation && current.def.activation !== activation))
-    ) {
+    while (current && (current.isDisposed || current.def.activation !== activation)) {
       current = current.parent;
     }
     return current;
@@ -477,7 +466,3 @@ export class ViewScopes {
 }
 
 export const scopes = new ViewScopes();
-
-export function focusScope(instance: ViewScopeInstance | undefined): boolean {
-  return instance?.focus() ?? false;
-}

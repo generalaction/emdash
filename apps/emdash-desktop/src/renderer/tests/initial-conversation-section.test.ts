@@ -29,7 +29,6 @@ import type { LinkedIssue } from '@core/primitives/linked-issues/api';
 const mocks = vi.hoisted(() => ({
   getProjectSshConnectionId: vi.fn(),
   agentHosts: [] as unknown[],
-  setProviderOverride: vi.fn(),
   editorText: '',
   editorApi: {
     focus: vi.fn(),
@@ -41,7 +40,6 @@ const mocks = vi.hoisted(() => ({
     insertMention: vi.fn(),
     prependMention: vi.fn(),
     removeMention: vi.fn(),
-    setMentionPending: vi.fn(),
   },
   lastChatComposerProps: null as unknown,
   updateAutomation: vi.fn(async () => {}),
@@ -199,15 +197,6 @@ vi.mock('@core/features/integrations/contributions/browser/integration-icon', ()
   IntegrationIcon: () => null,
 }));
 
-vi.mock('@core/features/integrations/api/browser/use-connected-issue-providers', () => ({
-  useConnectedIssueProviders: () => ({
-    connectedProviders: [],
-    hasAnyIssueIntegration: false,
-    isProviderUsable: () => false,
-    isCheckingConnections: false,
-  }),
-}));
-
 vi.mock('@core/features/library/api/browser/prompts/use-prompt-library', () => ({
   usePromptLibrary: () => ({ value: [] }),
 }));
@@ -216,16 +205,8 @@ vi.mock('@core/features/agents/contributions/browser/agent-selector', () => ({
   AgentSelector: () => null,
 }));
 
-vi.mock('@core/features/tasks/browser/components/issue-selector/issue-selector', () => ({
-  ProviderLogo: () => null,
-}));
-
 vi.mock('@core/features/tasks/browser/create-task-modal/use-prompt-file-drop', () => ({
   usePromptFileDrop: () => ({ isDragOver: false, dropHandlers: {} }),
-}));
-
-vi.mock('@core/features/tasks/browser/context-bar/add-context-popover', () => ({
-  AddContextPopover: () => null,
 }));
 
 vi.mock('@core/features/agents/api/browser/use-agents', () => ({
@@ -253,7 +234,6 @@ vi.mock('@core/features/conversations/api/browser/use-effective-provider', () =>
   useEffectiveProvider: () => ({
     providerId: mocks.providerId,
     setProviderOverride: (providerId: string | null) => {
-      mocks.setProviderOverride(providerId);
       if (providerId) mocks.providerId = providerId;
     },
     createDisabled: false,
@@ -312,49 +292,49 @@ function chatComposerProps(): ChatComposerProps {
   return mocks.lastChatComposerProps as ChatComposerProps;
 }
 
+let dom: JSDOM;
+let root: Root;
+let container: HTMLDivElement;
+
+beforeEach(() => {
+  latestState = undefined;
+  mocks.preferences = { version: '1', entries: {} };
+  mocks.providerId = 'claude';
+  mocks.acpKind = 'supported';
+  mocks.preferredConversationType = 'pty';
+  mocks.preferencesReady = true;
+  mocks.missingBranch = false;
+  mocks.branchConflict = false;
+  mocks.editorText = '';
+  mocks.lastChatComposerProps = null;
+  mocks.getProjectSshConnectionId.mockReturnValue(undefined);
+  mocks.agentHosts = [];
+
+  dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
+    url: 'http://localhost',
+  });
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('window', dom.window);
+  vi.stubGlobal('document', dom.window.document);
+  vi.stubGlobal('HTMLElement', dom.window.HTMLElement);
+  vi.stubGlobal('Element', dom.window.Element);
+  vi.stubGlobal('Node', dom.window.Node);
+  vi.stubGlobal('Event', dom.window.Event);
+  vi.stubGlobal('localStorage', dom.window.localStorage);
+  dom.window.localStorage.clear();
+
+  container = dom.window.document.getElementById('root') as HTMLDivElement;
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+  dom.window.close();
+});
+
 describe('useInitialConversationState', () => {
-  let dom: JSDOM;
-  let root: Root;
-  let container: HTMLDivElement;
-
-  beforeEach(() => {
-    latestState = undefined;
-    mocks.preferences = { version: '1', entries: {} };
-    mocks.providerId = 'claude';
-    mocks.acpKind = 'supported';
-    mocks.preferredConversationType = 'pty';
-    mocks.preferencesReady = true;
-    mocks.missingBranch = false;
-    mocks.branchConflict = false;
-    mocks.editorText = '';
-    mocks.lastChatComposerProps = null;
-    mocks.getProjectSshConnectionId.mockReturnValue(undefined);
-    mocks.agentHosts = [];
-
-    dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
-      url: 'http://localhost',
-    });
-    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-    vi.stubGlobal('window', dom.window);
-    vi.stubGlobal('document', dom.window.document);
-    vi.stubGlobal('HTMLElement', dom.window.HTMLElement);
-    vi.stubGlobal('Element', dom.window.Element);
-    vi.stubGlobal('Node', dom.window.Node);
-    vi.stubGlobal('Event', dom.window.Event);
-    vi.stubGlobal('localStorage', dom.window.localStorage);
-    dom.window.localStorage.clear();
-
-    container = dom.window.document.getElementById('root') as HTMLDivElement;
-    root = createRoot(container);
-  });
-
-  afterEach(() => {
-    act(() => root.unmount());
-    vi.unstubAllGlobals();
-    vi.clearAllMocks();
-    dom.window.close();
-  });
-
   async function renderProbe(projectId: string, options?: InitialConversationOptions) {
     await act(async () => {
       root.render(React.createElement(Probe, { projectId, options }));
@@ -883,45 +863,6 @@ describe('useInitialConversationState', () => {
 });
 
 describe('InitialConversationField', () => {
-  let dom: JSDOM;
-  let root: Root;
-  let container: HTMLDivElement;
-
-  beforeEach(() => {
-    latestState = undefined;
-    mocks.preferences = { version: '1', entries: {} };
-    mocks.providerId = 'claude';
-    mocks.acpKind = 'supported';
-    mocks.preferredConversationType = 'pty';
-    mocks.editorText = '';
-    mocks.lastChatComposerProps = null;
-    mocks.getProjectSshConnectionId.mockReturnValue(undefined);
-    mocks.agentHosts = [];
-
-    dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
-      url: 'http://localhost',
-    });
-    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-    vi.stubGlobal('window', dom.window);
-    vi.stubGlobal('document', dom.window.document);
-    vi.stubGlobal('HTMLElement', dom.window.HTMLElement);
-    vi.stubGlobal('Element', dom.window.Element);
-    vi.stubGlobal('Node', dom.window.Node);
-    vi.stubGlobal('Event', dom.window.Event);
-    vi.stubGlobal('localStorage', dom.window.localStorage);
-    dom.window.localStorage.clear();
-
-    container = dom.window.document.getElementById('root') as HTMLDivElement;
-    root = createRoot(container);
-  });
-
-  afterEach(() => {
-    act(() => root.unmount());
-    vi.unstubAllGlobals();
-    vi.clearAllMocks();
-    dom.window.close();
-  });
-
   async function renderField(props: React.ComponentProps<typeof FieldProbe> = {}) {
     await act(async () => {
       root.render(React.createElement(FieldProbe, props));
@@ -944,8 +885,6 @@ describe('InitialConversationField', () => {
 
     const props = chatComposerProps();
     expect(props.mentionProvider).toBeUndefined();
-    expect(props.onMentionInsert).toBeUndefined();
-    expect(props.queryMentions).toBeUndefined();
     expect(props.queryCommands).toEqual(expect.any(Function));
     expect(props.placeholder).not.toContain('@');
   });

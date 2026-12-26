@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createScope } from '../concurrency';
 import { compose } from './compose';
 import { createRequestScheduler } from './scheduler';
@@ -8,6 +8,7 @@ describe('withScheduler', () => {
   it('preserves context and schedules selected request metadata', async () => {
     const scope = createScope({ label: 'scheduler-middleware-test' });
     const scheduler = createRequestScheduler({ scope, maxConcurrency: 1 });
+    const submit = vi.spyOn(scheduler, 'submit');
     const handler = async (
       input: { id: string; priority: number },
       context: { signal?: AbortSignal; traceId: string }
@@ -27,6 +28,10 @@ describe('withScheduler', () => {
 
     await expect(scheduled({ id: 'same', priority: 2 }, { traceId: 'trace' })).resolves.toBe(
       'same'
+    );
+    expect(submit).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ priority: 2, cost: 1, key: 'same' }),
+      { signal: undefined }
     );
     await scheduler.dispose();
     await scope.dispose();

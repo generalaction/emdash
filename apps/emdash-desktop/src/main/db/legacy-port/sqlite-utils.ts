@@ -56,14 +56,3 @@ export function importAtomically<T>(
 ): T {
   return withForeignKeysDisabled(sqlite, () => sqlite.transaction(action).immediate());
 }
-
-export function withForeignKeysEnabled<T>(sqlite: Database.Database, action: () => T): T {
-  const foreignKeys = sqlite.pragma('foreign_keys', { simple: true }) as number;
-  sqlite.pragma('foreign_keys = ON');
-
-  try {
-    return action();
-  } finally {
-    sqlite.pragma(`foreign_keys = ${foreignKeys ? 'ON' : 'OFF'}`);
-  }
-}

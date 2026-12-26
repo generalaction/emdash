@@ -1,12 +1,12 @@
 import { Toggle as TogglePrimitive } from '@base-ui/react/toggle';
 import { ToggleGroup as ToggleGroupPrimitive } from '@base-ui/react/toggle-group';
-import { controlVariants } from '@styles/recipes/control';
 import { cx } from '@styles/utilities/cx';
 import * as React from 'react';
 // Relative type import: the dts emitter rewrites `@styles/*` type imports to a
 // dangling relative path, silently degrading the variant prop types.
-import type { ControlVariantProps } from '../../../styles/recipes/control';
+import type { ControlVariantProps } from '../../../styles/recipes/control.css';
 import { toggleGroup as toggleGroupClass } from './toggle.css';
+import { controlVariants } from '@styles/recipes/control.css';
 
 // ── Toggle ────────────────────────────────────────────────────────────────────
 
@@ -32,10 +32,7 @@ export const Toggle = React.forwardRef<HTMLButtonElement, ToggleProps>(function 
 
 // ── ToggleGroup ───────────────────────────────────────────────────────────────
 
-export interface ToggleGroupProps extends ToggleGroupPrimitive.Props {
-  size?: ControlVariantProps['size'];
-  tone?: ControlVariantProps['tone'];
-}
+export type ToggleGroupProps = ToggleGroupPrimitive.Props;
 
 function ToggleGroupRoot({ className, ...props }: ToggleGroupProps) {
   return (
@@ -47,25 +44,11 @@ function ToggleGroupRoot({ className, ...props }: ToggleGroupProps) {
   );
 }
 
-const ToggleGroupItem = React.forwardRef<
-  HTMLButtonElement,
-  TogglePrimitive.Props & {
-    size?: ControlVariantProps['size'];
-    tone?: ControlVariantProps['tone'];
-    icon?: boolean;
-  }
->(function ToggleGroupItem(
-  { className, size = 'xs', tone = 'neutral', icon = false, ...props },
+const ToggleGroupItem = React.forwardRef<HTMLButtonElement, ToggleProps>(function ToggleGroupItem(
+  { size = 'xs', ...props },
   ref
 ) {
-  return (
-    <TogglePrimitive
-      ref={ref}
-      data-slot="toggle-group-item"
-      className={cx(controlVariants({ variant: 'ghost', tone, size, icon }), className)}
-      {...props}
-    />
-  );
+  return <Toggle ref={ref} data-slot="toggle-group-item" size={size} {...props} />;
 });
 
 export const ToggleGroup = {

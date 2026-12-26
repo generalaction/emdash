@@ -72,13 +72,15 @@ describe('IntegrationAccountStore', () => {
       .run();
   }
 
+  async function credentialsOf(id: string, accountId?: string, from = store) {
+    return (await from.getAccount(id, accountId))?.credentials ?? null;
+  }
+
   describe('legacy migration', () => {
     it('does not reimport a removed account after failed cleanup and restart', async () => {
       legacySecrets.secrets.set('emdash-linear-token', 'legacy');
       legacySecrets.deleteSecret.mockRejectedValue(new Error('keychain locked'));
-      await expect(
-        store.getAccount('linear').then((account) => account?.credentials ?? null)
-      ).resolves.toEqual({ apiKey: 'legacy' });
+      await expect(credentialsOf('linear')).resolves.toEqual({ apiKey: 'legacy' });
       await accountService.removeAccount('linear', 'default');
       const migration = new LegacyIntegrationAccountsMigration(
         fixture.db,
@@ -87,13 +89,11 @@ describe('IntegrationAccountStore', () => {
         new LegacyAccountImports(fixture.db, fixture.secretStore, silentLogger)
       );
       const restarted = new IntegrationAccountStore(fixture.registry, (id) => migration.run(id));
-      await expect(
-        restarted.getAccount('linear').then((account) => account?.credentials ?? null)
-      ).resolves.toBeNull();
+      await expect(credentialsOf('linear', undefined, restarted)).resolves.toBeNull();
       legacySecrets.deleteSecret.mockImplementation(async (key) => {
         legacySecrets.secrets.delete(key);
       });
-      await restarted.getAccount('linear').then((account) => account?.credentials ?? null);
+      await restarted.getAccount('linear');
       expect(legacySecrets.secrets.size).toBe(0);
       expect(await fixture.registry.listAccounts('linear')).toEqual([]);
     });
@@ -103,16 +103,12 @@ describe('IntegrationAccountStore', () => {
         .insert(kv)
         .values({ key: 'jira:creds', value: 'invalid JSON', updatedAt: 0 })
         .run();
-      await expect(
-        store.getAccount('jira').then((account) => account?.credentials ?? null)
-      ).rejects.toThrow();
+      await expect(credentialsOf('jira')).rejects.toThrow();
       expect(
         fixture.db.select().from(kv).where(eq(kv.key, 'integration-account-import:jira')).get()
       ).toBeUndefined();
       seedConfig('jira:creds', { siteUrl: 'https://acme.atlassian.net', email: 'a@b.co' });
-      await expect(
-        store.getAccount('jira').then((account) => account?.credentials ?? null)
-      ).resolves.toEqual({
+      await expect(credentialsOf('jira')).resolves.toEqual({
         apiToken: 'legacy',
         authMethod: 'basic',
         siteUrl: 'https://acme.atlassian.net',
@@ -183,7 +179,7 @@ describe('IntegrationAccountStore', () => {
       fixture.db.run(
         sql`CREATE TRIGGER block_legacy_cleanup BEFORE DELETE ON kv WHEN OLD.key = 'jira:creds' BEGIN SELECT RAISE(FAIL, 'cleanup blocked'); END`
       );
-      await store.getAccount('jira').then((account) => account?.credentials ?? null);
+      await store.getAccount('jira');
       await accountService.removeAccount('jira', 'default');
       const migration = new LegacyIntegrationAccountsMigration(
         fixture.db,
@@ -326,9 +322,7 @@ describe('IntegrationAccountStore', () => {
       }) => {
         seed();
 
-        const credentials = await store
-          .getAccount(integrationId)
-          .then((account) => account?.credentials ?? null);
+        const credentials = await credentialsOf(integrationId);
         expect(credentials).toEqual(expectedCredentials);
 
         const accounts = await fixture.registry.listAccounts(integrationId);
@@ -346,9 +340,7 @@ describe('IntegrationAccountStore', () => {
     it('does not migrate jira when parts of the legacy credentials are missing', async () => {
       legacySecrets.secrets.set('emdash-jira-token', 'jira-token');
 
-      await expect(
-        store.getAccount('jira').then((account) => account?.credentials ?? null)
-      ).resolves.toBeNull();
+      await expect(credentialsOf('jira')).resolves.toBeNull();
       await expect(fixture.registry.listAccounts('jira')).resolves.toEqual([]);
       expect(legacySecrets.secrets.has('emdash-jira-token')).toBe(true);
     });
@@ -357,25 +349,17 @@ describe('IntegrationAccountStore', () => {
       legacySecrets.secrets.set('emdash-linear-token', 'lin_api_123');
       legacySecrets.failNextRead = new Error('keychain locked');
 
-      await expect(
-        store.getAccount('linear').then((account) => account?.credentials ?? null)
-      ).rejects.toThrow('keychain locked');
+      await expect(credentialsOf('linear')).rejects.toThrow('keychain locked');
 
       // Second attempt succeeds and migrates.
-      await expect(
-        store.getAccount('linear').then((account) => account?.credentials ?? null)
-      ).resolves.toEqual({ apiKey: 'lin_api_123' });
+      await expect(credentialsOf('linear')).resolves.toEqual({ apiKey: 'lin_api_123' });
       expect(legacySecrets.secrets.has('emdash-linear-token')).toBe(false);
     });
 
     it('caches a genuine miss without re-reading legacy keys', async () => {
-      await expect(
-        store.getAccount('linear').then((account) => account?.credentials ?? null)
-      ).resolves.toBeNull();
+      await expect(credentialsOf('linear')).resolves.toBeNull();
       const reads = legacySecrets.getSecret.mock.calls.length;
-      await expect(
-        store.getAccount('linear').then((account) => account?.credentials ?? null)
-      ).resolves.toBeNull();
+      await expect(credentialsOf('linear')).resolves.toBeNull();
       expect(legacySecrets.getSecret.mock.calls.length).toBe(reads);
     });
 
@@ -385,9 +369,7 @@ describe('IntegrationAccountStore', () => {
         credentials: { apiKey: 'k1' },
       });
 
-      await expect(
-        store.getAccount('linear').then((account) => account?.credentials ?? null)
-      ).resolves.toEqual({ apiKey: 'k1' });
+      await expect(credentialsOf('linear')).resolves.toEqual({ apiKey: 'k1' });
       expect(legacySecrets.getSecret).not.toHaveBeenCalled();
     });
   });
@@ -398,18 +380,14 @@ describe('IntegrationAccountStore', () => {
         accountId: DEFAULT_INTEGRATION_ACCOUNT_ID,
         credentials: { apiKey: 'k1' },
       });
-      await expect(
-        store.getAccount('linear').then((account) => account?.credentials ?? null)
-      ).resolves.toEqual({ apiKey: 'k1' });
+      await expect(credentialsOf('linear')).resolves.toEqual({ apiKey: 'k1' });
       await expect(fixture.registry.isConfigured('linear')).resolves.toBe(true);
 
       await store.upsertAccount('linear', {
         accountId: DEFAULT_INTEGRATION_ACCOUNT_ID,
         credentials: { apiKey: 'k2' },
       });
-      await expect(
-        store.getAccount('linear').then((account) => account?.credentials ?? null)
-      ).resolves.toEqual({ apiKey: 'k2' });
+      await expect(credentialsOf('linear')).resolves.toEqual({ apiKey: 'k2' });
       await expect(fixture.registry.listAccounts('linear')).resolves.toHaveLength(1);
     });
 
@@ -438,18 +416,15 @@ describe('IntegrationAccountStore', () => {
         credentials: { accessToken: 't2', apiBaseUrl: 'https://github.example.com/api/v3' },
       });
 
-      await expect(
-        store
-          .getAccount('github', 'github.example.com:2')
-          .then((account) => account?.credentials ?? null)
-      ).resolves.toEqual({
+      await expect(credentialsOf('github', 'github.example.com:2')).resolves.toEqual({
         accessToken: 't2',
         apiBaseUrl: 'https://github.example.com/api/v3',
       });
       // No account id given: resolves the default (first connected) account.
-      await expect(
-        store.getAccount('github').then((account) => account?.credentials ?? null)
-      ).resolves.toEqual({ accessToken: 't1', apiBaseUrl: 'https://api.github.com' });
+      await expect(credentialsOf('github')).resolves.toEqual({
+        accessToken: 't1',
+        apiBaseUrl: 'https://api.github.com',
+      });
     });
 
     it('lists account summaries default-first with display metadata', async () => {
@@ -480,9 +455,10 @@ describe('IntegrationAccountStore', () => {
       await fixture.registry.setDefaultAccount('github', 'b');
       const afterSwitch = await accountService.listAccounts('github');
       expect(afterSwitch.map((account) => account.accountId)).toEqual(['b', 'a']);
-      await expect(
-        store.getAccount('github').then((account) => account?.credentials ?? null)
-      ).resolves.toEqual({ accessToken: 't2', apiBaseUrl: 'https://api.github.com' });
+      await expect(credentialsOf('github')).resolves.toEqual({
+        accessToken: 't2',
+        apiBaseUrl: 'https://api.github.com',
+      });
     });
 
     it('removes only the selected account and its credentials', async () => {
@@ -490,12 +466,11 @@ describe('IntegrationAccountStore', () => {
       await store.upsertAccount('github', { accountId: 'b', credentials: { accessToken: 't2' } });
 
       await fixture.registry.removeAccount('github', 'a');
-      await expect(
-        store.getAccount('github', 'a').then((account) => account?.credentials ?? null)
-      ).resolves.toBeNull();
-      await expect(
-        store.getAccount('github', 'b').then((account) => account?.credentials ?? null)
-      ).resolves.toEqual({ accessToken: 't2', apiBaseUrl: 'https://api.github.com' });
+      await expect(credentialsOf('github', 'a')).resolves.toBeNull();
+      await expect(credentialsOf('github', 'b')).resolves.toEqual({
+        accessToken: 't2',
+        apiBaseUrl: 'https://api.github.com',
+      });
 
       await fixture.registry.removeAccount('github', 'b');
       await expect(fixture.registry.isConfigured('github')).resolves.toBe(false);

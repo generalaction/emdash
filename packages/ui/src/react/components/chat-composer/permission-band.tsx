@@ -5,14 +5,8 @@
  * Renders flush above the composer input box, styled like NoticeBand but with
  * a SplitButton instead of a dismiss button.  A "1 of N" counter is shown when
  * multiple requests are queued, so the user knows more are coming.
- *
- * Tone mapping from ACP PermissionOption.kind:
- *   allow_*  → accept
- *   reject_* → reject
- *   other    → neutral
  */
 
-import { cx } from '@styles/utilities/cx';
 import { ShieldAlertIcon } from 'lucide-react';
 import * as React from 'react';
 import { SplitButton, type SplitButtonOption } from '@/react/primitives/split-button';
@@ -40,16 +34,9 @@ export interface PermissionBandProps {
   queueCount?: number;
   /** Called with the chosen optionId. Rejection is represented by reject_* options. */
   onResolve: (optionId: string) => void;
-  className?: string;
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
-
-function kindToTone(kind: string): SplitButtonOption['tone'] {
-  if (kind.startsWith('allow_')) return 'accept';
-  if (kind.startsWith('reject_')) return 'reject';
-  return 'neutral';
-}
 
 function defaultSelectedId(options: ComposerPermissionOption[]): string | undefined {
   return (
@@ -61,16 +48,10 @@ function defaultSelectedId(options: ComposerPermissionOption[]): string | undefi
 
 // ── PermissionBand ────────────────────────────────────────────────────────────
 
-export function PermissionBand({
-  request,
-  queueCount = 1,
-  onResolve,
-  className,
-}: PermissionBandProps) {
+export function PermissionBand({ request, queueCount = 1, onResolve }: PermissionBandProps) {
   const splitOptions: SplitButtonOption[] = request.options.map((o) => ({
     id: o.optionId,
     label: o.name,
-    tone: kindToTone(o.kind),
   }));
 
   const [selectedId, setSelectedId] = React.useState<string | undefined>(() =>
@@ -86,10 +67,9 @@ export function PermissionBand({
   }, [request.requestId]);
 
   return (
-    <div className={cx(styles.band, className)}>
+    <div className={styles.band}>
       <ShieldAlertIcon className={styles.bandIcon} aria-hidden />
 
-      {/* Context label */}
       <span className={styles.bandLabel}>
         <span className={styles.bandLabelStrong}>Allow</span> <span>{request.title}</span>
         {queueCount > 1 && (

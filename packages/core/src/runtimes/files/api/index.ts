@@ -18,7 +18,6 @@ export {
   homeDirectoryResultSchema,
   listingKeySchema,
   pathBatchSchema,
-  pathKeySchema,
   pathListSchema,
   readBytesMetaSchema,
   readFileKeySchema,
@@ -44,7 +43,6 @@ export {
   type HomeDirectoryResult,
   type ListingKey,
   type PathBatch,
-  type PathKey,
   type PathList,
   type ReadBytesMeta,
   type ReadFileKey,
@@ -71,7 +69,6 @@ export { copyNameForConflict } from '#runtimes/files/api/listing/copy-name';
 export {
   folderListingSchema,
   isExpandableListingEntry,
-  isOpenableListingEntry,
   listingEntry,
   listingEntryKey,
   listingEntryKeySchema,

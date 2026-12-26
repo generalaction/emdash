@@ -1,11 +1,6 @@
 import { observer } from 'mobx-react-lite';
 import { createContext, useContext, type ReactNode } from 'react';
 import { ProjectViewWrapper } from '@core/features/projects/contributions/browser/project-view-wrapper';
-import {
-  getTaskStore,
-  taskViewKind,
-  type TaskViewKind,
-} from '@core/features/tasks/api/browser/task-state/task-selectors';
 import { taskSubject } from '@core/features/tasks/contributions/subject';
 import { SubjectProvider } from '@core/primitives/mementos/react';
 
@@ -42,9 +37,4 @@ export function useTaskViewContext(): TaskViewContext {
     throw new Error('useTaskViewContext must be used within a TaskViewContextProvider');
   }
   return context;
-}
-
-export function useTaskViewKind(): TaskViewKind {
-  const { projectId, taskId } = useTaskViewContext();
-  return taskViewKind(getTaskStore(projectId, taskId), projectId);
 }

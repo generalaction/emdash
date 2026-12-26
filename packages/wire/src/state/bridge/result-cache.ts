@@ -14,10 +14,8 @@ type CacheEntry<D, E> = {
   expiresAt: number;
 };
 
-export type MutationResultCacheDedupeSource = 'settled' | 'inFlight';
-
 export type MutationResultCacheRunOptions = {
-  onDedupe?: (source: MutationResultCacheDedupeSource) => void;
+  onDedupe?: () => void;
 };
 
 export class MutationResultCache {
@@ -40,13 +38,13 @@ export class MutationResultCache {
   ): Promise<LiveMutationResult<D, E>> {
     const cached = this.get<D, E>(mutationId);
     if (cached) {
-      options.onDedupe?.('settled');
+      options.onDedupe?.();
       return Promise.resolve(cached);
     }
 
     const inFlight = this.inFlight.get(mutationId) as Promise<LiveMutationResult<D, E>> | undefined;
     if (inFlight) {
-      options.onDedupe?.('inFlight');
+      options.onDedupe?.();
       return inFlight;
     }
 

@@ -30,7 +30,5 @@ export const wireHealthSchema = z.object({
   protocolVersion: z.string(),
 });
 
-export type WireInitializeInput = z.infer<typeof wireInitializeInputSchema>;
 export type WireInitializeResult = z.infer<typeof wireInitializeResultSchema>;
 export type WireProtocolIncompatible = z.infer<typeof wireProtocolIncompatibleSchema>;
-export type WireHealth = z.infer<typeof wireHealthSchema>;

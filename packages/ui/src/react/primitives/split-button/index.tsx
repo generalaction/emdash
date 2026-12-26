@@ -11,13 +11,9 @@
  */
 
 import { DropdownMenu } from '@react/primitives/dropdown-menu';
-import { controlVariants } from '@styles/recipes/control';
 import { cx } from '@styles/utilities/cx';
 import { ChevronDownIcon } from 'lucide-react';
 import * as React from 'react';
-// Relative type import: the dts emitter rewrites `@styles/*` type imports to a
-// dangling relative path, silently degrading the variant prop types.
-import type { ControlVariantProps } from '../../../styles/recipes/control';
 import {
   Button,
   resolveButtonControlVariant,
@@ -25,19 +21,13 @@ import {
   type ButtonVariant,
 } from '../button';
 import * as styles from './split-button.css';
-
-export type SplitButtonOptionTone = 'neutral' | 'accept' | 'reject';
+import { controlVariants } from '@styles/recipes/control.css';
 
 export type SplitButtonOption = {
   id: string;
   label: string;
   /** Secondary muted text rendered under the label in the option menu. */
   description?: string;
-  /**
-   * Visual tone hint rendered as a small color dot before the label.
-   * Defaults to 'neutral' when omitted.
-   */
-  tone?: SplitButtonOptionTone;
 };
 
 /**
@@ -73,7 +63,6 @@ export interface SplitButtonProps extends Omit<React.ComponentPropsWithoutRef<'d
   icon?: React.ReactNode;
   size?: ButtonProps['size'];
   variant?: ButtonVariant;
-  tone?: ControlVariantProps['tone'];
   /** Stretch to the container width; the face grows and truncates. */
   fullWidth?: boolean;
   className?: string;
@@ -100,7 +89,6 @@ export const SplitButton = React.forwardRef<HTMLDivElement, SplitButtonProps>(fu
     icon,
     size = 'xs',
     variant = 'primary',
-    tone = 'neutral',
     fullWidth = false,
     className,
     menuClassName,
@@ -111,7 +99,7 @@ export const SplitButton = React.forwardRef<HTMLDivElement, SplitButtonProps>(fu
 ) {
   const selectedOption =
     (selectedId ? options.find((o) => o.id === selectedId) : undefined) ?? options[0];
-  const controlVariant = resolveButtonControlVariant({ variant, tone, size });
+  const controlVariant = resolveButtonControlVariant({ variant, tone: 'neutral', size });
   const hasFilledSegment =
     variant === 'primary' || variant === 'destructive' || variant === 'secondary';
   const isDisabled = disabled || loading;
@@ -129,11 +117,9 @@ export const SplitButton = React.forwardRef<HTMLDivElement, SplitButtonProps>(fu
       ref={ref}
       className={cx(styles.splitButtonRoot, fullWidth && styles.splitButtonRootFull, className)}
     >
-      {/* Primary face — fires the currently selected option */}
       <Button
         variant={variant}
         size={size}
-        tone={tone}
         disabled={isDisabled}
         className={cx(styles.splitButtonFace, fullWidth && styles.splitButtonFaceFull)}
         title={selectedOption?.label}
@@ -146,7 +132,6 @@ export const SplitButton = React.forwardRef<HTMLDivElement, SplitButtonProps>(fu
         <span className={styles.splitButtonLabel}>{faceLabel ?? ''}</span>
       </Button>
 
-      {/* Chevron trigger — opens the option menu */}
       <DropdownMenu.Root
         onOpenChange={(open, eventDetails) => {
           if (open && isInert) eventDetails.cancel();

@@ -29,13 +29,10 @@ const oauthMethodSchema = z.object({
 
 const oauthDeviceMethodSchema = z.object({
   kind: z.literal('oauth-device'),
-  clientId: z.string(),
-  scopes: z.array(z.string()),
 });
 
 const cliImportMethodSchema = z.object({
   kind: z.literal('cli-import'),
-  cli: z.string(), // e.g "gh"
 });
 
 const authMethodSchema = z.discriminatedUnion('kind', [
@@ -87,14 +84,15 @@ export type VerifiedAccountIdentity = {
   scope?: string;
 };
 
+export type VerifiedConnection<C extends IntegrationCredentials = IntegrationCredentials> = {
+  account?: VerifiedAccountIdentity;
+  displayName?: string;
+  displayDetail?: string;
+  credentials: C;
+};
+
 export type VerifyResult =
-  | {
-      connected: true;
-      account?: VerifiedAccountIdentity;
-      displayName?: string; // user or workspace name
-      displayDetail?: string; // e.g. organization or host
-      credentials: IntegrationCredentials;
-    }
+  | ({ connected: true } & VerifiedConnection)
   | { connected: false; error?: string };
 
 /** A pending OAuth device authorization (RFC 8628) shown to the user. */

@@ -16,12 +16,6 @@ export class HookCore<T extends HookSchema> implements Hookable<T> {
     return () => this.hooks.get(name)?.delete(handler);
   }
 
-  async callHook<K extends keyof T>(name: K, ...args: Parameters<T[K]>): Promise<void> {
-    for (const handler of this.hooks.get(name) ?? []) {
-      await (handler as (...args: unknown[]) => unknown)(...args);
-    }
-  }
-
   callHookSync<K extends keyof T>(name: K, ...args: Parameters<T[K]>): void {
     for (const handler of this.hooks.get(name) ?? []) {
       const result = (handler as (...args: unknown[]) => unknown)(...args);

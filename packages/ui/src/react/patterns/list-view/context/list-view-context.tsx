@@ -2,7 +2,6 @@ import * as React from 'react';
 import type { ListViewStore } from '../core/list-view-store';
 import type { ListViewSpec } from '../core/types';
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const ListViewCtx = React.createContext<ListViewStore<any, any> | null>(null);
 
 // ── Provider ──────────────────────────────────────────────────────────────────
@@ -29,7 +28,6 @@ export function ListViewContextProvider<T, S extends ListViewSpec<T>>({
  * Returns the nearest `ListViewStore` from context.
  * Throws when called outside a `createListView.Root`.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function useListViewCtx(): ListViewStore<any, any> {
   const store = React.useContext(ListViewCtx);
   if (!store) {

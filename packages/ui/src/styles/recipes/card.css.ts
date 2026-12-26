@@ -1,10 +1,6 @@
 /**
  * card.css.ts — Vanilla Extract recipe for card containers.
  *
- * Composes the surface recipe for elevation + border + radius + padding.
- * The card pattern appears across ~88 desktop renderer files — highest-leverage
- * abstraction in the design system.
- *
  * Usage:
  *   import { card } from '@emdash/ui/styles/recipes/card';
  *   <div className={card({ padding: 'md', interactive: true })} />
@@ -13,7 +9,7 @@
  *   padding     — none | sm | md | lg (default: md)
  *   radius      — sm | md | lg (default: md)
  *   interactive — true | false: hover/selected state (default: false)
- *   level       — sunken | base | elevated | elevated-emphasis | paper (default: base)
+ *   level       — base | elevated | elevated-emphasis (default: base)
  *   status      — destructive | warning | info | success (optional)
  *
  * Status rooms are level-aware: when both `level` and `status` are set on the
@@ -23,7 +19,6 @@
 
 import { SURFACE_STATUSES } from '@emdash/theme';
 import { recipe } from '@vanilla-extract/recipes';
-import type { RecipeVariants } from '@vanilla-extract/recipes';
 // Relative import: the dts emitter rewrites aliased imports to a dangling
 // relative path, silently degrading the exported types.
 import { vars } from '../../theme/core/contract/contract.css';
@@ -54,17 +49,6 @@ export const card = recipe({
 
   variants: {
     level: {
-      sunken: {
-        vars: {
-          [vars.surface]: vars.surfaceSunken,
-          [vars.surfaceHover]: vars.surfaceSunkenHover,
-          [vars.surfaceSelected]: vars.surfaceSunkenSelected,
-          [vars.surfaceEmphasis]: vars.surfaceBase,
-          [vars.surfaceEmphasisHover]: vars.surfaceBaseHover,
-          [vars.surfaceEmphasisSelected]: vars.surfaceBaseEmphasisSelected,
-          ...statusRebindings('sunken'),
-        },
-      },
       base: {
         vars: {
           [vars.surface]: vars.surfaceBase,
@@ -97,17 +81,6 @@ export const card = recipe({
           [vars.surfaceEmphasisHover]: vars.surfaceElevatedEmphasisHover,
           [vars.surfaceEmphasisSelected]: vars.surfaceElevatedEmphasisSelected,
           ...statusRebindings('elevated-emphasis'),
-        },
-      },
-      paper: {
-        vars: {
-          [vars.surface]: vars.surfacePaper,
-          [vars.surfaceHover]: vars.surfacePaperHover,
-          [vars.surfaceSelected]: vars.surfacePaperSelected,
-          [vars.surfaceEmphasis]: vars.surfaceElevatedEmphasis,
-          [vars.surfaceEmphasisHover]: vars.surfaceElevatedEmphasisHover,
-          [vars.surfaceEmphasisSelected]: vars.surfaceElevatedEmphasisSelected,
-          ...statusRebindings('paper'),
         },
       },
     },
@@ -187,5 +160,3 @@ export const card = recipe({
     padding: 'md',
   },
 });
-
-export type CardVariants = RecipeVariants<typeof card>;

@@ -209,10 +209,10 @@ export const PullRequestView = observer(function PullRequestView() {
   const { integrationById } = useIntegrationsContext();
   const providerName =
     integrationById[provider]?.name ?? (provider === 'gitlab' ? 'GitLab' : 'GitHub');
-  const account = useProjectAccount(projectId ?? '', provider, { repository: { kind: 'project' } });
+  const account = useProjectAccount(projectId, provider, { repository: { kind: 'project' } });
   const { data: accounts } = useAccounts(provider);
   const accountState =
-    projectId && account?.value === null && accounts
+    account?.value === null && accounts
       ? providerAccountReportingState(providerName, account.provenance, accounts.length > 0)
       : null;
 
@@ -304,7 +304,7 @@ export const PullRequestView = observer(function PullRequestView() {
   }
 
   return (
-    <ProjectPullRequestsProvider repositoryUrls={[repositoryUrl]} provider={provider}>
+    <ProjectPullRequestsProvider repositoryUrl={repositoryUrl} provider={provider}>
       <PullRequestViewContent
         projectId={projectId}
         repositoryUrl={repositoryUrl}
@@ -344,6 +344,7 @@ const PullRequestViewContent = observer(function PullRequestViewContent({
   const view = store.listView;
   const {
     statusFilter,
+    setStatusFilter,
     syncing,
     selectedAuthorLogin,
     setSelectedAuthorLogin,
@@ -351,7 +352,6 @@ const PullRequestViewContent = observer(function PullRequestViewContent({
     setSelectedLabelNames,
     selectedAssigneeLogin,
     setSelectedAssigneeLogin,
-    handleStatusChange,
     handleRefresh,
     handleRefreshHistory,
     removeLabel,
@@ -372,7 +372,7 @@ const PullRequestViewContent = observer(function PullRequestViewContent({
       view={view}
       statusFilter={statusFilter}
       syncing={syncing}
-      onStatusChange={handleStatusChange}
+      onStatusChange={setStatusFilter}
       onRefresh={handleRefresh}
       onRefreshHistory={handleRefreshHistory}
       authorItems={authorItems}

@@ -1,3 +1,4 @@
+import { SettingsRow } from '@emdash/ui/react/patterns';
 import { Button, Switch } from '@emdash/ui/react/primitives';
 import { ArrowUpRight } from 'lucide-react';
 import React from 'react';
@@ -5,15 +6,14 @@ import { PRODUCT_NAME } from '@core/primitives/app-identity/api/app-identity';
 import { openExternal } from '@core/primitives/desktop-host/browser/host-client';
 import { captureTelemetry } from '@core/primitives/telemetry/browser/telemetry-client';
 import { useTelemetryConsent } from '@core/primitives/telemetry/browser/useTelemetryConsent';
-import { SettingRow } from './SettingRow';
 
 const TelemetryCard: React.FC = () => {
   const { prefEnabled, envDisabled, hasKeyAndHost, loading, setTelemetryEnabled } =
     useTelemetryConsent();
 
   return (
-    <SettingRow
-      title="Privacy & Telemetry"
+    <SettingsRow
+      label="Privacy & Telemetry"
       className="@container"
       controlClassName={hasKeyAndHost ? 'basis-8' : 'basis-28 @min-[25rem]:basis-48'}
       description={

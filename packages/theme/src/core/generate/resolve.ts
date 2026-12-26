@@ -20,7 +20,7 @@ import {
 } from '../contract/roles';
 import type { Scales, Surfaces, Polarity } from '../contract/roles';
 import { SEMANTIC_TEMPLATE } from '../contract/semantic-template';
-import { toP3String } from './color-format';
+import { resolveScaleRef, toP3String } from './color-format';
 import { shiftOklabL } from './surfaces';
 
 // ── Ref resolution ────────────────────────────────────────────────────────────
@@ -45,28 +45,7 @@ function resolveRef(ref: string, scales: Scales, _surfaces: Surfaces): string {
     return `color-mix(in srgb, ${resolved.join(', ')})`;
   }
 
-  const [scaleName, stepOrContrast] = ref.split('.') as [string, string];
-
-  // Surface refs
-  if (scaleName === 'surface') {
-    // e.g. "surface.base" or "surface.base.hover"
-    // These are handled separately; not expected in semantic template
-    return ref;
-  }
-
-  const scale = scales[scaleName as keyof Scales];
-  if (!scale) {
-    throw new Error(`resolve: unknown scale "${scaleName}" in ref "${ref}"`);
-  }
-
-  if (stepOrContrast === 'contrast') return scale.contrast;
-
-  const stepNum = parseInt(stepOrContrast, 10);
-  if (isNaN(stepNum) || stepNum < 1 || stepNum > 12) {
-    throw new Error(`resolve: invalid step "${stepOrContrast}" in ref "${ref}"`);
-  }
-
-  return scale.steps[stepNum - 1];
+  return resolveScaleRef(ref, scales);
 }
 
 // ── Surface vars ──────────────────────────────────────────────────────────────
@@ -168,16 +147,13 @@ export function resolveCssVars(
 ): Record<string, string> {
   const vars: Record<string, string> = {};
 
-  // 1. Palette ramp vars (--neutral-1..12, --accent-1..12, etc.)
   Object.assign(vars, buildPaletteVars(scales));
 
-  // 2. Surface elevation vars (--surface-base, --surface-base-hover, etc.)
   Object.assign(vars, buildSurfaceVars(surfaces));
 
-  // 3. Status surface vars (--surface-destructive, --surface-warning, etc.)
   Object.assign(vars, buildStatusSurfaceVars(scales, surfaces));
 
-  // 4. Semantic slot vars (--em-background, --em-foreground, etc.)
+  // Semantic slot vars (--em-background, --em-foreground, etc.)
   for (const [slot, ref] of Object.entries(SEMANTIC_TEMPLATE)) {
     vars[nsName(slot)] = resolveRef(ref, scales, surfaces);
   }

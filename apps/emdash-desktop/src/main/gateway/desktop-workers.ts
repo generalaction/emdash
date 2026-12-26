@@ -81,7 +81,7 @@ import { mementoSweepPolicies } from '@core/manifests/shared/memento-catalog';
 import { mementosWireContract, type MementosWireContract } from '@core/primitives/mementos/api';
 import { mementosComponent } from '@core/services/mementos/node';
 import { pullRequestsContract, type PullRequestsContract } from '@core/services/pull-requests/api';
-import { pullRequestsComponent } from '@core/services/pull-requests/node';
+import { pullRequestsComponent } from '@core/services/pull-requests/node/component';
 import { createPullRequestsAuthController } from '@core/services/pull-requests/node/pull-requests-auth';
 import {
   resolvePullRequestIntegration,
@@ -180,8 +180,7 @@ export type StartDesktopWorkersDeps = {
  * Creates every desktop worker and returns immediately with queueing
  * (barrier-style) clients: callers never wait for worker readiness here —
  * every client call internally awaits its own worker's `ready()` and a spawn
- * failure rejects that worker's queued and future calls (ticket 01's
- * queueing). Worker readiness continues to settle in the background.
+ * failure rejects that worker's queued and future calls. Worker readiness continues to settle in the background.
  *
  * Spawn-capable workers resolve the current login-shell environment through a
  * parent-owned dependency (see agents/risky-areas/pty.md).

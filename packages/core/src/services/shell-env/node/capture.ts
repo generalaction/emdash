@@ -5,10 +5,10 @@ import { ok, type Result } from '@emdash/shared';
 import { recordSpawn } from '@emdash/shared/perf';
 import { createChildProcessTreeTerminator } from '#primitives/exec/node';
 import { SHELL_ENV_CAPTURE_GUARD, type ShellEnvCapture, type ShellEnvCaptureError } from './types';
+import { stringEnv } from './user-env';
 
 export type CaptureShellEnvOptions = {
   readonly baseEnv?: NodeJS.ProcessEnv;
-  readonly timeoutMs?: number;
   readonly now?: () => number;
 };
 
@@ -25,7 +25,6 @@ export function parseEnvOutput(raw: string): Record<string, string> {
   }
   return result;
 }
-
 /**
  * A value can contain newlines (a PEM key, JSON, an exported bash function), so entries are read
  * NUL-separated, or line by line where `env` has no `-0`. The marker cuts off anything the shell's
@@ -46,7 +45,6 @@ function parseCaptureOutput(raw: string): Record<string, string> {
   }
   return result;
 }
-
 export async function captureShellEnv(
   options: CaptureShellEnvOptions = {}
 ): Promise<Result<ShellEnvCapture, ShellEnvCaptureError>> {
@@ -62,7 +60,7 @@ export async function captureShellEnv(
   }
 
   const shell = resolveLoginShell(baseEnv);
-  const timeoutMs = options.timeoutMs ?? 5_000;
+  const timeoutMs = 5_000;
   const shellEnvProbeOptions = {
     env: {
       ...baseEnv,
@@ -187,12 +185,4 @@ function userShell(): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-function stringEnv(env: NodeJS.ProcessEnv): Record<string, string> {
-  const result: Record<string, string> = {};
-  for (const [key, value] of Object.entries(env)) {
-    if (typeof value === 'string') result[key] = value;
-  }
-  return result;
 }

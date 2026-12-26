@@ -19,3 +19,15 @@ export const PLAN_ICON_PROPS = {
   'stroke-width': '1',
   'aria-hidden': true as const,
 };
+
+export const STROKE_ICON_PROPS = {
+  width: '14',
+  height: '14',
+  viewBox: '0 0 24 24',
+  fill: 'none',
+  stroke: 'currentColor',
+  'stroke-width': '2',
+  'stroke-linecap': 'round' as const,
+  'stroke-linejoin': 'round' as const,
+  'aria-hidden': true as const,
+};

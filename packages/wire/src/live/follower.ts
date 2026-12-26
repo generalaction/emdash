@@ -571,10 +571,8 @@ export class LiveFollower<T> {
       }
       // Woken early by a trigger: retry now.
     } finally {
-      if (this.wakeController === wake) {
-        this.wakeController = undefined;
-        this.waitingOnRefusal = false;
-      }
+      this.wakeController = undefined;
+      this.waitingOnRefusal = false;
     }
     return !this.disposed;
   }

@@ -37,7 +37,6 @@ vi.mock('@core/features/source-control/api/browser/stores/source-control-selecto
   getGitRepositoryStore: () =>
     repositoryStoreMock.current && {
       ...repositoryStoreMock.current,
-      effectiveGitSettings: repositoryStoreMock.current.effectiveGitSettings,
       remotesObservation: { kind: remotesLoadedMock.current ? 'fresh' : 'unavailable' },
     },
 }));
@@ -238,9 +237,11 @@ describe('useWorkspaceConfig branch selection', () => {
 
     expect(latestState?.missingPushRemote).toBe(true);
     expect(latestState?.branchSelection.pushBranch).toBe(true);
+    expect(latestState?.isValid).toBe(false);
 
     act(() => latestState?.branchSelection.setPushBranch(false));
     expect(latestState?.missingPushRemote).toBe(false);
+    expect(latestState?.isValid).toBe(true);
     expect(latestState?.resolvedConfig.git).toMatchObject({ pushBranch: false });
   });
 
@@ -250,19 +251,6 @@ describe('useWorkspaceConfig branch selection', () => {
     expect(latestState?.resolvedConfig.git).toMatchObject({ pushBranch: true });
     expect(latestState?.missingPushRemote).toBe(true);
     expect(latestState?.isValid).toBe(false);
-  });
-
-  it('is invalid while publishing is on without a push remote, for every consumer', async () => {
-    await renderProbe(undefined);
-    act(() => latestState?.branchSelection.setPushBranch(true));
-    repositoryStoreMock.current = { baseRemote: null, pushRemote: null };
-    await renderProbe(undefined);
-
-    expect(latestState?.missingPushRemote).toBe(true);
-    expect(latestState?.isValid).toBe(false);
-
-    act(() => latestState?.branchSelection.setPushBranch(false));
-    expect(latestState?.isValid).toBe(true);
   });
 
   it('names a deleted pinned push remote and blocks until publishing is turned off', async () => {

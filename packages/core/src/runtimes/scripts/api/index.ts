@@ -27,16 +27,15 @@ export {
   type ScriptDevServer,
   type ScriptDevServerList,
   type ScriptKind,
-  type ScriptProvenance,
   type ScriptRunInput,
   type ScriptRunKey,
   type ScriptRunResizeInput,
   type ScriptRunState,
-  type ScriptRunStatus,
   type ScriptRuns,
   type ScriptWorkspaceFacts,
   type StartScriptRunInput,
   type StopScriptRunInput,
   type WaitScriptRunInput,
 } from '#runtimes/scripts/api/schemas';
+export { basePortFor, scriptTaskSlug } from '#runtimes/scripts/api/task-env';
 export { scriptsWorker } from './worker';

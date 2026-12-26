@@ -106,6 +106,6 @@ export class LiveLogSource {
   }
 }
 
-function byteLength(text: string): number {
+export function byteLength(text: string): number {
   return encoder.encode(text).byteLength;
 }

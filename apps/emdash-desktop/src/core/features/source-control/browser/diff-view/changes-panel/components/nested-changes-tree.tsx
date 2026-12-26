@@ -1,32 +1,27 @@
 import type { GitChange, GitFilePath } from '@emdash/core/runtimes/git/api';
 import { isChainExpanded } from '@core/features/editor/api/browser/file-tree/tree-utils';
-import { cn } from '@core/primitives/styling/browser/cn';
 import { DirectoryRow, FileRow, useChangesTreeRows } from './virtualized-changes-tree';
 
 interface NestedChangesTreeProps {
   changes: GitChange[];
-  rootPath?: string;
   onSelectChange?: (change: GitChange) => void;
   onDoubleClickChange?: (change: GitChange) => void;
   onPrefetch?: (change: GitChange) => void;
   activePath?: GitFilePath;
-  className?: string;
 }
 
 /** Non-virtualized tree for short change lists rendered inside another scroll container. */
 export function NestedChangesTree({
   changes,
-  rootPath,
   onSelectChange,
   onDoubleClickChange,
   onPrefetch,
   activePath,
-  className,
 }: NestedChangesTreeProps) {
-  const { tree, expandedPaths, visibleRows, toggleChain } = useChangesTreeRows(changes, rootPath);
+  const { tree, expandedPaths, visibleRows, toggleChain } = useChangesTreeRows(changes);
 
   return (
-    <div className={cn('flex flex-col gap-0.5', className)}>
+    <div className="flex flex-col gap-0.5">
       {visibleRows.map((row) => {
         const node = row.node;
         if (node.type === 'directory') {

@@ -168,5 +168,3 @@ export const sourceControlContract = defineContract({
   repository: sourceControlRepositoryContract,
   checkout: sourceControlCheckoutContract,
 });
-
-export type SourceControlContract = typeof sourceControlContract;

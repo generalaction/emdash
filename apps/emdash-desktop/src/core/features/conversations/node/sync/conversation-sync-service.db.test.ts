@@ -348,6 +348,7 @@ describe('ConversationSyncService', () => {
       hostRecord({ conversationId: 'conv-1', title: 'Renamed while detached' }),
       hostRecord({ conversationId: 'conv-2', title: 'While detached' })
     );
+    await setImmediate();
     expect(registry().getLive('conv-2')).toBeUndefined();
 
     // ...and the reattach's initial state alone recovers everything.

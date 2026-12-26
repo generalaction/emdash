@@ -2,13 +2,7 @@ import { z } from 'zod';
 import { fsErrorSchema } from '#runtimes/files/api/errors';
 
 export const listingEntryKindSchema = z.enum(['file', 'directory', 'symlink']);
-export const symlinkTargetKindSchema = z.enum([
-  'file',
-  'directory',
-  'other',
-  'missing',
-  'outside-root',
-]);
+export const symlinkTargetKindSchema = z.enum(['file', 'directory', 'other', 'missing']);
 
 /**
  * One child of a listed folder. Entries carry identity only (kind and link
@@ -82,10 +76,4 @@ export function isExpandableListingEntry(
     entry.kind === 'directory' ||
     (entry.kind === 'symlink' && entry.symlinkTargetKind === 'directory')
   );
-}
-
-export function isOpenableListingEntry(
-  entry: Pick<ListingEntry, 'kind' | 'symlinkTargetKind'>
-): boolean {
-  return entry.kind === 'file' || (entry.kind === 'symlink' && entry.symlinkTargetKind === 'file');
 }

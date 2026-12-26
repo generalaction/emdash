@@ -185,16 +185,6 @@ function cleanupPersistedDroppedBlobsSync(): void {
   }
 }
 
-export async function cleanupPersistedDroppedBlobs(): Promise<void> {
-  const paths = [...persistedDroppedBlobPaths];
-  await Promise.all(
-    paths.map(async (path) => {
-      await rm(path, { force: true });
-      persistedDroppedBlobPaths.delete(path);
-    })
-  );
-}
-
 export async function cleanupExpiredDroppedBlobs(now = Date.now()): Promise<void> {
   const tempDir = app.getPath('temp');
   const entries = await readdir(tempDir);

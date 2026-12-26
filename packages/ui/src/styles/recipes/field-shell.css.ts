@@ -29,7 +29,6 @@ export const fieldShellBase = style({
     },
     '&:disabled, &[data-disabled]': {
       pointerEvents: 'none',
-      cursor: 'not-allowed',
       opacity: 0.5,
     },
     '&[aria-invalid="true"]': {

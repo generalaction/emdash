@@ -4,7 +4,8 @@ import {
   type RepositorySelector,
 } from '@emdash/core/runtimes/git/api';
 import { err, ok, type Result } from '@emdash/shared';
-import { gitErrorMessage, runGitJob } from '@main/core/git/runtime-client';
+import { runLiveJob } from '@core/primitives/wire/api/run-live-job';
+import { gitErrorMessage } from '@core/services/runtime-broker/node/git';
 import type { GitRuntimeClient } from '@main/gateway/desktop-workers';
 import { log } from '@main/lib/logger';
 
@@ -20,15 +21,12 @@ type GitRepositoryFetchResult = Result<void, FetchError>;
  * A slow fetch (large repository, many refs) stretches the pause so background
  * fetching stays a small share of the time instead of running back to back.
  */
-export function nextBackgroundFetchDelay(
-  lastFetchDurationMs: number,
-  intervalMs = DEFAULT_INTERVAL_MS
-): number {
+export function nextBackgroundFetchDelay(lastFetchDurationMs: number): number {
   const backoff = Math.min(
     lastFetchDurationMs * SLOW_FETCH_BACKOFF_FACTOR,
     MAX_SLOW_FETCH_DELAY_MS
   );
-  return Math.max(intervalMs, backoff);
+  return Math.max(DEFAULT_INTERVAL_MS, backoff);
 }
 
 export class GitRepositoryFetchService {
@@ -73,7 +71,7 @@ export class GitRepositoryFetchService {
       .then(async (remote) => {
         // No remotes resolved — nothing to fetch (never a literal fallback).
         if (remote === null) return ok(undefined);
-        return runGitJob(gitContract.repository.fetch, this.git.repository.fetch, {
+        return runLiveJob(gitContract.repository.fetch, this.git.repository.fetch, {
           ...this.repository,
           remote,
         });

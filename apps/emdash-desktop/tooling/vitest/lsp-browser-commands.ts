@@ -75,7 +75,6 @@ export const startLspFixture = defineBrowserCommand(
       editorBuffer: {
         saveBuffer: async () => {},
         clearBuffer: async () => {},
-        listBuffers: async () => [],
       } as never,
     });
     const pair = memoryTransportPair();

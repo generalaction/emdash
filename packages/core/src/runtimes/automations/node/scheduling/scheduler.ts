@@ -31,7 +31,6 @@ export type AutomationSchedulerOptions = {
   logger?: Logger;
   tickIntervalMs?: number;
   maxConcurrentRuns?: number;
-  maxDuePerTick?: number;
   onRunChanged?: OnRunChanged;
   createRunIdentity?: (deployment: AutomationDeployment) => AutomationRunIdentity;
 };
@@ -51,7 +50,6 @@ export class AutomationScheduler {
   private readonly logger: Logger;
   private readonly tickIntervalMs: number;
   private readonly maxConcurrentRuns: number;
-  private readonly maxDuePerTick: number;
   private readonly onRunChanged: OnRunChanged | undefined;
   private readonly createRunIdentity: (deployment: AutomationDeployment) => AutomationRunIdentity;
 
@@ -67,18 +65,8 @@ export class AutomationScheduler {
     this.execute = options.execute;
     this.clock = options.clock ?? systemClock;
     this.logger = options.logger ?? noopLogger;
-    this.tickIntervalMs = positiveInteger(
-      options.tickIntervalMs ?? DEFAULT_TICK_INTERVAL_MS,
-      'Automation scheduler tick interval'
-    );
-    this.maxConcurrentRuns = positiveInteger(
-      options.maxConcurrentRuns ?? DEFAULT_MAX_CONCURRENT_RUNS,
-      'Automation scheduler concurrency'
-    );
-    this.maxDuePerTick = positiveInteger(
-      options.maxDuePerTick ?? DEFAULT_MAX_DUE_PER_TICK,
-      'Automation scheduler due-run limit'
-    );
+    this.tickIntervalMs = options.tickIntervalMs ?? DEFAULT_TICK_INTERVAL_MS;
+    this.maxConcurrentRuns = options.maxConcurrentRuns ?? DEFAULT_MAX_CONCURRENT_RUNS;
     this.onRunChanged = options.onRunChanged;
     this.createRunIdentity = options.createRunIdentity ?? defaultRunIdentity;
   }
@@ -204,7 +192,7 @@ export class AutomationScheduler {
   }
 
   private queueDueRuns(now: number): void {
-    for (const due of this.runStore.listDueScheduledRuns(now, this.maxDuePerTick)) {
+    for (const due of this.runStore.listDueScheduledRuns(now, DEFAULT_MAX_DUE_PER_TICK)) {
       this.transitions.markQueued(due.id);
     }
   }
@@ -366,13 +354,6 @@ export class AutomationScheduler {
       done,
     });
   }
-}
-
-function positiveInteger(value: number, label: string): number {
-  if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new RangeError(`${label} must be a positive safe integer: ${value}`);
-  }
-  return value;
 }
 
 function defaultRunIdentity(): AutomationRunIdentity {

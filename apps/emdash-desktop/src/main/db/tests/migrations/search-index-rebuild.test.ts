@@ -55,7 +55,7 @@ describe('palette search index rebuild', () => {
       acquireWorkspaceRuntime: async () => null,
       searchFileSearchRoot: async () => [],
       getSearchExclusions: async () => [],
-      tasks: { on: vi.fn() } as never,
+      tasks: { on: vi.fn() },
     });
     service.initialize();
 

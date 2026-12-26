@@ -15,11 +15,11 @@
  * reserve height) from feeding back into intent and causing scroll jumps.
  *
  * `tail`    — follow newest content; re-pin to the bottom edge whenever
- *             content grows (replaces the old `bottom` mode).
+ *             content grows.
  * `anchor`  — keep the given item's `edge` ('top' | 'bottom') at the
  *             viewport position described by `offset` (px from scroll top).
  *             Used for user-parked positions, expand/collapse stability, and
- *             pin-to-top-on-send (edge:'top', offset:0 = replaces `pinTop`).
+ *             pin-to-top-on-send (edge:'top', offset:0).
  */
 export type ScrollMode =
   | { kind: 'tail' }
@@ -30,7 +30,6 @@ export const tailMode = (): ScrollMode => ({ kind: 'tail' });
 
 /**
  * Construct a top-edge anchor that holds `itemId` flush with the viewport top.
- * Replaces the old `pinTop` mode used when pinning the last user message.
  */
 export const pinTopMode = (itemId: string): ScrollMode => ({
   kind: 'anchor',

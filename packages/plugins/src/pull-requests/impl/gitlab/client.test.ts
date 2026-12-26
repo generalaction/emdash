@@ -288,6 +288,61 @@ describe('GitLab pull request client', () => {
     });
   });
 
+  it('collects jobs and discussions across pagination links', async () => {
+    const jobsFirst = '/api/v4/projects/99/pipelines/10/jobs?per_page=100';
+    const jobsNext = '/api/v4/projects/99/pipelines/10/jobs?cursor=jobs-next';
+    const discussionsFirst = '/api/v4/projects/99/merge_requests/42/discussions?per_page=100';
+    const discussionsNext =
+      '/api/v4/projects/99/merge_requests/42/discussions?cursor=discussions-next';
+    const { client } = setup({
+      ...project,
+      '/api/v4/projects/99/merge_requests/42': { data: mr },
+      [jobsFirst]: {
+        data: [{ id: 123, name: 'build', status: 'failed', web_url: 'https://gitlab.com/job/123' }],
+        headers: { link: `<https://gitlab.com${jobsNext}>; rel="next"` },
+      },
+      [jobsNext]: {
+        data: [{ id: 124, name: 'test', status: 'success', web_url: 'https://gitlab.com/job/124' }],
+      },
+      [discussionsFirst]: {
+        data: [
+          {
+            id: 'thread-1',
+            notes: [{ id: 5, body: 'First', created_at: mr.created_at, updated_at: mr.updated_at }],
+          },
+        ],
+        headers: { link: `<https://gitlab.com${discussionsNext}>; rel="next"` },
+      },
+      [discussionsNext]: {
+        data: [
+          {
+            id: 'thread-2',
+            notes: [
+              { id: 6, body: 'Second', created_at: mr.created_at, updated_at: mr.updated_at },
+            ],
+          },
+        ],
+      },
+    });
+    const repo = await open(client);
+
+    const checks = await repo.fetchChecks(42, new AbortController().signal);
+    expect(checks).toMatchObject({
+      success: true,
+      data: { data: { checks: [{ id: 'gitlab:123' }, { id: 'gitlab:124' }] } },
+    });
+    const comments = await repo.fetchComments(42, new AbortController().signal);
+    expect(comments).toMatchObject({
+      success: true,
+      data: {
+        data: [
+          { id: 'thread-1:5', body: 'First' },
+          { id: 'thread-2:6', body: 'Second' },
+        ],
+      },
+    });
+  });
+
   it('rejects redirects and cross-host credential endpoints', async () => {
     const redirect = setup({
       '/api/v4/projects/acme%2Fplatform%2Fapp': {

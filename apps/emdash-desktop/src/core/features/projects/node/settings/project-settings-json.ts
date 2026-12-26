@@ -1,7 +1,7 @@
 import { log } from '@emdash/shared/logger';
 import z from 'zod';
 
-export function parseJsonObject(raw: string): unknown {
+export function parseJsonObject(raw: string): Record<string, unknown> {
   const parsed = JSON.parse(raw);
   return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
 }

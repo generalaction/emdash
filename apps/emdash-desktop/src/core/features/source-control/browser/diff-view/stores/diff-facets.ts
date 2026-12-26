@@ -14,7 +14,7 @@ import { HEAD_REF, STAGED_REF, type GitRef } from '@core/primitives/git/api';
  * buffer side for a deleted file reports not-found/orphaned and renders
  * empty (see the sticky diff editor's side resolution).
  */
-export type DiffFacetSpec = { kind: 'git'; ref: GitRef } | { kind: 'buffer' };
+export type DiffFacetSpec = Facet;
 
 export interface DiffSideSpecs {
   original: Extract<DiffFacetSpec, { kind: 'git' }>;
@@ -28,8 +28,7 @@ export interface DiffSpecArgs {
 }
 
 /**
- * Derives both sides' facet specs from the diff group — the mapping harvested
- * from the legacy registry-based renderers:
+ * Derives both sides' facet specs from the diff group:
  *
  * - `disk` (unstaged): index snapshot vs the working tree's editable buffer
  * - `staged`: HEAD snapshot vs index snapshot
@@ -54,13 +53,9 @@ export function diffSideSpecs({ group, originalRef, modifiedRef }: DiffSpecArgs)
   }
 }
 
-export function specToFacet(spec: DiffFacetSpec): Facet {
-  return spec.kind === 'git' ? { kind: 'git', ref: spec.ref } : { kind: 'buffer' };
-}
-
 /** Stable identity of a spec, for effect keying. */
 export function diffFacetSpecKey(spec: DiffFacetSpec): string {
-  return facetSlotKey(specToFacet(spec));
+  return facetSlotKey(spec);
 }
 
 /**

@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConversationSelectionControl } from '@core/features/conversations/browser/conversation-selection-control';
+import '@renderer/index.css';
 
 function horizontalCenter(element: Element) {
   const box = element.getBoundingClientRect();
@@ -12,24 +13,7 @@ function horizontalCenter(element: Element) {
 describe('ConversationSelectionControl layout', () => {
   let container: HTMLDivElement;
   let root: Root;
-  let style: HTMLStyleElement;
-
   beforeEach(() => {
-    style = document.createElement('style');
-    style.textContent = `
-      .relative { position: relative; }
-      .absolute { position: absolute; }
-      .inset-0 { inset: 0; }
-      .flex { display: flex; }
-      .h-full { height: 100%; }
-      .w-7 { width: 1.75rem; }
-      .shrink-0 { flex-shrink: 0; }
-      .items-center { align-items: center; }
-      .justify-center { justify-content: center; }
-      .size-4 { width: 1rem; height: 1rem; }
-    `;
-    document.head.append(style);
-
     container = document.createElement('div');
     container.style.font = '12px sans-serif';
     document.body.append(container);
@@ -39,7 +23,6 @@ describe('ConversationSelectionControl layout', () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
-    style.remove();
   });
 
   it('centers the checkbox on the timestamp position', () => {

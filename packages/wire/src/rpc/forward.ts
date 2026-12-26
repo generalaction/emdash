@@ -1,5 +1,5 @@
 import { ok, type Result } from '@emdash/shared';
-import type { BlobDownloadHandle, WireFile } from '../api/blob-channel';
+import type { BlobDownloadHandle } from '../api/blob-channel';
 import type { ContractClient } from '../api/client';
 import type { CallMeta, Controller } from '../api/controller';
 import {
@@ -11,12 +11,6 @@ import {
   type DownloadFileInput,
   type DownloadFileMeta,
   type EndpointDef,
-  type EndpointInput,
-  type EndpointOutput,
-  type UploadFileEndpointDef,
-  type UploadFileError,
-  type UploadFileInput,
-  type UploadFileResult,
 } from '../api/define';
 import { rebindLiveClientHandle } from '../live/endpoint-kinds';
 import { createController, type ContractImpl } from './controller';
@@ -64,9 +58,8 @@ function buildForwardImpl(
 function createForwardEntry(def: EndpointDef, clientEntry: unknown): unknown {
   switch (def.kind) {
     case 'procedure':
-      return createProcedureForward(clientEntry);
     case 'uploadFile':
-      return createUploadFileForward(clientEntry);
+      return clientEntry;
     case 'downloadFile':
       return createDownloadFileForward(clientEntry);
     case 'liveJob':
@@ -75,31 +68,6 @@ function createForwardEntry(def: EndpointDef, clientEntry: unknown): unknown {
     case 'liveModel':
       return rebindLiveClientHandle(def, clientEntry);
   }
-}
-
-function createProcedureForward<Def extends EndpointDef>(
-  clientEntry: unknown
-): (input: EndpointInput<Def>, meta: CallMeta) => Promise<EndpointOutput<Def>> {
-  const call = clientEntry as (
-    input: EndpointInput<Def>,
-    options?: Pick<CallMeta, 'signal'>
-  ) => Promise<EndpointOutput<Def>>;
-  return (input, meta) => call(input, meta);
-}
-
-function createUploadFileForward<Def extends UploadFileEndpointDef>(
-  clientEntry: unknown
-): (
-  input: UploadFileInput<Def>,
-  file: WireFile,
-  meta: CallMeta
-) => Promise<Result<UploadFileResult<Def>, UploadFileError<Def>>> {
-  const upload = clientEntry as (
-    input: UploadFileInput<Def>,
-    file: WireFile,
-    options?: Pick<CallMeta, 'signal'>
-  ) => Promise<Result<UploadFileResult<Def>, UploadFileError<Def>>>;
-  return (input, file, meta) => upload(input, file, meta);
 }
 
 function createDownloadFileForward<Def extends DownloadFileEndpointDef>(

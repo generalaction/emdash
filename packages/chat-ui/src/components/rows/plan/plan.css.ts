@@ -1,8 +1,8 @@
 import { createVariableThemeContract } from '@styles/variable-theme-contract.css';
 
 // ── Runtime geometry contract ─────────────────────────────────────────────────
-// Only the tokens used by PlanList layout (Plan.tsx). The card shell, header,
-// and height tokens have moved to the CollapsibleCard primitive.
+// Only the tokens used by PlanList layout (Plan.tsx); the card shell, header
+// and height tokens belong to CollapsibleCard.
 
 export type PlanStyleVars = {
   padX: number;

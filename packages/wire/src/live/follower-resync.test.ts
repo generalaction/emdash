@@ -6,8 +6,6 @@ import type { LiveSnapshot, LiveUpdate } from '../api/channel';
 import type { WireResyncFailedEvent } from '../api/instrumentation';
 import { WireError } from '../api/protocol';
 import { resyncMarkStale, resyncRetry, type LiveResyncFailurePolicy } from './follower';
-import { LiveJobClient } from './job';
-import { liveJobStateSchema } from './protocol';
 import { LiveStateClient } from './state';
 
 const stateSchema = z.object({ count: z.number() });
@@ -30,6 +28,42 @@ function updateOf(
     timestamp: 0,
     delta: [{ op: 'replace', path: ['count'], value: count }],
     mutationIds,
+  };
+}
+
+/** A follower whose refetches are answered by the test, with the snapshot it chooses. */
+function manual(onResyncFailed: LiveResyncFailurePolicy) {
+  const clock = createManualClock();
+  const pending: Array<(snapshot: LiveSnapshot<State>) => void> = [];
+  const applied: number[] = [];
+  const failures: WireResyncFailedEvent[] = [];
+  let refetches = 0;
+  const client: LiveStateClient<State> = new LiveStateClient<State>(
+    stateSchema,
+    () => {
+      refetches += 1;
+      return new Promise<LiveSnapshot<State>>((resolve) => pending.push(resolve));
+    },
+    () => {},
+    {
+      clock,
+      onResyncFailed,
+      onApplied: (update) => applied.push(update.sequence),
+      instrumentation: { resyncFailed: (event) => failures.push(event) },
+    }
+  );
+  client.seed(snapshotOf(0, 1, 0));
+  return {
+    clock,
+    client,
+    applied,
+    failures,
+    get refetches() {
+      return refetches;
+    },
+    answer(snapshot: LiveSnapshot<State>) {
+      pending.shift()?.(snapshot);
+    },
   };
 }
 
@@ -130,67 +164,42 @@ describe('follower resync failure policy', () => {
   });
 
   it('coalesces concurrent refresh() calls onto one resync', async () => {
-    const clock = createManualClock();
-    let refetches = 0;
-    let release: (snapshot: LiveSnapshot<State>) => void = () => {};
-    const client = new LiveStateClient<State>(
-      stateSchema,
-      () => {
-        refetches += 1;
-        return new Promise<LiveSnapshot<State>>((resolve) => {
-          release = resolve;
-        });
-      },
-      () => {},
-      { clock, onResyncFailed: resyncRetry() }
-    );
-    client.seed(snapshotOf(0, 1, 0));
+    const f = manual(resyncRetry());
 
-    const first = client.refresh();
-    const second = client.refresh();
-    await clock.advanceBy(0);
-    release(snapshotOf(5, 2, 0));
+    const first = f.client.refresh();
+    const second = f.client.refresh();
+    await f.clock.advanceBy(0);
+    f.answer(snapshotOf(5, 2, 0));
     await expect(first).resolves.toBeUndefined();
     await expect(second).resolves.toBeUndefined();
-    expect(refetches).toBe(1);
-    expect(client.getSnapshot()).toEqual({ count: 5 });
+    expect(f.refetches).toBe(1);
+    expect(f.client.getSnapshot()).toEqual({ count: 5 });
   });
 
   it('re-runs the resync loop when a trigger arrives mid-reseed', async () => {
-    const clock = createManualClock();
+    const f = manual(resyncRetry());
     const snapshots: Array<LiveSnapshot<State>> = [snapshotOf(1, 2, 0), snapshotOf(2, 3, 0)];
-    const releases: Array<(snapshot: LiveSnapshot<State>) => void> = [];
-    const client = new LiveStateClient<State>(
-      stateSchema,
-      () =>
-        new Promise<LiveSnapshot<State>>((resolve) => {
-          releases.push(resolve);
-        }),
-      () => {},
-      { clock, onResyncFailed: resyncRetry() }
-    );
-    client.seed(snapshotOf(0, 1, 0));
 
-    const refresh = client.refresh();
+    const refresh = f.client.refresh();
     let resolved = false;
     void refresh.then(() => {
       resolved = true;
     });
-    await clock.advanceBy(0);
-    expect(releases).toHaveLength(1);
+    await f.clock.advanceBy(0);
+    expect(f.refetches).toBe(1);
 
     // A generation bump lands while the first reseed is still in flight.
-    client.applyUpdate(updateOf(3, 0, 1));
-    releases[0](snapshots[0]);
-    await clock.advanceBy(0);
+    f.client.applyUpdate(updateOf(3, 0, 1));
+    f.answer(snapshots[0]);
+    await f.clock.advanceBy(0);
 
     // refresh() must not resolve on the now-stale seed; the loop re-runs.
     expect(resolved).toBe(false);
-    expect(releases).toHaveLength(2);
-    releases[1](snapshots[1]);
+    expect(f.refetches).toBe(2);
+    f.answer(snapshots[1]);
     await expect(refresh).resolves.toBeUndefined();
-    expect(client.getSnapshot()).toEqual({ count: 2 });
-    expect(client.stale).toBe(false);
+    expect(f.client.getSnapshot()).toEqual({ count: 2 });
+    expect(f.client.stale).toBe(false);
   });
 
   it('converges in one reseed when same-generation updates keep arriving mid-reseed', async () => {
@@ -198,67 +207,42 @@ describe('follower resync failure policy', () => {
     // the snapshot refetch is in flight must not force another refetch: the ones the snapshot
     // already covers are dropped and the newer ones are applied on top. Otherwise every refetch
     // window catches an update, the loop never settles, and refresh() never resolves.
-    const clock = createManualClock();
-    let refetches = 0;
-    let release: (snapshot: LiveSnapshot<State>) => void = () => {};
-    const client = new LiveStateClient<State>(
-      stateSchema,
-      () => {
-        refetches += 1;
-        return new Promise<LiveSnapshot<State>>((resolve) => {
-          release = resolve;
-        });
-      },
-      () => {},
-      { clock, onResyncFailed: resyncRetry() }
-    );
-    client.seed(snapshotOf(0, 1, 0));
+    const f = manual(resyncRetry());
 
     // Reconnect after missed updates: a sequence gap starts the resync.
-    client.applyUpdate(updateOf(1, 5, 6));
-    await clock.advanceBy(0);
-    expect(refetches).toBe(1);
+    f.client.applyUpdate(updateOf(1, 5, 6));
+    await f.clock.advanceBy(0);
+    expect(f.refetches).toBe(1);
 
     // While the refetch is in flight: one update the snapshot will include (9 -> 10)
     // and one that is newer than it (10 -> 11).
-    client.applyUpdate(updateOf(1, 9, 10));
-    client.applyUpdate(updateOf(1, 10, 11));
-    release(snapshotOf(10, 1, 10));
-    await clock.advanceBy(0);
+    f.client.applyUpdate(updateOf(1, 9, 10));
+    f.client.applyUpdate(updateOf(1, 10, 11));
+    f.answer(snapshotOf(10, 1, 10));
+    await f.clock.advanceBy(0);
 
-    expect(refetches).toBe(1);
-    expect(client.stale).toBe(false);
-    expect(client.getSnapshot()).toEqual({ count: 11 });
-    expect(client.cursor).toEqual({ generation: 1, sequence: 11 });
+    expect(f.refetches).toBe(1);
+    expect(f.client.stale).toBe(false);
+    expect(f.client.getSnapshot()).toEqual({ count: 11 });
+    expect(f.client.cursor).toEqual({ generation: 1, sequence: 11 });
   });
 
   it('reseeds again when an update held mid-reseed leaves a gap past the snapshot', async () => {
-    const clock = createManualClock();
-    const releases: Array<(snapshot: LiveSnapshot<State>) => void> = [];
-    const client = new LiveStateClient<State>(
-      stateSchema,
-      () =>
-        new Promise<LiveSnapshot<State>>((resolve) => {
-          releases.push(resolve);
-        }),
-      () => {},
-      { clock, onResyncFailed: resyncRetry() }
-    );
-    client.seed(snapshotOf(0, 1, 0));
+    const f = manual(resyncRetry());
 
-    client.applyUpdate(updateOf(1, 5, 6));
-    await clock.advanceBy(0);
+    f.client.applyUpdate(updateOf(1, 5, 6));
+    await f.clock.advanceBy(0);
     // Held update 12 -> 13 cannot follow a snapshot at sequence 10: 10..12 are missing.
-    client.applyUpdate(updateOf(1, 12, 13));
-    releases[0](snapshotOf(10, 1, 10));
-    await clock.advanceBy(0);
+    f.client.applyUpdate(updateOf(1, 12, 13));
+    f.answer(snapshotOf(10, 1, 10));
+    await f.clock.advanceBy(0);
 
-    expect(releases).toHaveLength(2);
-    expect(client.stale).toBe(true);
-    releases[1](snapshotOf(13, 1, 13));
-    await clock.advanceBy(0);
-    expect(client.stale).toBe(false);
-    expect(client.getSnapshot()).toEqual({ count: 13 });
+    expect(f.refetches).toBe(2);
+    expect(f.client.stale).toBe(true);
+    f.answer(snapshotOf(13, 1, 13));
+    await f.clock.advanceBy(0);
+    expect(f.client.stale).toBe(false);
+    expect(f.client.getSnapshot()).toEqual({ count: 13 });
   });
 
   it('drains an update applied re-entrantly from onApplied before refresh resolves', async () => {
@@ -308,38 +292,27 @@ describe('follower resync failure policy', () => {
   ])(
     'holds up to 1,000 updates mid-reseed and refetches once more past that ($held held)',
     async ({ held, refetches: expectedRefetches }) => {
-      const clock = createManualClock();
-      const releases: Array<(snapshot: LiveSnapshot<State>) => void> = [];
-      const client = new LiveStateClient<State>(
-        stateSchema,
-        () =>
-          new Promise<LiveSnapshot<State>>((resolve) => {
-            releases.push(resolve);
-          }),
-        () => {},
-        { clock, onResyncFailed: resyncRetry() }
-      );
-      client.seed(snapshotOf(0, 1, 0));
-      const refreshed = client.refresh();
-      await clock.advanceBy(0);
+      const f = manual(resyncRetry());
+      const refreshed = f.client.refresh();
+      await f.clock.advanceBy(0);
       for (let sequence = 10; sequence < 10 + held; sequence += 1) {
-        client.applyUpdate(updateOf(1, sequence, sequence + 1));
+        f.client.applyUpdate(updateOf(1, sequence, sequence + 1));
       }
       const last = 10 + held;
-      releases[0](snapshotOf(10, 1, 10));
-      await clock.advanceBy(0);
+      f.answer(snapshotOf(10, 1, 10));
+      await f.clock.advanceBy(0);
       if (expectedRefetches > 1) {
         // The overflowing update was dropped with the queue; only a newer snapshot recovers.
-        expect(client.stale).toBe(true);
-        releases[1](snapshotOf(last, 1, last));
+        expect(f.client.stale).toBe(true);
+        f.answer(snapshotOf(last, 1, last));
       }
       await refreshed;
-      await clock.advanceBy(0);
+      await f.clock.advanceBy(0);
 
-      expect(releases).toHaveLength(expectedRefetches);
-      expect(client.cursor).toEqual({ generation: 1, sequence: last });
-      expect(client.getSnapshot()).toEqual({ count: last });
-      expect(client.stale).toBe(false);
+      expect(f.refetches).toBe(expectedRefetches);
+      expect(f.client.cursor).toEqual({ generation: 1, sequence: last });
+      expect(f.client.getSnapshot()).toEqual({ count: last });
+      expect(f.client.stale).toBe(false);
     }
   );
 
@@ -460,36 +433,6 @@ describe('follower resync failure policy', () => {
     client.dispose();
     await clock.advanceBy(1_000);
     expect(refetches).toBe(1);
-  });
-
-  it('rejects pending job waiters on dispose', async () => {
-    const clock = createManualClock();
-    const progressSchema = z.object({ step: z.number() });
-    const resultSchema = z.object({ ok: z.boolean() });
-    const errorSchema = z.object({ message: z.string() });
-    const jobSchema = liveJobStateSchema(progressSchema, resultSchema, errorSchema);
-    const client = new LiveJobClient(jobSchema, {
-      refetchSnapshot: async () => {
-        throw new Error('unused');
-      },
-      onResyncFailed: resyncMarkStale(),
-      clock,
-    });
-    client.seed({
-      generation: 1,
-      sequence: 0,
-      timestamp: 0,
-      data: { status: 'running', startedAt: 0, progress: [], progressCount: 0 },
-    });
-
-    const terminal = client.waitForTerminal(0);
-    const progress = client.waitForProgressCount(3, 0);
-
-    client.dispose();
-
-    await expect(terminal).rejects.toThrow('disposed');
-    await expect(progress).rejects.toThrow('disposed');
-    await expect(client.waitForTerminal()).rejects.toThrow('disposed');
   });
 
   it('never leaks an unhandled rejection from internal resync triggers', async () => {
@@ -747,42 +690,6 @@ describe('refusals inside a resync episode', () => {
       sequence: baseSequence + 1,
       timestamp: 0,
       delta: [{ op: 'add', path: ['missing', 'x'], value: 1 }],
-    };
-  }
-
-  /** A follower whose refetches are answered by the test, with the snapshot it chooses. */
-  function manual(onResyncFailed: LiveResyncFailurePolicy) {
-    const clock = createManualClock();
-    const pending: Array<(snapshot: LiveSnapshot<State>) => void> = [];
-    const applied: number[] = [];
-    const failures: WireResyncFailedEvent[] = [];
-    let refetches = 0;
-    const client: LiveStateClient<State> = new LiveStateClient<State>(
-      stateSchema,
-      () => {
-        refetches += 1;
-        return new Promise<LiveSnapshot<State>>((resolve) => pending.push(resolve));
-      },
-      () => {},
-      {
-        clock,
-        onResyncFailed,
-        onApplied: (update) => applied.push(update.sequence),
-        instrumentation: { resyncFailed: (event) => failures.push(event) },
-      }
-    );
-    client.seed(snapshotOf(0, 1, 0));
-    return {
-      clock,
-      client,
-      applied,
-      failures,
-      get refetches() {
-        return refetches;
-      },
-      answer(snapshot: LiveSnapshot<State>) {
-        pending.shift()?.(snapshot);
-      },
     };
   }
 

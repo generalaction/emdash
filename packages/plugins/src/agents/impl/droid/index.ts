@@ -50,15 +50,6 @@ export const plugin = definePlugin(
           },
         ],
       },
-      updates: {
-        kind: 'supported',
-        releaseSource: {
-          kind: 'none',
-        },
-        update: {
-          kind: 'package-manager',
-        },
-      },
     },
     mcp: {
       kind: 'supported',

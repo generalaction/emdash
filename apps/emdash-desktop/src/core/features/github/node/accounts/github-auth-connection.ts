@@ -8,8 +8,6 @@ import {
 import { type ProviderAccountIdentity } from '@core/primitives/provider-accounts/api';
 import { githubApiBaseUrlForHost } from '../../api/node/services/github-api-base-url';
 
-export const GITHUB_PROVIDER_ID = 'github';
-
 export type GitHubProviderAccount = ProviderAccountIdentity & { providerId: 'github' };
 
 export type GitHubConnectionInput = {
@@ -23,16 +21,12 @@ export type GitHubConnectionResult = {
   status: 'created' | 'updated';
 };
 
-export function normalizeGitHubHost(host: string): string {
-  return normalizeRepositoryHost(host) || 'github.com';
-}
-
 /** Adapt an authenticated GitHub identity to the shared integration connection lifecycle. */
 export async function connectGitHubAccount(
   connections: IntegrationConnections,
   input: GitHubConnectionInput
 ): Promise<GitHubConnectionResult> {
-  const host = normalizeGitHubHost(input.providerAccount.host);
+  const host = normalizeRepositoryHost(input.providerAccount.host);
   const result = await connections.connectVerified(
     'github',
     {

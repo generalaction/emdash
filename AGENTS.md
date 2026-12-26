@@ -192,7 +192,7 @@ from `src/main/gateway/entries/acp.ts` (`src/main/core/acp/` bridges agent statu
 `src/core/features/conversations/browser/acp/` maps updates into `@emdash/chat-ui`.
 
 Main-process adapter domains live under `src/main/core/`: ACP, agent status, app,
-dependencies, file search, files, Git, preview servers, provider accounts, runtime,
+dependencies, file search, Git, preview servers, provider accounts, runtime,
 shared, terminal shell, and utils. Portable domain logic lives in vertical slices
 under `src/core/` and in `packages/core/` (for example PTY services under
 `packages/core/src/services/pty/` and resource monitoring under
@@ -288,7 +288,7 @@ pnpm run test
   Electron/browser primitive cannot fit the Wire path.
 - Access task and Project MobX stores through selectors and task view hooks:
   `getTaskStore`, `asProvisioned`, `taskViewKind`, `getTaskManagerStore`,
-  `getProjectStore`, `asAvailableProject`, `getProjectHostAccess`, `useTaskViewKind`, `useWorkspace`,
+  `getProjectStore`, `asAvailableProject`, `getProjectHostAccess`, `useWorkspace`,
   `useWorkspaceId`, `useDevServers`, `useWorkspaceViewModel`, `useConversations`,
   and `useTerminals`.
 - Never use `asProvisioned(...)!` or `asAvailableProject(...)!`; use explicit null checks.
@@ -340,8 +340,8 @@ pnpm run test
   `src/core/manifests/browser/browser-contributions.ts`; renderer app registries compose host entries.
 - Task tab providers are aggregated through
   `src/core/manifests/browser/task-tab-contributions.ts`.
-- MCP server config handling lives in `src/core/features/mcp/node/` (wire controller and
-  registration utils), canonical types in `src/core/primitives/mcp/api/`, and UI in
+- MCP server config handling lives in `src/core/features/mcp/node/` (wire controller),
+  canonical types in `src/core/primitives/mcp/api/`, and UI in
   `src/core/features/mcp/browser/`.
 - Skills types and validation live in Core primitives; skills UI and service code live in
   `src/core/features/skills/browser/` and `src/core/features/skills/node/`.
@@ -376,8 +376,7 @@ pnpm run test
   established. Legacy schemas and readers stay migration-only; destination markers make imports
   idempotent and retryable.
 - Optional environment variables include `TELEMETRY_ENABLED`, `EMDASH_DB_FILE`,
-  `EMDASH_DISABLE_NATIVE_DB`, `EMDASH_DISABLE_PTY`, `EMDASH_AUTH_SERVER_URL` (development
-  builds only), `CODEX_SANDBOX_MODE`, and `CODEX_APPROVAL_POLICY`.
+  `EMDASH_DISABLE_NATIVE_DB`, and `EMDASH_AUTH_SERVER_URL` (development builds only).
 - Build-time telemetry configuration may use `VITE_POSTHOG_KEY` and `VITE_POSTHOG_HOST`.
 - Runtime feature flags are read through telemetry-backed feature flag helpers.
 - App-internal path aliases are defined in `tsconfig.json` (`@/*`, `@core/*`, `@renderer/*`,

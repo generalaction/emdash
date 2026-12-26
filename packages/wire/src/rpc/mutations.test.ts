@@ -15,11 +15,8 @@ import {
 } from '../api/define';
 import type { WireInstrumentation } from '../api/instrumentation';
 import { serve } from '../api/serve';
-import {
-  memoryTransportPair,
-  reconnectingTransport,
-  type MemoryTransportPair,
-} from '../api/transports';
+import { memoryTransportPair, type MemoryTransportPair } from '../api/transports/memory';
+import { replaceableTransport } from '../api/transports/replaceable';
 import { createLiveModelReplicaCache } from '../live/replica';
 import { expose } from '../state/bridge/expose';
 import { cell, snapshot } from '../state/core';
@@ -90,18 +87,6 @@ describe('live model group mutations', () => {
     await dispose();
   });
 
-  it('settles touched models through the materialized instance', async () => {
-    const { client, key } = setup();
-    const { instance: counter, dispose } = await acquireCounter(client.counter, key);
-    await counter.states.left.ready;
-
-    const invocation = await counter.mutations.bump({ touchRight: true });
-    await invocation.settled;
-    expect(counter.states.left.current()).toEqual({ count: 1 });
-    expect(counter.states.right.current()).toEqual({ count: 11 });
-    await dispose();
-  });
-
   it('dedupes duplicate group mutation ids', async () => {
     const dedupes: unknown[] = [];
     const { client, key, left, calls } = setup({
@@ -145,15 +130,15 @@ describe('live model group mutations', () => {
     const key = { id: 'shared' };
     let currentPair: MemoryTransportPair | undefined;
     const controller = createController(contract, { counter: provider });
-    const transport = reconnectingTransport(
-      async () => {
-        currentPair = memoryTransportPair();
-        serve(currentPair.right, controller);
-        return currentPair.left;
-      },
-      { backoffMs: [0] }
-    );
+    const transport = replaceableTransport();
+    const installPair = () => {
+      currentPair = memoryTransportPair();
+      serve(currentPair.right, controller);
+      transport.install(currentPair.left);
+    };
     const contractClient = client(contract, connect(transport));
+    // Installed in a later task, so the first attach is held until then.
+    setTimeout(installPair, 0);
     const { instance: counter, dispose } = await acquireCounter(contractClient.counter, key);
 
     const invocation = counter.mutations.bump(
@@ -165,6 +150,7 @@ describe('live model group mutations', () => {
     );
     await waitFor(() => handlerCalls === 1 && currentPair !== undefined);
     currentPair?.disconnect();
+    installPair();
     gate.resolve();
 
     await expect(invocation).resolves.toMatchObject({

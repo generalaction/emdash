@@ -7,17 +7,16 @@ import { useAgentInstallationStatus } from '@core/features/agents/api/browser/us
 import { DependencyInstallationStatusCard } from '@core/features/settings/browser/agents-page/DependencyInstallationStatusCard';
 import type { InstallationState } from '@core/features/settings/browser/agents-page/DependencyInstallationStatusCard';
 import {
-  findInstallation,
-  refFromUsed,
+  seedSource,
   toSelection,
 } from '@core/features/settings/browser/agents-page/installation-sources';
 import { InstallationOverrideCard } from '@core/features/settings/browser/agents-page/InstallationOverrideCard';
 import { InstallDependencyCard } from '@core/features/settings/browser/agents-page/InstallDependencyCard';
-import type {
-  AgentPayload,
-  InstallMethod,
-  InstallOption,
-  SelectedSource,
+import {
+  resolveActiveInstallation,
+  type AgentPayload,
+  type InstallOption,
+  type SelectedSource,
 } from '@core/primitives/agents/api';
 
 export type InstallSectionProps = {
@@ -37,26 +36,6 @@ function isOverrideRef(
   ref: SelectedSource
 ): ref is { kind: 'path'; path: string } | { kind: 'cli'; command: string } {
   return ref.kind === 'path' || ref.kind === 'cli';
-}
-
-/**
- * Derives the initial selectedSource for an agent:
- *   1. A non-auto persisted override (user previously chose explicitly) — use it.
- *   2. Agent is uninstalled + a recommended install option exists — pre-select it.
- *   3. Otherwise fall back to auto.
- */
-function seedSource(
-  used: SelectedSource | undefined,
-  status: string,
-  installOptions: InstallOption[]
-): SelectedSource {
-  const liveRef = refFromUsed(used);
-  if (liveRef.kind !== 'auto') return liveRef;
-  if (status !== 'available') {
-    const recommended = installOptions.find((o) => o.recommended);
-    if (recommended) return { kind: 'method', method: recommended.method as InstallMethod };
-  }
-  return { kind: 'auto' };
 }
 
 /**
@@ -139,15 +118,10 @@ const LocalInstallSection = observer(function LocalInstallSection({
   }, [vm.used, vm.status, vm.isInstalling]);
 
   // Persisted override values used as initial inputs for the override card.
-  const initialPath = useMemo(() => {
-    return vm.used?.kind === 'path' ? vm.used.path : '';
-  }, [vm.used]);
+  const initialPath = vm.used?.kind === 'path' ? vm.used.path : '';
+  const initialCli = vm.used?.kind === 'cli' ? vm.used.command : '';
 
-  const initialCli = useMemo(() => {
-    return vm.used?.kind === 'cli' ? vm.used.command : '';
-  }, [vm.used]);
-
-  const selectedInstall = findInstallation(vm.installations, selectedSource);
+  const selectedInstall = resolveActiveInstallation(vm.installations, selectedSource);
 
   const isOverrideEmpty =
     isOverrideRef(selectedSource) &&
@@ -218,8 +192,6 @@ const LocalInstallSection = observer(function LocalInstallSection({
         <InstallDependencyCard
           vm={vm}
           installOptions={effectiveInstallOptions}
-          isInstalling={vm.isInstalling}
-          installingMethod={vm.installingMethod}
           dependencyName={agentPayload?.name ?? agentId}
           compact={compact}
         />

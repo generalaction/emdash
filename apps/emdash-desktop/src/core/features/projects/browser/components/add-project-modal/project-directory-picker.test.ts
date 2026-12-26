@@ -69,7 +69,6 @@ describe('ProjectDirectoryPicker', () => {
     const getProjectsClient = async () =>
       ({ listHostDirectory }) as unknown as ProjectDirectoryPickerClient;
     const props = {
-      strategy: 'ssh' as const,
       connectionId: 'machine-1',
       initialPath: '/home/dev',
       homePath: '/home/dev',
@@ -109,7 +108,7 @@ describe('ProjectDirectoryPicker', () => {
     await act(async () =>
       root.render(
         createElement(ProjectDirectoryPicker, {
-          strategy: 'local',
+          connectionId: 'machine-1',
           homePath: '/home/dev',
           homePending: false,
           homeError: null,
@@ -171,7 +170,7 @@ describe('ProjectDirectoryPicker', () => {
     await act(async () =>
       root.render(
         createElement(ProjectDirectoryPicker, {
-          strategy: 'local',
+          connectionId: 'machine-1',
           initialPath: '/home/dev',
           homePath: '/home/dev',
           homePending: false,

@@ -12,14 +12,8 @@ import type {
 
 export class FakeWorkerProcessSpawner implements WorkerProcessSpawner {
   readonly processes: FakeWorkerProcess[] = [];
-  failNextSpawnWith: unknown;
 
   async spawn(spec: WorkerProcessSpec, _scope: Scope): Promise<WorkerProcess> {
-    if (this.failNextSpawnWith !== undefined) {
-      const error = this.failNextSpawnWith;
-      this.failNextSpawnWith = undefined;
-      throw error;
-    }
     const process = new FakeWorkerProcess(spec);
     this.processes.push(process);
     return process;

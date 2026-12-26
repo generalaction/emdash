@@ -176,7 +176,6 @@ function makeRuntime(): { host: AgentPluginHost; runtime: AgentConfigRuntimeType
   const registry = createPluginRegistry<CLIAgentPluginProvider>();
   registry.register(provider as unknown as CLIAgentPluginProvider);
   const exec: IExecutionContext = {
-    supportsLocalSpawn: true,
     exec: vi.fn(
       async (
         _command: string,

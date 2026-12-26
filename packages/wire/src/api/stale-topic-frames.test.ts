@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import type { Unsubscribe } from '@emdash/shared';
+import { deferred } from '@emdash/shared/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { LiveLogSource } from '../live/log/source';
 import { ReplicaLog } from '../live/replica/log';
@@ -177,17 +178,6 @@ function expectHeldFrame(
   expect(h.pair.serverToClient.queue).toContainEqual(
     expect.objectContaining({ kind, topic, attachId: id })
   );
-}
-
-function deferred<T>(): {
-  promise: Promise<T>;
-  resolve(value: T): void;
-} {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((resolvePromise) => {
-    resolve = resolvePromise;
-  });
-  return { promise, resolve };
 }
 
 describe('stale topic frames', () => {
@@ -778,7 +768,6 @@ describe('topic attachment compatibility', () => {
 });
 
 describe('no regression: detach ordering', () => {
-  // These guard existing detach behaviour, not the stale-frame fix.
   it('preserves B when A is detached before a held attach for B', async () => {
     const h = harness();
     try {

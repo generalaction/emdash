@@ -10,12 +10,13 @@
  * Backspace / Delete at the node boundary deletes the entire atom at once.
  */
 
+import type { MentionKind } from '@emdash/shared/markdown';
 import { cx } from '@styles/utilities/cx';
 import { NodeViewWrapper, type NodeViewProps } from '@tiptap/react';
 import { AtSign, Braces, CircleDot, File, X } from 'lucide-react';
 import React from 'react';
 import { basename, fileIconClass } from './mention-pill-helpers';
-import type { MentionKind, RenderMentionIcon } from './types';
+import type { RenderMentionIcon } from './types';
 import * as styles from './mention-pill.css';
 
 // ── Kind → fallback lucide icon ───────────────────────────────────────────────
@@ -90,7 +91,6 @@ export function MentionPill({
             <X style={{ width: '0.625rem', height: '0.625rem' }} />
           </button>
         </span>
-        {/* Display name */}
         <span className={styles.pillName}>{name}</span>
       </span>
     </NodeViewWrapper>

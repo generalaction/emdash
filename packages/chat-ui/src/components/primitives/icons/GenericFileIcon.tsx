@@ -2,7 +2,6 @@ import { genericFileIcon } from '../icons.css';
 
 /**
  * Fallback generic-file icon for when no file-type-specific icon is available.
- * Renders at 14x14 with muted color and no flex shrink.
  */
 export function GenericFileIcon() {
   return (

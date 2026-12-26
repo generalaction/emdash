@@ -6,8 +6,8 @@ const PaneLayoutContext = createContext<PaneLayoutStore | null>(null);
 /**
  * Provides the PaneLayoutStore to descendants.
  *
- * Rendered by task-main-column.tsx around SplitPaneLayout so that generic
- * tab chrome (e.g. tab-drag-preview.tsx) can access the layout store without
+ * Rendered by `TabLayoutProvider` (tab-view-factory.tsx) so that generic tab
+ * chrome (e.g. tab-drag-preview.tsx) can access the layout store without
  * importing from a domain feature.
  */
 export function PaneLayoutProvider({

@@ -12,10 +12,9 @@ import { reconcileSweepTriggers } from '@core/services/reconcile-sweep/node/reco
 /**
  * User-initiated conversation deletion (ADR 0006): against a reachable host the
  * removal verb runs in the foreground — kill any live session, delete the host index
- * row — and the mirror row untracks immediately (today's UX). Against an unreachable
- * host the deletion no longer queues anywhere: the mirror row is marked with a durable
- * deletion tombstone and stays visible as the pending state; the reconcile sweep
- * executes the same verb once the host is reachable.
+ * row — and the mirror row untracks immediately. Against an unreachable host the mirror
+ * row is marked with a durable deletion tombstone and stays visible as the pending
+ * state; the reconcile sweep executes the same verb once the host is reachable.
  */
 export async function removeConversationOrTombstone(
   db: AppDb,

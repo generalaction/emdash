@@ -10,8 +10,7 @@ A feature slice's `api/` directory is its contract with other slices, nothing mo
 - Cross-slice UI flows through the contributions registries (`contributions/browser.ts`,
   aggregated by `src/core/manifests/browser/browser-contributions.ts`), never through `api/`
 - React components never live under `api/`; they belong in `browser/`
-  (enforced by the `emdash/no-tsx-in-api` lint rule; the shrink-only allowlist at repo-root
-  `tooling/oxlint/allowlists/api-surfaces.json` is empty and must stay that way)
+  (enforced by the `emdash/no-tsx-in-api` lint rule, without exceptions)
 
 ## Modal System
 
@@ -47,7 +46,6 @@ if (outcome.success) {
 - Keep the catalog import type-only outside runtime resolution points
 - Use standalone `openModal` outside React and `useOpenModal` inside components
 - Use `useCloseGuard` during critical operations that must block passive dismissal
-- `useModalController` exposes `hasActiveCloseGuard` when modal UI must reflect guard state
 - Use `outcome.error.reason` when a chained flow must distinguish explicit back/cancel actions from
   passive or navigation dismissal
 
@@ -84,8 +82,7 @@ Views use a contributions + catalog + parameterized navigation pattern.
 
 ## Workbench Layout State
 
-Workbench layout follows a strict ownership model (see
-`.scratch/workbench-state-architecture/spec.md` history for rationale):
+Workbench layout follows a strict ownership model:
 
 - **Chrome state lives in command stores, one per subject.** Task chrome
   (`sidebarCollapsed`, `sidebarTab`, `terminalDrawerOpen`) and workspace chrome
@@ -124,8 +121,7 @@ The PTY frontend is owned by the terminals slice:
 - `browser/pty/pty-pool-provider.tsx` — `TerminalPoolProvider` managing reusable xterm.js
   instances
 - `contributions/browser/pty/pty-pane.tsx` — terminal pane component
-- `browser/pty/pty-input-buffer.ts`, `browser/pty/pty-keybindings.ts`,
-  `browser/pty/pty-clipboard.ts` — input handling
+- `browser/pty/pty-keybindings.ts`, `browser/pty/pty-clipboard.ts` — input handling
 
 **Rules:**
 - Historical output comes from the main-process ring buffer; do not add renderer-side buffering
@@ -180,8 +176,7 @@ For state that must survive React unmounts or be shared across unrelated compone
   `src/core/manifests/browser/app-scoped-stores.ts`; access them through per-slice typed
   selectors (for example `getNavigation()` from
   `src/core/primitives/navigation/browser/navigation-selectors.ts`)
-- **`useSyncExternalStore`-compatible stores** — e.g., the memento hooks in
-  `src/core/primitives/mementos/react/` and the layout-storage facade in
+- **`useSyncExternalStore`-compatible stores** — e.g., the layout-storage facade in
   `src/core/primitives/mementos/browser/`
 - **MobX task and project stores** — slice-owned; access them through selectors
   (`src/core/features/tasks/api/browser/task-state/task-selectors.ts`,

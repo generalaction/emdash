@@ -46,9 +46,3 @@ export const tuiSessionStartInputSchema = z.object({
 export const tuiSessionStartResultSchema = z.object({
   outcome: z.enum(['started', 'attached']),
 });
-
-export type SessionStartError = z.infer<typeof sessionStartErrorSchema>;
-export type AcpSessionStartInput = z.infer<typeof acpSessionStartInputSchema>;
-export type AcpSessionStartResult = z.infer<typeof acpSessionStartResultSchema>;
-export type TuiSessionStartInput = z.infer<typeof tuiSessionStartInputSchema>;
-export type TuiSessionStartResult = z.infer<typeof tuiSessionStartResultSchema>;

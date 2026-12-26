@@ -1,5 +1,5 @@
 import os from 'node:os';
-import { nativePathIdentityKey } from '#primitives/path/api';
+import { pathIdentityKey } from '#primitives/path/api';
 import { ExecError } from '#services/exec/api';
 
 /**
@@ -16,7 +16,7 @@ const TIER_INDEX: Record<GitWorkTier, number> = {
   probe: 3,
 };
 
-/** Tiers that receive headroom and hold their repository's idle gate. */
+/** Last tier whose work counts toward its repository's idle gate. */
 const LAST_HIGH_TIER = TIER_INDEX.background;
 
 export type GitScheduleOptions = {
@@ -101,10 +101,7 @@ export class GitSchedule {
     const key = pathIdentityKey(repository);
     if ((this.repoWork.get(key) ?? 0) === 0) return Promise.resolve();
     return new Promise((resolve) => {
-      let settled = false;
       const finish = () => {
-        if (settled) return;
-        settled = true;
         clearTimeout(timer);
         resolve();
       };
@@ -190,14 +187,6 @@ export class WorktreeWriteLocks {
   /** Resolves once no writer holds the worktree; immediate when unlocked. */
   whenUnlocked(key: string): Promise<void> {
     return this.writers.get(pathIdentityKey(key)) ?? Promise.resolve();
-  }
-}
-
-function pathIdentityKey(path: string): string {
-  try {
-    return nativePathIdentityKey(path);
-  } catch {
-    return `raw:${path}`;
   }
 }
 

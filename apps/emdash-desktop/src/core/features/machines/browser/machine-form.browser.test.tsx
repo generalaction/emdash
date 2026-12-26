@@ -1,3 +1,4 @@
+import { deferred } from '@emdash/shared/testing';
 import { Dialog } from '@emdash/ui/react/primitives';
 import '@emdash/ui/style.css';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -60,7 +61,7 @@ async function render(initialConfig?: SshConfig) {
       <QueryClientProvider client={queryClient}>
         <Dialog.Root open>
           <Dialog.Content>
-            <AddMachineModal initialConfig={initialConfig} dismissControl="close" />
+            <AddMachineModal initialConfig={initialConfig} />
           </Dialog.Content>
         </Dialog.Root>
       </QueryClientProvider>
@@ -132,17 +133,11 @@ it('offers aliases on click, resolves only on Resolve, and saves an inherited ke
     )
     .toBeVisible();
   await page.getByRole('combobox', { name: 'Host', exact: true }).click();
-  await expect
-    .element(page.getByText('Hosts from SSH config', { exact: true }))
-    .not.toBeInTheDocument();
   await expect.element(page.getByRole('separator')).not.toBeInTheDocument();
   await page.getByRole('option', { name: /work-dev/ }).click();
   expect(store.getSshConfigHost).not.toHaveBeenCalled();
   await page.getByText('Resolve', { exact: true }).click();
   await expect.element(page.getByText('Username', { exact: true })).toBeVisible();
-  await expect
-    .element(page.getByText('From SSH config: work-dev', { exact: true }))
-    .not.toBeInTheDocument();
   await expect
     .element(page.getByRole('textbox', { name: 'Private key', exact: true }))
     .toBeEnabled();
@@ -156,13 +151,8 @@ it('offers aliases on click, resolves only on Resolve, and saves an inherited ke
 });
 
 it('explains that an unmatched hostname can still be resolved and waits for the explicit action', async () => {
-  let completeLookup!: (value: SshConfigHost) => void;
-  store.getSshConfigHost.mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        completeLookup = resolve;
-      })
-  );
+  const lookup = deferred<SshConfigHost>();
+  store.getSshConfigHost.mockImplementation(() => lookup.promise);
   await render();
   await page.getByRole('combobox', { name: 'Host', exact: true }).fill('new.example.com');
   await expect
@@ -175,7 +165,7 @@ it('explains that an unmatched hostname can still be resolved and waits for the 
   await expect
     .element(page.getByRole('button', { name: 'Resolving…', exact: true }))
     .toBeDisabled();
-  completeLookup({ ...resolvedHost, host: 'new.example.com' });
+  lookup.resolve({ ...resolvedHost, host: 'new.example.com' });
   await expect.element(page.getByText('Username', { exact: true })).toBeVisible();
   await expect.element(page.getByRole('button', { name: 'Add host', exact: true })).toBeVisible();
 });
@@ -233,8 +223,6 @@ it('shows resolved settings in the shared form with editable credentials and inh
     expect(copy).toHaveBeenLastCalledWith('ssh bastion -W %h:%p');
     await userEvent.keyboard('{Enter}');
     expect(copy).toHaveBeenCalledTimes(3);
-    await page.getByRole('button', { name: 'Copy proxy command', exact: true }).click();
-    expect(copy).toHaveBeenCalledWith('ssh bastion -W %h:%p');
     await expect
       .element(page.getByText('Proxy command copied to clipboard.', { exact: true }))
       .toBeInTheDocument();
@@ -255,13 +243,6 @@ it('shows resolved settings in the shared form with editable credentials and inh
       proxyJump: undefined,
     })
   );
-  await expect
-    .element(page.getByRole('button', { name: 'Change', exact: true }))
-    .not.toBeInTheDocument();
-  await expect.element(page.getByText('From SSH config', { exact: true })).not.toBeInTheDocument();
-  await expect
-    .element(page.getByText(/These settings follow your SSH config/))
-    .not.toBeInTheDocument();
 });
 
 it('keeps manual credentials together with a visible passphrase and concise agent guidance', async () => {
@@ -402,18 +383,15 @@ it('keeps a saved manual draft and its validation errors out of SSH config', asy
 });
 
 it('does not show a previous tab’s late connection test result', async () => {
-  let completeTest!: (value: { success: boolean }) => void;
-  const pendingTest = new Promise<{ success: boolean }>((resolve) => {
-    completeTest = resolve;
-  });
-  store.testConnection.mockImplementationOnce(() => pendingTest);
+  const pendingTest = deferred<{ success: boolean }>();
+  store.testConnection.mockImplementationOnce(() => pendingTest.promise);
   await render();
   await resolveTarget();
   await page.getByRole('button', { name: 'Test Connection', exact: true }).click();
   await expect.poll(() => store.testConnection.mock.calls.length).toBe(1);
   await page.getByRole('button', { name: 'Manual', exact: true }).click();
-  completeTest({ success: true });
-  await pendingTest;
+  pendingTest.resolve({ success: true });
+  await pendingTest.promise;
   await page.getByRole('textbox', { name: 'Host', exact: true }).fill('manual.internal');
   await expect.element(page.getByText('Connected', { exact: true })).not.toBeInTheDocument();
   await page.getByRole('button', { name: 'SSH config', exact: true }).click();
@@ -447,19 +425,14 @@ it('does not carry a key override or an automatic name into a new modal', async 
 });
 
 it('ignores a late lookup after switching to manual entry', async () => {
-  let completeLookup!: (value: SshConfigHost) => void;
-  store.getSshConfigHost.mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        completeLookup = resolve;
-      })
-  );
+  const lookup = deferred<SshConfigHost>();
+  store.getSshConfigHost.mockImplementation(() => lookup.promise);
   await render();
   await page.getByRole('combobox', { name: 'Host', exact: true }).fill('slow.internal');
   await page.getByText('Resolve', { exact: true }).click();
   await expect.poll(() => store.getSshConfigHost.mock.calls.length).toBe(1);
   await page.getByRole('button', { name: 'Manual', exact: true }).click();
-  completeLookup({ ...resolvedHost, host: 'slow.internal' });
+  lookup.resolve({ ...resolvedHost, host: 'slow.internal' });
   await expect.element(page.getByRole('textbox', { name: 'Host', exact: true })).toHaveValue('');
   await page.getByRole('textbox', { name: 'Host', exact: true }).fill('manual.internal');
   await page.getByRole('textbox', { name: 'Username', exact: true }).fill('manual-user');

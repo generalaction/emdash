@@ -72,8 +72,7 @@ export function useQueryListSource<TData, T>(
   });
 
   // Before paint (not in an effect) so data arriving between renders never
-  // flashes the empty state — same fix as the hand-rolled bridges this
-  // replaces.
+  // flashes the empty state.
   useLayoutEffect(() => {
     const current = box.get();
     if (

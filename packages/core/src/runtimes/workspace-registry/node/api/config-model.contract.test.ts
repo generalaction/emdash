@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,11 +23,8 @@ import {
 import { WorkspaceRegistryRuntime } from '#runtimes/workspace-registry/node/runtime';
 import { approveCurrentTeamConfig } from '#runtimes/workspace-registry/node/team-config-test-support';
 import { LocalAttachmentStore } from '#services/attachments/node/local-attachment-store';
+import { eventually, git, makeRepo, readRecords, TEST_USER_ENV } from '../registry-test-support';
 import { createWorkspaceRegistryController } from './controller';
-
-const TEST_USER_ENV = Object.fromEntries(
-  Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)
-);
 
 // Contract-seam tests for the `.emdash.json` config live model (spec:
 // workspace-lifecycle-v2). The model is internal — behavior is asserted through the
@@ -37,44 +33,6 @@ const TEST_USER_ENV = Object.fromEntries(
 // verb), a settled scan picks the edit up, worktrees diverge from their repository,
 // an unparseable file degrades to the empty default plus a notice, and the wire
 // record carries a config summary that vanishes with the workspace.
-
-async function eventually(assertion: () => Promise<void>, timeoutMs = 10_000): Promise<void> {
-  const started = Date.now();
-  for (;;) {
-    try {
-      await assertion();
-      return;
-    } catch (error) {
-      if (Date.now() - started > timeoutMs) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-  }
-}
-
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: 'Test',
-      GIT_AUTHOR_EMAIL: 'test@example.com',
-      GIT_COMMITTER_NAME: 'Test',
-      GIT_COMMITTER_EMAIL: 'test@example.com',
-      GIT_TERMINAL_PROMPT: '0',
-    },
-  }).trim();
-}
-
-async function makeRepo(root: string, name: string): Promise<string> {
-  const repoPath = path.join(root, name);
-  await fs.mkdir(repoPath, { recursive: true });
-  git(repoPath, 'init', '--initial-branch=main');
-  await fs.writeFile(path.join(repoPath, 'README.md'), `# ${name}\n`);
-  git(repoPath, 'add', '.');
-  git(repoPath, 'commit', '-m', 'initial');
-  return repoPath;
-}
 
 describe('workspace registry config live model', () => {
   let root: string;
@@ -111,17 +69,6 @@ describe('workspace registry config live model', () => {
     handle.close();
     await fs.rm(root, { recursive: true, force: true });
   });
-
-  async function listRecords() {
-    const records = remote(workspaceRegistryContract.records, wire.client.records);
-    const model = records(undefined);
-    try {
-      await model.states.list.refresh();
-      return snapshot(model.states.list).value ?? {};
-    } finally {
-      await records.dispose();
-    }
-  }
 
   async function writeConfig(dir: string, config: unknown): Promise<void> {
     await fs.writeFile(
@@ -184,7 +131,7 @@ describe('workspace registry config live model', () => {
       success: true,
       data: { resolved: { setup: { value: 'boot setup', from: 'team' } } },
     });
-    expect((await listRecords())['ws-booted']).toMatchObject({
+    expect((await readRecords(wire.client))['ws-booted']).toMatchObject({
       observedStatus: 'present',
       config: { scripts: { setup: true }, parseError: false },
     });
@@ -201,7 +148,7 @@ describe('workspace registry config live model', () => {
     // Disk edit with no scan in between: the verb must serve the model's state.
     // (Also proves no config read happens inside the activation verb.)
     await eventually(async () => {
-      expect((await listRecords())['ws-plain']?.config?.scripts.prepare).toBe(false);
+      expect((await readRecords(wire.client))['ws-plain']?.config?.scripts.prepare).toBe(false);
     });
     await writeConfig(workspacePath, { scripts: { prepare: 'echo ran >> which-config' } });
     expect((await wire.client.activateWorkspace({ workspaceId: 'ws-plain' })).success).toBe(true);
@@ -366,7 +313,7 @@ describe('workspace registry config live model', () => {
     ).toBe(true);
 
     await eventually(async () => {
-      const record = (await listRecords())['ws-broken'];
+      const record = (await readRecords(wire.client))['ws-broken'];
       expect(record?.config).toMatchObject({ parseError: true, preservePatterns: [] });
       expect(record?.runtime?.notices).toEqual([
         expect.objectContaining({ kind: 'config-invalid' }),
@@ -375,12 +322,12 @@ describe('workspace registry config live model', () => {
 
     // Empty default config: activation succeeds with no script steps.
     expect((await wire.client.activateWorkspace({ workspaceId: 'ws-broken' })).success).toBe(true);
-    expect((await listRecords())['ws-broken']?.runtime?.lifecycle ?? null).toBeNull();
+    expect((await readRecords(wire.client))['ws-broken']?.runtime?.lifecycle ?? null).toBeNull();
 
     // Fixing the file clears the notice on the next scan.
     await writeConfig(workspacePath, {});
     expect((await wire.client.refresh({ workspaceId: 'ws-broken' })).success).toBe(true);
-    const fixed = (await listRecords())['ws-broken'];
+    const fixed = (await readRecords(wire.client))['ws-broken'];
     expect(fixed?.config?.parseError).toBe(false);
     expect(fixed?.runtime?.notices ?? []).toEqual([]);
   });
@@ -405,7 +352,7 @@ describe('workspace registry config live model', () => {
       success: true,
       data: { resolved: { run: { value: 'first', from: 'team' } } },
     });
-    expect((await listRecords())['ws-transient']?.runtime?.notices).toEqual([
+    expect((await readRecords(wire.client))['ws-transient']?.runtime?.notices).toEqual([
       expect.objectContaining({ kind: 'config-unreadable' }),
     ]);
 
@@ -417,7 +364,7 @@ describe('workspace registry config live model', () => {
 
     const recovered = await approveCurrentTeamConfig(wire.client, 'ws-transient');
     expect(recovered.resolved.run).toEqual({ value: 'second', from: 'team' });
-    expect((await listRecords())['ws-transient']?.runtime?.notices ?? []).toEqual([]);
+    expect((await readRecords(wire.client))['ws-transient']?.runtime?.notices ?? []).toEqual([]);
   });
 
   it('the wire record carries the config summary and drops it when the workspace vanishes', async () => {
@@ -433,7 +380,7 @@ describe('workspace registry config live model', () => {
     ).toBe(true);
 
     await eventually(async () => {
-      expect((await listRecords())['ws-summarized']?.config).toEqual({
+      expect((await readRecords(wire.client))['ws-summarized']?.config).toEqual({
         scripts: { prepare: false, setup: true, run: true, teardown: false },
         preservePatterns: ['.env'],
         parseError: false,
@@ -442,7 +389,7 @@ describe('workspace registry config live model', () => {
 
     await fs.rm(workspacePath, { recursive: true, force: true });
     expect((await wire.client.refresh({ workspaceId: 'ws-summarized' })).success).toBe(true);
-    const vanished = (await listRecords())['ws-summarized'];
+    const vanished = (await readRecords(wire.client))['ws-summarized'];
     expect(vanished?.observedStatus).toBe('missing');
     expect(vanished?.config ?? null).toBeNull();
   });

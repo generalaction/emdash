@@ -1,5 +1,5 @@
 import { ScriptStatus, type ScriptStatusKind } from '@emdash/ui/react/components';
-import { Popover, Spinner, toast } from '@emdash/ui/react/primitives';
+import { Popover, RelativeTime, Spinner, toast } from '@emdash/ui/react/primitives';
 import { Activity, RotateCcw } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
@@ -25,10 +25,10 @@ import { LIFECYCLE_STEP_TITLES } from '@core/primitives/workspaces/api';
 
 /**
  * The workspace lifecycle timeline (spec: workspace-lifecycle-v2, Activity badge):
- * one titlebar badge replacing the background pill and the script pill. Spinner
- * while any step runs, error emphasis when one failed, a quiet badge once
- * everything settled — the popover lists every recorded step with the shared
- * script-status icon, derived copy, and relative dates.
+ * one titlebar badge. Spinner while any step runs, error emphasis when one
+ * failed, a quiet badge once everything settled — the popover lists every
+ * recorded step with the shared script-status icon, derived copy, and relative
+ * dates.
  */
 
 type ScriptStepId = 'prepare' | 'setup' | 'run' | 'teardown';
@@ -96,15 +96,6 @@ function stepTimestamp(step: WorkspaceLifecycleStepInfo): number | null {
   return step.id === 'run' ? step.startedAt : step.finishedAt;
 }
 
-function relativeLabel(timestamp: number, now: number): string {
-  const minutes = Math.floor(Math.max(0, now - timestamp) / 60_000);
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.floor(hours / 24)}d ago`;
-}
-
 export type ActivityBadgeViewProps = {
   steps: WorkspaceLifecycleStepInfo[];
   onOpenScript: (script: ScriptStepId) => void;
@@ -113,8 +104,6 @@ export type ActivityBadgeViewProps = {
   /** Starts a fresh manual run with provenance 'retry' — the drawer's play button's mechanism. */
   onRetryScript: (script: ScriptStepId) => void;
   retryingScript?: ScriptStepId | null;
-  /** Test seam: relative labels are pure given a fixed now. */
-  now?: number;
 };
 
 export function ActivityBadgeView({
@@ -124,7 +113,6 @@ export function ActivityBadgeView({
   isRetryingPush = false,
   onRetryScript,
   retryingScript = null,
-  now = Date.now(),
 }: ActivityBadgeViewProps) {
   // fetch-refs is durable but advisory — never displayed. Skipped steps are hidden, except
   // scripts that say why they did not run.
@@ -167,9 +155,12 @@ export function ActivityBadgeView({
                     {LIFECYCLE_STEP_TITLES[step.id]}
                   </span>
                   {timestamp !== null && (
-                    <span className="shrink-0 text-[11px] text-foreground-passive">
-                      {relativeLabel(timestamp, now)}
-                    </span>
+                    <RelativeTime
+                      value={timestamp}
+                      compact
+                      ago
+                      className="shrink-0 text-[11px] text-foreground-passive"
+                    />
                   )}
                 </span>
                 <span className="w-full truncate text-left text-[11px] text-foreground-muted">
@@ -256,12 +247,10 @@ export const ActivityBadge = observer(function ActivityBadge({
   const steps = taskStore?.workspaceLifecycle;
   if (!taskStore || !steps) return null;
 
-  // The same drawer-activation path the script pill used: focus the script's
-  // output tab, then open the bottom terminal drawer.
   const openScript = (script: ScriptStepId) => {
     const scripts = workspace.get(lifecycleScriptsStoreToken);
     const tabId = createLifecycleScriptTerminalId(script);
-    scripts?.setActiveTab(tabId);
+    scripts.setActiveTab(tabId);
     taskView.setTerminalDrawerActiveItem({ kind: 'script', id: tabId });
     taskView.chrome.commands.openTerminalDrawer();
   };

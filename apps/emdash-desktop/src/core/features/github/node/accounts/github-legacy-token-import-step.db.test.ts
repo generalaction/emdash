@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GitHubTokenSource, GitHubUser } from '@core/primitives/github/api';
 import { LegacyAccountImports } from '@core/services/provider-accounts/node/migrations/legacy-account-imports';
 import { LegacyGitHubTokenMigrationStore } from '../services/legacy-github-token-migration-store';
-import { GITHUB_PROVIDER_ID, connectGitHubAccount } from './github-auth-connection';
+import { connectGitHubAccount } from './github-auth-connection';
 import { GitHubLegacyTokenImportStep } from './github-legacy-token-import-step';
 
 const FLAG_KEY = 'github-legacy-token-import:completedAt';
@@ -140,12 +140,10 @@ describe('GitHubLegacyTokenImportStep', () => {
     const result = await step.run();
 
     expect(result).toBe('complete');
-    await expect(fixture.registry.resolveSecret(GITHUB_PROVIDER_ID, 'github.com:42')).resolves.toBe(
+    await expect(fixture.registry.resolveSecret('github', 'github.com:42')).resolves.toBe(
       JSON.stringify({ accessToken: 'gho_monalisa', apiBaseUrl: 'https://api.github.com' })
     );
-    await expect(fixture.registry.getDefaultAccountId(GITHUB_PROVIDER_ID)).resolves.toBe(
-      'github.com:42'
-    );
+    await expect(fixture.registry.getDefaultAccountId('github')).resolves.toBe('github.com:42');
     expect(legacyConnection.clearStoredToken).toHaveBeenCalled();
     expect(storedFlag()).toBeDefined();
   });
@@ -163,7 +161,7 @@ describe('GitHubLegacyTokenImportStep', () => {
 
     await expect(step.run()).resolves.toBe('complete');
     expect(identityClient.getAuthenticatedUser).not.toHaveBeenCalled();
-    await expect(fixture.registry.listAccounts(GITHUB_PROVIDER_ID)).resolves.toEqual([]);
+    await expect(fixture.registry.listAccounts('github')).resolves.toEqual([]);
     expect(storedFlag()).toBeDefined();
 
     await expect(step.run()).resolves.toBe('complete');
@@ -174,7 +172,7 @@ describe('GitHubLegacyTokenImportStep', () => {
 
     await expect(step.run()).resolves.toBe('retry');
     expect(legacyConnection.clearStoredToken).not.toHaveBeenCalled();
-    await expect(fixture.registry.listAccounts(GITHUB_PROVIDER_ID)).resolves.toEqual([]);
+    await expect(fixture.registry.listAccounts('github')).resolves.toEqual([]);
     expect(storedFlag()).toBeUndefined();
 
     identityClient.user = {
@@ -202,9 +200,7 @@ describe('GitHubLegacyTokenImportStep', () => {
     });
 
     await expect(step.run()).resolves.toBe('complete');
-    await expect(fixture.registry.getDefaultAccountId(GITHUB_PROVIDER_ID)).resolves.toBe(
-      existing.accountId
-    );
+    await expect(fixture.registry.getDefaultAccountId('github')).resolves.toBe(existing.accountId);
   });
 
   it('uses CLI as the credential source when the legacy token came from GitHub CLI', async () => {

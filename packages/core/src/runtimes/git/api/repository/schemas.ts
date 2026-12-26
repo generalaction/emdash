@@ -5,8 +5,7 @@ import { repositorySelectorSchema } from '#runtimes/git/api/selectors';
 
 /**
  * Repository subdomain schemas: the input shapes for repository-scoped jobs
- * (fetch / fetch-PR). The worktree descriptor (`checkoutInfoSchema`)
- * is cross-cutting and lives in `../api/schemas`.
+ * (fetch / fetch-PR).
  */
 
 export const fetchPrForReviewOptionsSchema = z.object({

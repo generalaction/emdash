@@ -2,8 +2,6 @@ import { type Terminal } from '@xterm/xterm';
 import { reaction } from 'mobx';
 import { useCallback, useEffect, useRef } from 'react';
 import type { FrontendPty, SessionTheme } from '@core/features/terminals/api/browser/pty/pty';
-import { TERMINAL_PADDING_PX } from '@core/features/terminals/api/browser/pty/pty';
-import { measureDimensions } from '@core/features/terminals/api/browser/pty/pty-dimensions';
 import { isTerminalGeneratedInput } from '@core/features/terminals/api/browser/pty/pty-session';
 import { buildTerminalFontFamily } from '@core/features/terminals/api/browser/pty/terminal-font';
 import { getCellMetrics } from '@core/features/terminals/api/browser/pty/xterm-cell-metrics';
@@ -13,7 +11,6 @@ import { log } from '@core/primitives/logging/browser/logger';
 import { TERMINAL_FONT_SIZE_DEFAULT } from '@core/primitives/terminals/api';
 import type { AppSettings } from '@core/services/settings/api';
 import { getAppSettingsClient } from '@core/services/settings/api/client';
-import { isRealTaskInput, SubmittedInputBuffer } from './pty-input-buffer';
 import {
   CTRL_J_ASCII,
   CTRL_U_ASCII,
@@ -37,10 +34,11 @@ function getRecentSelection(selection: { text: string; capturedAt: number } | nu
   return selection.text;
 }
 
-function createContextMenuRequestId(): string {
-  return typeof crypto.randomUUID === 'function'
-    ? crypto.randomUUID()
-    : `${Date.now()}-${Math.random()}`;
+/** Keeps a shortcut the terminal handled away from xterm and the app. */
+function cancelKeyEvent(event: KeyboardEvent): void {
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  event.stopPropagation();
 }
 
 export interface UsePtyOptions {
@@ -53,16 +51,12 @@ export interface UsePtyOptions {
   inputContext?: 'shell' | 'agent';
   mapShiftEnterToCtrlJ?: boolean;
   readOnly?: boolean;
-  onActivity?: () => void;
-  onFirstMessage?: (message: string) => void;
-  onEnterPress?: (message: string) => void;
   onInterruptPress?: () => void;
   onPasteFromClipboard?: PasteFromClipboardHandler;
 }
 
 export interface UseTerminalReturn {
   focus: () => void;
-  setTheme: (theme: SessionTheme) => void;
   sendInput: (data: string, options?: { track?: boolean }) => void;
 }
 
@@ -75,15 +69,10 @@ export type PasteFromClipboardHandler = (helpers: {
  * React hook that manages a full xterm.js terminal instance attached to
  * `containerRef`, wired to a PTY session via the deterministic `sessionId`.
  *
- * Each session owns a persistent FrontendPty (terminal + Canvas2D renderer)
+ * Each session owns a persistent FrontendPty (its xterm terminal)
  * for its full lifetime.  On unmount the terminal's ownedContainer is
  * reparented to the off-screen xterm host rather than disposed, so scrollback
  * is preserved across tab switches.
- *
- * For sessions pre-registered via PtySessionProvider the mount is effectively
- * synchronous (no await needed).  Standalone sessions (not pre-registered)
- * are auto-registered inside an async IIFE, awaiting the historical buffer
- * fetch before mounting.
  *
  * When inside a PaneSizingContextProvider the terminal is pre-resized to the pane's
  * current dimensions BEFORE being appended to the visible DOM, eliminating
@@ -100,20 +89,11 @@ export function usePty(
     inputContext = 'shell',
     mapShiftEnterToCtrlJ,
     readOnly = false,
-    onActivity,
-    onFirstMessage,
-    onEnterPress,
     onInterruptPress,
     onPasteFromClipboard,
   } = options;
 
   // Stable refs for callbacks so the effect doesn't re-run on every render.
-  const onActivityRef = useRef(onActivity);
-  onActivityRef.current = onActivity;
-  const onFirstMessageRef = useRef(onFirstMessage);
-  onFirstMessageRef.current = onFirstMessage;
-  const onEnterPressRef = useRef(onEnterPress);
-  onEnterPressRef.current = onEnterPress;
   const onInterruptPressRef = useRef(onInterruptPress);
   onInterruptPressRef.current = onInterruptPress;
   const onPasteFromClipboardRef = useRef(onPasteFromClipboard);
@@ -138,13 +118,6 @@ export function usePty(
 
   // Core xterm.js reference, kept alive across renders.
   const termRef = useRef<Terminal | null>(null);
-
-  // First-message capture state.
-  const firstMessageSentRef = useRef(false);
-  const inputBufferRef = useRef('');
-
-  // Tracks submitted user input while filtering terminal control traffic.
-  const submittedInputBufferRef = useRef(new SubmittedInputBuffer());
 
   // Auto-copy on selection
   const autoCopyOnSelectionRef = useRef(false);
@@ -184,10 +157,6 @@ export function usePty(
           return;
         }
 
-        // Calibrate the controller with exact cell metrics.
-        // The controller recomputes cols/rows, updates controllerDims, and
-        // broadcasts runtime resize calls to all sessions. The MobX reaction below
-        // applies term.resize() when controllerDims changes.
         pane.calibrateCell(cell.width, cell.height);
       } catch (e) {
         log.warn('useTerminal: measureAndResize failed', { sessionId, error: e });
@@ -200,20 +169,6 @@ export function usePty(
   // the latest version without creating a circular useCallback dependency.
   const measureAndResizeRef = useRef(measureAndResize);
   measureAndResizeRef.current = measureAndResize;
-
-  const applyTheme = useCallback(
-    (t?: SessionTheme) => {
-      pty.setTheme(t);
-    },
-    [pty]
-  );
-
-  const setTheme = useCallback(
-    (t: SessionTheme) => {
-      applyTheme(t);
-    },
-    [applyTheme]
-  );
 
   const focus = useCallback(() => {
     // Don't steal focus from an open modal — unless this terminal is rendered
@@ -238,15 +193,6 @@ export function usePty(
           pty.reportDroppedInput(data);
         }
         return;
-      }
-      const shouldTrack = options?.track ?? true;
-      if (shouldTrack) {
-        const submittedMessages = submittedInputBufferRef.current.feed(data);
-        for (const message of submittedMessages) {
-          if (isRealTaskInput(message)) {
-            onEnterPressRef.current?.(message);
-          }
-        }
       }
       pty.sendInput(data);
     },
@@ -292,33 +238,9 @@ export function usePty(
     const container = containerRef.current;
     if (!container) return;
 
-    // ── Compute targetDims synchronously ─────────────────────────────────────
-    // Reads the previous session's terminal cell metrics before overwriting
-    // termRef. PaneSizingContext dimensions are also sampled here so the
-    // pre-resize happens against the live pane dimensions.
-    const pane = paneSizingRef.current;
-    const prevCell = termRef.current ? getCellMetrics(termRef.current) : null;
-    let targetDims: { cols: number; rows: number } | undefined;
-
-    // Pane path: prefer the controller's current dims (already correct for the
-    // pane size); fall back to a fresh pixel measurement if the controller
-    // hasn't computed yet (e.g. very first mount before any calibration).
-    if (pane) {
-      targetDims = pane.getCurrentDimensions() ?? undefined;
-      if (!targetDims && pane.containerRef.current && prevCell) {
-        // Mirror the controller's padding exactly so the pre-mount dims match
-        // what the controller will compute on first calibration.
-        const measured = measureDimensions(
-          pane.containerRef.current,
-          prevCell.width,
-          prevCell.height,
-          0,
-          TERMINAL_PADDING_PX,
-          { bottom: pane.bottomPadding }
-        );
-        if (measured) targetDims = measured;
-      }
-    }
+    // The controller's dims, once a terminal has calibrated this pane, so the
+    // terminal is resized before it is shown.
+    const targetDims = paneSizingRef.current?.getCurrentDimensions() ?? undefined;
 
     // ── Mount ─────────────────────────────────────────────────────────────────
     // pty is pre-connected by PtySession before TerminalPane renders, so no
@@ -341,7 +263,6 @@ export function usePty(
       // resized while this session was off-screen.
       // Pane path: calibrate the controller cell metrics so it recomputes
       //   cols/rows and applies term.resize() via the controllerDims reaction.
-      // Standalone path: measure locally and queue PTY resize.
       measureAndResize();
 
       // ── Load settings ──────────────────────────────────────────────────────
@@ -370,11 +291,7 @@ export function usePty(
       // ── DECRQM xterm.js 6.0 bug workaround ────────────────────────────────
       const terminal = frontendPty.terminal;
       try {
-        const parser = (
-          terminal as unknown as {
-            parser?: { registerCsiHandler?: (...args: unknown[]) => { dispose(): void } };
-          }
-        ).parser;
+        const parser = terminal.parser;
         if (parser?.registerCsiHandler) {
           const ansiDisp = parser.registerCsiHandler(
             { intermediates: '$', final: 'p' },
@@ -416,33 +333,25 @@ export function usePty(
             getRecentSelection(lastSelectionRef.current) !== ''
           )
         ) {
-          event.preventDefault();
-          event.stopImmediatePropagation();
-          event.stopPropagation();
+          cancelKeyEvent(event);
           copySelectionToClipboard();
           return false;
         }
 
         if (shouldPasteToTerminal(event, IS_MAC_PLATFORM, IS_WINDOWS_PLATFORM)) {
-          event.preventDefault();
-          event.stopImmediatePropagation();
-          event.stopPropagation();
+          cancelKeyEvent(event);
           pasteFromClipboard();
           return false;
         }
 
         if (mapShiftEnterToCtrlJ && shouldMapShiftEnterToCtrlJ(event)) {
-          event.preventDefault();
-          event.stopImmediatePropagation();
-          event.stopPropagation();
+          cancelKeyEvent(event);
           sendInput(CTRL_J_ASCII);
           return false;
         }
 
         if (shouldKillLineFromTerminal(event, IS_MAC_PLATFORM)) {
-          event.preventDefault();
-          event.stopImmediatePropagation();
-          event.stopPropagation();
+          cancelKeyEvent(event);
           sendInput(CTRL_U_ASCII);
           return false;
         }
@@ -455,9 +364,7 @@ export function usePty(
         if (inputContextRef.current === 'shell') {
           const optionArrowSequence = getMacOptionArrowSequence(event, IS_MAC_PLATFORM);
           if (optionArrowSequence) {
-            event.preventDefault();
-            event.stopImmediatePropagation();
-            event.stopPropagation();
+            cancelKeyEvent(event);
             sendInput(optionArrowSequence);
             return false;
           }
@@ -471,16 +378,12 @@ export function usePty(
           !event.altKey
         ) {
           if (event.key === 'ArrowLeft') {
-            event.preventDefault();
-            event.stopImmediatePropagation();
-            event.stopPropagation();
+            cancelKeyEvent(event);
             sendInput('\x01');
             return false;
           }
           if (event.key === 'ArrowRight') {
-            event.preventDefault();
-            event.stopImmediatePropagation();
-            event.stopPropagation();
+            cancelKeyEvent(event);
             sendInput('\x05');
             return false;
           }
@@ -490,26 +393,9 @@ export function usePty(
       });
 
       // ── Handle terminal input ──────────────────────────────────────────────
-      const handleTerminalInput = (data: string) => {
-        onActivityRef.current?.();
-
-        if (!data) return;
-
-        // First-message capture
-        if (!firstMessageSentRef.current && onFirstMessageRef.current) {
-          inputBufferRef.current += data;
-          const newlineIndex = inputBufferRef.current.indexOf('\r');
-          if (newlineIndex !== -1) {
-            const message = inputBufferRef.current.slice(0, newlineIndex);
-            onFirstMessageRef.current(message);
-            firstMessageSentRef.current = true;
-          }
-        }
-
-        sendInput(data);
-      };
-
-      const inputDisposable = terminal.onData((data) => handleTerminalInput(data));
+      const inputDisposable = terminal.onData((data) => {
+        if (data) sendInput(data);
+      });
       cleanups.push(() => inputDisposable.dispose());
 
       // ── Auto-copy on selection ─────────────────────────────────────────────
@@ -544,7 +430,7 @@ export function usePty(
         event.preventDefault();
         event.stopPropagation();
 
-        const requestId = createContextMenuRequestId();
+        const requestId = crypto.randomUUID();
         contextMenuRequestIdRef.current = requestId;
         const selectionText =
           terminal.getSelection() || getRecentSelection(lastSelectionRef.current);
@@ -671,17 +557,14 @@ export function usePty(
         pty.unmount();
       }
       termRef.current = null;
-      firstMessageSentRef.current = false;
-      inputBufferRef.current = '';
-      submittedInputBufferRef.current = new SubmittedInputBuffer();
     };
     // oxlint-disable-next-line react/exhaustive-deps
   }, [sessionId, pty]); // Re-run only when the session changes
 
   // ── Theme update (after initial mount) ──────────────────────────────────────
   useEffect(() => {
-    applyTheme(theme);
-  }, [theme, applyTheme]);
+    pty.setTheme(theme);
+  }, [theme, pty]);
 
-  return { focus, setTheme, sendInput };
+  return { focus, sendInput };
 }

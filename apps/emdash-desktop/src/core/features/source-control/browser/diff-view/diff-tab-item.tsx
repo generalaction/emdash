@@ -1,9 +1,7 @@
 import { observer } from 'mobx-react-lite';
 import { FileIcon } from '@core/features/editor/contributions/browser/file-icon';
-import type {
-  TabBarItemProps,
-  ResolvedTab,
-} from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
+import type { TabBarItemProps } from '@core/primitives/workbench-shell/browser/tabs/core/tab-host';
+import type { ResolvedTab } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
 import {
   GenericTabDragPreview,
   GenericTabItem,
@@ -28,7 +26,6 @@ export function diffGroupSuffix(diffGroup: DiffTabResource['diffGroup']): string
 export const DiffTabBarItem = observer(function DiffTabBarItem({
   tab,
   host,
-  ctx,
 }: TabBarItemProps<DiffTabResource>) {
   const resource = tab.resource;
   const fileName = resource.path.split('/').pop() ?? 'Untitled';
@@ -38,7 +35,6 @@ export const DiffTabBarItem = observer(function DiffTabBarItem({
     <GenericTabItem
       tab={tab}
       host={host}
-      ctx={ctx}
       label={fileName}
       tooltip={`${resource.path} ${suffix}`}
       preSlot={
@@ -55,7 +51,7 @@ export const DiffTabBarItem = observer(function DiffTabBarItem({
       statusSlot={
         resource.status ? (
           <span className="transition-opacity group-hover:opacity-0">
-            <GitChangeStatusIcon status={resource.status} className="size-4" />
+            <GitChangeStatusIcon status={resource.status} />
           </span>
         ) : undefined
       }

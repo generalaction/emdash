@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { FetchLike } from '../../helpers/oauth-device';
 import type { IntegrationHostContext } from '../../host';
-import { gitLabAuthHeaders, gitLabGitCredential } from './client';
-import { createGitLabAuthBehavior, GITLAB_OAUTH_CLIENT_ID, provider } from './index';
+import { gitLabAuthHeaders } from './client';
+import { createGitLabAuthBehavior, provider } from './index';
 import { gitLabCredentialsSchema } from './types';
 
 const host = {
@@ -35,24 +35,13 @@ describe('GitLab credentials', () => {
     expect(gitLabAuthHeaders(pat)).toEqual({ 'PRIVATE-TOKEN': 'glpat-x' });
     expect(gitLabAuthHeaders(oauth)).toEqual({ Authorization: 'Bearer access' });
   });
-
-  it('uses the oauth2 username for OAuth tokens over Git HTTPS', () => {
-    expect(gitLabGitCredential(oauth, 'tdewitt')).toEqual({
-      username: 'oauth2',
-      password: 'access',
-    });
-    expect(gitLabGitCredential(pat, 'tdewitt')).toEqual({
-      username: 'tdewitt',
-      password: 'glpat-x',
-    });
-  });
 });
 
 describe('GitLab auth behavior', () => {
   it('declares Emdash and device sign-in for gitlab.com before the token form', () => {
     expect(provider.capabilities.auth.methods).toEqual([
       { kind: 'oauth', providerId: 'gitlab' },
-      { kind: 'oauth-device', clientId: GITLAB_OAUTH_CLIENT_ID, scopes: ['api', 'read_user'] },
+      { kind: 'oauth-device' },
       expect.objectContaining({ kind: 'form' }),
     ]);
   });
@@ -91,6 +80,8 @@ describe('GitLab auth behavior', () => {
       success: true,
       data: { userCode: 'N03SDJ4B', verificationUri: 'https://gitlab.com/oauth/device' },
     });
+    const [, request] = fetch.mock.calls[0];
+    expect(request?.body).toContain('scope=api+read_user');
     if (!session.success) return;
     expect(session.data).not.toHaveProperty('deviceCode');
     const credentials = await session.data.complete(new AbortController().signal);

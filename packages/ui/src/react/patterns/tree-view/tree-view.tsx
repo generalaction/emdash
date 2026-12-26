@@ -13,10 +13,7 @@ export interface TreeViewProps<T> {
   expandedIds: ReadonlySet<string>;
   /** Visible rows the caller already built from `nodes`, so they are not rebuilt here. */
   rows?: readonly TreeRow<T>[];
-  onExpandedChange?: (ids: ReadonlySet<string>) => void;
   renderRow: (row: TreeRow<T>) => React.ReactNode;
-  wrapRow?: (row: TreeRow<T>, element: React.ReactNode) => React.ReactNode;
-  compactChains?: boolean;
   estimateSize?: number;
   gap?: number;
   overscan?: number;
@@ -29,8 +26,6 @@ function TreeViewInner<T>(
     expandedIds,
     rows: providedRows,
     renderRow,
-    wrapRow,
-    compactChains = false,
     estimateSize = 28,
     gap = 0,
     overscan = 5,
@@ -40,8 +35,8 @@ function TreeViewInner<T>(
 ) {
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const rows = React.useMemo(
-    () => providedRows ?? buildVisibleTreeRows(nodes, expandedIds, { compactChains }),
-    [compactChains, expandedIds, nodes, providedRows]
+    () => providedRows ?? buildVisibleTreeRows(nodes, expandedIds),
+    [expandedIds, nodes, providedRows]
   );
 
   const getItemKey = React.useCallback((index: number) => treeRowKey(rows[index], index), [rows]);
@@ -74,7 +69,6 @@ function TreeViewInner<T>(
         {virtualizer.getVirtualItems().map((virtualItem) => {
           const row = rows[virtualItem.index];
           if (!row) return null;
-          const element = renderRow(row);
           return (
             <div
               key={treeRowKey(row, virtualItem.index)}
@@ -84,7 +78,7 @@ function TreeViewInner<T>(
                 transform: `translateY(${virtualItem.start}px)`,
               }}
             >
-              {wrapRow ? wrapRow(row, element) : element}
+              {renderRow(row)}
             </div>
           );
         })}

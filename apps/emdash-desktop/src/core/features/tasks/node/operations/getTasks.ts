@@ -66,7 +66,6 @@ export async function getTasks(db: AppDb, projectId?: string): Promise<Task[]> {
     return {
       ...mapTaskRowToTask(
         row,
-        [],
         convByTask.get(row.id) ?? {},
         row.automationRunId ? runMetaByRunId.get(row.automationRunId) : undefined
       ),

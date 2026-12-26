@@ -90,11 +90,9 @@ describe('ConversationHandle', () => {
     const setup = makeHandle({ everMaterialized: true });
     setup.handle.updateOption('mode', 'plan');
     setup.handle.updateOption('reasoning_effort', 'high');
-    setup.handle.updateProviderSessionId('session-2');
-    expect(setup.saveIntent).toHaveBeenCalledTimes(3);
+    expect(setup.saveIntent).toHaveBeenCalledTimes(2);
     expect(setup.handle.intentPayload()).toMatchObject({
       payload: {
-        sessionId: 'session-2',
         configured: {
           options: {
             mode: 'plan',
@@ -102,7 +100,6 @@ describe('ConversationHandle', () => {
           },
         },
       },
-      sessionId: 'session-2',
     });
   });
   it('retains pending capabilities and atomically replaces them when the catalog is ready', () => {

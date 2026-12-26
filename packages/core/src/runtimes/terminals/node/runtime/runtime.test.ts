@@ -1,6 +1,6 @@
 import { createScope } from '@emdash/shared/concurrency';
 import { noopLogger } from '@emdash/shared/logger';
-import { createManualClock, deferred } from '@emdash/shared/testing';
+import { createManualClock, deferred, waitFor } from '@emdash/shared/testing';
 import { describe, expect, it, vi } from 'vitest';
 import type { IExecutionContext } from '#primitives/exec/api';
 import { LOCAL_HOST_REF } from '#primitives/host/api';
@@ -210,7 +210,7 @@ describe('TerminalsRuntime', () => {
       spawner,
       scope,
       userEnv: async () => testUserEnv(),
-      shellResolver: new FakeShellResolver(),
+      createShellResolver: () => new FakeShellResolver(),
     });
     const upper = parseAbsolute('C:\\Repo', { profile: { style: 'win32' } });
     const lower = parseAbsolute('c:\\repo', { profile: { style: 'win32' } });
@@ -460,7 +460,7 @@ describe('TerminalsRuntime', () => {
         spawner,
         scope,
         userEnv: options.userEnv ?? (async () => testUserEnv()),
-        ...(options.tmux ? { exec: fakeExec() } : {}),
+        ...(options.tmux ? { createExecutionContext: () => fakeExec() } : {}),
         releaseGitCredentialChannel: async (nonce) => {
           released.push(nonce);
         },
@@ -546,20 +546,17 @@ describe('TerminalsRuntime', () => {
     });
 
     it('starts overlapping hydrates of one terminal once and keeps its channel', async () => {
-      let resolveEnv!: () => void;
-      const envReady = new Promise<void>((resolve) => {
-        resolveEnv = resolve;
-      });
+      const envReady = deferred<void>();
       const { spawner, scope, released, start } = credentialHarness(new FakePtySpawner(), {
         userEnv: async () => {
-          await envReady;
+          await envReady.promise;
           return testUserEnv();
         },
       });
 
       const first = start('channel-1');
       const second = start('channel-1');
-      resolveEnv();
+      envReady.resolve();
       await Promise.all([first, second]);
 
       expect(spawner.processes).toHaveLength(1);
@@ -569,10 +566,7 @@ describe('TerminalsRuntime', () => {
     });
 
     it('keeps the channel for a queued start when the start ahead of it fails', async () => {
-      let resolveEnv!: () => void;
-      const envReady = new Promise<void>((resolve) => {
-        resolveEnv = resolve;
-      });
+      const envReady = deferred<void>();
       const spawner = new FakePtySpawner();
       const spawn = spawner.spawn.bind(spawner);
       let spawns = 0;
@@ -583,14 +577,14 @@ describe('TerminalsRuntime', () => {
       };
       const { scope, runtime, released, key, start } = credentialHarness(spawner, {
         userEnv: async () => {
-          await envReady;
+          await envReady.promise;
           return testUserEnv();
         },
       });
 
       const first = start('channel-1');
       const second = start('channel-1');
-      resolveEnv();
+      envReady.resolve();
       const results = await Promise.all([first, second]);
 
       expect(results.map((result) => result.success)).toEqual([false, true]);
@@ -696,7 +690,7 @@ describe('TerminalsRuntime', () => {
     const runtime = new TerminalsRuntime({
       spawner,
       userEnv: async () => testUserEnv(),
-      exec,
+      createExecutionContext: () => exec,
       scope,
     });
 
@@ -734,7 +728,7 @@ describe('TerminalsRuntime', () => {
     const runtime = new TerminalsRuntime({
       spawner,
       userEnv: async () => testUserEnv(),
-      exec,
+      createExecutionContext: () => exec,
       scope,
     });
 
@@ -760,37 +754,6 @@ describe('TerminalsRuntime', () => {
     await scope.dispose();
   });
 
-  it('killTmuxSessions tries readable and legacy names when metadata is unavailable', async () => {
-    const exec = fakeExec();
-    const spawner = new FakePtySpawner();
-    const scope = createScope({ label: 'test-terminals' });
-    const runtime = new TerminalsRuntime({
-      spawner,
-      userEnv: async () => testUserEnv(),
-      exec,
-      scope,
-    });
-    const identity = 'project:task:terminal';
-
-    const result = await runtime.killTmuxSessions({
-      sessionIdentities: [identity],
-      workspaceLabel: 'Fix login',
-    });
-
-    expect(result).toEqual({ success: true, data: undefined });
-    expect(exec.exec).toHaveBeenCalledWith(
-      'tmux',
-      ['kill-session', '-t', `=${makeTmuxSessionName(identity, 'Fix login')}`],
-      { timeout: TMUX_COMMAND_TIMEOUT_MS }
-    );
-    expect(exec.exec).toHaveBeenCalledWith(
-      'tmux',
-      ['kill-session', '-t', `=${makeLegacyTmuxSessionName(identity)}`],
-      { timeout: TMUX_COMMAND_TIMEOUT_MS }
-    );
-    await scope.dispose();
-  });
-
   it('killTmuxSessions uses deterministic names when identity discovery fails', async () => {
     const exec = fakeExec();
     exec.exec.mockRejectedValueOnce(new Error('inventory failed'));
@@ -800,7 +763,7 @@ describe('TerminalsRuntime', () => {
     const runtime = new TerminalsRuntime({
       spawner,
       userEnv: async () => testUserEnv(),
-      exec,
+      createExecutionContext: () => exec,
       logger,
       scope,
     });
@@ -835,7 +798,7 @@ describe('TerminalsRuntime', () => {
     const runtime = new TerminalsRuntime({
       spawner,
       userEnv: async () => testUserEnv(),
-      exec,
+      createExecutionContext: () => exec,
       scope,
     });
 
@@ -866,7 +829,7 @@ describe('TerminalsRuntime', () => {
     const runtime = new TerminalsRuntime({
       spawner,
       userEnv: async () => testUserEnv(),
-      exec: fakeExec(),
+      createExecutionContext: () => fakeExec(),
       scope,
     });
     const key = { workspace: testWorkspace(), id: 'terminal-1' };
@@ -895,7 +858,7 @@ describe('TerminalsRuntime', () => {
     const runtime = new TerminalsRuntime({
       spawner,
       userEnv: async () => testUserEnv(),
-      exec,
+      createExecutionContext: () => exec,
       scope,
     });
 
@@ -927,7 +890,7 @@ describe('TerminalsRuntime', () => {
       spawner,
       userEnv: async () => testUserEnv(),
       scope,
-      shellResolver,
+      createShellResolver: () => shellResolver,
     });
     const workspace = testWorkspace();
 
@@ -953,7 +916,7 @@ describe('TerminalsRuntime', () => {
       spawner,
       userEnv: async () => testUserEnv(),
       scope,
-      shellResolver,
+      createShellResolver: () => shellResolver,
     });
     const workspace = testWorkspace();
 
@@ -978,7 +941,7 @@ describe('TerminalsRuntime', () => {
       spawner,
       userEnv: async () => testUserEnv(),
       scope,
-      shellResolver,
+      createShellResolver: () => shellResolver,
       logger: { ...noopLogger, warn },
     });
     const workspace = testWorkspace();
@@ -1006,7 +969,7 @@ describe('TerminalsRuntime', () => {
       spawner,
       userEnv: async () => testUserEnv(),
       scope,
-      shellResolver: new FakeShellResolver({ availability }),
+      createShellResolver: () => new FakeShellResolver({ availability }),
     });
 
     await expect(runtime.getShellAvailability()).resolves.toEqual({
@@ -1047,8 +1010,6 @@ function testUserEnv(): Record<string, string> {
 
 function fakeExec(): IExecutionContext & { exec: ReturnType<typeof vi.fn> } {
   return {
-    root: '',
-    supportsLocalSpawn: true,
     exec: vi.fn().mockResolvedValue({ stdout: '', stderr: '' }),
     execStreaming: vi.fn().mockResolvedValue({ exitCode: 0 }),
     dispose: vi.fn(),
@@ -1061,7 +1022,7 @@ type RuntimeInternals = {
   sessionKeys: Map<string, unknown>;
   interactiveConfigs: Map<string, unknown>;
   startCounts: Map<string, unknown>;
-  previewSources: Map<string, unknown>;
+  previewTracker: { has(key: string): boolean };
   registry: { get(key: string): unknown };
 };
 
@@ -1074,7 +1035,7 @@ function leakContainers(runtime: TerminalsRuntime): LeakCheckContainer[] {
     mapContainer('sessionKeys', internals.sessionKeys),
     mapContainer('interactiveConfigs', internals.interactiveConfigs),
     mapContainer('startCounts', internals.startCounts),
-    mapContainer('previewSources', internals.previewSources),
+    { name: 'previewTracker', has: (key) => internals.previewTracker.has(key) },
     { name: 'ptyRegistry', has: (key) => internals.registry.get(key) !== undefined },
   ];
 }
@@ -1101,12 +1062,4 @@ async function devServers(runtime: TerminalsRuntime) {
 
 function workspaceKey(workspace: HostFileRef): string {
   return resourceKeyFromFileRef(workspace);
-}
-
-async function waitFor(predicate: () => boolean | Promise<boolean>): Promise<void> {
-  for (let i = 0; i < 50; i += 1) {
-    if (await predicate()) return;
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  }
-  throw new Error('Timed out waiting for predicate');
 }

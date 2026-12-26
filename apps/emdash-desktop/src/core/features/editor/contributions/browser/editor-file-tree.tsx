@@ -373,12 +373,6 @@ export const EditorFileTree = observer(function EditorFileTree() {
     },
     [files]
   );
-  const expandAll = () => {
-    const directoryPaths = [...nodeByPath.values()]
-      .filter(isExpandableFileTreeNode)
-      .map((node) => node.path);
-    editorView.expandPaths(directoryPaths);
-  };
 
   const refresh = async () => {
     if (!files || isRefreshing) return;
@@ -793,10 +787,8 @@ export const EditorFileTree = observer(function EditorFileTree() {
   );
 
   const headerContext: FileTreeHeaderContext = {
-    targetPath: creationTargetPath,
     startDraft,
     collapseAll,
-    expandAll,
   };
 
   const content =
@@ -851,9 +843,6 @@ export const EditorFileTree = observer(function EditorFileTree() {
           }
           return items;
         }}
-        renderHeader={() => null}
-        onCollapseAll={collapseAll}
-        onExpandAll={(paths) => editorView.expandPaths([...paths])}
         // Opening a folder subscribes to its listing; collapsing it releases it.
         onToggleExpand={(node, expanded) => {
           if (expanded) editorView.expandPath(node.path);
@@ -1140,12 +1129,9 @@ function toFileTreeNode(node: RenderableFileNode): FileTreeNode {
     name: node.name,
     parentId: node.parentId,
     parentPath: node.parentPath,
-    depth: node.depth,
     type: node.type,
-    symlink: Boolean(node.symlink),
     symlinkTargetKind: node.symlink?.targetType,
     isHidden: node.isHidden,
-    extension: node.extension,
   };
 }
 

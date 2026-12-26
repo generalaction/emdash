@@ -1,8 +1,6 @@
 import * as React from 'react';
 
-export type AsyncActionTrigger<TArgs extends unknown[]> = ((...args: TArgs) => Promise<void>) & {
-  cancel: () => void;
-};
+export type AsyncActionTrigger<TArgs extends unknown[]> = (...args: TArgs) => Promise<void>;
 
 export interface UseAsyncActionOptions<TResult> {
   onSuccess?: (data: TResult) => void;
@@ -65,18 +63,5 @@ export function useAsyncAction<TArgs extends unknown[], TResult>(
     }
   }, []);
 
-  const cancel = React.useCallback(() => {
-    if (!abortControllerRef.current) return;
-    abortControllerRef.current.abort();
-    ++requestIdRef.current;
-    setInProgress(false);
-    abortControllerRef.current = null;
-  }, []);
-
-  const triggerWithCancel = React.useMemo(
-    () => Object.assign(trigger, { cancel }),
-    [trigger, cancel]
-  );
-
-  return [triggerWithCancel, data, inProgress];
+  return [trigger, data, inProgress];
 }

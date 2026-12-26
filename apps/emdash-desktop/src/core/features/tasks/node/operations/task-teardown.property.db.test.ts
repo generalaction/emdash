@@ -29,6 +29,7 @@
  *    the archive cleanup half no longer exists and the project-delete cascade is not tested.
  */
 import { LOCAL_HOST_REF, formatHostRef, type HostRef } from '@emdash/core/primitives/host/api';
+import { deferred } from '@emdash/shared/testing';
 import { openFixture } from '@tooling/utils/db';
 import { eq } from 'drizzle-orm';
 import fc from 'fast-check';
@@ -100,14 +101,6 @@ const scenarioArb: fc.Arbitrary<Scenario> = fc.record({
 
 async function flush(): Promise<void> {
   await drainMicrotasks();
-}
-
-function deferred() {
-  let resolve!: () => void;
-  const promise = new Promise<void>((r) => {
-    resolve = r;
-  });
-  return { promise, resolve };
 }
 
 describe('task teardown order (property)', () => {

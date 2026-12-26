@@ -271,9 +271,6 @@ function createProjectsWire() {
   const projectListProvider = expose(projectsWireContract.projectList, {
     list: cell({ projects: [] }),
   });
-  const creationProvider = expose(projectsWireContract.creation, {
-    state: () => cell({ phase: 'error' as const, message: 'unused' }),
-  });
   const attachmentsProvider = expose(projectsWireContract.attachments, {
     state: () => cell({ kind: 'absent' as const }),
   });
@@ -282,7 +279,6 @@ function createProjectsWire() {
     projectConfig: projectConfigProvider,
     projectList: projectListProvider,
     attachments: attachmentsProvider,
-    creation: creationProvider,
     getProjectSettingsPage,
     updateProjectSettings: async () => ({
       success: true as const,

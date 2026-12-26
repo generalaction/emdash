@@ -131,6 +131,7 @@ export async function buildAuthConfig(
   const effective = effectiveSshConfig(input.kind === 'transient' ? input.config : base, resolved);
   const previous = input.kind === 'transient' ? input.previous : base;
   assertPasswordDestination(base, effective);
+  // Boundary disclosure: stored credentials leave `Secret` via .expose() only in this switch, where the ssh2 connect config is assembled.
   switch (base.authType) {
     case 'password': {
       const credentials = await resolveCredentialDraft(effective, previous, deps);
@@ -142,7 +143,6 @@ export async function buildAuthConfig(
     case 'key': {
       const { privateKey, fingerprint } = await readSshPrivateKey(base, resolved, deps.readFile);
       const credentials = await resolveCredentialDraft(effective, previous, deps, fingerprint);
-      // Boundary disclosure: same contract as the password case above.
       const passphrase = credentials.passphrase?.expose();
       return { config: { privateKey, ...(passphrase ? { passphrase } : {}) } };
     }

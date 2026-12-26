@@ -12,10 +12,7 @@ vi.mock('@core/services/app-db/node/pokes', () => ({
   appDbPokes: { conversations: { poke: vi.fn() } },
 }));
 vi.mock('./launch-tui-conversation', () => ({
-  launchTuiConversation: vi.fn(async () => ({
-    conversation: { id: 'conv-1' },
-    outcome: 'started',
-  })),
+  launchTuiConversation: vi.fn(async () => ({ id: 'conv-1' })),
 }));
 
 const conversationRow = {

@@ -1,11 +1,11 @@
-import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
-import { encodeResourceUri, hostFileRef, parseAbsolute } from '@emdash/core/primitives/path/api';
+import { encodeResourceUri } from '@emdash/core/primitives/path/api';
 import { filesContract } from '@emdash/core/runtimes/files/api';
 import { describe, expect, it } from 'vitest';
+import { hostFileRefFromNativePath } from '@core/primitives/desktop-runtime/api';
 import { filesDomain, filesWireContract } from './contract';
 
-const uri = resourceUri('/repo/worktree/src/index.ts');
-const rootUri = resourceUri('/repo/worktree');
+const uri = encodeResourceUri(hostFileRefFromNativePath('/repo/worktree/src/index.ts'));
+const rootUri = encodeResourceUri(hostFileRefFromNativePath('/repo/worktree'));
 
 describe('filesWireContract', () => {
   it('owns the ResourceUri-keyed file operations', () => {
@@ -80,9 +80,3 @@ describe('filesWireContract', () => {
     ).toThrow();
   });
 });
-
-function resourceUri(path: string) {
-  const parsed = parseAbsolute(path, { profile: { style: 'posix' } });
-  if (!parsed.success) throw new Error(parsed.error.message);
-  return encodeResourceUri(hostFileRef(LOCAL_HOST_REF, parsed.data));
-}

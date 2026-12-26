@@ -116,8 +116,8 @@ export class MementoService {
     }
   }
 
-  sweep(policies: readonly MementoSweepPolicy[], now = Date.now()): number {
-    return this.persistence.sweep(policies, now);
+  sweep(policies: readonly MementoSweepPolicy[]): number {
+    return this.persistence.sweep(policies, this.now());
   }
 
   async dispose(): Promise<void> {

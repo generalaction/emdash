@@ -42,7 +42,7 @@ export class FileListingRuntime {
   }
 
   async dispose(): Promise<void> {
-    await Promise.all([...this.hosts.values()].map((host) => host.dispose()));
+    await this.model.dispose();
     this.hosts.clear();
   }
 

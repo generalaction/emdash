@@ -113,7 +113,7 @@ export class SqliteFileSearchStore implements RootCatalogStore, PathIndexStore {
             .set({ currentGeneration: generation })
             .where(eq(registeredRoots.id, rootId))
             .run();
-          if (changesAsNumber(updated.changes) !== 1) {
+          if (updated.changes !== 1) {
             throw new Error(`File-search root disappeared during build: ${rootId}`);
           }
         });
@@ -414,8 +414,4 @@ function placeholders(count: number): string {
 
 function assertPathKinds(kinds: readonly PathEntryKind[]): void {
   if (kinds.length < 1) throw new Error('At least one path kind is required');
-}
-
-function changesAsNumber(changes: number | bigint): number {
-  return typeof changes === 'bigint' ? Number(changes) : changes;
 }

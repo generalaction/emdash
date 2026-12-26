@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 export type AdapterAsset = {
   readonly name: string;
@@ -42,8 +42,4 @@ export function resolveAdapterAssetFromUrl(asset: AdapterAsset, moduleUrl: strin
   }
 
   return resolveAdapterSource(asset, moduleUrl);
-}
-
-export function adapterAssetFileUrl(asset: AdapterAsset, directory: string): string {
-  return pathToFileURL(join(directory, adapterAssetFileName(asset))).href;
 }

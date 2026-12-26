@@ -5,12 +5,7 @@ export type RegisteredTaskData = Omit<Task, 'prs'>;
 
 export type UnregisteredTaskPhase = 'creating' | 'create-error';
 
-export type UnprovisionedTaskPhase =
-  | 'provision'
-  | 'provision-error'
-  | 'teardown'
-  | 'teardown-error'
-  | 'idle';
+export type UnprovisionedTaskPhase = 'provision' | 'provision-error' | 'idle';
 
 export type UnregisteredTaskData = {
   id: string;

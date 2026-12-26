@@ -253,7 +253,6 @@ function RemoteDirectorySelector({
           ) : (
             <ProjectDirectoryPicker
               key={readyGeneration}
-              strategy="ssh"
               connectionId={connectionId}
               initialPath={pickerInitialPath}
               homePath={homeQuery.data ?? ''}

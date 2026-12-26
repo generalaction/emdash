@@ -69,29 +69,6 @@ export function useRunAutomationNow() {
   });
 }
 
-export function useStopAutomationRun() {
-  return useMutation({
-    mutationFn: async ({
-      projectId,
-      automationId,
-      runId,
-    }: {
-      projectId: string;
-      automationId: string;
-      runId: string;
-    }) => {
-      const result = await (
-        await getAutomationsClient()
-      ).cancelRun({
-        projectId,
-        automationId,
-        runId,
-      });
-      if (!result.success) throw new Error(result.error.message);
-    },
-  });
-}
-
 export function useAdoptAutomationRun() {
   return useMutation({
     mutationFn: async ({ automationId, runId }: { automationId: string; runId: string }) => {
@@ -108,20 +85,10 @@ export function useAutomationTargetAvailability(projectId?: string) {
   });
 }
 
-export function useAutomation(automationId: string, projectId?: string) {
-  return useAutomations(projectId).data?.find((automation) => automation.id === automationId);
-}
-
-export function useAutomationRun(projectId: string, automationId: string, runId: string) {
-  const store = useRunStore(projectId, automationId, true);
-  return store.run(runId);
-}
-
 export function useLatestAutomationRun(projectId: string, automationId: string, enabled = true) {
   const store = useRunStore(projectId, automationId, enabled);
   return {
     data: enabled ? store.latestRun : null,
-    isPending: enabled && store.overviewState.loading,
     error: store.overviewState.error,
   };
 }
@@ -130,7 +97,6 @@ export function useScheduledAutomationRun(projectId: string, automationId: strin
   const store = useRunStore(projectId, automationId, enabled);
   return {
     data: enabled ? store.nextScheduledRun : null,
-    isPending: enabled && store.overviewState.loading,
     error: store.overviewState.error,
   };
 }
@@ -146,7 +112,6 @@ export function useAutomationRunCounts(projectId: string, automationId: string, 
       skipped: counts.skipped,
       cancelled: counts.cancelled,
     },
-    isPending: enabled && store.overviewState.loading,
     error: store.overviewState.error,
   };
 }

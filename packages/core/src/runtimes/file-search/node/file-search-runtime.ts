@@ -6,7 +6,7 @@ import {
   type Scope,
 } from '@emdash/shared/concurrency';
 import type Database from 'better-sqlite3';
-import { DEFAULT_SEARCH_EXCLUDE } from '#primitives/exclusion-policy/api';
+import { DEFAULT_SEARCH_EXCLUDE, ExclusionPolicy } from '#primitives/exclusion-policy/api';
 import type { EnvSource } from '#primitives/exec/api';
 import type { StoreHandle } from '#primitives/sqlite-store/api';
 import type {
@@ -24,7 +24,6 @@ import { createActiveRootHost, type ActiveRootHost } from './api/active-root-hos
 import type { ContentSearchContext } from './content/content-searcher';
 import { RipgrepContentSearcher } from './content/ripgrep/ripgrep-content-searcher';
 import { searchRootContent } from './content/root-content-search';
-import { DefaultFileSearchExclusions } from './exclusions';
 import { NodePathScanner } from './path/index/scanner';
 import { searchColdPaths, searchRootPaths } from './path/root-path-search';
 import { createRegisteredRoot } from './root/registered-root';
@@ -43,9 +42,6 @@ export type FileSearchRuntimeOptions = Readonly<{
   watcher: IWatchService;
   ripgrepPath?: string;
   env?: EnvSource;
-  maxConcurrentScans?: number;
-  maxConcurrentContentSearches?: number;
-  maxConcurrentWatchStarts?: number;
   onError?: (context: string, error: unknown) => void;
 }>;
 
@@ -73,17 +69,11 @@ export class FileSearchRuntime {
     this.resolver = new NodeFileSearchRootResolver();
 
     try {
-      const defaultContentExclusions = new DefaultFileSearchExclusions();
+      const defaultContentExclusions = new ExclusionPolicy(DEFAULT_SEARCH_EXCLUDE);
       const scanner = new NodePathScanner();
-      const scanLimiter = createConcurrencyLimiter(
-        options.maxConcurrentScans ?? DEFAULT_MAX_CONCURRENT_SCANS
-      );
-      const watchLimiter = createConcurrencyLimiter(
-        options.maxConcurrentWatchStarts ?? DEFAULT_MAX_CONCURRENT_WATCH_STARTS
-      );
-      this.contentLimiter = createConcurrencyLimiter(
-        options.maxConcurrentContentSearches ?? DEFAULT_MAX_CONCURRENT_CONTENT_SEARCHES
-      );
+      const scanLimiter = createConcurrencyLimiter(DEFAULT_MAX_CONCURRENT_SCANS);
+      const watchLimiter = createConcurrencyLimiter(DEFAULT_MAX_CONCURRENT_WATCH_STARTS);
+      this.contentLimiter = createConcurrencyLimiter(DEFAULT_MAX_CONCURRENT_CONTENT_SEARCHES);
       this.contentSearcher = new RipgrepContentSearcher({
         executable: options.ripgrepPath,
         env: options.env ?? (async () => process.env),
@@ -105,7 +95,7 @@ export class FileSearchRuntime {
             watchLimiter,
             onError,
           }),
-        compileExclusions: (patterns) => new DefaultFileSearchExclusions({ patterns }),
+        compileExclusions: (patterns) => new ExclusionPolicy(patterns),
         defaultExclusionPatterns: DEFAULT_SEARCH_EXCLUDE,
         scope: this.scope,
         onError,

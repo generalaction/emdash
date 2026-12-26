@@ -273,14 +273,6 @@ describe('watchReturnedPrompts', () => {
 });
 
 describe('removal waits for the draft that holds them to be written', () => {
-  it('from a clean draft, writes the draft itself before removing them', async () => {
-    const w = world([returned('p1', 'first')]);
-    const dispose = watchReturnedPrompts(() => w.published.get(), w.store);
-    await idle(w);
-    expect(w.saved.text).toBe('first');
-    dispose();
-  });
-
   it('if the draft cannot be written, nothing is removed from the runtime', async () => {
     const w = world([returned('p1', 'first'), returned('p2', 'second')], { writeFails: true });
     const dispose = watchReturnedPrompts(() => w.published.get(), w.store);

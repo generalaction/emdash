@@ -13,7 +13,7 @@ import {
   type PortableRelativePath,
   type ResourceUri,
 } from '@emdash/core/primitives/path/api';
-import type { ContentUnavailableCode, FileContentModel } from '@emdash/core/runtimes/files/api';
+import type { FileContentModel } from '@emdash/core/runtimes/files/api';
 import {
   gitContract,
   type GitFileContentState,
@@ -215,28 +215,25 @@ async function resolveGitContentState(
   const client = runtime.data;
   const fallbackPath = bestEffortRelativePath(fileRef.path);
 
-  // Requests that never reach the git machinery — an unusable ref, a path
-  // outside any checkout, an inspection failure — all classify onto the
-  // closed seam-error enum as `unavailable`.
   const source = toGitFileSource(key.source.ref);
-  if (!source.success) return contentErrorState(fallbackPath, 'unavailable');
+  if (!source.success) return contentErrorState(fallbackPath);
 
   const parent = absoluteDirname(fileRef.path);
-  if (!parent) return contentErrorState(fallbackPath, 'unavailable');
+  if (!parent) return contentErrorState(fallbackPath);
 
   // The parent directory is inspected instead of the file itself so a file
   // deleted from the working tree still resolves its checkout (spec §6).
   const inspection = await client.git.inspectPath({ path: parent });
-  if (!inspection.success) return contentErrorState(fallbackPath, 'unavailable');
+  if (!inspection.success) return contentErrorState(fallbackPath);
   if (inspection.data.kind === 'not-repository') {
-    return contentErrorState(fallbackPath, 'unavailable');
+    return contentErrorState(fallbackPath);
   }
 
   const relative = relativizeHostFileRef(
     hostFileRef(fileRef.host, inspection.data.rootPath),
     fileRef
   );
-  if (!relative.success) return contentErrorState(fallbackPath, 'unavailable');
+  if (!relative.success) return contentErrorState(fallbackPath);
   const checkoutRelativePath = relative.data;
 
   const contentModel = remote(gitContract.checkout.content, client.git.checkout.content, {
@@ -336,11 +333,8 @@ function toFileContentModel(
   }
 }
 
-function contentErrorState(
-  path: PortableRelativePath,
-  code: ContentUnavailableCode
-): Readable<FileContentModel | undefined> {
-  return cell<FileContentModel | undefined>({ kind: 'unavailable', path, code });
+function contentErrorState(path: PortableRelativePath): Readable<FileContentModel | undefined> {
+  return cell<FileContentModel | undefined>({ kind: 'unavailable', path, code: 'unavailable' });
 }
 
 /**

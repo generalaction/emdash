@@ -19,9 +19,6 @@ export interface TerminalPtyContentProps {
   allSessionIds: string[];
   autoFocus?: boolean;
   onFocusChange?: (focused: boolean) => void;
-  onEnterPress?: () => void;
-  onInterruptPress?: () => void;
-  mapShiftEnterToCtrlJ?: boolean;
   emptyState: ReactNode;
   unavailableState?: ReactNode;
   workspaceId: string;
@@ -36,9 +33,6 @@ export const TerminalPtyContent = observer(function TerminalPtyContent({
   allSessionIds,
   autoFocus,
   onFocusChange,
-  onEnterPress,
-  onInterruptPress,
-  mapShiftEnterToCtrlJ,
   emptyState,
   unavailableState,
   workspaceId,
@@ -50,7 +44,6 @@ export const TerminalPtyContent = observer(function TerminalPtyContent({
   const activeSessionId = activeSession?.sessionId ?? null;
 
   const containerRef = useRef<HTMLDivElement>(null);
-  const terminalContainerRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<{ focus: () => void }>(null);
   const focusPendingRef = useRef(false);
 
@@ -81,13 +74,12 @@ export const TerminalPtyContent = observer(function TerminalPtyContent({
     }
   }, [autoFocus, activeSessionId]);
 
-  const sessionIds = useMemo(() => allSessionIds, [allSessionIds]);
   const dimensionSink = useMemo(() => createPaneDimensionSink(), []);
   // The resize controller already accounts for uniform padding; pass only the
   // delta so its row count stays aligned with the drawer-specific CSS inset.
   const gridBottomPadding = terminalPaddingBottom - TERMINAL_PADDING_PX;
 
-  const hasSessions = sessionIds.length > 0;
+  const hasSessions = allSessionIds.length > 0;
 
   // This panel can mount while its resizable panel still has a transient
   // zero-height layout — the panel group assigns real sizes only after the
@@ -125,7 +117,7 @@ export const TerminalPtyContent = observer(function TerminalPtyContent({
       }}
     >
       <PaneDimensionProvider sink={dimensionSink}>
-        <PaneSizingContextProvider sessionIds={sessionIds} bottomPadding={gridBottomPadding}>
+        <PaneSizingContextProvider sessionIds={allSessionIds} bottomPadding={gridBottomPadding}>
           {disabledReason && activeSession?.status !== 'ready' ? (
             (unavailableState ?? emptyState)
           ) : !hasSessions || !activeSession ? (
@@ -133,13 +125,12 @@ export const TerminalPtyContent = observer(function TerminalPtyContent({
           ) : (
             <div className="flex min-h-0 flex-1 flex-col">
               {paneMeasured && activeSessionId && terminalShown && activeSession.pty ? (
-                <div ref={terminalContainerRef} className="relative flex h-full min-h-0 flex-1">
+                <div className="relative flex h-full min-h-0 flex-1">
                   <RetainTerminalFocus container={containerRef} focusPending={focusPendingRef} />
                   <div className="flex h-full min-h-0 flex-1">
                     <TerminalSearchOverlay
                       sessionId={activeSessionId}
                       isOpen={isSearchOpen}
-                      fullWidth
                       searchQuery={searchQuery}
                       searchStatus={searchStatus}
                       searchInputRef={searchInputRef}
@@ -158,9 +149,6 @@ export const TerminalPtyContent = observer(function TerminalPtyContent({
                         background: 'var(--em-surface-paper)',
                       }}
                       paddingBottom={terminalPaddingBottom}
-                      onEnterPress={onEnterPress}
-                      onInterruptPress={onInterruptPress}
-                      mapShiftEnterToCtrlJ={mapShiftEnterToCtrlJ}
                       readOnly={Boolean(disabledReason)}
                       workspaceId={workspaceId}
                       attachments={attachments}

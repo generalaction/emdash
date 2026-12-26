@@ -114,9 +114,7 @@ describe('desktop update lifecycle', () => {
         checkForUpdates: () => service.checkForUpdates(),
         downloadUpdate: () => service.downloadUpdate(),
         quitAndInstall: () => service.quitAndInstall(),
-        openLatestRelease: async () => {},
         getState: () => service.getState(),
-        fetchReleaseNotes: async () => null,
         formatError: formatUpdaterError,
       })
     );

@@ -2,7 +2,6 @@ import type { IntegrationError } from '../types';
 import { hasKnownNetworkErrorCode } from './hosted-instance';
 
 type HttpErrorLike = Error & {
-  code?: unknown;
   status?: number;
   statusCode?: number;
   cause?: {
@@ -14,8 +13,6 @@ type HttpErrorLike = Error & {
   response?: {
     status?: number;
     statusCode?: number;
-    body?: unknown;
-    text?: string;
   };
 };
 

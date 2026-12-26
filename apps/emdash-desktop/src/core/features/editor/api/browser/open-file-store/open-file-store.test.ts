@@ -1,17 +1,15 @@
 import { encodeResourceUri } from '@emdash/core/primitives/path/api';
 import type { ContentUnavailableCode, FileContentModel } from '@emdash/core/runtimes/files/api';
 import { err, ok } from '@emdash/shared';
-import type { Clock } from '@emdash/shared/scheduling';
-import { deferred, waitFor } from '@emdash/shared/testing';
-import { stableStringify } from '@emdash/shared/util';
+import { createManualClock, deferred, waitFor } from '@emdash/shared/testing';
 import { defineContract, WireError } from '@emdash/wire/rpc';
-import { cell, expose, snapshot, type Cell } from '@emdash/wire/state';
+import { expose, snapshot } from '@emdash/wire/state';
 import { createTestWire } from '@emdash/wire/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { filesWireContract, type FilesContentKey } from '@core/features/files/api';
 import { hostFileRefFromNativePath, portablePath } from '@core/primitives/desktop-runtime/api';
 import { HEAD_REF, type GitRef } from '@core/primitives/git/api';
-import type { FacetDescriptor, FacetHandle, FacetHandleBinder } from './facet-handle';
+import type { FacetHandle, FacetHandleBinder } from './facet-handle';
 import {
   BACKUP_LOOKUP_RETRY_MS,
   BUFFER_AUTOSAVE_DEBOUNCE_MS,
@@ -22,6 +20,7 @@ import {
   OpenFileStore,
   type OpenFileEntry,
 } from './open-file-store';
+import { createContentCells, FakeFacetHandle, textContent } from './testing/fakes';
 
 const wireClient = vi.hoisted(() => ({ current: undefined as unknown }));
 const toastInfo = vi.hoisted(() => vi.fn());
@@ -41,111 +40,9 @@ const BUFFER = { kind: 'buffer' } as const;
 const DISK = { kind: 'disk' } as const;
 
 // ---------------------------------------------------------------------------
-// Manual clock — drives the store's deadline / linger / autosave timers
-// deterministically while the wire machinery keeps running on real microtasks.
-// ---------------------------------------------------------------------------
-
-type ManualClock = Clock & { advance(ms: number): void };
-
-function createManualClock(): ManualClock {
-  let now = 0;
-  let seq = 0;
-  const timers = new Map<number, { at: number; cb: () => void }>();
-  const clock: ManualClock = {
-    now: () => now,
-    schedule(delayMs, callback) {
-      seq += 1;
-      const id = seq;
-      timers.set(id, { at: now + Math.max(0, delayMs), cb: callback });
-      return {
-        get active() {
-          return timers.has(id);
-        },
-        dispose() {
-          timers.delete(id);
-        },
-      };
-    },
-    sleep(delayMs) {
-      return new Promise((resolve) => {
-        clock.schedule(delayMs, resolve);
-      });
-    },
-    advance(ms) {
-      const target = now + ms;
-      for (;;) {
-        const due = [...timers.entries()]
-          .filter(([, timer]) => timer.at <= target)
-          .sort((a, b) => a[1].at - b[1].at)[0];
-        if (!due) break;
-        timers.delete(due[0]);
-        now = Math.max(now, due[1].at);
-        due[1].cb();
-      }
-      now = target;
-    },
-  };
-  return clock;
-}
-
-// ---------------------------------------------------------------------------
-// Fake facet handles — the binder seam ticket 06 implements over Monaco.
-// ---------------------------------------------------------------------------
-
-class FakeFacetHandle implements FacetHandle {
-  readonly descriptor: FacetDescriptor;
-  readOnly: boolean;
-  disposed = false;
-  private text: string;
-  private readonly listeners = new Set<() => void>();
-
-  constructor(descriptor: FacetDescriptor) {
-    this.descriptor = descriptor;
-    this.readOnly = descriptor.readonly;
-    this.text = descriptor.initialText;
-  }
-
-  getText(): string {
-    return this.text;
-  }
-
-  setReadOnly(readOnly: boolean): void {
-    this.readOnly = readOnly;
-  }
-
-  setText(text: string): void {
-    if (text === this.text) return;
-    this.text = text;
-    for (const listener of [...this.listeners]) listener();
-  }
-
-  onDidChange(listener: () => void): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  }
-
-  dispose(): void {
-    this.disposed = true;
-    this.listeners.clear();
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Test harness: fakes the files domain over an in-process test wire (the
 // files-store.test.ts pattern) and records provider lease acquire/release.
 // ---------------------------------------------------------------------------
-
-function textContent(content: string, etag: string): Extract<FileContentModel, { kind: 'text' }> {
-  return {
-    kind: 'text',
-    path: portablePath('file.ts'),
-    etag,
-    byteSize: content.length,
-    readonly: false,
-    content,
-    eol: 'lf',
-  };
-}
 
 function unavailableContent(code: ContentUnavailableCode): FileContentModel {
   return { kind: 'unavailable', path: portablePath('file.ts'), code };
@@ -153,7 +50,7 @@ function unavailableContent(code: ContentUnavailableCode): FileContentModel {
 
 function setup() {
   const clock = createManualClock();
-  const cells = new Map<string, Cell<FileContentModel | undefined>>();
+  const cellFor = createContentCells();
   const resolves: FilesContentKey[] = [];
   const leases = { acquired: 0, released: 0 };
   let etagSeq = 0;
@@ -161,17 +58,6 @@ function setup() {
   const readAfterWrite = vi.fn((written: FileContentModel) => written);
   const beforeClear = vi.fn(async () => {});
   const beforeSaveBuffer = vi.fn(async () => {});
-
-  const cellFor = (key: FilesContentKey): Cell<FileContentModel | undefined> => {
-    const id = stableStringify(key);
-    let existing = cells.get(id);
-    if (!existing) {
-      existing = cell<FileContentModel | undefined>(undefined);
-      existing.set(undefined, { status: 'loading', notify: false });
-      cells.set(id, existing);
-    }
-    return existing;
-  };
 
   const provider = expose(
     filesWireContract.content,
@@ -543,9 +429,9 @@ describe('OpenFileStore', () => {
       const lease = h.store.acquire(ref, BUFFER);
       expect(lease.entry.status.kind).toBe('loading');
 
-      h.clock.advance(FIRST_LOAD_DEADLINE_MS - 1);
+      await h.clock.advanceBy(FIRST_LOAD_DEADLINE_MS - 1);
       expect(lease.entry.status.kind).toBe('loading');
-      h.clock.advance(1);
+      await h.clock.advanceBy(1);
       expect(lease.entry.status).toEqual({ kind: 'error', code: 'unavailable' });
 
       // The watch stays alive while interest is held: late content auto-recovers.
@@ -557,14 +443,14 @@ describe('OpenFileStore', () => {
       const h = start();
       const ref = hostFileRefFromNativePath('/repo/slow.ts');
       const lease = h.store.acquire(ref, BUFFER);
-      h.clock.advance(FIRST_LOAD_DEADLINE_MS);
+      await h.clock.advanceBy(FIRST_LOAD_DEADLINE_MS);
       expect(lease.entry.status).toEqual({ kind: 'error', code: 'unavailable' });
 
       const retryLease = h.store.acquire(ref, BUFFER);
       expect(retryLease.entry).toBe(lease.entry);
       expect(retryLease.entry.status.kind).toBe('loading');
 
-      h.clock.advance(FIRST_LOAD_DEADLINE_MS);
+      await h.clock.advanceBy(FIRST_LOAD_DEADLINE_MS);
       expect(retryLease.entry.status).toEqual({ kind: 'error', code: 'unavailable' });
 
       h.publish(h.diskKey('/repo/slow.ts'), textContent('finally', 'e1'));
@@ -688,7 +574,7 @@ describe('OpenFileStore', () => {
         expect(entry.conflicted).toBe(false);
         expect(bufferHandle(entry).getText()).toBe(newerText);
         expect(entry.dirty).toBe(true);
-        h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+        await h.clock.advanceBy(BUFFER_AUTOSAVE_DEBOUNCE_MS);
         await waitFor(() => h.backups.get(entry.uri)?.content === newerText);
         expect(await h.store.save(entry)).toEqual(ok(undefined));
         expect(entry.dirty).toBe(false);
@@ -762,7 +648,7 @@ describe('OpenFileStore', () => {
         next.backups.set(entry.uri, row!);
         const reopened = await openReady(next, path, incoming.content, incoming.etag);
         await waitFor(() => bufferHandle(reopened.entry).getText() === 'B+D');
-        next.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+        await next.clock.advanceBy(BUFFER_AUTOSAVE_DEBOUNCE_MS);
         await waitFor(() => next.saveBufferCalls.length === 1);
         expect(next.backups.get(entry.uri)).toEqual(row);
         expect(reopened.entry.conflicted).toBe(true);
@@ -862,7 +748,7 @@ describe('OpenFileStore', () => {
       expect(await saving).toEqual(ok(undefined));
       expect(entry.dirty).toBe(true);
       // The newer edit keeps the buffer dirty and its own debounce backs it up.
-      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await h.clock.advanceBy(BUFFER_AUTOSAVE_DEBOUNCE_MS);
       await waitFor(() => h.backups.get(entry.uri)?.content === 'newer');
       expect(h.backups.get(entry.uri)?.baseEtag).toBe('write-1');
     });
@@ -1046,9 +932,9 @@ describe('OpenFileStore', () => {
 
       bufferHandle(entry).setText('one edited');
       await waitFor(() => entry.dirty);
-      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS - 1);
+      await h.clock.advanceBy(BUFFER_AUTOSAVE_DEBOUNCE_MS - 1);
       expect(h.saveBufferCalls).toHaveLength(0);
-      h.clock.advance(1);
+      await h.clock.advanceBy(1);
       await waitFor(() => h.saveBufferCalls.length === 1);
       expect(h.saveBufferCalls[0]).toEqual({
         uri: entry.uri,
@@ -1070,7 +956,7 @@ describe('OpenFileStore', () => {
       bufferHandle(entry).setText('one');
       await waitFor(() => !entry.dirty);
 
-      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await h.clock.advanceBy(BUFFER_AUTOSAVE_DEBOUNCE_MS);
       await waitFor(() => h.clearBufferCalls.includes(entry.uri));
       expect(h.saveBufferCalls).toHaveLength(0);
     });
@@ -1083,7 +969,7 @@ describe('OpenFileStore', () => {
 
       await expect(h.store.flushPendingBackups()).resolves.toBe(1);
       expect(h.saveBufferCalls).toHaveLength(1);
-      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await h.clock.advanceBy(BUFFER_AUTOSAVE_DEBOUNCE_MS);
       await h.store.flushPendingBackups();
       await new Promise((resolve) => setTimeout(resolve, 5));
 
@@ -1113,7 +999,7 @@ describe('OpenFileStore', () => {
       const path = '/repo/src/index.ts';
       const { entry } = await openReady(h, path, 'v1');
       bufferHandle(entry).setText('v2');
-      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await h.clock.advanceBy(BUFFER_AUTOSAVE_DEBOUNCE_MS);
       await waitFor(() => h.backups.has(entry.uri));
 
       // Another program writes exactly the buffer text, then moves on.
@@ -1130,7 +1016,7 @@ describe('OpenFileStore', () => {
       const h = start();
       const { entry } = await openReady(h, '/repo/src/index.ts', 'one');
       bufferHandle(entry).setText('one edited');
-      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await h.clock.advanceBy(BUFFER_AUTOSAVE_DEBOUNCE_MS);
       await waitFor(() => h.backups.has(entry.uri));
 
       bufferHandle(entry).setText('one');
@@ -1144,7 +1030,7 @@ describe('OpenFileStore', () => {
       const b = await openReady(h, '/repo/b.ts', 'bbb');
       bufferHandle(a.entry).setText('aaa edited');
       bufferHandle(b.entry).setText('bbb edited');
-      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await h.clock.advanceBy(BUFFER_AUTOSAVE_DEBOUNCE_MS);
       await waitFor(() => h.backups.size === 2);
 
       await expect(h.store.saveAllDirty()).resolves.toBe(true);
@@ -1168,24 +1054,11 @@ describe('OpenFileStore', () => {
       expect(h.backups.size).toBe(0);
     });
 
-    it('removes the backup when the buffer is typed back to the saved text', async () => {
-      const h = start();
-      const { entry } = await openReady(h, '/repo/src/index.ts', 'one');
-      bufferHandle(entry).setText('one edited');
-      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
-      await waitFor(() => h.backups.has(entry.uri));
-
-      bufferHandle(entry).setText('one');
-      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
-
-      await waitFor(() => !h.backups.has(entry.uri));
-    });
-
     it('removes the backup when the buffer is discarded', async () => {
       const h = start();
       const { entry } = await openReady(h, '/repo/src/index.ts', 'one');
       bufferHandle(entry).setText('one edited');
-      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await h.clock.advanceBy(BUFFER_AUTOSAVE_DEBOUNCE_MS);
       await waitFor(() => h.backups.has(entry.uri));
 
       h.store.reloadFromDisk(entry);
@@ -1198,11 +1071,11 @@ describe('OpenFileStore', () => {
       const h = start();
       const { entry } = await openReady(h, '/repo/src/index.ts', 'one');
       bufferHandle(entry).setText('small edit');
-      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await h.clock.advanceBy(BUFFER_AUTOSAVE_DEBOUNCE_MS);
       await waitFor(() => h.backups.has(entry.uri));
 
       bufferHandle(entry).setText('x'.repeat(MAX_BUFFER_BACKUP_CHARS + 1));
-      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await h.clock.advanceBy(BUFFER_AUTOSAVE_DEBOUNCE_MS);
 
       await waitFor(() => !h.backups.has(entry.uri));
       expect(h.saveBufferCalls).toHaveLength(1);
@@ -1281,7 +1154,7 @@ describe('OpenFileStore', () => {
 
       expect(bufferHandle(entry).getText()).toBe('one typed');
       expect(entry.dirty).toBe(true);
-      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await h.clock.advanceBy(BUFFER_AUTOSAVE_DEBOUNCE_MS);
       await waitFor(() => h.backups.get(entry.uri)?.content === 'one typed');
     });
 
@@ -1396,7 +1269,7 @@ describe('OpenFileStore', () => {
 
       target.bufferLease.release();
       target.diskLease.release();
-      h.clock.advance(OPEN_FILE_LINGER_MS);
+      await h.clock.advanceBy(OPEN_FILE_LINGER_MS);
       await waitFor(() => h.store.peek(to) === undefined);
       const reopened = await openReady(h, '/repo/b.ts', 'A', 'a1');
       await waitFor(() => reopened.entry.dirty);
@@ -1467,7 +1340,7 @@ describe('OpenFileStore', () => {
       const moved = await openReady(h, '/repo/a.ts', 'aaa');
       const target = await openReady(h, '/repo/b.ts', 'bbb');
       bufferHandle(target.entry).setText('bbb mine');
-      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await h.clock.advanceBy(BUFFER_AUTOSAVE_DEBOUNCE_MS);
       await waitFor(() => h.backups.has(target.entry.uri));
       bufferHandle(moved.entry).setText('aaa edited');
       await waitFor(() => moved.entry.dirty);
@@ -1484,7 +1357,7 @@ describe('OpenFileStore', () => {
       const target = await openReady(h, '/repo/b.ts', 'bbb', 'b1');
       bufferHandle(target.entry).setText('bbb mine');
       bufferHandle(moved.entry).setText('aaa edited');
-      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await h.clock.advanceBy(BUFFER_AUTOSAVE_DEBOUNCE_MS);
       await waitFor(() => h.backups.size === 2);
 
       await h.store.rekey(from, to);
@@ -1529,7 +1402,7 @@ describe('OpenFileStore', () => {
       expect(h.store.peek(from)).toBe(moved.entry);
       expect(bufferHandle(moved.entry).getText()).toBe('aaa edited');
       expect(bufferHandle(target.entry).getText()).toBe('bbb mine');
-      h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await h.clock.advanceBy(BUFFER_AUTOSAVE_DEBOUNCE_MS);
       await waitFor(() => h.backups.get(encodeResourceUri(from))?.content === 'aaa edited');
       await waitFor(() => h.backups.get(encodeResourceUri(to))?.content === 'bbb mine');
     });
@@ -1581,7 +1454,7 @@ describe('OpenFileStore', () => {
         expect(h.saveBufferCalls.map((call) => call.uri)).toEqual([encodeResourceUri(from)]);
         expect(h.backups.size).toBe(0);
 
-        h.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+        await h.clock.advanceBy(BUFFER_AUTOSAVE_DEBOUNCE_MS);
         await waitFor(() => h.backups.has(encodeResourceUri(from)));
         expect(h.backups.get(encodeResourceUri(from))).toEqual(kept);
       });
@@ -1590,6 +1463,12 @@ describe('OpenFileStore', () => {
 
   describe('a late backup never replaces what the user did meanwhile', () => {
     it.each([
+      [
+        'a plain edit',
+        async (_h: Harness, buffer: FacetHandle) => {
+          buffer.setText('typed after restart');
+        },
+      ],
       [
         'an undo back to the disk text',
         async (_h: Harness, buffer: FacetHandle) => {
@@ -1643,11 +1522,11 @@ describe('OpenFileStore', () => {
 
       bufferLease.release();
       diskLease.release();
-      h.clock.advance(OPEN_FILE_LINGER_MS - 1);
+      await h.clock.advanceBy(OPEN_FILE_LINGER_MS - 1);
       expect(buffer.disposed).toBe(false);
       expect(h.store.peek(hostFileRefFromNativePath('/repo/src/index.ts'))).toBe(entry);
 
-      h.clock.advance(1);
+      await h.clock.advanceBy(1);
       expect(buffer.disposed).toBe(true);
       expect(disk.disposed).toBe(true);
       expect(h.store.peek(hostFileRefFromNativePath('/repo/src/index.ts'))).toBeUndefined();
@@ -1661,11 +1540,11 @@ describe('OpenFileStore', () => {
       diskLease.release();
       bufferLease.release();
 
-      h.clock.advance(OPEN_FILE_LINGER_MS - 1000);
+      await h.clock.advanceBy(OPEN_FILE_LINGER_MS - 1000);
       const again = h.store.acquire(ref, BUFFER);
       expect(again.entry).toBe(entry);
 
-      h.clock.advance(OPEN_FILE_LINGER_MS * 2);
+      await h.clock.advanceBy(OPEN_FILE_LINGER_MS * 2);
       expect(bufferHandle(entry).disposed).toBe(false);
       expect(h.store.peek(ref)).toBe(entry);
       // No re-resolve happened: the original subscription stayed live.
@@ -1682,11 +1561,11 @@ describe('OpenFileStore', () => {
 
       leaseA.release();
       leaseA.release(); // double release is a no-op
-      h.clock.advance(OPEN_FILE_LINGER_MS * 2);
+      await h.clock.advanceBy(OPEN_FILE_LINGER_MS * 2);
       expect(h.store.peek(ref)).toBe(leaseB.entry);
 
       leaseB.release();
-      h.clock.advance(OPEN_FILE_LINGER_MS);
+      await h.clock.advanceBy(OPEN_FILE_LINGER_MS);
       expect(h.store.peek(ref)).toBeUndefined();
     });
 
@@ -1700,13 +1579,13 @@ describe('OpenFileStore', () => {
       await waitFor(() => entry.dirty);
       bufferLease.release();
 
-      h.clock.advance(OPEN_FILE_LINGER_MS * 4);
+      await h.clock.advanceBy(OPEN_FILE_LINGER_MS * 4);
       expect(bufferHandle(entry).disposed).toBe(false);
       expect(h.store.peek(ref)).toBe(entry);
 
       const saved = await h.store.save(entry);
       expect(saved).toEqual(ok(undefined));
-      h.clock.advance(OPEN_FILE_LINGER_MS);
+      await h.clock.advanceBy(OPEN_FILE_LINGER_MS);
       expect(h.store.peek(ref)).toBeUndefined();
       await waitFor(() => h.leases.released === h.leases.acquired);
     });
@@ -1782,7 +1661,7 @@ describe('OpenFileStore', () => {
       const first = start();
       const { entry } = await openReady(first, path, 'disk text', 'e1');
       bufferHandle(entry).setText('saved text');
-      first.clock.advance(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await first.clock.advanceBy(BUFFER_AUTOSAVE_DEBOUNCE_MS);
       await waitFor(() => first.backups.has(entry.uri));
       first.beforeClear.mockImplementationOnce(() => Promise.reject(new Error('locked')));
       const row = first.backups.get(entry.uri)!;
@@ -1814,7 +1693,7 @@ describe('OpenFileStore', () => {
       await new Promise((resolve) => setTimeout(resolve, 5));
       expect(entry.dirty).toBe(false);
 
-      h.clock.advance(BACKUP_LOOKUP_RETRY_MS);
+      await h.clock.advanceBy(BACKUP_LOOKUP_RETRY_MS);
       await waitFor(() => entry.dirty);
       expect(bufferHandle(entry).getText()).toBe('recovered edits');
       expect(toastInfo).toHaveBeenCalledOnce();
@@ -1827,7 +1706,7 @@ describe('OpenFileStore', () => {
       bufferLease.release();
       diskLease.release();
       const tick = async (ms: number) => {
-        h.clock.advance(ms);
+        await h.clock.advanceBy(ms);
         await new Promise((resolve) => setTimeout(resolve, 2));
       };
       // The buffer lingers 15 s after close and retries meanwhile; then it is torn down.
@@ -1843,22 +1722,6 @@ describe('OpenFileStore', () => {
 
       expect(h.beforeGetBuffer.mock.calls.length).toBe(lookups);
       h.beforeGetBuffer.mockReset();
-    });
-
-    it('never clobbers edits typed before the backup arrived', async () => {
-      const h = start();
-      const path = '/repo/src/index.ts';
-      h.backups.set(h.diskKey(path).uri, { content: 'stale recovered edits', baseEtag: 'e1' });
-      const pending = deferred<void>();
-      h.beforeGetBuffer.mockImplementationOnce(() => pending.promise);
-
-      const { entry } = await openReady(h, path, 'disk text', 'e1');
-      bufferHandle(entry).setText('typed after restart');
-      pending.resolve();
-      await new Promise((resolve) => setTimeout(resolve, 5));
-
-      expect(bufferHandle(entry).getText()).toBe('typed after restart');
-      expect(toastInfo).not.toHaveBeenCalled();
     });
   });
 

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import { paneScope } from '@core/features/workbench/contributions/scopes';
 import { disabled, enabled, hidden, type ViewScopeImpl } from '@core/primitives/view-scopes/api';
-import { focusScope, scopes, type ViewScopeInstance } from '@core/primitives/view-scopes/browser';
+import { scopes, type ViewScopeInstance } from '@core/primitives/view-scopes/browser';
 import { useViewScope } from '@core/primitives/view-scopes/react';
 import type { TabNavigationProvider } from '@core/primitives/workbench-shell/browser/tabs/tab-navigation-provider';
 
@@ -17,31 +17,22 @@ export function usePaneScope(
 ) {
   const instanceRef = useRef<ViewScopeInstance | undefined>(undefined);
   const focusContent = () => {
-    if (provider.focusActiveContent) focusScope(instanceRef.current);
+    if (provider.focusActiveContent) instanceRef.current?.focus();
   };
   const selectIndex = (index: number) => {
     provider.setTabActiveIndex(index);
     focusContent();
   };
+  const thenFocusContent = (action: () => void) => () => ({
+    execute: () => {
+      action();
+      focusContent();
+    },
+  });
   const implementation = {
-    'workbench.tabNext': () => ({
-      execute: () => {
-        provider.setNextTabActive();
-        focusContent();
-      },
-    }),
-    'workbench.tabPrev': () => ({
-      execute: () => {
-        provider.setPreviousTabActive();
-        focusContent();
-      },
-    }),
-    'workbench.tabClose': () => ({
-      execute: () => {
-        provider.closeActiveTab();
-        focusContent();
-      },
-    }),
+    'workbench.tabNext': thenFocusContent(() => provider.setNextTabActive()),
+    'workbench.tabPrev': thenFocusContent(() => provider.setPreviousTabActive()),
+    'workbench.tabClose': thenFocusContent(() => provider.closeActiveTab()),
     'workbench.tabReopen': () => ({
       availability: () => (provider.reopenClosedTab ? enabled : hidden),
       execute: () => {
@@ -63,18 +54,8 @@ export function usePaneScope(
           : hidden,
       execute: () => options.splitPane?.(),
     }),
-    'workbench.tabCycleNext': () => ({
-      execute: () => {
-        provider.setNextTabActive();
-        focusContent();
-      },
-    }),
-    'workbench.tabCyclePrev': () => ({
-      execute: () => {
-        provider.setPreviousTabActive();
-        focusContent();
-      },
-    }),
+    'workbench.tabCycleNext': thenFocusContent(() => provider.setNextTabActive()),
+    'workbench.tabCyclePrev': thenFocusContent(() => provider.setPreviousTabActive()),
     'workbench.tab1': () => ({ execute: () => selectIndex(0) }),
     'workbench.tab2': () => ({ execute: () => selectIndex(1) }),
     'workbench.tab3': () => ({ execute: () => selectIndex(2) }),

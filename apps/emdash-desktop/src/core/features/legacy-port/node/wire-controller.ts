@@ -8,11 +8,8 @@ import { legacyPortContract } from '../api';
 
 export type LegacyPortControllerOperations = {
   checkStatus(): Promise<{
-    hasLegacyDb: boolean;
-    hasBetaDb: boolean;
     hasImportSources: boolean;
     portStatus: StartupDataGateStatus | null;
-    hasExistingData: boolean;
   }>;
   getPreview(): Promise<LegacyPortPreview>;
   runImport(input: {

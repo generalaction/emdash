@@ -8,17 +8,10 @@ import type { ResolvedTab, TabResource, TabViewContext } from './tab-provider';
 export interface TabHost {
   readonly resolvedTabs: ReadonlyArray<ResolvedTab>;
   readonly resolvedActiveTabId: string | undefined;
-  /** The ambient context for this pane (viewId + any domain-specific fields). */
-  readonly ctx: TabViewContext;
-
-  /** Opens a tab of any registered kind. Untyped for use from resources/handles. */
-  openKind(kind: string, args: unknown): void;
 
   setActiveTab(tabId: string): void;
   /** Sets isPreview = false (no-op when already stable). */
   pin(tabId: string): void;
-  /** Force-close — no confirmation dialog, calls dispose, removes entry. */
-  closeTab(tabId: string): void;
   /**
    * User-initiated close — awaits onBeforeClose veto, then closes if confirmed.
    */
@@ -34,7 +27,7 @@ export interface TabHost {
   readonly renameRequest: { tabId: string; nonce: number } | null;
   requestRename(tabId: string): void;
   clearRenameRequest(): void;
-  /** Delegates to the active tab's commands.rename entry. */
+  /** Passes the new name to the provider's `rename`. */
   commitRename(tabId: string, name: string): void;
 }
 
@@ -42,7 +35,6 @@ export interface TabHost {
 export interface TabBarItemProps<T extends TabResource> {
   tab: ResolvedTab<T>;
   host: TabHost;
-  ctx: TabViewContext;
 }
 
 /**

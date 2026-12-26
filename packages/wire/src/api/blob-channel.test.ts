@@ -50,20 +50,6 @@ describe('createBlobConsumer', () => {
     await expect(consumer.bytes()).rejects.toMatchObject({ code: 'HANDLER_ERROR' });
   });
 
-  it('fails and notifies when max size is exceeded', async () => {
-    const onMaxSizeExceeded = vi.fn();
-    const consumer = createBlobConsumer({
-      channel: 'c',
-      post: () => {},
-      maxSize: 1,
-      onMaxSizeExceeded,
-    });
-    consumer.push(0, new Uint8Array([1, 2]));
-
-    await expect(consumer.bytes()).rejects.toMatchObject({ code: 'HANDLER_ERROR' });
-    expect(onMaxSizeExceeded).toHaveBeenCalledTimes(1);
-  });
-
   it('throws cancelled for a pending stream when cancelled', async () => {
     const posts: WireMessage[] = [];
     const consumer = createBlobConsumer({ channel: 'c', post: (message) => posts.push(message) });

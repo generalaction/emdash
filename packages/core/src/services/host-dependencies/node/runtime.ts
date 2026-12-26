@@ -23,7 +23,7 @@ import {
   type ResolvedHostDependency,
 } from '#primitives/host-dependencies/api';
 import type { KeyValueStore } from '#primitives/kv/api';
-import { nativePathIdentityKey } from '#primitives/path/api';
+import { pathIdentityKey } from '#primitives/path/api';
 import {
   hostDependenciesContract,
   type HostDependencyInstallBatchResult,
@@ -78,15 +78,11 @@ type InstallJobContext = {
   progress: (progress: HostDependencyOperationProgress) => void;
 };
 
-type SelectionDocument = {
-  version: 1;
-  selections: Record<string, HostDependencySelection>;
-};
-
 const selectionDocumentSchema = z.object({
   version: z.literal(1),
   selections: z.record(z.string(), hostDependencySelectionSchema),
 });
+type SelectionDocument = z.output<typeof selectionDocumentSchema>;
 
 type HostDependenciesLiveHost = LeasedLiveModelProvider<typeof hostDependenciesContract.snapshot>;
 
@@ -315,7 +311,7 @@ export class HostDependenciesRuntime {
     const commandKind = options.commandKind ?? 'install';
     const command =
       commandKind === 'update' ? (option.updateCommand ?? option.command) : option.command;
-    const elevation = option.elevation ?? 'never';
+    const elevation = option.elevation;
     const elevationDecision = await resolveElevationDecision(
       elevation,
       options.elevate === true,
@@ -711,7 +707,7 @@ export class HostDependenciesRuntime {
         this.pathAnswers.set(command, { order, paths });
       }
       for (const { path, realpath } of paths) {
-        const identity = executablePathIdentityKey(realpath);
+        const identity = pathIdentityKey(realpath);
         if (seen.has(identity)) continue;
         seen.add(identity);
         candidates.push({ command, path, realpath, isPathDefault: candidates.length === 0 });
@@ -740,21 +736,13 @@ export class HostDependenciesRuntime {
     selections: Record<string, HostDependencySelection>
   ): Promise<Result<void, HostDependencyError>> {
     const doc: SelectionDocument = { version: 1, selections };
-    const saved = await this.deps.store.set(this.storeKey(), doc as unknown as Serializable);
+    const saved = await this.deps.store.set(this.storeKey(), doc as Serializable);
     if (!saved.success) return err({ type: 'io', message: saved.error.message });
     return ok();
   }
 
   private storeKey(): string {
     return `${STORE_KEY_PREFIX}:${this.deps.hostId}:selections`;
-  }
-}
-
-function executablePathIdentityKey(path: string): string {
-  try {
-    return nativePathIdentityKey(path);
-  } catch {
-    return `raw:${path}`;
   }
 }
 

@@ -4,19 +4,15 @@ import { EMDASH_SIGN_IN_PROVIDER } from '@core/features/account/api/contract';
 import type { ProviderTokenTarget } from '@core/features/account/api/node/provider-token-sink';
 import { HookCore, type Hookable } from '@core/primitives/hooks/api/hookable';
 import {
-  type AccountInitializeError,
   type AccountLinkProviderError,
   type AccountRenewProviderTokenError,
-  type AccountSessionReadError,
-  type AccountSessionValidationError,
+  type AccountSessionPersistenceError,
   type AccountSignInError,
-  type AccountSignOutError,
 } from '../account-errors';
 import type {
   LinkProviderAccountResult,
   RenewedProviderToken,
   SessionState,
-  SessionValidationResult,
   SignInResult,
 } from '../account-types';
 import {
@@ -54,7 +50,7 @@ export class EmdashAccountService implements Hookable<AccountServiceHooks> {
     return this._hooks.on(name, handler);
   }
 
-  async initialize(): Promise<Result<void, AccountInitializeError>> {
+  async initialize(): Promise<Result<void, AccountSessionPersistenceError>> {
     const session = await this.sessionStore.load();
     if (!session.success) return session;
 
@@ -70,34 +66,8 @@ export class EmdashAccountService implements Hookable<AccountServiceHooks> {
     return ok();
   }
 
-  async loadSessionToken(): Promise<Result<void, AccountInitializeError>> {
-    return this.initialize();
-  }
-
-  async getSession(): Promise<Result<SessionState, AccountSessionReadError>> {
+  async getSession(): Promise<Result<SessionState, AccountSessionPersistenceError>> {
     return this.sessionStore.getSession();
-  }
-
-  async validateSession(): Promise<Result<SessionValidationResult, AccountSessionValidationError>> {
-    const token = await this.sessionStore.ensureTokenLoaded();
-    if (!token.success) return token;
-    if (!token.data) return ok('invalid');
-
-    const validation = await this.authServerClient.validateSession(token.data);
-    if (!validation.success) return validation;
-
-    if (validation.data === 'invalid') {
-      const cleared = await this.clearExpiredSession(token.data);
-      if (!cleared.success) return cleared;
-      return ok('invalid');
-    }
-
-    if (validation.data === 'valid') {
-      const marked = await this.sessionStore.markValidated(new Date().toISOString());
-      if (!marked.success) return marked;
-    }
-
-    return validation;
   }
 
   /**
@@ -149,7 +119,7 @@ export class EmdashAccountService implements Hookable<AccountServiceHooks> {
       );
   }
 
-  async signOut(): Promise<Result<void, AccountSignOutError>> {
+  async signOut(): Promise<Result<void, AccountSessionPersistenceError>> {
     return this.clearSessionAndNotify();
   }
 
@@ -241,14 +211,16 @@ export class EmdashAccountService implements Hookable<AccountServiceHooks> {
   }
 
   /** Clears `token`'s session after the server rejected it, unless a newer session replaced it. */
-  private async clearExpiredSession(token: string): Promise<Result<void, AccountSessionReadError>> {
+  private async clearExpiredSession(
+    token: string
+  ): Promise<Result<void, AccountSessionPersistenceError>> {
     const cleared = await this.sessionStore.clearSessionIfCurrent(token);
     if (!cleared.success) return cleared;
     if (cleared.data) this._hooks.callHookBackground('accountCleared');
     return ok();
   }
 
-  private async clearSessionAndNotify(): Promise<Result<void, AccountSessionReadError>> {
+  private async clearSessionAndNotify(): Promise<Result<void, AccountSessionPersistenceError>> {
     const cleared = await this.sessionStore.clearSessionPreservingAccount();
     if (!cleared.success) return cleared;
 

@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PreviewServerEvent } from '@core/primitives/preview-servers/api';
 import { previewServerUrl } from '@core/primitives/preview-servers/api';
-import type { ConnectionState } from '@core/primitives/ssh/api';
 import type { SshClientProxy } from '@core/services/ssh/node/lifecycle/ssh-client-proxy';
 import { PortForwardService } from './port-forward-service';
 import type {
@@ -13,7 +12,6 @@ import { PreviewServerService } from './preview-server-service';
 
 function createService(
   options: {
-    connectionState?: ConnectionState;
     openTunnel?: (request: OpenPortForwardTunnelOptions) => Promise<PortForwardTunnel>;
     getSshProxy?: (
       connectionId: string
@@ -28,7 +26,6 @@ function createService(
   const events: PreviewServerEvent[] = [];
   const closedTunnelIds: string[] = [];
   let openedTunnels = 0;
-  let connectionState = options.connectionState ?? 'connected';
   const portForwards = new PortForwardService({
     openTunnel:
       options.openTunnel ??
@@ -46,7 +43,6 @@ function createService(
     emit: (event) => events.push(event),
   });
   service.attachSshRuntime({
-    getConnectionState: () => connectionState,
     getSshProxy: options.getSshProxy ?? (async () => fakeProxy()),
     inspectRemotePort: options.inspectRemotePort,
     isUserDisconnected: options.isUserDisconnected,
@@ -57,9 +53,6 @@ function createService(
     closedTunnelIds,
     get openedTunnels() {
       return openedTunnels;
-    },
-    setConnectionState(next: ConnectionState) {
-      connectionState = next;
     },
   };
 }
@@ -135,7 +128,6 @@ describe('PreviewServerService', () => {
       workspaceId: 'workspace-1',
       terminalId: 'terminal-1',
       transport: 'local',
-      reason: 'local-probe-failed',
       server: {
         protocol: 'http:',
         host: 'localhost',
@@ -234,7 +226,6 @@ describe('PreviewServerService', () => {
       terminalId: 'terminal-1',
       transport: 'ssh',
       connectionId: 'another-connection',
-      reason: 'local-probe-failed',
       server: {
         protocol: 'http:',
         host: 'localhost',
@@ -252,7 +243,6 @@ describe('PreviewServerService', () => {
       terminalId: 'terminal-1',
       transport: 'ssh',
       connectionId: 'connection-1',
-      reason: 'local-probe-failed',
       server: {
         protocol: 'http:',
         host: '127.0.0.1',
@@ -378,6 +368,29 @@ describe('PreviewServerService', () => {
       context.service.listForWorkspace({ projectId: 'project-1', workspaceId: 'workspace-1' })
     ).toEqual([]);
     expect(context.events.map((event) => event.type)).toEqual(['upsert', 'remove']);
+  });
+
+  it('returns an error result and removes the row when the SSH connection cannot be used', async () => {
+    const context = createService({
+      getSshProxy: async () => {
+        throw new Error('not connected');
+      },
+    });
+
+    const result = await context.service.forwardManual({
+      projectId: 'project-1',
+      workspaceId: 'workspace-1',
+      connectionId: 'connection-1',
+      protocol: 'http:',
+      remotePort: 8080,
+    });
+
+    expect(result).toMatchObject({ success: false, error: { type: 'open-failed' } });
+    expect(
+      context.service.listForWorkspace({ projectId: 'project-1', workspaceId: 'workspace-1' })
+    ).toEqual([]);
+    expect(context.events.map((event) => event.type)).toEqual(['upsert', 'remove']);
+    expect(context.openedTunnels).toBe(0);
   });
 
   it('restarts a forwarded preview using the current local port as the preferred port', async () => {

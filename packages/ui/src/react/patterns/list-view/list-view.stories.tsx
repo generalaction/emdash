@@ -4,14 +4,7 @@
  * this chrome directly only when a surface cannot fit that shell.
  */
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import {
-  CheckIcon,
-  FilterIcon,
-  GlobeIcon,
-  LayoutListIcon,
-  PackageIcon,
-  TerminalIcon,
-} from 'lucide-react';
+import { GlobeIcon, LayoutListIcon, PackageIcon, TerminalIcon } from 'lucide-react';
 import * as React from 'react';
 import { SearchInput } from '../../primitives/search-input';
 import { Tabs } from '../../primitives/tabs/tabs';
@@ -50,19 +43,16 @@ function makeFlatItems(n: number): FlatItem[] {
   }));
 }
 
-function ItemRow({
-  item,
-  isLast,
-  selected,
-  onClick,
-}: {
-  item: FlatItem;
-  isLast: boolean;
-  selected?: boolean;
-  onClick?: (e: React.MouseEvent) => void;
-}) {
+const SLOT_STYLE: React.CSSProperties = {
+  padding: '2rem',
+  textAlign: 'center',
+  color: 'var(--em-foreground-muted)',
+  fontSize: 'var(--em-text-sm)',
+};
+
+function ItemRow({ item, isLast }: { item: FlatItem; isLast: boolean }) {
   return (
-    <ListView.Row interactive isLast={isLast} selected={selected} onClick={onClick}>
+    <ListView.Row interactive isLast={isLast}>
       <span
         style={{
           width: 8,
@@ -181,18 +171,7 @@ export const LoadingSlot: Story = {
           <ListView.List
             items={[]}
             isLoading
-            loadingSlot={
-              <div
-                style={{
-                  padding: '2rem',
-                  textAlign: 'center',
-                  color: 'var(--em-foreground-muted)',
-                  fontSize: 'var(--em-text-sm)',
-                }}
-              >
-                Loading pull requests…
-              </div>
-            }
+            loadingSlot={<div style={SLOT_STYLE}>Loading pull requests…</div>}
             getItemKey={(x: never) => x}
             renderItem={(x: never) => x}
           />
@@ -211,14 +190,7 @@ export const EmptySlot: Story = {
           <ListView.List
             items={[]}
             emptySlot={
-              <div
-                style={{
-                  padding: '2rem',
-                  textAlign: 'center',
-                  color: 'var(--em-foreground-muted)',
-                  fontSize: 'var(--em-text-sm)',
-                }}
-              >
+              <div style={SLOT_STYLE}>
                 <LayoutListIcon
                   style={{ width: 32, height: 32, margin: '0 auto 0.5rem', opacity: 0.4 }}
                 />
@@ -243,14 +215,7 @@ export const ErrorSlot: Story = {
           <ListView.List
             items={undefined}
             errorSlot={
-              <div
-                style={{
-                  padding: '2rem',
-                  textAlign: 'center',
-                  color: 'var(--em-foreground-muted)',
-                  fontSize: 'var(--em-text-sm)',
-                }}
-              >
+              <div style={SLOT_STYLE}>
                 <p style={{ color: 'var(--em-status-error)' }}>Failed to load items.</p>
               </div>
             }
@@ -263,19 +228,17 @@ export const ErrorSlot: Story = {
   ),
 };
 
-// ── 4. Full ListView with Toolbar + FilterPills ───────────────────────────────
+// ── 4. Full ListView with Toolbar ────────────────────────────────────────────
 
 const ALL_ITEMS = makeFlatItems(200);
 
 function FullListViewDemo() {
   const [query, setQuery] = React.useState('');
   const [status, setStatus] = React.useState<string>('all');
-  const [activeAuthor, setActiveAuthor] = React.useState<string | null>(null);
 
   const filtered = ALL_ITEMS.filter(
     (it) =>
       (status === 'all' || it.status === status) &&
-      (!activeAuthor || it.subtitle.includes(activeAuthor)) &&
       it.title.toLowerCase().includes(query.toLowerCase())
   );
 
@@ -301,27 +264,6 @@ function FullListViewDemo() {
               style={{ flex: 1, minWidth: 0 }}
             />
           </div>
-          <ListView.FilterPills>
-            {activeAuthor && (
-              <ListView.FilterPill label={activeAuthor} onRemove={() => setActiveAuthor(null)} />
-            )}
-          </ListView.FilterPills>
-          <div
-            style={{
-              display: 'flex',
-              gap: '0.375rem',
-              fontSize: 'var(--em-text-xs)',
-              color: 'var(--em-foreground-muted)',
-            }}
-          >
-            <ListView.FilterButton
-              icon={<FilterIcon />}
-              active={activeAuthor === 'user-1'}
-              onClick={() => setActiveAuthor((prev) => (prev === 'user-1' ? null : 'user-1'))}
-            >
-              Author: user-1
-            </ListView.FilterButton>
-          </div>
         </ListView.Toolbar>
         <ListView.Body>
           <ListView.List
@@ -330,18 +272,7 @@ function FullListViewDemo() {
             renderItem={(item, i) => (
               <ItemRow key={item.id} item={item} isLast={i === filtered.length - 1} />
             )}
-            emptySlot={
-              <div
-                style={{
-                  padding: '2rem',
-                  textAlign: 'center',
-                  color: 'var(--em-foreground-muted)',
-                  fontSize: 'var(--em-text-sm)',
-                }}
-              >
-                No results.
-              </div>
-            }
+            emptySlot={<div style={SLOT_STYLE}>No results.</div>}
           />
         </ListView.Body>
       </ListView>
@@ -350,108 +281,11 @@ function FullListViewDemo() {
 }
 
 export const WithToolbar: Story = {
-  name: 'With Toolbar + FilterPills',
+  name: 'With Toolbar',
   render: () => <FullListViewDemo />,
 };
 
-// ── 5. Multi-select + Footer ──────────────────────────────────────────────────
-
-const SELECT_ITEMS = makeFlatItems(50);
-
-function MultiSelectDemo() {
-  const sel = ListView.useSelection(SELECT_ITEMS.map((i) => i.id));
-
-  return (
-    <div
-      className={s.w96}
-      style={{ height: '28rem', display: 'flex', flexDirection: 'column', position: 'relative' }}
-    >
-      <ListView>
-        <ListView.Toolbar>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <button
-              type="button"
-              onClick={sel.count === SELECT_ITEMS.length ? sel.clear : sel.selectAll}
-              style={{
-                fontSize: 'var(--em-text-xs)',
-                color: 'var(--em-foreground-muted)',
-                background: 'none',
-                border: 'none',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.25rem',
-              }}
-            >
-              <CheckIcon style={{ width: '0.875rem', height: '0.875rem' }} />
-              {sel.count === SELECT_ITEMS.length ? 'Deselect all' : 'Select all'}
-            </button>
-            {sel.count > 0 && (
-              <span style={{ fontSize: 'var(--em-text-xs)', color: 'var(--em-foreground-muted)' }}>
-                {sel.count} selected
-              </span>
-            )}
-          </div>
-        </ListView.Toolbar>
-        <ListView.Body>
-          <ListView.List
-            items={SELECT_ITEMS}
-            getItemKey={(item) => item.id}
-            renderItem={(item, i) => (
-              <ItemRow
-                key={item.id}
-                item={item}
-                isLast={i === SELECT_ITEMS.length - 1}
-                selected={sel.isSelected(item.id)}
-                onClick={(e) => sel.toggle(item.id, e)}
-              />
-            )}
-          />
-        </ListView.Body>
-        {sel.count > 0 && (
-          <ListView.Footer>
-            <div
-              style={{
-                margin: '0.5rem',
-                padding: '0.5rem 0.75rem',
-                borderRadius: 'var(--em-radius-md)',
-                backgroundColor: 'var(--em-surface-overlay)',
-                border: '1px solid var(--em-border)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                fontSize: 'var(--em-text-sm)',
-                backdropFilter: 'blur(4px)',
-              }}
-            >
-              <span style={{ color: 'var(--em-foreground)' }}>{sel.count} items selected</span>
-              <button
-                type="button"
-                onClick={sel.clear}
-                style={{
-                  fontSize: 'var(--em-text-xs)',
-                  color: 'var(--em-foreground-muted)',
-                  background: 'none',
-                  border: 'none',
-                  cursor: 'pointer',
-                }}
-              >
-                Clear
-              </button>
-            </div>
-          </ListView.Footer>
-        )}
-      </ListView>
-    </div>
-  );
-}
-
-export const MultiSelect: Story = {
-  name: 'Multi-select + Footer bar',
-  render: () => <MultiSelectDemo />,
-};
-
-// ── 6. Grouped/sectioned — Agents view ───────────────────────────────────────
+// ── 5. Grouped/sectioned — Agents view ───────────────────────────────────────
 
 interface AgentItem {
   id: string;
@@ -632,18 +466,7 @@ function AgentsViewDemo() {
             renderItem={(agent, i) => (
               <AgentRow key={agent.id} agent={agent} isLast={i === visible.length - 1} />
             )}
-            emptySlot={
-              <div
-                style={{
-                  padding: '2rem',
-                  textAlign: 'center',
-                  color: 'var(--em-foreground-muted)',
-                  fontSize: 'var(--em-text-sm)',
-                }}
-              >
-                No agents match your search.
-              </div>
-            }
+            emptySlot={<div style={SLOT_STYLE}>No agents match your search.</div>}
           />
         </ListView.Body>
       </ListView>

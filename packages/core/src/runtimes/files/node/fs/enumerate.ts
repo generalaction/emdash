@@ -1,8 +1,12 @@
-import { lstat, readdir, realpath, stat } from 'node:fs/promises';
+import { readdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
 import type { LiveJobContext } from '@emdash/wire/live';
-import { joinPortableRelativePath, type PortableRelativePath } from '#primitives/path/api';
+import {
+  joinPortableRelativePath,
+  ROOT_RELATIVE_PATH,
+  type PortableRelativePath,
+} from '#primitives/path/api';
 import type { FileEnumerationOptions, FsError, PathBatch, PathList } from '#runtimes/files/api';
 import { toFsError } from '#runtimes/files/node/api/errors';
 import type { RootResource } from '#runtimes/files/node/root/root-resource';
@@ -12,21 +16,10 @@ const PROGRESS_BATCH_SIZE = 100;
 
 export async function enumerateFiles(
   root: RootResource,
-  entryPath: PortableRelativePath,
   options: FileEnumerationOptions,
   context: LiveJobContext<PathBatch>
 ): Promise<Result<PathList, FsError>> {
-  const entry = await root.paths.resolveExistingEntry(entryPath);
-  if (!entry.success) return entry;
-
   try {
-    const metadata = await lstat(entry.data.absolutePath);
-    if (!metadata.isDirectory() || metadata.isSymbolicLink()) {
-      return err({ type: 'not-a-directory', path: entry.data.path });
-    }
-    const followed = await root.paths.resolveFollowed(entry.data.path);
-    if (!followed.success) return followed;
-
     const paths: PortableRelativePath[] = [];
     const pending: PortableRelativePath[] = [];
     const emit = (filePath: PortableRelativePath) => {
@@ -36,8 +29,8 @@ export async function enumerateFiles(
     };
 
     await visitDirectory(
-      followed.data.realPath,
-      entry.data.path,
+      root.identity.rootPath,
+      ROOT_RELATIVE_PATH,
       async (absolute, relative, kind) => {
         if (context.signal.aborted) return false;
         if (kind === 'file') emit(relative);
@@ -55,7 +48,7 @@ export async function enumerateFiles(
     if (pending.length > 0) context.progress({ paths: pending });
     return ok({ paths });
   } catch (error) {
-    return err(toFsError(error, entry.data.path));
+    return err(toFsError(error, ROOT_RELATIVE_PATH));
   }
 }
 

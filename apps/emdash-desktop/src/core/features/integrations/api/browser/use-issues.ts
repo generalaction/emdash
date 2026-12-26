@@ -34,23 +34,13 @@ export interface UseIssuesResult {
 
 interface UseIssuesOptions {
   projectId?: string;
-  projectPath?: string;
   repositoryUrl?: string;
   enabled?: boolean;
-  initialLimit?: number;
-  searchLimit?: number;
 }
 
 export function useIssues(
   provider: IssueProviderType | null,
-  {
-    projectId,
-    projectPath,
-    repositoryUrl,
-    enabled = true,
-    initialLimit = INITIAL_FETCH_LIMIT,
-    searchLimit = SEARCH_LIMIT,
-  }: UseIssuesOptions = {}
+  { projectId, repositoryUrl, enabled = true }: UseIssuesOptions = {}
 ): UseIssuesResult {
   const [searchTerm, setSearchTerm] = useState('');
   const [debouncedTerm, setDebouncedTerm] = useState('');
@@ -72,9 +62,7 @@ export function useIssues(
   const searchContextKey = JSON.stringify([
     provider,
     projectId ?? '',
-    projectPath ?? '',
     repositoryUrl ?? '',
-    searchLimit,
     accountKey,
   ]);
 
@@ -95,15 +83,7 @@ export function useIssues(
     isLoading: isLoadingInitial,
     error: initialError,
   } = useQuery({
-    queryKey: [
-      'issues:initial',
-      provider,
-      projectId ?? '',
-      projectPath ?? '',
-      repositoryUrl ?? '',
-      initialLimit,
-      accountKey,
-    ],
+    queryKey: ['issues:initial', provider, projectId ?? '', repositoryUrl ?? '', accountKey],
     queryFn: async () => {
       if (!provider) return { success: true as const, data: [] as LinkedIssue[] };
 
@@ -112,9 +92,8 @@ export function useIssues(
       ).listIssues({
         provider,
         options: {
-          limit: initialLimit,
+          limit: INITIAL_FETCH_LIMIT,
           projectId,
-          projectPath,
           repositoryUrl,
           accountContext: accountKey,
         },
@@ -142,10 +121,8 @@ export function useIssues(
       'issues:search',
       provider,
       projectId ?? '',
-      projectPath ?? '',
       repositoryUrl ?? '',
       debouncedTerm.trim(),
-      searchLimit,
       searchContextKey,
     ],
     queryFn: async () => {
@@ -157,10 +134,9 @@ export function useIssues(
         provider,
         options: {
           accountContext: accountKey,
-          limit: searchLimit,
+          limit: SEARCH_LIMIT,
           searchTerm: debouncedTerm.trim(),
           projectId,
-          projectPath,
           repositoryUrl,
         },
       });

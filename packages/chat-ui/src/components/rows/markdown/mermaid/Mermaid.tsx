@@ -65,7 +65,7 @@ export function Mermaid(props: MermaidProps) {
     });
   });
 
-  function handleClick(e: MouseEvent) {
+  function handleClick(e: Event) {
     e.stopPropagation();
     commands().onViewMermaid?.({
       chart: props.rawBlock.source,
@@ -83,7 +83,7 @@ export function Mermaid(props: MermaidProps) {
         tabIndex={0}
         onClick={handleClick}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') handleClick(e as unknown as MouseEvent);
+          if (e.key === 'Enter' || e.key === ' ') handleClick(e);
         }}
       >
         <Show

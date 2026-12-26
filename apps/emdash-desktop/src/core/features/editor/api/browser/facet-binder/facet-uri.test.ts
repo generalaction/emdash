@@ -38,7 +38,7 @@ function roundTrip(ref: HostFileRef, facet: Facet): void {
 
 describe('facet URI codec', () => {
   describe('encoding shape', () => {
-    it('derives distinct schemes per facet, distinct from the legacy URIs', () => {
+    it('derives distinct schemes per facet', () => {
       const ref = posixRef(['repo', 'src', 'index.ts']);
       const buffer = encodeFacetUri(ref, BUFFER);
       const disk = encodeFacetUri(ref, DISK);
@@ -47,14 +47,6 @@ describe('facet URI codec', () => {
       expect(buffer).toBe('emdash-buffer:/v1/local/local/posix/repo/src/index.ts');
       expect(disk).toBe('emdash-disk:/v1/local/local/posix/repo/src/index.ts');
       expect(git).toBe('emdash-git:/v1/local/local/posix/repo/src/index.ts?head');
-
-      // The legacy stack keys models by file:// / disk:// / git:// — none of
-      // these may collide while both stacks coexist.
-      for (const uri of [buffer, disk, git]) {
-        expect(uri.startsWith('file:')).toBe(false);
-        expect(uri.startsWith('disk:')).toBe(false);
-        expect(uri.startsWith('git:')).toBe(false);
-      }
     });
 
     it('derives distinct URIs per git ref so an entry can hold several git facets', () => {
@@ -63,11 +55,6 @@ describe('facet URI codec', () => {
       const staged = encodeFacetUri(ref, gitFacet({ kind: 'staged' }));
       const commit = encodeFacetUri(ref, gitFacet({ kind: 'commit', sha: 'abc123' }));
       expect(new Set([head, staged, commit]).size).toBe(3);
-    });
-
-    it('is deterministic', () => {
-      const ref = posixRef(['repo', 'a b.ts']);
-      expect(encodeFacetUri(ref, BUFFER)).toBe(encodeFacetUri(ref, BUFFER));
     });
 
     it('emits only Monaco-stable characters', () => {

@@ -21,7 +21,6 @@ import { type Contract, type ContractClient } from '@emdash/wire/rpc';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { type ProjectHostParams, type ProjectsWireContract } from '@core/features/projects/api';
 import { nativePathFromHost } from '@core/primitives/desktop-runtime/api';
-import { type Strategy } from './add-project-modal';
 import { projectDirectoryLocation } from './project-directory-location';
 
 type ContractDefinitionsOf<TContract> = TContract extends Contract<infer Defs> ? Defs : never;
@@ -31,8 +30,7 @@ export type ProjectDirectoryPickerClient = ContractClient<
 >;
 
 type ProjectDirectoryPickerProps = {
-  strategy: Strategy;
-  connectionId?: string;
+  connectionId: string;
   initialPath?: string;
   homePath: string;
   homePending: boolean;
@@ -43,7 +41,6 @@ type ProjectDirectoryPickerProps = {
 };
 
 export function ProjectDirectoryPicker({
-  strategy,
   connectionId,
   initialPath,
   homePath,
@@ -53,7 +50,7 @@ export function ProjectDirectoryPicker({
   getProjectsClient,
   onSelect,
 }: ProjectDirectoryPickerProps) {
-  const host = useMemo(() => projectHostParams(strategy, connectionId), [connectionId, strategy]);
+  const host = useMemo(() => ({ type: 'ssh' as const, connectionId }), [connectionId]);
   const history = useDirectoryHistory(initialPath || homePath);
   const historyBackPath = history.backPath;
   const historyForwardPath = history.forwardPath;
@@ -96,7 +93,7 @@ export function ProjectDirectoryPicker({
   });
 
   async function createFolder(_parentPath: string, name: string) {
-    if (!root || !host) return;
+    if (!root) return;
 
     const childPath = joinPortableRelativePath(ROOT_RELATIVE_PATH, name);
     if (!childPath.success) {
@@ -124,14 +121,6 @@ export function ProjectDirectoryPicker({
     }
 
     onSelect(nativePathFromHost(createdPath.data));
-  }
-
-  if (!host) {
-    return (
-      <div className="rounded-md border border-border bg-background-1 p-3 text-sm text-foreground-muted">
-        Select a machine connection before browsing remote directories.
-      </div>
-    );
   }
 
   return (
@@ -180,7 +169,7 @@ export function ProjectDirectoryPicker({
 
 /** Lists the browsed directory once per visit; the picker does not watch it. */
 function useHostDirectoryListing(
-  host: ProjectHostParams | null,
+  host: ProjectHostParams,
   root: HostAbsolutePath | null,
   getProjectsClient: () => Promise<ProjectDirectoryPickerClient>
 ): { entries: HostDirectoryEntry[] | null; error: string | null; reload(): void } {
@@ -192,7 +181,7 @@ function useHostDirectoryListing(
   useEffect(() => {
     setEntries(null);
     setError(null);
-    if (!host || !root) return;
+    if (!root) return;
     let disposed = false;
     void (async () => {
       try {
@@ -251,14 +240,6 @@ function directoryEntry(entry: HostDirectoryEntry): DirectoryEntry {
 function compareDirectoryEntries(left: HostDirectoryEntry, right: HostDirectoryEntry): number {
   const rank = Number(isExpandableListingEntry(right)) - Number(isExpandableListingEntry(left));
   return rank || compareFileNames(left.name, right.name);
-}
-
-function projectHostParams(
-  strategy: Strategy,
-  connectionId: string | undefined
-): ProjectHostParams | null {
-  if (strategy === 'local') return { type: 'local' };
-  return connectionId ? { type: 'ssh', connectionId } : null;
 }
 
 function fsErrorMessage(error: { type: string; path?: string; message?: string }): string {

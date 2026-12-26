@@ -88,7 +88,7 @@ describe('AcpAgentStatusBridge', () => {
     fixture.bridge.detachHost(remote);
     mocks.applySignal.mockClear();
     remoteRuntime.host.model.states.list.set({ remote: summary('remote', 'ready') });
-    await Promise.resolve();
+    await drain();
     expect(mocks.applySignal).not.toHaveBeenCalled();
     await fixture.dispose();
   });
@@ -234,6 +234,13 @@ describe('AcpAgentStatusBridge', () => {
     }
   });
 });
+
+/** Lets every delivery that is already on its way arrive. */
+async function drain(): Promise<void> {
+  for (let turn = 0; turn < 20; turn++) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+}
 
 function createBridge(runtimes: Map<string, ReturnType<typeof createRuntime>>) {
   let workerStateListener: ((state: WireWorkerState) => void) | undefined;

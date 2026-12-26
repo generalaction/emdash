@@ -1,19 +1,3 @@
-/**
- * createTweenRegistry — unit tests.
- *
- * Tests cover:
- * - First registration: snaps to initial target (no animation on mount).
- * - Target change with shouldAnim=true: kicks off tween; advance() interpolates.
- * - Target change with shouldAnim=false: snaps immediately.
- * - Reduced motion: always snaps.
- * - Retarget mid-flight: starts from current interpolated height.
- * - Settles exactly at target (no float drift).
- * - unregister: removes the entry; subsequent set() creates a fresh entry.
- * - advance() return value: true while active, false when all settled.
- * - height()/animating() are reactive SolidJS signals.
- * - clipHeight(): null at rest, animatedH - gapBefore while animating.
- */
-
 import type { Virtualizer } from '@core/virtualizer';
 import { createRoot } from 'solid-js';
 import { describe, expect, it, vi } from 'vitest';
@@ -232,7 +216,7 @@ describe('createTweenRegistry — unregister', () => {
       reg.unregister('a');
 
       // New registration starts fresh at the new target.
-      const handle = reg.set('a', () => 0, 200, false);
+      const handle = reg.set('a', () => 0, 200, true);
       expect(handle.height()).toBe(200);
       expect(handle.animating()).toBe(false);
 

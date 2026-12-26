@@ -116,10 +116,7 @@ class ProcessClock implements Clock {
   private current = START;
   private nextId = 1;
   generation = 0;
-  private readonly timers = new Map<
-    number,
-    { deadline: number; callback: () => void; generation: number }
-  >();
+  private readonly timers = new Map<number, { deadline: number; callback: () => void }>();
 
   now(): number {
     return this.current;
@@ -130,7 +127,6 @@ class ProcessClock implements Clock {
     this.timers.set(id, {
       deadline: this.current + Math.max(0, delayMs),
       callback,
-      generation: this.generation,
     });
     const timers = this.timers;
     return {
@@ -172,7 +168,7 @@ class ProcessClock implements Clock {
   }
 
   private earliest() {
-    let best: [number, { deadline: number; callback: () => void; generation: number }] | undefined;
+    let best: [number, { deadline: number; callback: () => void }] | undefined;
     for (const entry of this.timers) {
       if (!best || entry[1].deadline < best[1].deadline) best = entry;
     }

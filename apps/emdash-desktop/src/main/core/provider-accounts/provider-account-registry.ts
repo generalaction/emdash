@@ -76,16 +76,7 @@ export class ProviderAccountRegistry implements ProviderAccountStore {
   async setDefaultAccount(providerId: string, accountId: string): Promise<ProviderAccount | null> {
     const row = this.db.transaction((tx) => {
       ensureProviderAccountDisplayNames(tx, providerId);
-      const target = tx
-        .select()
-        .from(providerAccounts)
-        .where(
-          and(
-            eq(providerAccounts.providerId, providerId),
-            eq(providerAccounts.accountId, accountId)
-          )
-        )
-        .get();
+      const target = this.lookupRow(tx, providerId, accountId);
       if (!target) return null;
       if (target.isDefault) return target;
 
@@ -132,16 +123,7 @@ export class ProviderAccountRegistry implements ProviderAccountStore {
   async removeAccount(providerId: string, accountId: string): Promise<ProviderAccount | null> {
     const removed = this.db.transaction((tx) => {
       ensureProviderAccountDisplayNames(tx, providerId);
-      const target = tx
-        .select()
-        .from(providerAccounts)
-        .where(
-          and(
-            eq(providerAccounts.providerId, providerId),
-            eq(providerAccounts.accountId, accountId)
-          )
-        )
-        .get();
+      const target = this.lookupRow(tx, providerId, accountId);
       if (!target) return null;
 
       tx.delete(providerAccounts).where(eq(providerAccounts.id, target.id)).run();
@@ -169,14 +151,22 @@ export class ProviderAccountRegistry implements ProviderAccountStore {
     providerId: string,
     accountId: string
   ): Promise<ProviderAccountRow | undefined> {
-    const rows = await this.db
+    return this.lookupRow(this.db, providerId, accountId);
+  }
+
+  /** Pass `tx` inside a transaction so the read belongs to it. */
+  private lookupRow(
+    source: AppDb | DrizzleTx,
+    providerId: string,
+    accountId: string
+  ): ProviderAccountRow | undefined {
+    return source
       .select()
       .from(providerAccounts)
       .where(
         and(eq(providerAccounts.providerId, providerId), eq(providerAccounts.accountId, accountId))
       )
-      .limit(1);
-    return rows[0];
+      .get();
   }
 
   /** Find the default row, self-healing a missing default to the oldest account. */

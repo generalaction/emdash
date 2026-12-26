@@ -29,9 +29,9 @@ export type ProjectWorkspacesWireController = {
 };
 
 /**
- * Mirror-served workspace groups as a live model (planning ticket 09): the registry
- * sync pokes `appDbPokes.workspaces` whenever an applied snapshot mutates the mirror,
- * so the family re-queries the mirror and streams updates — the renderer never polls.
+ * Mirror-served workspace groups as a live model: the registry sync pokes
+ * `appDbPokes.workspaces` whenever an applied snapshot mutates the mirror, so the
+ * family re-queries the mirror and streams updates — the renderer never polls.
  */
 export function createProjectWorkspacesWireController(
   dependencies: ProjectWorkspaceOperationDependencies

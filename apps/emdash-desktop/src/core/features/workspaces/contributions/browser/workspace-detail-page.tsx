@@ -1,8 +1,4 @@
-import {
-  WorkspaceIcon,
-  type WorkspaceIconStatus,
-  type WorkspaceIconType,
-} from '@emdash/ui/react/components';
+import { WorkspaceIcon, type WorkspaceIconStatus } from '@emdash/ui/react/components';
 import {
   CollectionToolbar,
   CollectionView,
@@ -14,7 +10,7 @@ import { Button, DropdownMenu, RelativeTime, toast, Tooltip } from '@emdash/ui/r
 import { useQueryClient } from '@tanstack/react-query';
 import { BrushCleaningIcon, EllipsisIcon, FolderOpenIcon, Trash2Icon } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
-import { useCallback, useId, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useId, useMemo, useState } from 'react';
 import type { ProjectHostAccess } from '@core/features/projects/api/browser/stores/project-context';
 import { useOpenModal } from '@core/manifests/browser/modal-api';
 import { projectAvailabilityUi } from '@core/manifests/browser/project-availability-ui';
@@ -60,7 +56,6 @@ const CLEAN_ARTIFACTS_DESCRIPTION =
 /** One durable script failure (overlay lifecycle step) or a live overlay notice. */
 type WorkspaceScriptIssue = {
   script: string;
-  outcome: 'failed' | 'timed-out';
   at: number;
   message?: string;
 };
@@ -69,14 +64,12 @@ type WorkspaceDetailListItem = {
   id: string;
   name: string;
   path: string;
-  iconType: WorkspaceIconType;
   status: WorkspaceIconStatus;
   branch?: string;
   gitStats?: ProjectWorkspaceGitStats;
   usage?: ProjectWorkspaceUsage;
   linkedTaskCount: number;
   activeTaskCount: number;
-  loadingGitStats: boolean;
   loadingUsage: boolean;
   pendingRemoval: boolean;
   removalNeedsAttention: boolean;
@@ -122,7 +115,7 @@ const DETAIL_COLUMNS: CollectionViewColumn<WorkspaceDetailListItem>[] = [
   {
     id: 'icon',
     width: '2.25rem',
-    cell: (item) => <WorkspaceIcon type={item.iconType} status={item.status} />,
+    cell: (item) => <WorkspaceIcon type="worktree" status={item.status} />,
   },
   {
     id: 'name',
@@ -153,7 +146,7 @@ const DETAIL_COLUMNS: CollectionViewColumn<WorkspaceDetailListItem>[] = [
     cell: (item) => (
       <CollectionViewCell
         primary={item.branch ?? 'No branch'}
-        secondary={<GitStatsCell stats={item.gitStats} loading={item.loadingGitStats} />}
+        secondary={<GitStatsCell stats={item.gitStats} />}
       />
     ),
   },
@@ -235,7 +228,7 @@ export const WorkspaceDetailPage = observer(function WorkspaceDetailPage({
     ? worktreeItems.filter((item) => matchWorktree(item, trimmedWorktreeQuery))
     : worktreeItems;
 
-  const handleDelete = useCallback(async () => {
+  const handleDelete = async () => {
     if (!group) return;
     // Tombstoned rows already fold into `canDelete: false` — no second delete.
     const deletableRows = group.workspaces.filter((row) => row.row.canDelete);
@@ -284,7 +277,7 @@ export const WorkspaceDetailPage = observer(function WorkspaceDetailPage({
         description: error instanceof Error ? error.message : String(error),
       });
     }
-  }, [group, onDeletedAll, openConfirm]);
+  };
 
   const refreshUsage = useCallback(() => {
     void queryClient.invalidateQueries({
@@ -350,7 +343,7 @@ export const WorkspaceDetailPage = observer(function WorkspaceDetailPage({
           deleteConversations: outcome.data?.checked ?? false,
         });
         const failure = result.results.find((entry) => !entry.success);
-        if (failure && !failure.success) {
+        if (failure) {
           toast.error('Could not delete workspace', { description: failure.message });
         } else {
           toast(`Deleted ${item.name}`);
@@ -427,7 +420,6 @@ export const WorkspaceDetailPage = observer(function WorkspaceDetailPage({
           loadingUsage={
             (usageQuery.isLoading || usageQuery.isFetching) && rootRow.pathState === 'measured'
           }
-          loadingGitStats={false}
           warnings={group.warnings}
           onDelete={() => void handleDelete()}
           actionDisabledReason={hostActionDisabledReason}
@@ -435,7 +427,7 @@ export const WorkspaceDetailPage = observer(function WorkspaceDetailPage({
 
         <WorkspaceRemovalAttentionPanel rows={rows.map((joined) => joined.row)} />
 
-        <WorkspaceSection>
+        <section className="flex min-h-0 flex-col gap-2">
           <CollectionView
             items={visibleWorktreeItems}
             columns={columns}
@@ -460,15 +452,11 @@ export const WorkspaceDetailPage = observer(function WorkspaceDetailPage({
               />
             }
           />
-        </WorkspaceSection>
+        </section>
       </div>
     </Tooltip.Provider>
   );
 });
-
-function WorkspaceSection({ children }: { children: ReactNode }) {
-  return <section className="flex min-h-0 flex-col gap-2">{children}</section>;
-}
 
 function buildWorktreeItem({
   joined,
@@ -482,7 +470,6 @@ function buildWorktreeItem({
     id: joined.key,
     name: workspaceRowLabel(row),
     path: row.path,
-    iconType: 'worktree',
     status: joined.status satisfies WorkspaceIconStatus,
     branch: row.branch,
     gitStats: joined.gitStats,
@@ -490,7 +477,6 @@ function buildWorktreeItem({
     linkedTaskCount: row.tasks.length,
     activeTaskCount: activeTaskCount(row),
     loadingUsage: loadingUsage && row.pathState === 'measured',
-    loadingGitStats: false,
     pendingRemoval: joined.pendingRemoval,
     removalNeedsAttention: joined.removalNeedsAttention,
     statusMessage: joined.statusMessage,
@@ -576,7 +562,6 @@ function workspaceScriptIssues(row: ProjectWorkspaceRow): WorkspaceScriptIssue[]
     if (step && step.status === 'failed') {
       issues.push({
         script,
-        outcome: 'failed',
         at: step.finishedAt ?? step.startedAt ?? 0,
         message: step.message,
       });
@@ -588,7 +573,6 @@ function workspaceScriptIssues(row: ProjectWorkspaceRow): WorkspaceScriptIssue[]
     covered.add(notice.script);
     issues.push({
       script: notice.script,
-      outcome: 'failed',
       at: notice.at,
       message: notice.message,
     });
@@ -614,7 +598,7 @@ function ScriptIssueChip({ issue }: { issue: WorkspaceScriptIssue }) {
 
 function scriptIssueLabel(issue: WorkspaceScriptIssue): string {
   const script = issue.script[0]!.toUpperCase() + issue.script.slice(1);
-  return `${script} ${issue.outcome === 'timed-out' ? 'timed out' : 'failed'}`;
+  return `${script} failed`;
 }
 
 function activeTaskCount(row: ProjectWorkspaceRow): number {

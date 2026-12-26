@@ -373,14 +373,7 @@ class LifecycleRegistryImpl<
     entry: RegistryEntry<Value, StartError, StopError>,
     operation: () => Promise<T>
   ): Promise<T> {
-    const run = () => {
-      try {
-        return operation();
-      } catch (error) {
-        return Promise.reject(error);
-      }
-    };
-    const promise = entry.tail ? entry.tail.then(run, run) : run();
+    const promise = entry.tail ? entry.tail.then(operation, operation) : operation();
     const tail = promise.catch(() => {});
     entry.tail = tail;
     promise
@@ -453,16 +446,12 @@ class LifecycleRegistryImpl<
     }
 
     return new Promise<void>((resolve) => {
-      let settled = false;
       const finish = (): void => {
-        if (settled) return;
-        settled = true;
         clearTimeout(timer);
         entry.leaseWaiters.delete(finish);
         resolve();
       };
       const timer = setTimeout(() => {
-        if (settled) return;
         this._options.onLeaseDrainTimeout?.({
           key: entry.key,
           leaseCount: entry.leaseCount,

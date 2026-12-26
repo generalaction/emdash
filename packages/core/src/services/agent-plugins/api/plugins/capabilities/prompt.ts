@@ -27,10 +27,6 @@ type Prompt = {
   buildCommand(ctx: CommandContext): AgentCommand;
 };
 
-/**
- * PromptDeliveryOption is used to describe a prompt delivery that an agent supports.
- * @param kind - The kind of prompt delivery option.
- */
 export const promptCapability = definePluginCapability<Prompt>()(
   'prompt-delivery',
   z.discriminatedUnion('kind', [

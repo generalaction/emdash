@@ -14,6 +14,7 @@ import { nativePathFromHost, resolveRelativePath } from '@core/primitives/deskto
 import {
   getAppById,
   getResolvedLabel,
+  type OpenInAppConfig,
   type OpenInAppId,
   type PlatformConfig,
   type PlatformKey,
@@ -40,7 +41,6 @@ import {
   spawnDetachedCommand,
 } from './utils';
 
-const FONT_CACHE_TTL_MS = 5 * 60 * 1_000;
 const MAX_AUDIO_FILE_BYTES = 20 * 1024 * 1024;
 
 const AUDIO_MIME_TYPES: Record<string, string> = {
@@ -58,6 +58,16 @@ const AUDIO_MIME_TYPES: Record<string, string> = {
 type RemoteTerminalLaunchAttempt = {
   file: string;
   args: string[];
+};
+
+/** Terminals whose CLI, named like the app id, takes the ssh command after `prefix`. */
+const REMOTE_TERMINALS: Partial<
+  Record<OpenInAppId, { macBundleId?: string; macAppName: string; prefix: string[] }>
+> = {
+  ghostty: { macBundleId: 'com.mitchellh.ghostty', macAppName: 'Ghostty', prefix: ['-e'] },
+  kitty: { macBundleId: 'net.kovidgoyal.kitty', macAppName: 'kitty', prefix: [] },
+  alacritty: { macBundleId: 'org.alacritty', macAppName: 'Alacritty', prefix: ['-e'] },
+  kaku: { macAppName: 'Kaku', prefix: ['start', '--'] },
 };
 
 type TerminalContextMenuEvent = {
@@ -85,9 +95,7 @@ type ShowWorkspaceItemInFolderError =
 class AppService implements Disposable {
   private readonly appLookupLifetime = new AbortController();
   private readonly installedAppDetector = createInstalledAppDetector();
-  private cachedAppVersion: string | null = null;
-  private cachedAppVersionPromise: Promise<string> | null = null;
-  private cachedInstalledFonts: { fonts: string[]; fetchedAt: number } | null = null;
+  private lastInstalledFonts: string[] | null = null;
   private emitHostEvent: (event: TerminalContextMenuEvent) => void = () => {};
   private acquireWorkspaceRuntime: WorkspaceRuntimeAcquirer | undefined;
 
@@ -97,7 +105,6 @@ class AppService implements Disposable {
   }): void {
     this.acquireWorkspaceRuntime = options.acquireWorkspaceRuntime;
     this.emitHostEvent = options.emitHostEvent;
-    void this.getCachedAppVersion();
   }
 
   dispose(): void {
@@ -106,35 +113,18 @@ class AppService implements Disposable {
   }
 
   getCachedAppVersion(): Promise<string> {
-    if (this.cachedAppVersion) return Promise.resolve(this.cachedAppVersion);
-    if (!this.cachedAppVersionPromise) {
-      this.cachedAppVersionPromise = resolveAppVersion().then((version) => {
-        this.cachedAppVersion = version;
-        return version;
-      });
-    }
-    return this.cachedAppVersionPromise;
+    return resolveAppVersion();
   }
 
-  async listInstalledFonts(
-    refresh?: boolean
-  ): Promise<{ fonts: string[]; cached: boolean; error?: string }> {
-    const now = Date.now();
-    if (
-      !refresh &&
-      this.cachedInstalledFonts &&
-      now - this.cachedInstalledFonts.fetchedAt < FONT_CACHE_TTL_MS
-    ) {
-      return { fonts: this.cachedInstalledFonts.fonts, cached: true };
-    }
+  async listInstalledFonts(): Promise<{ fonts: string[]; cached: boolean; error?: string }> {
     try {
       const fonts = await listInstalledFontsAll();
-      this.cachedInstalledFonts = { fonts, fetchedAt: now };
+      this.lastInstalledFonts = fonts;
       return { fonts, cached: false };
     } catch (error) {
       return {
-        fonts: this.cachedInstalledFonts?.fonts ?? [],
-        cached: Boolean(this.cachedInstalledFonts),
+        fonts: this.lastInstalledFonts ?? [],
+        cached: Boolean(this.lastInstalledFonts),
         error: error instanceof Error ? error.message : String(error),
       };
     }
@@ -196,9 +186,7 @@ class AppService implements Disposable {
       });
     }
 
-    const relativePath = parsePortableRelativePath(args.relativePath, {
-      unicodeNormalization: 'preserve',
-    });
+    const relativePath = parsePortableRelativePath(args.relativePath);
     if (!relativePath.success) {
       return err({
         type: 'invalid-path',
@@ -350,7 +338,7 @@ class AppService implements Disposable {
     const appConfig = getAppById(appId);
     if (!appConfig) throw new Error('Invalid app ID');
 
-    const platformConfig = appConfig.platforms?.[platform];
+    const platformConfig = appConfig.platforms[platform];
     const label = getResolvedLabel(appConfig, platform);
 
     if (!platformConfig && !appConfig.alwaysAvailable) {
@@ -367,7 +355,7 @@ class AppService implements Disposable {
 
   private async openInRemote(args: {
     appId: OpenInAppId;
-    appConfig: ReturnType<typeof getAppById>;
+    appConfig: OpenInAppConfig;
     label: string;
     target: string;
     platform: PlatformKey;
@@ -413,95 +401,29 @@ class AppService implements Disposable {
       return;
     }
 
-    if (appId === 'ghostty') {
-      const remoteExecArgs = buildRemoteTerminalExecArgs({
-        host,
-        username,
-        port,
-        targetPath: target,
-      });
-      const attempts =
-        platform === 'darwin'
-          ? [
-              {
-                file: 'open',
-                args: ['-n', '-b', 'com.mitchellh.ghostty', '--args', '-e', ...remoteExecArgs],
-              },
-              { file: 'open', args: ['-na', 'Ghostty', '--args', '-e', ...remoteExecArgs] },
-              { file: 'ghostty', args: ['-e', ...remoteExecArgs] },
-            ]
-          : [{ file: 'ghostty', args: ['-e', ...remoteExecArgs] }];
+    const terminal = REMOTE_TERMINALS[appId];
+    if (terminal) {
+      const args = [
+        ...terminal.prefix,
+        ...buildRemoteTerminalExecArgs({ host, username, port, targetPath: target }),
+      ];
+      const attempts: RemoteTerminalLaunchAttempt[] = [];
+      if (platform === 'darwin') {
+        if (terminal.macBundleId) {
+          attempts.push({
+            file: 'open',
+            args: ['-n', '-b', terminal.macBundleId, '--args', ...args],
+          });
+        }
+        attempts.push({ file: 'open', args: ['-na', terminal.macAppName, '--args', ...args] });
+      }
+      attempts.push({ file: appId, args });
 
-      await this.launchRemoteTerminal('Ghostty', attempts);
+      await this.launchRemoteTerminal(label, attempts);
       return;
     }
 
-    if (appId === 'kitty') {
-      const remoteExecArgs = buildRemoteTerminalExecArgs({
-        host,
-        username,
-        port,
-        targetPath: target,
-      });
-      const attempts =
-        platform === 'darwin'
-          ? [
-              {
-                file: 'open',
-                args: ['-n', '-b', 'net.kovidgoyal.kitty', '--args', ...remoteExecArgs],
-              },
-              { file: 'open', args: ['-na', 'kitty', '--args', ...remoteExecArgs] },
-              { file: 'kitty', args: remoteExecArgs },
-            ]
-          : [{ file: 'kitty', args: remoteExecArgs }];
-
-      await this.launchRemoteTerminal('Kitty', attempts);
-      return;
-    }
-
-    if (appId === 'alacritty') {
-      const remoteExecArgs = buildRemoteTerminalExecArgs({
-        host,
-        username,
-        port,
-        targetPath: target,
-      });
-      const attempts =
-        platform === 'darwin'
-          ? [
-              {
-                file: 'open',
-                args: ['-n', '-b', 'org.alacritty', '--args', '-e', ...remoteExecArgs],
-              },
-              { file: 'open', args: ['-na', 'Alacritty', '--args', '-e', ...remoteExecArgs] },
-              { file: 'alacritty', args: ['-e', ...remoteExecArgs] },
-            ]
-          : [{ file: 'alacritty', args: ['-e', ...remoteExecArgs] }];
-
-      await this.launchRemoteTerminal('Alacritty', attempts);
-      return;
-    }
-
-    if (appId === 'kaku') {
-      const remoteExecArgs = buildRemoteTerminalExecArgs({
-        host,
-        username,
-        port,
-        targetPath: target,
-      });
-      const attempts =
-        platform === 'darwin'
-          ? [
-              { file: 'open', args: ['-na', 'Kaku', '--args', 'start', '--', ...remoteExecArgs] },
-              { file: 'kaku', args: ['start', '--', ...remoteExecArgs] },
-            ]
-          : [{ file: 'kaku', args: ['start', '--', ...remoteExecArgs] }];
-
-      await this.launchRemoteTerminal('Kaku', attempts);
-      return;
-    }
-
-    if (appConfig?.supportsRemote) {
+    if (appConfig.supportsRemote) {
       throw new Error(`Remote SSH not yet implemented for ${label}`);
     }
   }
@@ -564,9 +486,7 @@ class AppService implements Disposable {
 
     if (platformConfig?.openUrls) {
       for (const urlTemplate of platformConfig.openUrls) {
-        const url = urlTemplate
-          .replace('{{path_url}}', encodeURIComponent(target))
-          .replace('{{path}}', () => target);
+        const url = urlTemplate.replace('{{path_url}}', encodeURIComponent(target));
         try {
           await shell.openExternal(url);
           return;
@@ -767,7 +687,7 @@ export const WINDOWS_CALL_PATIENCE_MS = 250;
 /** How long a drive or share that did not answer is skipped. */
 export const WINDOWS_DEAD_ENTRY_MS = 60_000;
 /** File system calls the lookup may have running and waited for. */
-export const WINDOWS_LOOKUP_CALLS = 2;
+const WINDOWS_LOOKUP_CALLS = 2;
 /** Stuck calls up to which a call on a drive or share other than the system drive starts. */
 export const WINDOWS_STUCK_CALLS = 2;
 /** Stuck plus running calls, app-wide; one file system worker stays free for the app. */

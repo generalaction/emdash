@@ -1,5 +1,5 @@
 import { err, ok } from '@emdash/shared';
-import { createManualClock } from '@emdash/shared/testing';
+import { createManualClock, deferred } from '@emdash/shared/testing';
 import { describe, expect, it } from 'vitest';
 import { cell, flushStateTurn, snapshot } from './core';
 import { optimistic } from './optimistic';
@@ -148,14 +148,3 @@ describe('optimistic state', () => {
     await recorded.dispose();
   });
 });
-
-function deferred<T>(): {
-  promise: Promise<T>;
-  resolve(value: T): void;
-} {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((resolvePromise) => {
-    resolve = resolvePromise;
-  });
-  return { promise, resolve };
-}

@@ -3,7 +3,6 @@ import { TaskActivationCoordinator } from '@core/features/tasks/browser/stores/t
 import { navigationStoreToken } from '@core/primitives/navigation/browser/app-stores';
 import {
   contributeScopedStore,
-  getAppStores,
   scopedStoreToken,
   type AppScopedStoreContribution,
 } from '@core/primitives/scoped-stores/browser';
@@ -24,7 +23,3 @@ export const taskAppStoreContributions: readonly AppScopedStoreContribution[] = 
     dispose: (coordinator) => coordinator.dispose(),
   }),
 ];
-
-export function getTaskActivationCoordinator(): TaskActivationCoordinator {
-  return getAppStores().get(taskActivationCoordinatorToken);
-}

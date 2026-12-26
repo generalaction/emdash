@@ -11,7 +11,6 @@ interface LinkedEntitySectionProps {
   issueLabel: string;
   projectId?: string;
   repositoryUrl?: string;
-  projectPath?: string;
 }
 
 export function LinkedEntitySection({
@@ -22,7 +21,6 @@ export function LinkedEntitySection({
   issueLabel,
   projectId,
   repositoryUrl,
-  projectPath,
 }: LinkedEntitySectionProps) {
   return (
     <div className="flex w-full flex-col justify-between overflow-hidden rounded-lg border">
@@ -52,7 +50,6 @@ export function LinkedEntitySection({
             onValueChange={state.setLinkedIssue}
             projectId={projectId}
             repositoryUrl={repositoryUrl}
-            projectPath={projectPath}
           />
           {state.issueContextPending && (
             <p role="status" className="px-3 pb-2 text-xs text-foreground-muted">

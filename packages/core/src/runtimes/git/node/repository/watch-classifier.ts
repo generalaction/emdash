@@ -27,11 +27,11 @@ export function classifyGitWatchEvents(
 ): GitWatchClassification {
   const repo: RepoWatchEffects = { refs: false, remotes: false };
   const worktrees = new Map<string, WorktreeWatchEffects>();
-  const gitCommonDir = normalize(layout.gitCommonDir);
+  const gitCommonDir = path.resolve(layout.gitCommonDir);
   const normalizedWorktrees = layout.worktrees.map((worktree) => ({
     ...worktree,
-    gitDir: normalize(worktree.gitDir),
-    worktree: normalize(worktree.worktree),
+    gitDir: path.resolve(worktree.gitDir),
+    worktree: path.resolve(worktree.worktree),
   }));
 
   const addWorktreeEffect = (id: string, effect: keyof WorktreeWatchEffects) => {
@@ -50,7 +50,7 @@ export function classifyGitWatchEvents(
   };
 
   for (const event of events) {
-    const eventPath = normalize(event.path);
+    const eventPath = path.resolve(event.path);
     const commonRel = relativeInside(gitCommonDir, eventPath);
     if (commonRel !== null) {
       classifyCommonGitPath(commonRel, repo);
@@ -121,13 +121,8 @@ function inRefNamespace(rel: string, namespace: string): boolean {
 
 function relativeInside(root: string, child: string): string | null {
   const rel = path.relative(root, child).replace(/\\/g, '/');
-  if (rel === '') return '';
   if (rel.startsWith('../') || rel === '..' || path.isAbsolute(rel)) return null;
   return rel;
-}
-
-function normalize(filePath: string): string {
-  return path.resolve(filePath);
 }
 
 function isDotGitPath(rel: string): boolean {

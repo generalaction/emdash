@@ -1,20 +1,12 @@
 import type { PullRequest } from '@emdash/plugins/pull-requests/schemas';
 import type { GitBranchRef } from '@core/primitives/git/api';
 
-// ---------------------------------------------------------------------------
-// Preset IDs
-// ---------------------------------------------------------------------------
-
 export type WorkspacePresetId =
   | 'new-worktree'
   | 'checkout-pr'
   | 'pr-new-branch'
   | 'use-existing'
   | 'repo-root';
-
-// ---------------------------------------------------------------------------
-// Preset metadata — static catalogue, no build logic
-// ---------------------------------------------------------------------------
 
 export type WorkspacePresetMeta = {
   id: WorkspacePresetId;
@@ -26,6 +18,7 @@ export type WorkspacePresetMeta = {
   requiresCommits: boolean;
 };
 
+/** Static catalogue; no build logic. */
 export const WORKSPACE_PRESETS: WorkspacePresetMeta[] = [
   {
     id: 'new-worktree',
@@ -64,15 +57,10 @@ export const WORKSPACE_PRESETS: WorkspacePresetMeta[] = [
   },
 ];
 
-// ---------------------------------------------------------------------------
-// Context provided at creation time to build a WorkspaceConfig
-// ---------------------------------------------------------------------------
-
+/** Context provided at creation time to build a WorkspaceConfig. */
 export type PresetContext = {
   /** Default branch of the project repository. */
   defaultBranch?: GitBranchRef;
-  /** Current HEAD branch name on the project. */
-  currentBranch?: string;
   /** Linked PR, required for checkout-pr and pr-new-branch presets. */
   pr?: PullRequest;
   /**
@@ -87,10 +75,7 @@ export type PresetContext = {
   existingWorkspaceId?: string;
 };
 
-// ---------------------------------------------------------------------------
-// Overrides — user-customizable fields for the selected preset
-// ---------------------------------------------------------------------------
-
+/** User-customizable fields for the selected preset. */
 export type PresetOverrides = {
   /** New branch name (new-worktree, pr-new-branch). */
   branchName?: string;

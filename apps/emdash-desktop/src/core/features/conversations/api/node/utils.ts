@@ -33,9 +33,9 @@ export function mapConversationRowToConversation(row: ConversationRow): Conversa
     model: config?.type === 'pty' ? config.model : undefined,
     options: config?.type === 'acp' ? config.options : undefined,
     initialQueue: initialQueueFromRow(row),
-    lastInteractedAt: row.lastSessionActivityAt ?? null,
+    lastInteractedAt: row.lastSessionActivityAt,
     isInitialConversation: row.isInitialConversation,
-    agentStatus: (row.agentStatus as AgentStatus | null) ?? null,
+    agentStatus: row.agentStatus as AgentStatus | null,
     agentStatusSeen: row.agentStatusSeen === 1,
     type: (row.type as ConversationType | null) ?? 'pty',
   };

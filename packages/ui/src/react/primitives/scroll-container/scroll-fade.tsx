@@ -40,21 +40,17 @@ const ScrollFade = React.forwardRef<HTMLDivElement, ScrollFadeProps>(function Sc
   ref
 ) {
   const fadeSize = size === undefined ? undefined : typeof size === 'number' ? `${size}px` : size;
-  const resolvedPadding =
-    padding === undefined ? undefined : typeof padding === 'number' ? `${padding}px` : padding;
-
-  const wrapperStyle: React.CSSProperties = { ...style };
 
   const mergedViewportStyle: React.CSSProperties = {
     height: '100%',
     width: '100%',
     ...(fadeSize ? ({ '--fade-size': fadeSize } as React.CSSProperties) : {}),
-    ...(resolvedPadding ? { padding: resolvedPadding } : {}),
+    padding,
     ...viewportStyle,
   };
 
   return (
-    <div className={cx('scroll-fade', className)} style={wrapperStyle}>
+    <div className={cx('scroll-fade', className)} style={style}>
       <div
         ref={ref}
         style={mergedViewportStyle}

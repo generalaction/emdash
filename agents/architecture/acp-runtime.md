@@ -510,9 +510,8 @@ owned by the runtime composition root.
 
 Desktop relies on Electron's `child_process.fork` behavior, which runs children
 with `ELECTRON_RUN_AS_NODE`. The packaged app must keep the `RunAsNode` fuse
-enabled while this fork model is used. If the app later disables that fuse for
-macOS hardening, the wire package exposes the Electron
-`utilityProcessSpawner()` seam for utility-process generations.
+enabled while this fork model is used. The wire package has no utility-process
+spawner, so disabling that fuse (for example for macOS hardening) needs one first.
 
 ACP terminal callbacks execute as client-hosted sibling processes rather than operating-system
 children of the provider process. Their environment therefore starts from the provider process's

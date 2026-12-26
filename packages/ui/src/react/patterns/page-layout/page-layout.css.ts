@@ -1,21 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import type { RecipeVariants } from '@vanilla-extract/recipes';
-import { vars } from '@theme/core/contract/contract.css';
-
-// ── Drag-region helpers ───────────────────────────────────────────────────────
-
-// Electron's -webkit-app-region is not a standard CSS property; cast to sneak
-// it past vanilla-extract's type checker.
-type CSSExtra = { [key: string]: string };
-
-export const dragRegion = style({
-  ...({ WebkitAppRegion: 'drag' } as CSSExtra),
-});
-
-export const noDragRegion = style({
-  ...({ WebkitAppRegion: 'no-drag' } as CSSExtra),
-});
 
 // ── Root outer / scroll container ─────────────────────────────────────────────
 
@@ -73,21 +58,6 @@ export const containerSingle = style({
   paddingRight: '2rem',
 });
 
-// ── Sidebar sticky wrapper ─────────────────────────────────────────────────────
-
-export const sidebarWrapper = style({
-  position: 'sticky',
-  top: 0,
-  alignSelf: 'start',
-  boxSizing: 'border-box',
-  display: 'flex',
-  minHeight: '100vh',
-  maxHeight: '100vh',
-  flexDirection: 'column',
-  paddingTop: '2.5rem',
-  paddingBottom: '0.75rem',
-});
-
 // ── Content container recipe ──────────────────────────────────────────────────
 
 export const content = recipe({
@@ -103,14 +73,8 @@ export const content = recipe({
   },
   variants: {
     maxWidth: {
-      sm: { maxWidth: '24rem' },
-      md: { maxWidth: '28rem' },
-      lg: { maxWidth: '32rem' },
-      xl: { maxWidth: '36rem' },
-      '2xl': { maxWidth: '42rem' },
       '3xl': { maxWidth: '48rem' },
       '4xl': { maxWidth: '56rem' },
-      full: { maxWidth: '100%' },
     },
   },
   defaultVariants: {
@@ -119,9 +83,3 @@ export const content = recipe({
 });
 
 export type ContentVariants = NonNullable<RecipeVariants<typeof content>>;
-
-// ── Background fill (used by sticky header and root) ─────────────────────────
-
-export const bgFill = style({
-  backgroundColor: vars.background,
-});

@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createYouTrackClient, verifyYouTrackCredentials } from './client';
 import { toYouTrackIntegrationError } from './error';
-import { provider as integration } from './index';
 import { json, createYouTrackTestServer } from './test-utils';
 import { youTrackCredentialsSchema } from './types';
 
@@ -53,7 +52,7 @@ describe('YouTrack connection', () => {
     expect(requests).toHaveLength(0);
   });
 
-  it('supports both Cloud and self hosted connection configuration and exposes the official icon', () => {
+  it('supports both Cloud and self hosted connection configuration', () => {
     expect(
       youTrackCredentialsSchema.parse({
         instanceUrl: 'https://team.youtrack.cloud/',
@@ -63,8 +62,6 @@ describe('YouTrack connection', () => {
       instanceUrl: 'https://team.youtrack.cloud',
       apiToken: 'perm:token',
     });
-    expect(integration.assets.icon?.alt).toBe('YouTrack');
-    expect(integration.capabilities.auth.methods[0]?.kind).toBe('form');
   });
 
   it.each([

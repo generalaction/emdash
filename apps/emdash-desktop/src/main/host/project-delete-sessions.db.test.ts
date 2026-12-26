@@ -1,5 +1,5 @@
 /**
- * PR #3607 (Greptile, round 3): the ownership guard must only decide which workspaces are
+ * PR #3607: the ownership guard must only decide which workspaces are
  * removed, not which sessions are stopped. Project A is deleted while project B (the same
  * folder added again) claims A's repository row and reuses A's worktree. A's sessions in
  * those workspaces (terminal, TUI agent, ACP agent; in the worktree and in the repository
@@ -22,19 +22,9 @@ import {
   resolveLifecycleSessionTargets,
   type SessionCleanupDependencies,
 } from '@main/core/runtime/operations/session-cleanup';
+import { provenanceConfig } from './project-delete.test-helper';
 
 type Fixture = Awaited<ReturnType<typeof openFixture>>;
-
-const provenanceConfig = JSON.stringify({
-  version: '2',
-  git: {
-    kind: 'create-branch',
-    branchName: 'feature/example',
-    fromBranch: { type: 'local', branch: 'main' },
-    pushBranch: false,
-  },
-  workspace: { kind: 'new-worktree' },
-});
 
 describe('deleteProject ends the deleted project’s sessions in workspaces it keeps', () => {
   let fixture: Fixture;
@@ -130,8 +120,8 @@ describe('deleteProject ends the deleted project’s sessions in workspaces it k
           db: fixture.db,
           sessionCleanup: {
             resolve: async () => targets,
-            killAcp: (db, scope, nextTargets) =>
-              killLifecycleAcpSessions(sessions, db, scope, nextTargets),
+            killAcp: (_db, scope, nextTargets) =>
+              killLifecycleAcpSessions(sessions, scope, nextTargets),
             killTerminals: async () => {
               throw new Error('should not run after the host lookup fails');
             },
@@ -269,11 +259,10 @@ describe('deleteProject ends the deleted project’s sessions in workspaces it k
       projects: { invalidate: options.invalidate },
       pullRequests: { deleteProjectData: async () => {} },
       sessionCleanup: {
-        resolve: (db, scope, context) =>
-          resolveLifecycleSessionTargets(sessions, db, scope, context),
-        killAcp: (db, scope, targets) => killLifecycleAcpSessions(sessions, db, scope, targets),
-        killTerminals: (db, scope, context, targets) =>
-          killLifecycleTerminalSessions(sessions, db, scope, context, targets),
+        resolve: (db, scope) => resolveLifecycleSessionTargets(db, scope),
+        killAcp: (_db, scope, targets) => killLifecycleAcpSessions(sessions, scope, targets),
+        killTerminals: (_db, scope, context, targets) =>
+          killLifecycleTerminalSessions(sessions, scope, context, targets),
       },
       telemetry: { capture: vi.fn() },
     };

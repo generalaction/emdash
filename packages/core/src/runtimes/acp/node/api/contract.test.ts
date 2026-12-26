@@ -5,7 +5,6 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   acpApiContract,
   acpTerminateErrorSchema,
-  acpRuntimeErrorSchema,
   historyPageSchema,
   sessionConfigStateSchema,
   sessionStateSchema,
@@ -165,15 +164,6 @@ describe('ACP API contract schemas', () => {
       wire.dispose();
       await rt.dispose();
     }
-  });
-
-  it('accepts auth_required runtime errors', () => {
-    expect(() =>
-      acpRuntimeErrorSchema.parse({
-        type: 'auth_required',
-        cause: { name: 'RequestError', message: 'Authentication required' },
-      })
-    ).not.toThrow();
   });
 
   it('accepts typed durable intent failures from kill', () => {

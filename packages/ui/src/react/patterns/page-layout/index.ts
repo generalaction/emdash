@@ -1,5 +1,5 @@
 import { PageHeader } from './page-header';
-import { PageLayoutRoot, Sidebar, Content } from './page-layout';
+import { PageLayoutRoot, Content } from './page-layout';
 import { PageSidebarMenu } from './page-sidebar-menu';
 
 // ── Public namespace ──────────────────────────────────────────────────────────
@@ -29,9 +29,7 @@ import { PageSidebarMenu } from './page-sidebar-menu';
  * ```
  */
 export const PageLayout = Object.assign(PageLayoutRoot, {
-  /** Bare sticky sidebar slot — use for fully custom sidebar content. */
-  Sidebar,
-  /** Sticky nav-item sidebar — generalizes the Library / Settings sidebar. */
+  /** Sticky nav-item sidebar. */
   SidebarMenu: PageSidebarMenu,
   /** Centered content column with configurable max-width. */
   Content,
@@ -41,10 +39,9 @@ export const PageLayout = Object.assign(PageLayoutRoot, {
 
 // ── Re-export types ───────────────────────────────────────────────────────────
 
-export type { PageLayoutProps, PageSidebarProps, PageContentProps } from './page-layout';
+export type { PageLayoutProps, PageContentProps } from './page-layout';
 export type {
   PageNavItem,
-  PageNavDivider,
   PageNavSection,
   PageSidebarMenuItem,
   PageSidebarMenuProps,

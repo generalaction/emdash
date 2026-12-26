@@ -1,38 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { createStubLogger } from '../testing';
 import { getCurrentLogger, log, runWithLogger, setRootLogger, withLogFields } from './context';
 import { installAsyncLogContext } from './context-node';
 import { noopLogger } from './noop';
-import type { LogFields, LogLevel, Logger } from './types';
-
-type LogCall = {
-  level: LogLevel;
-  message: string;
-  fields?: LogFields;
-};
-
-function createStubLogger(
-  bindings: LogFields = {},
-  calls: LogCall[] = []
-): {
-  logger: Logger;
-  calls: LogCall[];
-} {
-  const logger: Logger = {
-    level: 'debug',
-    debug: (message, fields) => calls.push({ level: 'debug', message, fields: merge(fields) }),
-    info: (message, fields) => calls.push({ level: 'info', message, fields: merge(fields) }),
-    warn: (message, fields) => calls.push({ level: 'warn', message, fields: merge(fields) }),
-    error: (message, fields) => calls.push({ level: 'error', message, fields: merge(fields) }),
-    child: (childBindings) => createStubLogger({ ...bindings, ...childBindings }, calls).logger,
-  };
-
-  function merge(fields: LogFields | undefined): LogFields | undefined {
-    const merged = { ...bindings, ...fields };
-    return Object.keys(merged).length > 0 ? merged : undefined;
-  }
-
-  return { logger, calls };
-}
+import type { LogFields } from './types';
 
 describe('logger context', () => {
   it('uses the root logger outside a run context', () => {

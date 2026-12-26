@@ -1,18 +1,6 @@
 /**
- * Generation constants: APCA target curves, elevation positions, and state ΔL.
- *
- * APCA Lc values are signed:
- *   light mode: text is darker than bg → negative Lc (colorjs contrastAPCA convention)
- *   dark mode:  text is lighter than bg → positive Lc
- *
- * Target curves are calibrated from the current Radix Color P3 neutral + jade
- * scales so generated ramps stay visually close to the existing palette:
- *
- *   Light neutral measured:  0, 0, 0, -11, -16, -21, -28, -39, -64, -69, -83, -104
- *   Dark  neutral measured:  0,  0,  0,  0,  0,  0, 12, 22, 28, 34, 63, 95
- *
- * Steps 1–3 are near-background and intentionally have Lc ≈ 0 (fills, not text).
- * Steps 11–12 anchor the text contrast targets (~60 / ~95 Lc).
+ * Generation constants: chroma curve, state-layer delta-L, surface lightness targets and
+ * syntax contrast minimums.
  */
 
 import type { Polarity, SurfaceScopeName } from './roles';

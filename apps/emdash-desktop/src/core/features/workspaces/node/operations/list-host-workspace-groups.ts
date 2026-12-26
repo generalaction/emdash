@@ -10,15 +10,6 @@ import {
 /** Machines-page scope key: this device or one SSH connection. */
 export type WorkspaceGroupsHostKey = 'local' | `ssh:${string}`;
 
-export function workspaceGroupsHostKey(input: {
-  location: 'local' | 'remote';
-  sshConnectionId: string | null;
-}): WorkspaceGroupsHostKey {
-  return input.location === 'remote' && input.sshConnectionId !== null
-    ? `ssh:${input.sshConnectionId}`
-    : 'local';
-}
-
 /**
  * The machines-page workspaces read: every project whose repository workspace lives on
  * the host, each with its mirror-served rows. Pure DB reads — grouping updates live

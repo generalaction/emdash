@@ -1,4 +1,3 @@
-import type { HostDependencySelection } from '@emdash/core/primitives/host-dependencies/api';
 import { defineVersionedSchema } from '@emdash/core/primitives/versioned-schema/api';
 import z from 'zod';
 import type { SshConfig } from './ssh';
@@ -213,21 +212,6 @@ export function mergeSshConnectionMetadata(
       : existing.sshConfigAlias,
     forwardAgent: has('forwardAgent') ? update.forwardAgent : existing.forwardAgent,
     proxyJump: has('proxyJump') ? optionalString(update.proxyJump) : existing.proxyJump,
-  };
-}
-
-/** Merge a single dependency selection into the existing SSH connection metadata. */
-export function mergeDependencySelection(
-  existing: SshConnectionMetadata,
-  depId: string,
-  selection: HostDependencySelection
-): SshConnectionMetadata {
-  return {
-    ...existing,
-    dependencySelections: {
-      ...existing.dependencySelections,
-      [depId]: selection,
-    },
   };
 }
 

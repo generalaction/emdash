@@ -5,7 +5,7 @@ import { isIssueIntegration } from '@core/features/integrations/api/browser/inte
 import { useIntegrationsContext } from '@core/features/integrations/contributions/browser/integrations-provider';
 import { supportsIntegrationReconnect } from '@core/manifests/browser/integration-auth-contributions';
 import { useOpenModal } from '@core/manifests/browser/modal-api';
-import type { ConnectionStatus, IssueProviderType } from '@core/primitives/issue-providers/api';
+import type { IssueProviderType } from '@core/primitives/issue-providers/api';
 import { IntegrationDetailSidebar } from './IntegrationDetailSidebar';
 import { IntegrationGridCard } from './IntegrationGridCard';
 
@@ -22,7 +22,6 @@ export type IntegrationItem = {
   loadError?: string;
   hasMalformedConnection: boolean;
   displayName?: string;
-  displayDetail?: string;
   canReconnect: boolean;
   onConnect: () => void;
 };
@@ -44,10 +43,7 @@ const IntegrationsCard: React.FC = () => {
     .filter(isIssueIntegration)
     .map((integration) => {
       const provider = integration.id;
-      const status: ConnectionStatus = connectionStatus[provider] ?? {
-        connected: false,
-        capabilities: integration.issueCapabilities,
-      };
+      const status = connectionStatus[provider];
       const hasMalformedConnection = accountErrors[provider] === 'malformed-stored-connection';
       const loadError = hasMalformedConnection ? 'Stored connection data is malformed.' : undefined;
       const isConfigured = (integrationAccounts[provider]?.length ?? 0) > 0;
@@ -64,11 +60,10 @@ const IntegrationsCard: React.FC = () => {
         isMutating: isIntegrationMutating(provider),
         loadError,
         hasMalformedConnection,
-        connectionError: loadError ?? (isConfigured ? status.error : undefined),
+        connectionError: loadError ?? (isConfigured ? status?.error : undefined),
         displayName:
           integrationAccounts[provider]?.find((account) => account.isDefault)?.displayName ??
-          status.displayName,
-        displayDetail: status.displayDetail,
+          status?.displayName,
         canReconnect: supportsIntegrationReconnect(integration),
         onConnect: () => void openIntegrationSetup({ integration: provider }),
       };

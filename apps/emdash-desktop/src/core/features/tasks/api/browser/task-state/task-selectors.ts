@@ -63,8 +63,6 @@ export type TaskViewKind =
   | 'create-error'
   | 'provisioning'
   | 'provision-error'
-  | 'teardown'
-  | 'teardown-error'
   | 'idle'
   | 'ready';
 
@@ -96,14 +94,11 @@ export function taskViewKind(store: TaskStore | undefined, projectId: string): T
       return 'provisioning';
     }
     if (store.phase === 'provision-error') return 'provision-error';
-    if (store.phase === 'teardown') return 'teardown';
-    if (store.phase === 'teardown-error') return 'teardown-error';
     return 'idle';
   }
   return 'ready';
 }
 
-/** Returns the narrowed provisioned task store if the task is provisioned, otherwise undefined. */
 export function asProvisioned(
   store: TaskStore | undefined
 ): (TaskStore & { state: 'provisioned'; workspaceId: string }) | undefined {
@@ -116,7 +111,6 @@ export function taskDisplayName(store: TaskStore | undefined): string | undefine
   return store.data.name;
 }
 
-/** Returns the error message for error states. */
 export function taskErrorMessage(store: TaskStore | undefined): string | undefined {
   if (!store) return undefined;
   if (isUnregistered(store) && store.phase === 'create-error') {
@@ -125,9 +119,6 @@ export function taskErrorMessage(store: TaskStore | undefined): string | undefin
   if (isUnprovisioned(store)) {
     if (store.phase === 'provision-error') {
       return store.errorMessage ?? 'Failed to set up workspace';
-    }
-    if (store.phase === 'teardown-error') {
-      return store.errorMessage ?? 'Failed to tear down task';
     }
   }
   return undefined;

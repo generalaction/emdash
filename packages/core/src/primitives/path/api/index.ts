@@ -6,27 +6,22 @@ export {
   absoluteRootEquals,
   containsAbsolute,
   formatAbsolute,
+  isWindowsAbsolute,
   joinAbsolute,
   parseAbsolute,
   parseNativeAbsolute,
   relativeSegmentsFromAbsolute,
-  tryParseAbsolute,
 } from './absolute';
 export type { FormatAbsoluteOptions, ParseAbsoluteOptions } from './absolute';
 export {
-  formatPortableRelativePath,
   joinPortableRelativePath,
   parsePortableRelativePath,
   portableRelativePathBasename,
   portableRelativePathDirname,
-  portableRelativePathEquals,
-  portableRelativePathParent,
   portableRelativePathParts,
   ROOT_RELATIVE_PATH,
-  tryParsePortableRelativePath,
 } from './relative';
-export type { ParseRelativeOptions } from './relative';
-export { nativePathIdentityKey, stableNativePathDisplay } from './identity';
+export { nativePathIdentityKey, pathIdentityKey, stableNativePathDisplay } from './identity';
 export {
   comparisonKeyForAbsolutePath,
   createPathProfile,
@@ -38,27 +33,14 @@ export {
 } from './semantics';
 export type { CreatePathSemanticsOptions, PathSemantics } from './semantics';
 export {
-  containsHostFileRef,
   formatHostFileRef,
-  formatScopedPath,
   hostFileRef,
   relativizeHostFileRef,
   resolveScopedPath,
-  rootScopedPath,
   scopedPath,
 } from './resource';
-export {
-  decodeResourceUri,
-  encodeResourceUri,
-  isResourceUri,
-  tryDecodeResourceUri,
-} from './resource-uri';
-export {
-  compareResourceKeys,
-  resourceKeyEquals,
-  resourceKeyFromFileRef,
-  resourceKeyFromScopedPath,
-} from './resource-key';
+export { decodeResourceUri, encodeResourceUri } from './resource-uri';
+export { resourceKeyFromFileRef } from './resource-key';
 export {
   absolutePathInputSchema,
   drivePathRootSchema,
@@ -69,7 +51,6 @@ export {
   portableRelativePathInputSchema,
   portableRelativePathSchema,
   posixPathRootSchema,
-  resourceKeySchema,
   resourceRefFromUriSchema,
   resultRefine,
   resultTransform,
@@ -78,27 +59,17 @@ export {
   uncPathRootSchema,
 } from './schemas';
 export type {
-  HostFileRefInput,
-  HostFileRefOutput,
-  ResourceUriInput,
-  ResourceUriOutput,
-  ScopedPathInput,
-  ScopedPathOutput,
-} from './schemas';
-export type {
   Brand,
   CaseSensitivity,
   DrivePathRoot,
   HostAbsolutePath,
   HostFileRef,
-  HostFileRefComparisonOptions,
   HostPathRoot,
   PathProfile,
   PathStyle,
   PortableRelativePath,
   PosixPathRoot,
   ResourceKey,
-  ResourceKeyOptions,
   ResourceUri,
   ScopedPath,
   UncPathRoot,

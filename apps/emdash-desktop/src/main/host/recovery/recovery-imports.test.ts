@@ -36,8 +36,7 @@ const FORBIDDEN_PATTERNS: RegExp[] = [
   /^@main\/db/,
   /^@main\/gateway/,
   /^@main\/core\/acp/,
-  /^@main\/core\/ssh/,
-  /^@main\/core\/tasks/,
+  /^@core\/services\/ssh/,
   /drizzle/,
   /electron-updater/,
   /@emdash\/wire/,
@@ -49,7 +48,7 @@ const FORBIDDEN_PATTERNS: RegExp[] = [
   /^@core\/features\/updates/,
 ];
 
-// Two levels up from src/main: the app's src/ directory, for the @main/@core aliases.
+// One level up from src/main: the app's src/ directory, for the @main/@core aliases.
 const SRC = resolve(SRC_MAIN, '..');
 
 /** Resolves an app-local specifier to a source file; packages and node builtins → null. */
@@ -101,19 +100,6 @@ const RECOVERY_FILES = [
 ];
 
 describe('recovery module import isolation', () => {
-  for (const file of RECOVERY_FILES) {
-    it(`${file.label} has no heavy static imports`, () => {
-      const imports = staticValueImports(file.path);
-      for (const imp of imports) {
-        for (const pattern of FORBIDDEN_PATTERNS) {
-          expect(imp, `forbidden import "${imp}" in ${file.label} matched ${pattern}`).not.toMatch(
-            pattern
-          );
-        }
-      }
-    });
-  }
-
   for (const file of RECOVERY_FILES) {
     it(`${file.label} reaches no heavy module through its static import graph`, () => {
       const offending = transitiveStaticImports(file.path).filter(({ specifier }) =>

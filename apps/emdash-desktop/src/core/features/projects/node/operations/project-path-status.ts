@@ -1,6 +1,6 @@
 import type { HostRef } from '@emdash/core/primitives/host/api';
+import { nativePathIdentityKey } from '@emdash/core/primitives/path/api';
 import type { RuntimeBroker } from '@emdash/core/services/runtime-broker/api';
-import { workspacePathIdentityKey } from '@core/features/workspaces/api/workspace-path-identity';
 import {
   fileKeyForAbsolutePath,
   hostPathFromNative,
@@ -13,11 +13,11 @@ import type { PickedFolderGit } from './picked-folder-git';
 
 /** Git reports a physical path; a junction or symlink to the root isn't a subfolder. */
 export async function isPickedRoot(files: FilesRuntimeClient, path: string, root: string) {
-  const key = workspacePathIdentityKey(root);
-  if (workspacePathIdentityKey(path) === key) return true;
+  const key = nativePathIdentityKey(root);
+  if (nativePathIdentityKey(path) === key) return true;
   const real = await files.fs.realPath({ path: hostPathFromNative(path) });
   if (!real.success) throw new Error(fsErrorMessage(real.error));
-  return workspacePathIdentityKey(nativePathFromHost(real.data.path)) === key;
+  return nativePathIdentityKey(nativePathFromHost(real.data.path)) === key;
 }
 
 export async function getProjectPathStatus(

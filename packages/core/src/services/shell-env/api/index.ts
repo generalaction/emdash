@@ -1,6 +1,1 @@
-export {
-  userShellEnvContract,
-  userShellEnvSchema,
-  type UserShellEnv,
-  type UserShellEnvContract,
-} from './contract';
+export { userShellEnvContract, userShellEnvSchema, type UserShellEnv } from './contract';

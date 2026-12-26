@@ -138,13 +138,10 @@ function createDatabase(): StoreHandle<FileSearchDb, Database.Database> {
   return handle;
 }
 
-function insertRoot(
-  handle: StoreHandle<FileSearchDb, Database.Database>,
-  currentGeneration: number | null = null
-): number {
+function insertRoot(handle: StoreHandle<FileSearchDb, Database.Database>): number {
   return handle.db
     .insert(registeredRoots)
-    .values({ rootKey: '/workspace', rootPath: '/workspace', currentGeneration })
+    .values({ rootKey: '/workspace', rootPath: '/workspace' })
     .returning({ id: registeredRoots.id })
     .get().id;
 }

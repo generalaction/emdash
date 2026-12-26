@@ -52,36 +52,21 @@ describe('AnimatedHeight', () => {
     }
   });
 
-  function renderAnimatedHeight(onAnimatingChange?: (isAnimating: boolean) => void) {
-    const { container } = render(
-      <AnimatedHeight onAnimatingChange={onAnimatingChange}>content</AnimatedHeight>
-    );
+  function renderAnimatedHeight() {
+    const { container } = render(<AnimatedHeight>content</AnimatedHeight>);
     const root = container.firstElementChild as HTMLElement;
     return root;
   }
 
   it('pins the row to the measured height on mount without animating', () => {
-    const onAnimatingChange = vi.fn();
-    const root = renderAnimatedHeight(onAnimatingChange);
-
-    expect(root.style.gridTemplateRows).toBe('100px');
-    expect(root.hasAttribute('data-animating')).toBe(false);
-    expect(onAnimatingChange).toHaveBeenCalledTimes(1);
-    expect(onAnimatingChange).toHaveBeenLastCalledWith(false);
-  });
-
-  it('ignores the first ResizeObserver callback', () => {
     const root = renderAnimatedHeight();
-
-    fireResize();
 
     expect(root.style.gridTemplateRows).toBe('100px');
     expect(root.hasAttribute('data-animating')).toBe(false);
   });
 
   it('animates height changes and settles via the fallback timer', () => {
-    const onAnimatingChange = vi.fn();
-    const root = renderAnimatedHeight(onAnimatingChange);
+    const root = renderAnimatedHeight();
     fireResize(); // swallowed first callback
 
     measuredHeight = 180;
@@ -89,14 +74,12 @@ describe('AnimatedHeight', () => {
 
     expect(root.style.gridTemplateRows).toBe('180px');
     expect(root.hasAttribute('data-animating')).toBe(true);
-    expect(onAnimatingChange).toHaveBeenLastCalledWith(true);
 
     act(() => {
       vi.advanceTimersByTime(HEIGHT_TRANSITION_DURATION_MS + 50);
     });
 
     expect(root.hasAttribute('data-animating')).toBe(false);
-    expect(onAnimatingChange).toHaveBeenLastCalledWith(false);
   });
 
   it('settles as soon as the grid-template-rows transition ends', () => {

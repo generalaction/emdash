@@ -4,8 +4,7 @@
  * a DOM environment.
  */
 
-import { resolveFileIconClass } from '../../lib/file-icons';
-import type { MentionKind } from './types';
+import { resolveFileIconClass } from '@emdash/shared/util';
 
 // ── Basename ──────────────────────────────────────────────────────────────────
 
@@ -35,13 +34,3 @@ export function basename(path: string): string {
 export function fileIconClass(label: string): string | null {
   return resolveFileIconClass(basename(label));
 }
-
-// ── Lucide icon name by kind ──────────────────────────────────────────────────
-
-/** Map a MentionKind to a lucide icon name for use in the pill. */
-export const KIND_ICON: Record<MentionKind, string> = {
-  file: 'File',
-  issue: 'CircleDot',
-  symbol: 'Braces',
-  custom: 'AtSign',
-};

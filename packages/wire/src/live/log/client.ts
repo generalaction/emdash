@@ -9,6 +9,7 @@ import {
   type LiveResyncFailurePolicy,
 } from '../follower';
 import type { LiveLogDelta } from '../protocol';
+import { byteLength } from './source';
 
 export type LiveLogClientDeps = {
   refetchSnapshot: () => Promise<LiveSnapshot<LiveLogSnapshotData>>;
@@ -36,15 +37,6 @@ export class LiveLogClient {
 
   get writtenOffset(): number {
     return this.materializer.writtenOffset;
-  }
-
-  isReady(): boolean {
-    return this.follower.isReady();
-  }
-
-  /** True while a resync is needed or in flight, including after a give-up. */
-  get stale(): boolean {
-    return this.follower.stale;
   }
 
   seed(snapshot: LiveSnapshot<LiveLogSnapshotData>): void {
@@ -121,10 +113,6 @@ function isLiveLogDelta(value: unknown): value is LiveLogDelta {
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-
-function byteLength(text: string): number {
-  return encoder.encode(text).byteLength;
-}
 
 function suffixFromByteOffset(text: string, offset: number): string {
   if (offset <= 0) return text;

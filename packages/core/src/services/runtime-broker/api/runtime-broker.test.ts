@@ -225,18 +225,6 @@ describe('RuntimeBroker', () => {
       })
     );
   });
-
-  it('delegates invalidation when the resolver has lifecycle state below it', async () => {
-    const invalidate = vi.fn(async () => {});
-    const broker = new RuntimeBroker({
-      resolve: () => ok({} as HostRuntimesClient),
-      invalidate,
-    });
-
-    await broker.invalidate(LOCAL_HOST_REF);
-
-    expect(invalidate).toHaveBeenCalledWith(LOCAL_HOST_REF);
-  });
 });
 
 function connection(attach: Connection['attach'], call: Connection['call'] = vi.fn()): Connection {

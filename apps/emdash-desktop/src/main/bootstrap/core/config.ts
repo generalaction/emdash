@@ -1,19 +1,10 @@
 import { formatConfigError, parseConfig } from '@emdash/shared/config';
 import { z } from 'zod';
-import {
-  APP_ID,
-  IS_CANARY,
-  PRODUCT_NAME,
-  UPDATE_CHANNEL,
-  USER_DATA_DIR_NAME,
-} from '@core/primitives/app-identity/api/app-identity';
+import { PRODUCT_NAME, USER_DATA_DIR_NAME } from '@core/primitives/app-identity/api/app-identity';
 
 export type AppIdentityConfig = {
-  appId: string;
   productName: string;
   userDataDirName: string;
-  updateChannel: string;
-  isCanary: boolean;
 };
 
 export type AppConfig = {
@@ -73,11 +64,8 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 
   return {
     identity: {
-      appId: APP_ID,
       productName: PRODUCT_NAME,
       userDataDirName: USER_DATA_DIR_NAME,
-      updateChannel: UPDATE_CHANNEL,
-      isCanary: IS_CANARY,
     },
     isDev: import.meta.env.DEV,
     ...parsed.data,

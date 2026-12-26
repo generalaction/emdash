@@ -49,7 +49,7 @@ vi.mock('@core/features/integrations/contributions/browser/integrations-provider
         auth: {
           methods: [
             { kind: 'oauth', providerId: 'gitlab' },
-            { kind: 'oauth-device', clientId: 'test', scopes: ['api', 'read_user'] },
+            { kind: 'oauth-device' },
             {
               kind: 'form',
               fields: [
@@ -96,7 +96,6 @@ describe('GitLab device sign-in', () => {
       complete: vi.fn<(result: unknown) => void>(),
       dismiss: vi.fn<() => void>(),
       setCloseGuard: vi.fn<(active: boolean) => void>(),
-      hasActiveCloseGuard: false,
       isClosing: () => false,
     };
     container = document.createElement('div');

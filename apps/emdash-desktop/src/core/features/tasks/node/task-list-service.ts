@@ -3,17 +3,13 @@ import type { TaskSessionManager } from '@core/features/tasks/api/node/task-sess
 import type { WorkspaceRegistry } from '@core/features/workspaces/api/node/registry';
 import type { TaskListData, TaskListRow } from '@core/primitives/tasks/api';
 
-export interface TaskListOperations {
-  load(projectId: string): Promise<TaskListData>;
-}
-
 export interface TaskListServiceDependencies {
   taskService: Pick<TaskService, 'getTasks'>;
   taskSessions: Pick<TaskSessionManager, 'getPersistData' | 'getTask'>;
   workspaces: Pick<WorkspaceRegistry, 'getLive'>;
 }
 
-export class TaskListService implements TaskListOperations {
+export class TaskListService {
   constructor(private readonly dependencies: TaskListServiceDependencies) {}
 
   async load(projectId: string): Promise<TaskListData> {

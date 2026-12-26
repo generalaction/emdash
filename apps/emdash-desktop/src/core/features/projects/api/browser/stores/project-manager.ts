@@ -67,11 +67,9 @@ export class ProjectManagerStore {
   private readonly _projectListScope: Scope = createScope({ label: 'project-list-replica' });
   private readonly _projectContextScope: Scope = createScope({ label: 'project-contexts' });
   private _projectListRemote: RemoteModel<typeof projectsWireContract.projectList> | null = null;
-  private _attachmentsRemote: RemoteModel<typeof projectsWireContract.attachments> | null = null;
   private _attachmentsRemotePromise: Promise<
     RemoteModel<typeof projectsWireContract.attachments>
   > | null = null;
-  private _hostAvailabilityRemote: RemoteModel<typeof hostsContract.availability> | null = null;
   private _hostAvailabilityRemotePromise: Promise<
     RemoteModel<typeof hostsContract.availability>
   > | null = null;
@@ -179,11 +177,12 @@ export class ProjectManagerStore {
       current.updateData(project);
     });
     if (store?.data && store.context === null) {
-      void this._startOrReuseProjectContext(store.id);
+      void this.hydrateProjectContext(store.id);
     }
   }
 
-  private _startOrReuseProjectContext(projectId: string): Promise<void> {
+  /** Starts Project context hydration, or joins the one already running. */
+  hydrateProjectContext(projectId: string): Promise<void> {
     if (this._disposed) return Promise.resolve();
     const inFlight = this._projectContextHydrations.get(projectId);
     if (inFlight) return inFlight.promise;
@@ -204,22 +203,14 @@ export class ProjectManagerStore {
         if (!result.success) {
           log.error('Failed to hydrate Project context', { projectId, error: result.error });
           runInAction(() => {
-            if (this._isCurrentProjectContextHydration(projectId, identity, store)) {
-              store.context = {
-                kind: 'failed',
-                project,
-                error: result.error,
-              };
-            }
+            store.context = { kind: 'failed', project, error: result.error };
           });
           return;
         }
 
         const context = result.data;
         runInAction(() => {
-          if (this._isCurrentProjectContextHydration(projectId, identity, store)) {
-            store.context = { kind: 'available', context };
-          }
+          store.context = { kind: 'available', context };
         });
         if (store.context?.kind !== 'available' || store.context.context !== context) {
           await context.dispose();
@@ -323,39 +314,25 @@ export class ProjectManagerStore {
   }
 
   private _getAttachmentsRemote(): Promise<RemoteModel<typeof projectsWireContract.attachments>> {
-    if (this._attachmentsRemote) return Promise.resolve(this._attachmentsRemote);
     this._attachmentsRemotePromise ??= getProjectsWireClient().then((client) => {
       if (this._disposed) throw new Error('ProjectManagerStore is disposed');
-      return (this._attachmentsRemote ??= remote(
-        projectsWireContract.attachments,
-        client.attachments,
-        {
-          scope: this._projectContextScope,
-          lingerMs: 0,
-        }
-      ));
+      return remote(projectsWireContract.attachments, client.attachments, {
+        scope: this._projectContextScope,
+        lingerMs: 0,
+      });
     });
     return this._attachmentsRemotePromise;
   }
 
   private _getHostAvailabilityRemote(): Promise<RemoteModel<typeof hostsContract.availability>> {
-    if (this._hostAvailabilityRemote) return Promise.resolve(this._hostAvailabilityRemote);
     this._hostAvailabilityRemotePromise ??= getHostsClient().then((client) => {
       if (this._disposed) throw new Error('ProjectManagerStore is disposed');
-      return (this._hostAvailabilityRemote ??= remote(
-        hostsContract.availability,
-        client.availability,
-        {
-          scope: this._projectContextScope,
-          lingerMs: 0,
-        }
-      ));
+      return remote(hostsContract.availability, client.availability, {
+        scope: this._projectContextScope,
+        lingerMs: 0,
+      });
     });
     return this._hostAvailabilityRemotePromise;
-  }
-
-  private _applyRegisteredProjectSnapshot(project: LocalProject | SshProject): void {
-    this._applyProjectSnapshot(project);
   }
 
   async createProject(
@@ -458,13 +435,14 @@ export class ProjectManagerStore {
 
     let result: ProjectCreationCompletion;
     try {
+      let created: Result<LocalProject | SshProject, ProjectCreationError>;
       switch (data.mode) {
         case 'pick': {
           const initialIntegrationAccounts: StoredIntegrationAccounts | undefined =
             data.initGitRepository && data.githubAccountId
               ? { github: { kind: 'account', accountId: data.githubAccountId } }
               : undefined;
-          const projectResult =
+          created =
             projectType.type === 'ssh'
               ? await projectsClient.createProject({
                   type: 'ssh',
@@ -483,36 +461,20 @@ export class ProjectManagerStore {
                   initGitRepository: data.initGitRepository,
                   initialIntegrationAccounts,
                 });
-          if (!projectResult.success) {
-            result = err(projectResult.error);
-            break;
-          }
-
-          const project = projectResult.data;
-          this._applyRegisteredProjectSnapshot(project);
-          result = ok();
           break;
         }
 
         case 'clone': {
-          const projectResult = await this._createProjectFromRemote({
+          created = await this._createProjectFromRemote({
             projectId,
             host:
               projectType.type === 'ssh'
                 ? { type: 'ssh', connectionId: projectType.connectionId }
                 : { type: 'local' },
-            mode: 'clone',
             repositoryUrl: data.repositoryUrl,
             targetPath,
             name: data.name,
           });
-          if (!projectResult.success) {
-            result = err(projectResult.error);
-            break;
-          }
-
-          this._applyRegisteredProjectSnapshot(projectResult.data);
-          result = ok();
           break;
         }
 
@@ -538,21 +500,21 @@ export class ProjectManagerStore {
                   accountId: accountId ?? undefined,
                 });
           if (!repoResult.success) {
-            result = err({
+            created = err({
               type: 'repository-create-failed',
               message: repoResult.error?.trim() || 'Repository creation failed',
             });
             break;
           }
           if (!repoResult.nameWithOwner || !repoResult.cloneUrl) {
-            result = err({
+            created = err({
               type: 'repository-response-incomplete',
               message: 'Repository creation response was incomplete',
             });
             break;
           }
 
-          const projectResult = await this._cloneAndCreateHostedProject({
+          created = await this._cloneAndCreateHostedProject({
             projectType,
             projectId,
             targetPath,
@@ -562,16 +524,15 @@ export class ProjectManagerStore {
             provider,
             accountId,
           });
-          if (!projectResult.success) {
-            result = err(projectResult.error);
-            break;
-          }
-
-          const project = projectResult.data;
-          this._applyRegisteredProjectSnapshot(project);
-          result = ok();
           break;
         }
+      }
+
+      if (created.success) {
+        this._applyProjectSnapshot(created.data);
+        result = ok();
+      } else {
+        result = err(created.error);
       }
     } catch (error) {
       this._markUnexpectedCreationError(projectId, error);
@@ -596,10 +557,6 @@ export class ProjectManagerStore {
       success: result.success,
     });
     return result;
-  }
-
-  hydrateProjectContext(projectId: string): Promise<void> {
-    return this._startOrReuseProjectContext(projectId);
   }
 
   private async _hydrateProjectContext(context: ProjectContext): Promise<void> {
@@ -671,7 +628,7 @@ export class ProjectManagerStore {
           this.projects.set(projectId, snapshot);
         }
       });
-      if (contextWasHydrating) void this._startOrReuseProjectContext(projectId);
+      if (contextWasHydrating) void this.hydrateProjectContext(projectId);
       throw err;
     }
   }
@@ -765,7 +722,6 @@ export class ProjectManagerStore {
   private async _createProjectFromRemote(opts: {
     projectId: string;
     host: { type: 'local' } | { type: 'ssh'; connectionId: string };
-    mode: 'clone' | 'create';
     account?: ProviderAccountRef;
     initialIntegrationAccounts?: StoredIntegrationAccounts;
     repositoryUrl: string;
@@ -777,7 +733,6 @@ export class ProjectManagerStore {
     const lease = await jobs.start({
       projectId: opts.projectId,
       host: opts.host,
-      mode: opts.mode,
       account: opts.account,
       initialIntegrationAccounts: opts.initialIntegrationAccounts,
       repositoryUrl: opts.repositoryUrl,
@@ -827,7 +782,6 @@ export class ProjectManagerStore {
           opts.projectType.type === 'ssh'
             ? { type: 'ssh', connectionId: opts.projectType.connectionId }
             : { type: 'local' },
-        mode: 'create',
         account: opts.accountId
           ? { providerId: opts.provider, accountId: opts.accountId }
           : undefined,

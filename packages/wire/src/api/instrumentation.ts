@@ -68,15 +68,6 @@ export type WireMutationDedupedEvent = {
   path: string;
 };
 
-export type WireBatchDroppedEvent = {
-  error: unknown;
-};
-
-export type WireScopeCleanupErrorEvent = {
-  label?: string;
-  error: unknown;
-};
-
 export type WireTransportEvent = {
   event: 'connect' | 'disconnect' | 'reconnect';
 };
@@ -92,47 +83,5 @@ export type WireInstrumentation = {
   resyncFailed?(event: WireResyncFailedEvent): void;
   cursorTranslationTimeout?(event: WireCursorTranslationTimeoutEvent): void;
   mutationDeduped?(event: WireMutationDedupedEvent): void;
-  batchDropped?(event: WireBatchDroppedEvent): void;
-  scopeCleanupError?(event: WireScopeCleanupErrorEvent): void;
   transport?(event: WireTransportEvent): void;
 };
-
-export const noopInstrumentation: WireInstrumentation = {};
-
-export function mergeInstrumentation(
-  ...parts: Array<WireInstrumentation | undefined>
-): WireInstrumentation {
-  const active = parts.filter((part): part is WireInstrumentation => part !== undefined);
-  if (active.length === 0) return noopInstrumentation;
-  if (active.length === 1) return active[0];
-
-  return {
-    callStart: (event) => emit(active, 'callStart', event),
-    callEnd: (event) => emit(active, 'callEnd', event),
-    snapshot: (event) => emit(active, 'snapshot', event),
-    topicAttach: (event) => emit(active, 'topicAttach', event),
-    topicDetach: (event) => emit(active, 'topicDetach', event),
-    cancel: (event) => emit(active, 'cancel', event),
-    resync: (event) => emit(active, 'resync', event),
-    resyncFailed: (event) => emit(active, 'resyncFailed', event),
-    cursorTranslationTimeout: (event) => emit(active, 'cursorTranslationTimeout', event),
-    mutationDeduped: (event) => emit(active, 'mutationDeduped', event),
-    batchDropped: (event) => emit(active, 'batchDropped', event),
-    scopeCleanupError: (event) => emit(active, 'scopeCleanupError', event),
-    transport: (event) => emit(active, 'transport', event),
-  };
-}
-
-function emit<Key extends keyof WireInstrumentation>(
-  parts: WireInstrumentation[],
-  key: Key,
-  event: Parameters<NonNullable<WireInstrumentation[Key]>>[0]
-): void {
-  for (const part of parts) {
-    try {
-      (part[key] as ((value: typeof event) => void) | undefined)?.(event);
-    } catch {
-      // Observability hooks must never affect wire behavior.
-    }
-  }
-}

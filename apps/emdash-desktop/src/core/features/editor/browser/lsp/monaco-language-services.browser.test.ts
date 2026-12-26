@@ -36,6 +36,12 @@ const token: monaco.CancellationToken = {
   onCancellationRequested: () => ({ dispose() {} }),
 };
 const cleanup: Array<() => unknown> = [];
+const READY: LspState = {
+  phase: 'ready',
+  generation: 'one',
+  capabilities: { hover: true, definition: true, typeDefinition: true, references: true },
+  diagnostics: [],
+};
 afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose();
 });
@@ -51,12 +57,7 @@ function fixture(
 ) {
   const scope = createScope();
   cleanup.push(() => scope.dispose());
-  const state = cell<LspState>({
-    phase: 'ready',
-    generation: 'one',
-    capabilities: { hover: true, definition: true, typeDefinition: true, references: true },
-    diagnostics: [],
-  });
+  const state = cell<LspState>(READY);
   const setDocumentSnapshot = vi.fn(async (_input: unknown) => ok(undefined));
   const resolveProjectRoot = vi.fn(
     async (input: { workspaceRoot: ReturnType<typeof file>['path'] }) => ok(input.workspaceRoot)
@@ -231,14 +232,9 @@ describe('Monaco language services', () => {
   it('publishes host diagnostics and clears them on edits, failure and disposal', async () => {
     const f = fixture();
     await f.services.hover(f.model, { lineNumber: 1, column: 8 }, token);
-    const ready = {
-      phase: 'ready' as const,
-      generation: 'one',
-      capabilities: { hover: true, definition: true, typeDefinition: true, references: true },
-    };
     const publishDiagnostics = () =>
       f.state.set({
-        ...ready,
+        ...READY,
         diagnostics: [
           {
             path: f.ref.path,
@@ -265,7 +261,7 @@ describe('Monaco language services', () => {
     await expect
       .poll(() => monaco.editor.getModelMarkers({ resource: f.model.uri }).length)
       .toBe(1);
-    f.state.set({ ...ready, phase: 'failed', error: 'disconnected', diagnostics: [] });
+    f.state.set({ ...READY, phase: 'failed', error: 'disconnected' });
     await expect
       .poll(() => f.services.status(f.ref)?.connection)
       .toMatchObject({ kind: 'connected', server: { phase: 'failed' } });
@@ -294,12 +290,7 @@ describe('Monaco language-service lifetimes', () => {
     const f = fixture();
     await f.services.hover(f.model, { lineNumber: 1, column: 8 }, token);
     const before = f.setDocumentSnapshot.mock.calls.length;
-    f.state.set({
-      phase: 'ready',
-      generation: 'two',
-      capabilities: { hover: true, definition: true, typeDefinition: true, references: true },
-      diagnostics: [],
-    });
+    f.state.set({ ...READY, generation: 'two' });
     await expect.poll(() => f.setDocumentSnapshot.mock.calls.length).toBeGreaterThan(before);
   });
   it('ignores older version diagnostics after an edit', async () => {
@@ -308,9 +299,7 @@ describe('Monaco language-service lifetimes', () => {
     const version = f.model.getVersionId();
     f.model.setValue('const edited = true;');
     f.state.set({
-      phase: 'ready',
-      generation: 'one',
-      capabilities: { hover: true, definition: true, typeDefinition: true, references: true },
+      ...READY,
       diagnostics: [
         {
           path: f.ref.path,
@@ -369,12 +358,11 @@ it('replays documents when a replacement worker transitions through starting', a
   const f = fixture();
   await f.services.hover(f.model, { lineNumber: 1, column: 8 }, token);
   const before = f.setDocumentSnapshot.mock.calls.length;
-  const capabilities = { hover: true, definition: true, typeDefinition: true, references: true };
-  f.state.set({ phase: 'starting', generation: 'new-worker', capabilities, diagnostics: [] });
+  f.state.set({ ...READY, phase: 'starting', generation: 'new-worker' });
   await expect
     .poll(() => f.services.status(f.ref)?.connection)
     .toMatchObject({ kind: 'connected', server: { phase: 'starting' } });
-  f.state.set({ phase: 'ready', generation: 'new-worker', capabilities, diagnostics: [] });
+  f.state.set({ ...READY, generation: 'new-worker' });
   await expect.poll(() => f.setDocumentSnapshot.mock.calls.length).toBeGreaterThan(before);
 });
 
@@ -594,13 +582,7 @@ it.each(['starting', 'failed'] as const)(
   async (phase) => {
     const f = fixture();
     f.model.setValue('const localValue = 42;\nlocalValue;');
-    const ready = {
-      phase: 'ready' as const,
-      generation: 'one',
-      capabilities: { hover: true, definition: true, typeDefinition: true, references: true },
-      diagnostics: [],
-    };
-    f.state.set({ ...ready, phase });
+    f.state.set({ ...READY, phase });
     await expect
       .poll(() => f.services.status(f.ref)?.connection)
       .toMatchObject({ kind: 'connected', server: { phase } });
@@ -615,19 +597,13 @@ it('falls back for unsupported capabilities and preserves successful empty host 
   const f = fixture();
   f.model.setValue('const localValue = 42;\nlocalValue;');
   const position = { lineNumber: 2, column: 3 };
-  const ready = {
-    phase: 'ready' as const,
-    generation: 'one',
-    capabilities: { hover: true, definition: true, typeDefinition: true, references: true },
-    diagnostics: [],
-  };
-  f.state.set({ ...ready, capabilities: { ...ready.capabilities, hover: false } });
+  f.state.set({ ...READY, capabilities: { ...READY.capabilities, hover: false } });
   expect(JSON.stringify(await f.services.hover(f.model, position, token))).toContain('localValue');
   expect(f.hover).not.toHaveBeenCalled();
   expect(
     await f.services.references(f.model, position, { includeDeclaration: true }, token)
   ).toEqual([]);
-  f.state.set(ready);
+  f.state.set(READY);
   await expect
     .poll(() => f.services.status(f.ref)?.connection)
     .toMatchObject({ kind: 'connected', server: { capabilities: { hover: true } } });
@@ -703,13 +679,7 @@ it('keeps host diagnostic ownership after edits until the server becomes unavail
   await new Promise((resolve) => setTimeout(resolve, 600));
   expect(fallback).not.toHaveBeenCalled();
   expect(monaco.editor.getModelMarkers({ resource: f.model.uri })).toEqual([]);
-  f.state.set({
-    phase: 'failed',
-    generation: 'one',
-    capabilities: { hover: true, definition: true, typeDefinition: true, references: true },
-    error: 'server stopped',
-    diagnostics: [],
-  });
+  f.state.set({ ...READY, phase: 'failed', error: 'server stopped' });
   await expect
     .poll(() => monaco.editor.getModelMarkers({ resource: f.model.uri }).length)
     .toBeGreaterThan(0);

@@ -1,8 +1,4 @@
-export function computeBaseRef(
-  baseRef?: string | null,
-  remote?: string | null,
-  branch?: string | null
-): string {
+export function computeBaseRef(remote?: string | null, branch?: string | null): string {
   const remoteName = (() => {
     const trimmed = (remote ?? '').trim();
     if (!trimmed) return '';
@@ -25,10 +21,9 @@ export function computeBaseRef(
       return undefined;
     }
 
-    const suffix = trimmed.startsWith('/') ? trimmed.slice(1) : trimmed;
-    return remoteName ? `${remoteName}/${suffix}` : suffix;
+    return remoteName ? `${remoteName}/${trimmed}` : trimmed;
   };
 
   const defaultBranch = remoteName ? `${remoteName}/main` : 'main';
-  return normalize(baseRef) ?? normalize(branch) ?? defaultBranch;
+  return normalize(branch) ?? defaultBranch;
 }

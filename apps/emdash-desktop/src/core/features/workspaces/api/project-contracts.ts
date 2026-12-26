@@ -20,9 +20,9 @@ export const projectSettingsContract = defineContract({
 export const projectWorkspacesDomain = 'projectWorkspaces' as const;
 
 /**
- * Mirror-served workspace reads (planning ticket 09): the live model is a DB read
- * poked by app-db changes — the registry sync keeps the mirror fresh, so no read here
- * ever scans a host. Disk usage stays an on-demand measurement.
+ * Mirror-served workspace reads: the live model is a DB read poked by app-db
+ * changes — the registry sync keeps the mirror fresh, so no read here ever scans a
+ * host. Disk usage stays an on-demand measurement.
  */
 export const projectWorkspacesContract = defineContract({
   /** Workspace grouping: one group per project on the host, live from the mirror. */

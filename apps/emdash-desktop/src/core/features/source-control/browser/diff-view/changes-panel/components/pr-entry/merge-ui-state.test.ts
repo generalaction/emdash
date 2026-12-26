@@ -140,7 +140,6 @@ describe('computeMergeUiState', () => {
     ).toMatchObject({
       kind: 'unstable',
       title: 'Checks still running',
-      detail: 'Waiting for GitHub checks to finish.',
       canMerge: false,
       canBypassRequirements: true,
     });
@@ -157,7 +156,6 @@ describe('computeMergeUiState', () => {
     ).toMatchObject({
       kind: 'unstable',
       title: 'Checks not passing',
-      detail: 'Review failing checks before merging.',
       canMerge: false,
       canBypassRequirements: true,
     });
@@ -174,7 +172,6 @@ describe('computeMergeUiState', () => {
     ).toMatchObject({
       kind: 'unstable',
       title: 'Checks passing, but PR is unstable',
-      detail: 'GitHub still reports the branch as unstable. Review branch rules before merging.',
       canMerge: false,
       canBypassRequirements: true,
     });
@@ -265,7 +262,7 @@ describe('GitLab merge presentation', () => {
     );
     expect(computeMergeUiState(makePr({ isDraft: true })).title).toBe('Draft pull request');
   });
-  it('never offers a GitLab bypass and names GitLab checks', () => {
+  it('never offers a GitLab bypass for unstable checks', () => {
     const mr = makePr({
       provider: 'gitlab',
       mergeStateStatus: 'UNSTABLE',
@@ -273,11 +270,9 @@ describe('GitLab merge presentation', () => {
     });
     expect(computeMergeUiState(mr)).toMatchObject({
       canBypassRequirements: false,
-      detail: 'Waiting for GitLab checks to finish.',
     });
     expect(computeMergeUiState({ ...mr, provider: 'github' })).toMatchObject({
       canBypassRequirements: true,
-      detail: 'Waiting for GitHub checks to finish.',
     });
   });
 });

@@ -7,10 +7,7 @@ export const terminalExitSchema = z.object({
 export type TerminalExit = z.infer<typeof terminalExitSchema>;
 
 /**
- * Serializable snapshot of a managed terminal's lifecycle metadata.
- * Returned by AcpRuntime.getTerminals() so that a renderer reload
- * can hydrate the full terminal list from the main-process authority without
- * replaying any event stream.
+ * Serializable snapshot of a managed terminal's lifecycle metadata, published to clients as the session live model's `terminals` state.
  *
  * Deliberately carries no output text: the per-terminal log stream
  * (AcpRuntime.terminalOutputLog) is the only output-text path to clients.

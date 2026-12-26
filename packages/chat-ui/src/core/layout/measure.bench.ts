@@ -1,7 +1,7 @@
 /**
- * Node micro-benchmarks for layout hot paths.
+ * Micro-benchmarks for layout hot paths.
  *
- * All benchmarks run in the `node` Vitest project (pure JS, no DOM).
+ * Benchmarks run in the `browser` Vitest project: REGISTRY transitively uses solid-js/web.
  * Use `pnpm --filter @emdash/chat-ui run test:bench` to execute.
  *
  * Scenarios:
@@ -10,13 +10,13 @@
  *   - unitDef.measure (message blocks): block-level measure over a 2 000-item transcript
  */
 
+import { layoutBlockStack, measureBlockCached } from '@components/rows/markdown/block-stack';
 import { messageUnitDef } from '@components/rows/message/message.def';
 import { createChatCaches } from '@core/caches';
 import { DEFAULT_THEME } from '@core/theme';
 import { bench, describe } from 'vitest';
 import { generateMockTranscript } from '@/mock-transcript';
 import type { ChatItem, ChatMessage } from '@/model';
-import { layoutBlockStack, measureBlockCached } from './block-stack';
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────
 

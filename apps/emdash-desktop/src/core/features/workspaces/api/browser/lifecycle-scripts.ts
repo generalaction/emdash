@@ -1,6 +1,6 @@
 import { EMDASH_CONFIG_FILE } from '@emdash/core/primitives/emdash-config/api';
 import type { ScriptRuns } from '@emdash/core/runtimes/scripts/api';
-import { createScope, type Scope } from '@emdash/shared/concurrency';
+import { createScope } from '@emdash/shared/concurrency';
 import { toast } from '@emdash/ui/react/primitives';
 import { ReplicaLog } from '@emdash/wire/live';
 import { observe, pin, remote, type RemoteModel } from '@emdash/wire/state';
@@ -16,7 +16,6 @@ import { hostFileRefFromNativePath } from '@core/primitives/desktop-runtime/api'
 import { log } from '@core/primitives/logging/browser/logger';
 import { makePtySessionId } from '@core/primitives/pty/api';
 import { createLifecycleScriptTerminalId } from '@core/primitives/terminals/api';
-import { type TabViewProvider } from '@core/primitives/workbench-shell/browser/tabs/generic-tab-view';
 import {
   addTabId,
   setNextTabActive,
@@ -121,14 +120,13 @@ export class LifecycleScriptStore {
   }
 }
 
-export class LifecycleScriptsStore implements TabViewProvider<LifecycleScriptStore, never> {
+export class LifecycleScriptsStore {
   private readonly projectId: string;
   private readonly workspaceId: string;
   private _loaded = false;
   private _disposed = false;
   private _refreshSeq = 0;
   private readonly _unsubscribes: Array<() => void> = [];
-  private runsScope: Scope | null = null;
   private runsRemote: RemoteModel<typeof lifecycleScriptsWireContract.runs> | null = null;
   /** Latest runs snapshot, kept so tabs created after it arrived start with the right status. */
   private lastRuns: ScriptRuns | undefined = undefined;
@@ -150,8 +148,6 @@ export class LifecycleScriptsStore implements TabViewProvider<LifecycleScriptSto
       activeTabId: observable,
       tabs: computed,
       activeTab: computed,
-      runningScript: computed,
-      failedScript: computed,
       setNextTabActive: action,
       setPreviousTabActive: action,
       setTabActiveIndex: action,
@@ -198,14 +194,6 @@ export class LifecycleScriptsStore implements TabViewProvider<LifecycleScriptSto
     return this.activeTabId ? this.scripts.get(this.activeTabId) : undefined;
   }
 
-  get runningScript(): LifecycleScriptStore | undefined {
-    return this.tabs.find((script) => script.status === 'running');
-  }
-
-  get failedScript(): LifecycleScriptStore | undefined {
-    return this.tabs.find((script) => script.status === 'failed');
-  }
-
   setActiveTab(id: string): void {
     setTabActive(this, id);
   }
@@ -226,16 +214,8 @@ export class LifecycleScriptsStore implements TabViewProvider<LifecycleScriptSto
     // lifecycle scripts are not closeable
   }
 
-  addTab(_args: never): void {
-    // lifecycle scripts come from settings, not user actions
-  }
-
   removeTab(_id: string): void {
     // lifecycle scripts are not removeable
-  }
-
-  reorderTabs(_fromIndex: number, _toIndex: number): void {
-    // lifecycle scripts have a fixed order
   }
 
   private async load(): Promise<void> {
@@ -250,12 +230,10 @@ export class LifecycleScriptsStore implements TabViewProvider<LifecycleScriptSto
   }
 
   private async reload(): Promise<void> {
-    if (this._disposed) return;
     const refreshSeq = ++this._refreshSeq;
     const result = await (
       await getProjectSettingsClient()
     ).getSettings({ workspaceId: this.workspaceId });
-    if (this._disposed) return;
     if (!result.success) return;
     const settings = result.data;
 
@@ -280,7 +258,6 @@ export class LifecycleScriptsStore implements TabViewProvider<LifecycleScriptSto
     if (refreshSeq !== this._refreshSeq || this._disposed) return;
 
     runInAction(() => {
-      if (this._disposed) return;
       const incomingIds = new Set(resolved.map((entry) => entry.id));
 
       for (const id of Array.from(this.scripts.keys())) {
@@ -318,7 +295,6 @@ export class LifecycleScriptsStore implements TabViewProvider<LifecycleScriptSto
     this._refreshSeq++;
     for (const unsubscribe of this._unsubscribes) unsubscribe();
     void this.runsRemote?.dispose();
-    this.runsScope = null;
     this.runsRemote = null;
     this.lastRuns = undefined;
     for (const script of this.scripts.values()) {
@@ -350,9 +326,7 @@ export class LifecycleScriptsStore implements TabViewProvider<LifecycleScriptSto
         },
         { scope }
       );
-      this.runsScope = scope;
       this.runsRemote = runs;
-      if (this._disposed) void runs.dispose();
     })();
   }
 

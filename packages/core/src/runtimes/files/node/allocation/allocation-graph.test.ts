@@ -108,33 +108,6 @@ describe('FilesAllocationGraph', () => {
     await graph.dispose();
   });
 
-  it('passes configured watcher ignore globs to root watchers', async () => {
-    const root = await makeRoot();
-    let watchOptions: WatchOptions | undefined;
-    const watcher: IWatchService = {
-      watch: (_root, _onEvents, options) => {
-        watchOptions = options;
-        return {
-          ready: async () => ok(undefined),
-          release: async () => {},
-        };
-      },
-      dispose: async () => {},
-    };
-    const graph = new FilesAllocationGraph({
-      watcher,
-      watchIgnoreGlobs: ['**/node_modules/**'],
-      idleTtlMs: 10_000,
-    });
-
-    const listing = graph.acquireListing({ root: runtimeRoot(root), path: relativePath('') });
-    await listing.ready();
-    await listing.release();
-    await graph.dispose();
-
-    expect(watchOptions?.ignore).toEqual(['**/node_modules/**']);
-  });
-
   it('watches a listed folder the root watch ignores through its own children watch', async () => {
     const root = await makeRoot();
     await mkdir(path.join(root, 'node_modules'));

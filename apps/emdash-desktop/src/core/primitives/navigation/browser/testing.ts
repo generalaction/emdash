@@ -3,7 +3,7 @@ import { workbenchLayout } from '@core/primitives/layouts/api';
 import { defineSubject } from '@core/primitives/subjects/api';
 import { defineView, defineViewCatalog } from '@core/primitives/views/api';
 import { NavigationHistoryStore } from './navigation-history-store';
-import { resetNavigationHost, seedNavigationHost, type NavigationHost } from './navigation-host';
+import { resetNavigationHost, seedNavigationHost } from './navigation-host';
 import { NavigationStore } from './navigation-store';
 
 /**
@@ -63,12 +63,10 @@ export const testViewCatalog = defineViewCatalog([
 
 /**
  * Test-level host setup, mirroring `seedSliceWire`: reset the seam, seed it
- * with the fake view catalog (or overrides), and hand back a disposer. The
- * navigation stores then run unmodified — no renderer host, no feature slices.
+ * with the fake view catalog. The navigation stores then run unmodified — no
+ * renderer host, no feature slices.
  */
-export function seedTestNavigationHost(overrides: Partial<NavigationHost> = {}): {
-  dispose: () => void;
-} {
+export function seedTestNavigationHost(): void {
   resetNavigationHost();
   seedNavigationHost({
     views: testViewCatalog,
@@ -76,9 +74,7 @@ export function seedTestNavigationHost(overrides: Partial<NavigationHost> = {}):
     settingsViewId: testSettingsViewDef.id,
     settingsRef: () => testSettingsViewDef(),
     onError: () => {},
-    ...overrides,
   });
-  return { dispose: () => resetNavigationHost() };
 }
 
 /** Builds real navigation stores against the seeded host, outside the app scope. */

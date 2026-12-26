@@ -61,5 +61,3 @@ export interface SessionSnapshot {
   token: string | null;
   profile: CachedProfile | null;
 }
-
-export type SessionValidationResult = 'valid' | 'invalid' | 'unknown';

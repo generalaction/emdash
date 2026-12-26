@@ -1,12 +1,22 @@
+import type { DependencyId } from '@emdash/core/primitives/host-dependencies/api';
 import { sshConnectionIdOf, type HostRef } from '@emdash/core/primitives/host/api';
 import { agentEnvFingerprint } from '@emdash/core/services/agent-plugins/api/plugins';
+import {
+  type HostRuntimesClient,
+  type RuntimeBroker,
+  type RuntimeResolveError,
+} from '@emdash/core/services/runtime-broker/api';
 import type { AgentProviderId } from '@emdash/plugins/agents/types';
 import { err, ok, type Result } from '@emdash/shared';
 import { KeyedMutex } from '@emdash/shared/concurrency';
 import type { Logger } from '@emdash/shared/logger';
-import type { LiveModelProvider, LiveSource } from '@emdash/wire/rpc';
+import type { LiveModelProvider } from '@emdash/wire/rpc';
 import { createController, type CallMeta, type Controller } from '@emdash/wire/rpc';
 import type { AgentOperations } from '@core/features/agents/node/controller';
+import {
+  resolveRuntimeSource,
+  withAgentConfigResult,
+} from '@core/services/runtime-broker/node/resolve-runtime';
 import { forwardLiveModel } from '@core/services/runtime-clients/node/forward-live-model';
 import {
   readMcpProviderEnvs,
@@ -14,13 +24,8 @@ import {
   type ProviderOverrideSettings,
 } from '@core/services/settings/node/provider-settings-service';
 import { agentsContract } from '../api';
-import {
-  throwAgentsRuntimeResolveError,
-  type AgentsDependencyId as DependencyId,
-  type AgentsHostRuntimesClient as HostRuntimesClient,
-  type AgentsRuntimeBroker,
-  type AgentsRuntimeResolveError as RuntimeResolveError,
-} from '../api/runtime-adapter';
+
+type AgentsRuntimeBroker = Pick<RuntimeBroker, 'client'>;
 
 export type CreateAgentsWireControllerOptions = Readonly<{
   operations: AgentOperations;
@@ -112,25 +117,15 @@ export function createAgentsWireController(options: CreateAgentsWireControllerOp
       }),
     setUsedInstallation: ({ host, id, selection }) =>
       withHostResult(options.runtimes, host, (runtime) =>
-        agentOperations.setUsedInstallation(
-          id as DependencyId,
-          sshConnectionIdOf(host),
-          selection,
-          runtime.hostDependencies
-        )
+        agentOperations.setUsedInstallation(id as DependencyId, selection, runtime.hostDependencies)
       ),
     resolveInstallation: ({ host, id, selection }) =>
       withHostResult(options.runtimes, host, (runtime) =>
-        agentOperations.resolveInstallation(
-          id as DependencyId,
-          selection,
-          sshConnectionIdOf(host),
-          runtime.hostDependencies
-        )
+        agentOperations.resolveInstallation(id as DependencyId, selection, runtime.hostDependencies)
       ),
     probeAll: ({ host }) =>
       withHostRuntime(options.runtimes, host, (runtime) =>
-        agentOperations.probeAll(sshConnectionIdOf(host), runtime.hostDependencies)
+        agentOperations.probeAll(runtime.hostDependencies)
       ),
 
     auth: createAuthModelProvider(options.runtimes),
@@ -203,26 +198,6 @@ async function withHostResult<T, E>(
   const runtime = await runtimes.client(host);
   if (!runtime.success) return err(runtime.error);
   return work(runtime.data);
-}
-
-async function withAgentConfigResult<T, E>(
-  runtimes: AgentsRuntimeBroker,
-  host: HostRef,
-  work: (client: HostRuntimesClient['agentConfig']) => Promise<Result<T, E>>
-): Promise<Result<T, E | RuntimeResolveError>> {
-  const runtime = await runtimes.client(host);
-  if (!runtime.success) return err(runtime.error);
-  return await work(runtime.data.agentConfig);
-}
-
-async function resolveRuntimeSource(
-  runtimes: AgentsRuntimeBroker,
-  host: HostRef,
-  source: (client: HostRuntimesClient) => LiveSource
-): Promise<LiveSource> {
-  const runtime = await runtimes.client(host);
-  if (!runtime.success) throwAgentsRuntimeResolveError(runtime.error);
-  return source(runtime.data);
 }
 
 function withoutHost<T extends { host: HostRef }>(input: T): Omit<T, 'host'> {

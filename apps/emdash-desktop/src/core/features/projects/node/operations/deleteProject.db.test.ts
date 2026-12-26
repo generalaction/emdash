@@ -1,6 +1,7 @@
 import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
 import type { Logger } from '@emdash/shared/logger';
 import { openFixture } from '@tooling/utils/db';
+import { makeRuntimes, unreachableRuntimes } from '@tooling/utils/workspace-removal-runtimes';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AutomationsService } from '@core/features/automations/api/node/automations-service';
@@ -23,8 +24,7 @@ import { deleteProject, type ProjectDeletionDependencies } from './deleteProject
  * project row tombstones first, the desktop-local cascade purges immediately, and each
  * provenance worktree rides the workspace removal surface — reachable removes through
  * the verb, unreachable gets a durable deletion tombstone for the reconcile sweep
- * (ADR 0006). Nothing submits to the operations kernel — the dependency surface has no
- * submitter at all. Ported from the retired delete-project-definition tests.
+ * (ADR 0006).
  */
 describe('deleteProject', () => {
   let fixture: Awaited<ReturnType<typeof openFixture>>;
@@ -98,35 +98,6 @@ describe('deleteProject', () => {
     ]);
   }
 
-  function makeRuntimes() {
-    const registry = {
-      deleteWorktree: vi.fn(async (_input: { workspaceId: string; deleteBranch: boolean }) => ({
-        success: true as const,
-        data: undefined,
-      })),
-      deleteWorkspace: vi.fn(async (_input: { workspaceId: string }) => ({
-        success: true as const,
-        data: undefined,
-      })),
-    };
-    const runtimes = {
-      client: vi.fn(async () => ({
-        success: true as const,
-        data: { workspaceRegistry: registry },
-      })),
-    };
-    return { registry, runtimes };
-  }
-
-  function unreachableRuntimes() {
-    return {
-      client: vi.fn(async () => ({
-        success: false as const,
-        error: { type: 'host-unreachable' as const, message: 'ssh down' },
-      })),
-    };
-  }
-
   function makeDependencies(runtimes: ProjectDeletionDependencies['runtimes']) {
     const sessionCleanup = {
       resolve: vi.fn(async () => ({
@@ -161,10 +132,8 @@ describe('deleteProject', () => {
     return {
       dependencies,
       automations,
-      mementos,
       projectsManager,
       pullRequests,
-      sessionCleanup,
       telemetry,
     };
   }

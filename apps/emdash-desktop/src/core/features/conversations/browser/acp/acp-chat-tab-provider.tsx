@@ -4,15 +4,14 @@ import { formatConversationTitleForDisplay } from '@core/features/conversations/
 import { conversationRegistry } from '@core/features/conversations/api/browser/stores/conversation-registry';
 import type { TaskTabContext } from '@core/features/workbench/api/browser/tabs/task-tab-context';
 import { MAX_CONVERSATION_TITLE_LENGTH } from '@core/primitives/conversations/api';
+import type { TabBarItemProps } from '@core/primitives/workbench-shell/browser/tabs/core/tab-host';
 import type {
   TabEntry,
   TabHandle,
   TabProvider,
   TabViewContext,
-  TabBarItemProps,
   ResolvedTab,
 } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
-import { createTabProvider } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider-registry';
 import {
   GenericTabDragPreview,
   GenericTabItem,
@@ -39,7 +38,6 @@ export type AcpChatTab = AcpChatTabResource | MissingConversationTab;
 export const AcpChatTabBarItem = observer(function AcpChatTabBarItem({
   tab,
   host,
-  ctx,
 }: TabBarItemProps<AcpChatTab>) {
   const store = tab.resource.store;
   if (!store) return null;
@@ -56,7 +54,6 @@ export const AcpChatTabBarItem = observer(function AcpChatTabBarItem({
     <GenericTabItem
       tab={tab}
       host={host}
-      ctx={ctx}
       label={label}
       preSlot={<ConversationAgentIcon providerId={providerId} isAcp size={16} />}
       statusSlot={
@@ -70,7 +67,6 @@ export const AcpChatTabBarItem = observer(function AcpChatTabBarItem({
         {
           id: 'conversation:rename',
           label: 'Rename',
-          group: 'edit',
           shortcut: { commandId: 'workbench.tabRename' },
           run: () => host.requestRename(tab.tabId),
         },
@@ -113,7 +109,7 @@ export const acpChatTabProvider: TabProvider<
   AcpChatState,
   AcpChatTab,
   AcpChatOpenArgs
-> = createTabProvider({
+> = {
   kind: 'acp-chat',
   mount: 'single',
   resourceKey: (s: AcpChatState) => s.conversationId,
@@ -139,16 +135,11 @@ export const acpChatTabProvider: TabProvider<
     );
   },
 
-  commands: {
-    rename: {
-      label: 'Rename',
-      exec: (resource: AcpChatTab, name?: string) => {
-        if (name && resource.store) resource.rename(name);
-      },
-    },
+  rename(resource: AcpChatTab, name: string): void {
+    if (name && resource.store) resource.rename(name);
   },
 
   TabBarItem: AcpChatTabBarItem,
   TabBarItemDragPreview: AcpChatTabBarItemDragPreview,
   TabContent: AcpChatTabContent,
-});
+};

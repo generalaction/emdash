@@ -1,21 +1,7 @@
 import { hostRef } from '@emdash/core/primitives/host/api';
-import type { MachineStatusKind } from '@emdash/ui/react/components';
 import { useRemoteModelState } from '@core/primitives/wire/browser/use-remote-model-state';
 import { hostsContract, type HostAvailabilityState } from '@core/services/hosts/api';
-import {
-  getHostAvailabilityRemote,
-  resetHostAvailabilityRemoteForTests,
-} from '@core/services/hosts/api/client';
-import { deriveMachineStatusKind } from './components/machine-status-kind';
-
-export function useMachineStatusKind({
-  machineId,
-}: {
-  machineId: string | undefined;
-}): MachineStatusKind {
-  const availability = useMachineAvailability(machineId);
-  return deriveMachineStatusKind({ availability });
-}
+import { getHostAvailabilityRemote } from '@core/services/hosts/api/client';
 
 export function useMachineAvailability(
   machineId: string | undefined
@@ -29,8 +15,4 @@ export function useMachineAvailability(
   );
 
   return availability.value;
-}
-
-export async function resetMachineAvailabilityForTests(): Promise<void> {
-  await resetHostAvailabilityRemoteForTests();
 }

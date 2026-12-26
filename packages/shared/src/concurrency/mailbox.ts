@@ -2,6 +2,7 @@ import { abortableWait, abortReason } from '../scheduling';
 import {
   createBoundedBuffer,
   type BoundedBuffer,
+  type BoundedBufferOfferResult,
   type BoundedBufferOverflow,
 } from './bounded-buffer';
 import type { Disposable } from './disposable';
@@ -9,12 +10,7 @@ import type { Disposable } from './disposable';
 export type MailboxOverflow = 'suspend' | 'reject' | 'drop-oldest' | 'drop-newest';
 export type MailboxState = 'open' | 'closing' | 'closed' | 'failed';
 
-export type MailboxOfferResult<T> =
-  | { kind: 'accepted' }
-  | { kind: 'accepted'; dropped: T }
-  | { kind: 'dropped'; value: T }
-  | { kind: 'full' }
-  | { kind: 'closed' };
+export type MailboxOfferResult<T> = BoundedBufferOfferResult<T> | { kind: 'closed' };
 
 export type CreateMailboxOptions<T> = {
   capacity: number;
@@ -44,7 +40,6 @@ type PendingTake<T> = {
 type PendingOffer<T> = {
   value: T;
   resolve: (result: MailboxOfferResult<T>) => void;
-  reject: (error: unknown) => void;
 };
 
 export class MailboxClosedError extends Error {
@@ -110,10 +105,7 @@ class MailboxImpl<T> implements Mailbox<T> {
       take.resolve(value);
       return { kind: 'accepted' };
     }
-    if (this.overflow === 'suspend' && this.buffer.size >= this.buffer.capacity) {
-      return { kind: 'full' };
-    }
-    return this.buffer.offer(value) as MailboxOfferResult<T>;
+    return this.buffer.offer(value);
   }
 
   offer(value: T, options: { signal?: AbortSignal } = {}): Promise<MailboxOfferResult<T>> {
@@ -130,11 +122,7 @@ class MailboxImpl<T> implements Mailbox<T> {
     return abortableWait<MailboxOfferResult<T>>(
       { signal: options.signal, fallback: 'Mailbox offer aborted' },
       (settle) => {
-        const pending: PendingOffer<T> = {
-          value,
-          resolve: settle.resolve,
-          reject: settle.reject,
-        };
+        const pending: PendingOffer<T> = { value, resolve: settle.resolve };
         this.suspendedOffers.push(pending);
         return () => this.removeSuspendedOffer(pending);
       }

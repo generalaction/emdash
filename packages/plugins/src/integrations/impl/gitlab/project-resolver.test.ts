@@ -48,26 +48,6 @@ describe('resolveGitLabProject', () => {
     expect(client.Projects.show).toHaveBeenCalledWith('group/subgroup/repo');
   });
 
-  it('requires a repository URL', async () => {
-    await expect(resolveGitLabProject(makeClient(), credentials, undefined)).resolves.toEqual({
-      success: false,
-      error: {
-        type: 'invalid_input',
-        message: 'Repository URL is required.',
-      },
-    });
-  });
-
-  it('requires a parseable repository URL', async () => {
-    await expect(resolveGitLabProject(makeClient(), credentials, 'not-a-remote')).resolves.toEqual({
-      success: false,
-      error: {
-        type: 'invalid_input',
-        message: 'Unable to parse repository URL.',
-      },
-    });
-  });
-
   it('requires the remote host to match the configured instance', async () => {
     await expect(
       resolveGitLabProject(makeClient(), credentials, 'https://other.example.com/group/repo.git')

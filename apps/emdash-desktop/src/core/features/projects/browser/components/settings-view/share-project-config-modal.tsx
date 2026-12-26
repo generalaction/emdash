@@ -19,7 +19,6 @@ type WriteStatus = 'idle' | 'writing' | 'written' | 'error';
 
 export type ShareProjectConfigModalArgs = {
   availableFields: ShareableProjectSettingsWriteField[];
-  defaultFields: ShareableProjectSettingsWriteField[];
   initialTarget: string;
   targets: ProjectSettingsWriteTargetOption[];
   writeConfigToRepo: (
@@ -47,17 +46,12 @@ function parseTargetValue(
   return { type: 'workspace', workspaceId: target.workspaceId };
 }
 
-export function projectConfigWriteFieldLabel(field: ShareableProjectSettingsWriteField): string {
-  return SHAREABLE_FIELD_DESCRIPTOR_BY_ID[field].modalLabel;
-}
-
 function unknownErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
 export function ShareProjectConfigModal({
   availableFields,
-  defaultFields,
   initialTarget,
   targets,
   writeConfigToRepo,
@@ -71,7 +65,7 @@ export function ShareProjectConfigModal({
     initialTargetOption ?? firstTarget
   );
   const [selectedFields, setSelectedFields] =
-    useState<ShareableProjectSettingsWriteField[]>(defaultFields);
+    useState<ShareableProjectSettingsWriteField[]>(availableFields);
   const [status, setStatus] = useState<WriteStatus>('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -81,7 +75,7 @@ export function ShareProjectConfigModal({
   const disabled = status === 'writing' || selectedFields.length === 0 || !selectedTarget;
 
   function toggleField(field: ShareableProjectSettingsWriteField, checked: boolean) {
-    setStatus((current) => (current === 'idle' ? current : 'idle'));
+    setStatus('idle');
     setErrorMessage(null);
     setSelectedFields((current) =>
       checked ? [...current, field] : current.filter((candidate) => candidate !== field)
@@ -180,7 +174,7 @@ export function ShareProjectConfigModal({
                     checked={selectedFields.includes(field)}
                     onCheckedChange={(checked) => toggleField(field, checked === true)}
                   />
-                  <span>{projectConfigWriteFieldLabel(field)}</span>
+                  <span>{SHAREABLE_FIELD_DESCRIPTOR_BY_ID[field].modalLabel}</span>
                 </label>
               ))}
             </div>

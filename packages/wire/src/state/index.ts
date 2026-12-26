@@ -12,7 +12,6 @@ export {
   type ExposedStates,
   type ExposeOptions,
 } from './bridge/expose';
-export { mapMutationErrors, type MutationErrorMapper } from './bridge/mutation-error';
 export { publishStructural } from './bridge/publish-structural';
 export {
   remote,
@@ -36,7 +35,7 @@ export {
   type StateStatus,
 } from './core/node';
 export { observe, type ObserveOptions } from './core/observe';
-export { batch, flushStateTurn, type BatchMeta } from './core/scheduler';
+export { flushStateTurn } from './core/scheduler';
 export { whenReady } from './core/when-ready';
 export { produce } from './live-immer';
 export {
@@ -46,6 +45,6 @@ export {
   type OptimisticView,
   type PendingHandle,
 } from './optimistic';
-export { pin, prefetch, type PinSet } from './pin';
+export { pin } from './pin';
 export { pokeChannel, type PokeChannel, type PokeSubscription } from './poke';
-export { query, type Query, type QueryLane, type QueryOptions } from './query';
+export { query, type Query, type QueryOptions } from './query';

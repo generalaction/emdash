@@ -28,7 +28,7 @@ export function useGitHubRepositoryOwnerSelect(githubAccountId: string | null) {
   const owners = useMemo(
     () =>
       githubAccountId !== null && query.data?.success === true
-        ? (query.data.owners ?? []).map((owner) => ({
+        ? query.data.owners.map((owner) => ({
             value: owner.login,
             label: owner.login,
             avatarUrl: owner.avatarUrl,
@@ -40,7 +40,7 @@ export function useGitHubRepositoryOwnerSelect(githubAccountId: string | null) {
     ownerOverride?.githubAccountId === githubAccountId ? ownerOverride.owner : (owners[0] ?? null);
   const errorMessage =
     query.data?.success === false
-      ? (query.data.error ?? 'Failed to load repository owners')
+      ? query.data.error
       : query.error
         ? toErrorMessage(query.error, 'Failed to load repository owners')
         : null;

@@ -17,7 +17,7 @@ import { createVariableThemeContract } from '@styles/variable-theme-contract.css
 export const userCardGroup = style({});
 
 // ── Runtime geometry contract ─────────────────────────────────────────────────
-// Set per-instance via assignInlineVars in message.def.tsx.
+// Set per-instance via assignInlineVars in UserMessageCard.tsx.
 
 export const cardVars = createVariableThemeContract<MessageStyleVars & { height: number }>({
   height: null,

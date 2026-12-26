@@ -7,6 +7,7 @@ import {
   HELD_INPUT_MAX_CHARS,
   PtySession,
   REFUSED_BURST_PAUSE_MS,
+  type PtySessionOptions,
 } from '../../api/browser/pty/pty-session';
 
 vi.mock('../../api/browser/pty/pty', () => ({
@@ -31,22 +32,44 @@ vi.mock('../../api/browser/pty/pty', () => ({
 
 vi.mock('@core/primitives/logging/browser/logger', () => ({ log: { warn: vi.fn() } }));
 
+/** A session whose connector attaches at once; `prepare` can hold the attach back. */
+function recoverySession({
+  name,
+  prepare,
+  sendInput,
+  canConnect,
+  options,
+}: {
+  name: string;
+  prepare?: () => Promise<void>;
+  sendInput: (data: string) => void;
+  canConnect: () => boolean;
+  options: PtySessionOptions;
+}): PtySession {
+  return new PtySession(
+    name,
+    prepare,
+    undefined,
+    undefined,
+    { connect: () => () => {}, sendInput },
+    canConnect,
+    options
+  );
+}
+
 describe('input while the session cannot send', () => {
   it('counts input dropped at the session gate and reports it once when input flows again', async () => {
     let hostReady = true;
     let now = 1_000;
     const sendInput = vi.fn();
-    const session = new PtySession(
-      'terminal',
-      undefined,
-      undefined,
-      undefined,
-      { connect: () => () => {}, sendInput },
-      () => hostReady,
-      { now: () => now }
-    );
+    const session = recoverySession({
+      name: 'terminal',
+      sendInput,
+      canConnect: () => hostReady,
+      options: { now: () => now },
+    });
     await session.connect();
-    const pty = session.pty as unknown as { sendInput(data: string): void };
+    const pty = session.pty!;
     vi.mocked(log.warn).mockClear();
 
     hostReady = false;
@@ -72,20 +95,14 @@ describe('input while the session cannot send', () => {
     let hostReady = true;
     let now = 1_000;
     const sendInput = vi.fn();
-    const session = new PtySession(
-      'terminal',
-      undefined,
-      undefined,
-      undefined,
-      { connect: () => () => {}, sendInput },
-      () => hostReady,
-      { now: () => now }
-    );
+    const session = recoverySession({
+      name: 'terminal',
+      sendInput,
+      canConnect: () => hostReady,
+      options: { now: () => now },
+    });
     await session.connect();
-    const pty = session.pty as unknown as {
-      sendInput(data: string): void;
-      reportDroppedInput(data: string): void;
-    };
+    const pty = session.pty!;
     vi.mocked(log.warn).mockClear();
 
     hostReady = false;
@@ -114,20 +131,14 @@ describe('input while the session cannot send', () => {
       let now = 1_000;
       const sendInput = vi.fn();
       const onInputRefused = vi.fn();
-      const session = new PtySession(
-        'session-burst',
-        undefined,
-        undefined,
-        undefined,
-        { connect: () => () => {}, sendInput },
-        () => hostReady,
-        { holdInputWhileConnecting, onInputRefused, now: () => now }
-      );
+      const session = recoverySession({
+        name: 'session-burst',
+        sendInput,
+        canConnect: () => hostReady,
+        options: { holdInputWhileConnecting, onInputRefused, now: () => now },
+      });
       await session.connect();
-      const pty = session.pty as unknown as {
-        sendInput(data: string): void;
-        reportDroppedInput(data: string): void;
-      };
+      const pty = session.pty!;
       vi.mocked(log.warn).mockClear();
 
       // Outage: pane goes read-only and refuses the prefix of the line.
@@ -206,10 +217,7 @@ describe('input while the session cannot send', () => {
       { holdInputWhileConnecting: true, onInputRefused, now: () => now }
     );
     await session.connect();
-    const pty = session.pty as unknown as {
-      sendInput(data: string): void;
-      reportDroppedInput(data: string): void;
-    };
+    const pty = session.pty!;
     vi.mocked(log.warn).mockClear();
 
     // Outage: prefix refused while read-only.
@@ -251,17 +259,14 @@ describe('input while the session cannot send', () => {
     const now = 1_000;
     const sent: string[] = [];
     const onInputRefused = vi.fn();
-    const session = new PtySession(
-      'terminal-clean-outage',
-      undefined,
-      undefined,
-      undefined,
-      { connect: () => () => {}, sendInput: (data) => sent.push(data) },
-      () => hostReady,
-      { holdInputWhileConnecting: true, onInputRefused, now: () => now }
-    );
+    const session = recoverySession({
+      name: 'terminal-clean-outage',
+      sendInput: (data) => sent.push(data),
+      canConnect: () => hostReady,
+      options: { holdInputWhileConnecting: true, onInputRefused, now: () => now },
+    });
     await session.connect();
-    const pty = session.pty as unknown as { sendInput(data: string): void };
+    const pty = session.pty!;
 
     // Outage with zero user input (only a terminal-generated reply arrives while offline).
     hostReady = false;
@@ -282,20 +287,14 @@ describe('input while the session cannot send', () => {
     let now = 1_000;
     const sent: string[] = [];
     const onInputRefused = vi.fn();
-    const session = new PtySession(
-      'terminal-paste-tail',
-      undefined,
-      undefined,
-      undefined,
-      { connect: () => () => {}, sendInput: (data) => sent.push(data) },
-      () => hostReady,
-      { holdInputWhileConnecting: true, onInputRefused, now: () => now }
-    );
+    const session = recoverySession({
+      name: 'terminal-paste-tail',
+      sendInput: (data) => sent.push(data),
+      canConnect: () => hostReady,
+      options: { holdInputWhileConnecting: true, onInputRefused, now: () => now },
+    });
     await session.connect();
-    const pty = session.pty as unknown as {
-      sendInput(data: string): void;
-      reportDroppedInput(data: string): void;
-    };
+    const pty = session.pty!;
     vi.mocked(log.warn).mockClear();
 
     hostReady = false;
@@ -338,20 +337,14 @@ describe('input while the session cannot send', () => {
     let now = 1_000;
     const sent: string[] = [];
     const onInputRefused = vi.fn();
-    const session = new PtySession(
-      'terminal-generated-traffic',
-      undefined,
-      undefined,
-      undefined,
-      { connect: () => () => {}, sendInput: (data) => sent.push(data) },
-      () => hostReady,
-      { onInputRefused, now: () => now }
-    );
+    const session = recoverySession({
+      name: 'terminal-generated-traffic',
+      sendInput: (data) => sent.push(data),
+      canConnect: () => hostReady,
+      options: { onInputRefused, now: () => now },
+    });
     await session.connect();
-    const pty = session.pty as unknown as {
-      sendInput(data: string): void;
-      reportDroppedInput(data: string): void;
-    };
+    const pty = session.pty!;
 
     hostReady = false;
     pty.reportDroppedInput('abc');
@@ -373,20 +366,14 @@ describe('input while the session cannot send', () => {
     let now = 1_000;
     const sent: string[] = [];
     const onInputRefused = vi.fn();
-    const session = new PtySession(
-      'terminal-paused-offline',
-      undefined,
-      undefined,
-      undefined,
-      { connect: () => () => {}, sendInput: (data) => sent.push(data) },
-      () => hostReady,
-      { onInputRefused, now: () => now }
-    );
+    const session = recoverySession({
+      name: 'terminal-paused-offline',
+      sendInput: (data) => sent.push(data),
+      canConnect: () => hostReady,
+      options: { onInputRefused, now: () => now },
+    });
     await session.connect();
-    const pty = session.pty as unknown as {
-      sendInput(data: string): void;
-      reportDroppedInput(data: string): void;
-    };
+    const pty = session.pty!;
 
     hostReady = false;
     pty.reportDroppedInput('ab');
@@ -405,20 +392,14 @@ describe('input while the session cannot send', () => {
     let now = 1_000;
     const sent: string[] = [];
     const onInputRefused = vi.fn();
-    const session = new PtySession(
-      'terminal-ctrl-c',
-      undefined,
-      undefined,
-      undefined,
-      { connect: () => () => {}, sendInput: (data) => sent.push(data) },
-      () => hostReady,
-      { onInputRefused, now: () => now }
-    );
+    const session = recoverySession({
+      name: 'terminal-ctrl-c',
+      sendInput: (data) => sent.push(data),
+      canConnect: () => hostReady,
+      options: { onInputRefused, now: () => now },
+    });
     await session.connect();
-    const pty = session.pty as unknown as {
-      sendInput(data: string): void;
-      reportDroppedInput(data: string): void;
-    };
+    const pty = session.pty!;
 
     hostReady = false;
     pty.reportDroppedInput('rm -rf ');
@@ -462,10 +443,7 @@ describe('input while the session cannot send', () => {
     );
     try {
       await session.connect();
-      const pty = session.pty as unknown as {
-        sendInput(data: string): void;
-        reportDroppedInput(data: string): void;
-      };
+      const pty = session.pty!;
 
       // One refused key while unavailable, then the system clock steps backward by 60 s.
       vi.mocked(log.warn).mockClear();
@@ -520,10 +498,7 @@ describe('input while the session cannot send', () => {
 
     const connecting = session.connect();
     await Promise.resolve();
-    const pty = session.pty as unknown as {
-      sendInput(data: string): void;
-      reportDroppedInput(data: string): void;
-    };
+    const pty = session.pty!;
 
     // Early keys during initial local startup drop silently with no toast and no burst guard.
     pty.sendInput('early');
@@ -558,28 +533,23 @@ describe('input while the session cannot send', () => {
     const sent: string[] = [];
     const onInputRefused = vi.fn();
     const gates: Array<ReturnType<typeof deferred<void>>> = [];
-    const session = new PtySession(
-      'terminal-reattach-refusing',
-      async () => {
+    const session = recoverySession({
+      name: 'terminal-reattach-refusing',
+      prepare: async () => {
         const gate = deferred<void>();
         gates.push(gate);
         await gate.promise;
       },
-      undefined,
-      undefined,
-      { connect: () => () => {}, sendInput: (data) => sent.push(data) },
-      () => hostReady,
-      { holdInputWhileConnecting: true, onInputRefused, now: () => now }
-    );
+      sendInput: (data) => sent.push(data),
+      canConnect: () => hostReady,
+      options: { holdInputWhileConnecting: true, onInputRefused, now: () => now },
+    });
 
     // 1. Outage refusal during connecting stays sticky until ready (#3459): keys typed after a
     // pause while STILL connecting are not held and replayed.
     const first = session.connect();
     await Promise.resolve();
-    const pty = session.pty as unknown as {
-      sendInput(data: string): void;
-      reportDroppedInput(data: string): void;
-    };
+    const pty = session.pty!;
     pty.sendInput('stale ');
     hostReady = false;
     session.interruptHeldInput();
@@ -622,23 +592,21 @@ describe('input while the session cannot send', () => {
     const sent: string[] = [];
     const onInputRefused = vi.fn();
     const gates: Array<ReturnType<typeof deferred<void>>> = [];
-    const session = new PtySession(
-      'terminal-initial-attach-fail',
-      async () => {
+    const session = recoverySession({
+      name: 'terminal-initial-attach-fail',
+      prepare: async () => {
         const gate = deferred<void>();
         gates.push(gate);
         await gate.promise;
       },
-      undefined,
-      undefined,
-      { connect: () => () => {}, sendInput: (data) => sent.push(data) },
-      () => true,
-      { holdInputWhileConnecting: true, onInputRefused, now: () => now }
-    );
+      sendInput: (data) => sent.push(data),
+      canConnect: () => true,
+      options: { holdInputWhileConnecting: true, onInputRefused, now: () => now },
+    });
 
     const first = session.connect().catch(() => {});
     await Promise.resolve();
-    const pty = session.pty as unknown as { sendInput(data: string): void };
+    const pty = session.pty!;
     pty.sendInput('prefix ');
     gates.shift()!.reject(new Error('initial attach failed'));
     await first;
@@ -662,28 +630,24 @@ describe('input while the session cannot send', () => {
     const sent: string[] = [];
     const onInputRefused = vi.fn();
     const gates: Array<ReturnType<typeof deferred<void>>> = [];
-    const session = new PtySession(
-      'terminal-no-rollback',
-      async () => {
+    const session = recoverySession({
+      name: 'terminal-no-rollback',
+      prepare: async () => {
         const gate = deferred<void>();
         gates.push(gate);
         await gate.promise;
       },
-      undefined,
-      undefined,
-      { connect: () => () => {}, sendInput: (data) => sent.push(data) },
-      () => true,
-      { holdInputWhileConnecting: true, onInputRefused, now: () => now }
-    );
+      sendInput: (data) => sent.push(data),
+      canConnect: () => true,
+      options: { holdInputWhileConnecting: true, onInputRefused, now: () => now },
+    });
     // Reach ready first so a subsequent re-attach failure takes the post-ready gap path.
     const initial = session.connect();
     await Promise.resolve();
     gates.shift()!.resolve();
     await initial;
 
-    const pty = session.pty as unknown as {
-      sendInput(data: string): void;
-    };
+    const pty = session.pty!;
     const reattach = session.refreshAttachment().catch(() => {});
     await Promise.resolve();
     pty.sendInput('prefix ');
@@ -709,20 +673,14 @@ describe('input while the session cannot send', () => {
     let now = 1_000;
     const sent: string[] = [];
     const onInputRefused = vi.fn();
-    const session = new PtySession(
-      'terminal-empty-input',
-      undefined,
-      undefined,
-      undefined,
-      { connect: () => () => {}, sendInput: (data) => sent.push(data) },
-      () => hostReady,
-      { onInputRefused, now: () => now }
-    );
+    const session = recoverySession({
+      name: 'terminal-empty-input',
+      sendInput: (data) => sent.push(data),
+      canConnect: () => hostReady,
+      options: { onInputRefused, now: () => now },
+    });
     await session.connect();
-    const pty = session.pty as unknown as {
-      sendInput(data: string): void;
-      reportDroppedInput(data: string): void;
-    };
+    const pty = session.pty!;
 
     hostReady = false;
     pty.sendInput('');
@@ -742,24 +700,22 @@ describe('input while the session cannot send', () => {
     const sent: string[] = [];
     const onInputRefused = vi.fn();
     const gates: Array<ReturnType<typeof deferred<void>>> = [];
-    const session = new PtySession(
-      'terminal-age-guard',
-      async () => {
+    const session = recoverySession({
+      name: 'terminal-age-guard',
+      prepare: async () => {
         const gate = deferred<void>();
         gates.push(gate);
         await gate.promise;
       },
-      undefined,
-      undefined,
-      { connect: () => () => {}, sendInput: (data) => sent.push(data) },
-      () => true,
-      { holdInputWhileConnecting: true, onInputRefused, now: () => now }
-    );
+      sendInput: (data) => sent.push(data),
+      canConnect: () => true,
+      options: { holdInputWhileConnecting: true, onInputRefused, now: () => now },
+    });
 
     // 1. Held input ages out when connect finishes (releaseHeld): guard starts from lastHeldAt.
     const first = session.connect();
     await Promise.resolve();
-    const pty = session.pty as unknown as { sendInput(data: string): void };
+    const pty = session.pty!;
     pty.sendInput('old ');
     now += HELD_INPUT_MAX_AGE_MS;
     pty.sendInput('recent');
@@ -816,10 +772,7 @@ describe('input while the session cannot send', () => {
       { onInputRefused, now: () => now }
     );
     await session.connect();
-    const pty = session.pty as unknown as {
-      sendInput(data: string): void;
-      reportDroppedInput(data: string): void;
-    };
+    const pty = session.pty!;
 
     // Episode 1
     hostReady = false;
@@ -850,7 +803,7 @@ describe('input while the session cannot send', () => {
     gateNext = true;
     const reconnect = session.connect();
     await Promise.resolve();
-    const pty2 = session.pty as unknown as { sendInput(data: string): void };
+    const pty2 = session.pty!;
     pty2.sendInput('startup-drop');
     expect(onInputRefused).not.toHaveBeenCalled();
     gate.resolve();

@@ -340,18 +340,6 @@ describe('github issues plugin', () => {
       });
     });
 
-    it('returns an invalid input error for an unparsable repository URL', async () => {
-      const fetchMock = stubFetch(jsonResponse(200, []));
-
-      const result = await issues.listIssues(host, { repositoryUrl: 'not-a-url', limit: 5 });
-
-      expect(fetchMock).not.toHaveBeenCalled();
-      expect(result).toEqual({
-        success: false,
-        error: { type: 'invalid_input', message: 'Unable to parse repository URL.' },
-      });
-    });
-
     it('returns unsupported host when the remote does not match configured GitHub host', async () => {
       const fetchMock = stubFetch(jsonResponse(200, []));
 

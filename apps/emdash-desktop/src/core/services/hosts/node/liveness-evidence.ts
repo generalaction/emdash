@@ -99,11 +99,6 @@ export class ChannelLivenessEvidence {
     this.onStreakStarted?.();
   }
 
-  /** Requests posted on this channel and neither answered nor withdrawn. */
-  get outstandingRequests(): number {
-    return this.outstanding.size;
-  }
-
   /** When any request on this channel was last answered (its install counts as an answer). */
   get lastAnsweredAt(): number {
     return this.answeredAt;

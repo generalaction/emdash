@@ -362,27 +362,10 @@ describe('WorkspaceRegistry', () => {
   });
 
   it('reports pre-existing Windows identity collisions deterministically without deleting them', () => {
-    fixture.db
-      .insert(workspaceRegistryTable)
-      .values([
-        {
-          id: 'newer',
-          type: 'local',
-          kind: 'repository',
-          location: 'local',
-          path: 'c:\\REPO',
-          createdAt: '2026-01-02T00:00:00.000Z',
-        },
-        {
-          id: 'older',
-          type: 'local',
-          kind: 'repository',
-          location: 'local',
-          path: 'C:\\Repo',
-          createdAt: '2026-01-01T00:00:00.000Z',
-        },
-      ])
-      .run();
+    insertLegacyRows([
+      { id: 'newer', path: 'c:\\REPO', createdAt: '2026-01-02T00:00:00.000Z' },
+      { id: 'older', path: 'C:\\Repo', createdAt: '2026-01-01T00:00:00.000Z' },
+    ]);
 
     const registry = createWorkspaceRegistry(fixture.db);
     expect(registry.pathCollisions().map((group) => group.map((row) => row.id))).toEqual([
@@ -473,12 +456,7 @@ describe('WorkspaceRegistry', () => {
     });
 
     const changed = fixture.db.transaction((tx) =>
-      registry.untrack(
-        ['workspace'],
-        '2026-01-01T00:00:00.000Z',
-        { observedStatus: 'missing', observedAt: Date.parse('2026-01-01T00:00:00.000Z') },
-        tx
-      )
+      registry.untrack(['workspace'], '2026-01-01T00:00:00.000Z', tx)
     );
     expect(changed).toBe(1);
     expect(registry.getLive('workspace')).toBeUndefined();

@@ -85,10 +85,6 @@ export class RawAcpLog {
     this.maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
   }
 
-  setAcpSessionId(acpSessionId: string): void {
-    this.meta.acpSessionId = acpSessionId;
-  }
-
   record(event: RawAcpEvent): void {
     let bytes: number;
     try {

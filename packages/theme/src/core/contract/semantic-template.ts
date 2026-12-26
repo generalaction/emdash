@@ -11,13 +11,6 @@
  *   "scale.contrast"     → the auto-computed contrast-on-solid color
  *   "mix(A pct%, B)"     → CSS color-mix expression resolved at output time
  *   "#literal"           → literal CSS color (kept to an absolute minimum)
- *
- * Normalizations applied vs semantic.tokens.json:
- *   - background / foreground-inverse: mapped to neutral.1 (light theme makes neutral.1 = white)
- *   - border / border-* / foreground-passive / status-* / foreground-diff-added:
- *       collapsed to one step; ramp generation ensures perceptual correctness per polarity
- *   - primary-button: unified on accent.9 solid + accent.contrast text (Radix pattern)
- *   - foreground-body: kept as mix expression (resolved by the CSS emitter)
  */
 
 export const SEMANTIC_TEMPLATE = {

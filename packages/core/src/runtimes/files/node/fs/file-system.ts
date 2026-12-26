@@ -44,6 +44,8 @@ import type {
 } from '#runtimes/files/node/root/root-resource';
 import { enumerateFiles } from './enumerate';
 import {
+  BINARY_SNIFF_BYTES,
+  isBinarySample,
   mimeTypeForPath,
   normalizeMaxBytes,
   readStrongSnapshot,
@@ -67,11 +69,9 @@ const REPOSITORY_PROBE_CONCURRENCY = 8;
 const MAX_OVERWRITE_ATTEMPTS = 3;
 
 /**
- * The stateless fs plane, keyed by bare host-absolute paths (spec §3.4). Every
- * successful mutation is reflected into affected live folder listings before it
- * resolves (ack-time republish); the fs watcher covers external changes only.
+ * File reads (`readText`, `readBytes`, `contentEtag`) that may run at once; the rest
+ * queue in order.
  */
-/** File reads (`readText`, `readBytes`) that may run at once; the rest queue in order. */
 export const FILE_READ_CONCURRENCY = 16;
 
 export type FileSystemRuntimeOptions = {
@@ -81,6 +81,11 @@ export type FileSystemRuntimeOptions = {
 
 const NEVER_ABORTED = new AbortController().signal;
 
+/**
+ * The stateless fs plane, keyed by bare host-absolute paths (spec §3.4). Every
+ * successful mutation is reflected into affected live folder listings before it
+ * resolves (ack-time republish); the fs watcher covers external changes only.
+ */
 export class FileSystemRuntime {
   private readonly reads: ConcurrencyLimiter;
 
@@ -283,7 +288,6 @@ export class FileSystemRuntime {
             resolved.data.realPath,
             constants.O_RDONLY | constants.O_NONBLOCK
           );
-          let result: { meta: ReadBytesMeta; source: BlobSource } | undefined;
           try {
             const before = await handle.stat();
             if (before.isDirectory()) {
@@ -297,7 +301,7 @@ export class FileSystemRuntime {
               if (attempt === 0) continue;
               return err(changedWhileReading(relative));
             }
-            result = {
+            return ok({
               meta: {
                 name: path.basename(relative) || path.basename(resolved.data.realPath),
                 mimeType: mimeTypeForPath(relative) ?? 'application/octet-stream',
@@ -308,11 +312,10 @@ export class FileSystemRuntime {
                 etag: snapshot.etag,
               },
               source: bufferBlobSource(snapshot.bytes),
-            };
+            });
           } finally {
             await handle.close();
           }
-          if (result) return ok(result);
         } catch (error) {
           return err(toFsError(error, relative));
         }
@@ -388,7 +391,7 @@ export class FileSystemRuntime {
         }
       );
       if (!written.success) return written;
-      this.allocations.notifyActiveRoot(root, [written.data.change]);
+      root.publishKnownChanges([written.data.change]);
       await this.allocations.reflectMutation(
         [root],
         toAbsoluteChanges(root, [written.data.change])
@@ -401,9 +404,7 @@ export class FileSystemRuntime {
     input: AbsolutePathKey & { options?: { includeSymlinkFiles?: boolean } },
     context: LiveJobContext<PathBatch>
   ): Promise<Result<PathList, FsError>> {
-    return this.run(input.path, (root) =>
-      enumerateFiles(root, ROOT_RELATIVE_PATH, input.options ?? {}, context)
-    );
+    return this.run(input.path, (root) => enumerateFiles(root, input.options ?? {}, context));
   }
 
   /**
@@ -487,8 +488,8 @@ export class FileSystemRuntime {
     return this.runAtPair(input, async (from, to) => {
       const moved = await moveBetweenRoots(from, to);
       if (!moved.success) return moved;
-      this.allocations.notifyActiveRoot(from.root, moved.data.source);
-      this.allocations.notifyActiveRoot(to.root, moved.data.target);
+      from.root.publishKnownChanges(moved.data.source);
+      to.root.publishKnownChanges(moved.data.target);
       await this.allocations.reflectMutation(
         [from.root, to.root],
         [
@@ -504,7 +505,7 @@ export class FileSystemRuntime {
     return this.runAtPair(input, async (from, to) => {
       const copied = await copyBetweenRoots(from, to);
       if (!copied.success) return copied;
-      this.allocations.notifyActiveRoot(to.root, copied.data.target);
+      to.root.publishKnownChanges(copied.data.target);
       await this.allocations.reflectMutation(
         [to.root],
         toAbsoluteChanges(to.root, copied.data.target)
@@ -555,7 +556,7 @@ export class FileSystemRuntime {
     return this.runAt(key, async (root, relative) => {
       const result = await operation(root, relative);
       if (!result.success) return result;
-      this.allocations.notifyActiveRoot(root, result.data);
+      root.publishKnownChanges(result.data);
       await this.allocations.reflectMutation([root], toAbsoluteChanges(root, result.data));
       return ok<void>();
     });
@@ -604,13 +605,6 @@ function bufferBlobSource(bytes: Buffer): AsyncIterable<Uint8Array> {
       };
     },
   };
-}
-
-const BINARY_SNIFF_BYTES = 8 * 1024;
-
-/** Git's heuristic: a NUL in the sniff means binary, with or without a UTF-8 BOM. */
-function isBinarySample(sample: Uint8Array): boolean {
-  return sample.includes(0);
 }
 
 /** Reads up to `length` bytes into `buffer` at `offset` (also the file position). */

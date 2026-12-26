@@ -50,7 +50,6 @@ export function createTaskPaletteSource(
                 projectId: task.projectId,
                 taskId: task.taskId,
                 conversationId: conversation.id,
-                keepCurrentTask: true,
               },
             });
           }

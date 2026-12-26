@@ -9,6 +9,3 @@ export const COMMAND_PALETTE_CATALOG = defineCommandPaletteCatalog(COMMAND_CATAL
   ...TASK_COMMAND_PALETTE_ITEMS,
   ...DEV_PERF_COMMAND_PALETTE_ITEMS,
 ] as const);
-
-export type CommandPaletteCommandId =
-  (typeof COMMAND_PALETTE_CATALOG.items)[number]['command']['id'];

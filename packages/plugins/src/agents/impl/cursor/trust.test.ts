@@ -1,29 +1,6 @@
-import type { PluginFs } from '@emdash/core/services/agent-plugins/api/plugins';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { createMemoryFs } from '../../testing/memory-fs';
 import { provider } from './index';
-
-function createMemoryFs(initial: Record<string, string> = {}): PluginFs & {
-  files: Map<string, string>;
-  writes: Array<{ path: string; content: string }>;
-} {
-  const files = new Map(Object.entries(initial));
-  const writes: Array<{ path: string; content: string }> = [];
-
-  return {
-    files,
-    writes,
-    read: async (path) => files.get(path) ?? null,
-    write: vi.fn(async (path, content) => {
-      writes.push({ path, content });
-      files.set(path, content);
-    }),
-    delete: async (path) => {
-      files.delete(path);
-    },
-    exists: async (path) => files.has(path),
-    list: async () => [],
-  };
-}
 
 describe('Cursor trust behavior', () => {
   it('writes the Cursor workspace trust marker using the CLI slug derivation', async () => {

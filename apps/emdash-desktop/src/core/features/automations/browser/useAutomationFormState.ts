@@ -30,9 +30,6 @@ import type { BuiltinAutomationTemplate } from './automation-template';
 
 const DEFAULT_CRON = toCron(DEFAULT_CRON_STATE);
 
-/**
- * Derives the initial workspace config state for seeding the form from a stored automation.
- */
 function workspaceInitialFromConfig(
   config: StoredAutomationTaskConfig | null | undefined
 ): WorkspaceConfigInitial {
@@ -274,7 +271,7 @@ export function useAutomationFormState(
           : undefined;
   const saveBlockedReason = scheduleError ?? seedBlockedReason ?? workspaceBlockedReason;
 
-  function buildTaskConfig(): StoredAutomationTaskConfig | null {
+  function buildTaskConfig(): StoredAutomationTaskConfig {
     const result: StoredAutomationTaskConfig = {
       version: '1',
       taskConfig: {
@@ -319,7 +316,6 @@ export function useAutomationFormState(
   return {
     name,
     setName,
-    projectId,
     setProjectId,
     effectiveProjectId,
     cronExpr,
@@ -329,7 +325,6 @@ export function useAutomationFormState(
     workspaceConfig,
     isUnborn,
     hasRepository,
-    currentBranch,
     prompt,
     provider,
     model,

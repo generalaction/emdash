@@ -1,11 +1,10 @@
 import { Select as SelectPrimitive } from '@base-ui/react/select';
 import { cx } from '@styles/utilities/cx';
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from 'lucide-react';
-import * as React from 'react';
+import { TriggerButton } from '../trigger-button';
 // Relative type import: the dts emitter rewrites `@styles/*` type imports to a
 // dangling relative path, silently degrading the variant prop types.
-import type { ControlVariantProps } from '../../../styles/recipes/control';
-import { TriggerButton } from '../trigger-button';
+import type { ControlVariantProps } from '../../../styles/recipes/control.css';
 import * as styles from './select.css';
 
 const SelectRoot = SelectPrimitive.Root;
@@ -142,30 +141,22 @@ function SelectSeparator({ className, ...props }: SelectPrimitive.Separator.Prop
   );
 }
 
-function SelectScrollUpButton({
-  className,
-  ...props
-}: React.ComponentProps<typeof SelectPrimitive.ScrollUpArrow>) {
+function SelectScrollUpButton() {
   return (
     <SelectPrimitive.ScrollUpArrow
       data-slot="select-scroll-up-button"
-      className={cx(styles.scrollButton, className)}
-      {...props}
+      className={styles.scrollButton}
     >
       <ChevronUpIcon />
     </SelectPrimitive.ScrollUpArrow>
   );
 }
 
-function SelectScrollDownButton({
-  className,
-  ...props
-}: React.ComponentProps<typeof SelectPrimitive.ScrollDownArrow>) {
+function SelectScrollDownButton() {
   return (
     <SelectPrimitive.ScrollDownArrow
       data-slot="select-scroll-down-button"
-      className={cx(styles.scrollButton, className)}
-      {...props}
+      className={styles.scrollButton}
     >
       <ChevronDownIcon />
     </SelectPrimitive.ScrollDownArrow>
@@ -181,6 +172,4 @@ export const Select = {
   Label: SelectLabel,
   Item: SelectItem,
   Separator: SelectSeparator,
-  ScrollUpButton: SelectScrollUpButton,
-  ScrollDownButton: SelectScrollDownButton,
 };

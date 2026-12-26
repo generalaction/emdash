@@ -1,4 +1,4 @@
-import { hostRefSchema, type HostRef } from '@emdash/core/primitives/host/api';
+import type { HostRef } from '@emdash/core/primitives/host/api';
 import {
   runtimeResolveErrorSchema,
   runtimeHostUnavailable,
@@ -36,17 +36,12 @@ export const hostAvailabilityStateSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 
-export const hostReadySchema = z.object({
-  host: hostRefSchema,
-  generation: z.number().int().positive(),
-});
-
 export type HostAvailabilityState = z.output<typeof hostAvailabilityStateSchema>;
-export type HostReady = z.output<typeof hostReadySchema>;
+export type HostReady = { host: HostRef; generation: number };
 export type HostPreparingPhase = Extract<HostAvailabilityState, { kind: 'preparing' }>['phase'];
-export type RecoveryCause = 'demand' | 'connect' | 'retry' | 'ssh-edge' | 'online' | 'focus';
+export type RecoveryCause = 'demand' | 'connect' | 'retry' | 'online' | 'focus';
 export type ExplicitRecoveryCause = Extract<RecoveryCause, 'connect' | 'retry'>;
-export type HostWakeCause = Extract<RecoveryCause, 'ssh-edge' | 'online' | 'focus'>;
+export type HostWakeCause = Extract<RecoveryCause, 'online' | 'focus'>;
 export type BrowserHostWakeCause = Extract<HostWakeCause, 'online' | 'focus'>;
 
 export interface HostAvailability {
@@ -54,12 +49,10 @@ export interface HostAvailability {
   stateFor(host: HostRef): HostAvailabilityState;
   requireReady(host: HostRef): Result<HostReady, RuntimeResolveError>;
   lease(host: HostRef, owner: Scope): void;
-  wake(host: HostRef, cause: HostWakeCause): void;
   wakeDemanded(cause: BrowserHostWakeCause): void;
   ensureReady(host: HostRef, cause: RecoveryCause): Promise<Result<HostReady, RuntimeResolveError>>;
   requestReady(host: HostRef, cause: ExplicitRecoveryCause): void;
   invalidate(host: HostRef, issue?: RuntimeResolveError): void;
-  suspend(host: HostRef): void;
 }
 
 /** Converts observed availability to an immediate result; never starts connection work. */
@@ -81,7 +74,7 @@ export function hostReadyResult(
 
 export function runtimeRecoveryDisposition(
   error: RuntimeResolveError
-): Extract<HostAvailabilityState, { kind: 'unavailable' }>['recovery'] {
+): Exclude<Extract<HostAvailabilityState, { kind: 'unavailable' }>['recovery'], 'waiting'> {
   if (error.type !== 'host-unavailable') return 'blocked';
   switch (error.reason) {
     case 'offline':

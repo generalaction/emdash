@@ -16,5 +16,3 @@ export const COMMAND_CATALOG = defineCommandCatalog([
   ...TASK_COMMAND_DEFS,
   ...TASK_LIST_COMMAND_DEFS,
 ] as const);
-
-export type CommandId = (typeof COMMAND_CATALOG.defs)[number]['id'];

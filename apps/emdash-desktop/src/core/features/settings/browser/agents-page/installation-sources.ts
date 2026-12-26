@@ -2,68 +2,33 @@ import type {
   DependencyStatus,
   HostDependencySelection,
   Installation,
-  InstallMethod,
   InstallOption,
   Provenance,
   SelectedSource,
 } from '@core/primitives/agents/api';
-import { resolveActiveInstallation, sourceKey } from '@core/primitives/agents/api';
 import { humanizeMethod } from '@core/primitives/agents/browser/install-command-row';
 
-// Re-export shared SelectedSource as SourceRef for backward compat with callers.
-export type { SelectedSource as SourceRef };
-export { sourceKey as installIdOf };
-
-export function findInstallation(
-  installs: Installation[],
-  ref: SelectedSource
-): Installation | undefined {
-  return resolveActiveInstallation(installs, ref);
-}
-
 export function toSelection(
-  ref: SelectedSource,
-  overrideValues: { path?: string; cli?: string } = {}
+  ref: Exclude<SelectedSource, { kind: 'path' | 'cli' }>
 ): HostDependencySelection {
   if (ref.kind === 'pinned') return { kind: 'path', path: ref.realpath };
-  if (ref.kind === 'path') return { kind: 'path', path: overrideValues.path ?? '' };
-  if (ref.kind === 'cli') return { kind: 'cli', command: overrideValues.cli ?? '' };
-  if (ref.kind === 'method') return null;
-  // auto → null (clear override)
+  // auto and method → null (clear override)
   return null;
 }
-
-export function refLabel(ref: SelectedSource, installOptions: InstallOption[]): string {
-  if (ref.kind === 'auto') return 'Auto';
-  if (ref.kind === 'pinned') return `Pinned`;
-  if (ref.kind === 'path') return 'Path Override';
-  if (ref.kind === 'cli') return 'CLI Override';
-  const opt = installOptions.find((o) => o.method === ref.method);
-  return opt?.label ?? humanizeMethod(ref.method);
-}
-
-// ---------------------------------------------------------------------------
-// Provenance label helper
-// ---------------------------------------------------------------------------
-
-const NON_PM_KINDS = new Set(['manual', 'version-manager', 'unknown']);
 
 export function provenanceLabel(provenance: Provenance): string {
   const { kind } = provenance;
   if (kind === 'manual') return 'Manual';
   if (kind === 'version-manager') return 'Version manager';
   if (kind === 'unknown') return 'Unknown';
-  return humanizeMethod(kind as InstallMethod) || kind;
+  return humanizeMethod(kind);
 }
 
-// ---------------------------------------------------------------------------
-// SourceRow — a flattened entry for the source-switcher menu
-// ---------------------------------------------------------------------------
-
+/** A flattened entry for the source-switcher menu. */
 export type SourceRow = {
   ref: SelectedSource;
   label: string;
-  status: DependencyStatus | 'missing';
+  status: DependencyStatus;
   recommended?: boolean;
   /** Short display path (pathEntry or realpath, truncated). Only for detected rows. */
   displayPath?: string;
@@ -107,10 +72,10 @@ export function installOptionRows(
     installations.filter((i) => i.id !== 'path' && i.id !== 'cli').map((i) => i.provenance.kind)
   );
   return installOptions
-    .filter((o) => !NON_PM_KINDS.has(o.method) && !detectedKinds.has(o.method))
+    .filter((o) => !detectedKinds.has(o.method))
     .map((o) => ({
-      ref: { kind: 'method', method: o.method as InstallMethod },
-      label: o.label ?? humanizeMethod(o.method as InstallMethod),
+      ref: { kind: 'method', method: o.method },
+      label: o.label ?? humanizeMethod(o.method),
       status: 'missing' as const,
       recommended: o.recommended,
     }));
@@ -132,7 +97,7 @@ export function buildSourceRows(
 ): SourceRow[] {
   const rows: SourceRow[] = [];
 
-  // 1. Auto row — a policy ("follow the PATH winner"), not a concrete install.
+  // Auto row — a policy ("follow the PATH winner"), not a concrete install.
   // It never carries an "Installed" badge; instead the sublabel shows what it
   // currently resolves to so the user can see where auto points.
   const autoInst = installations.find((i) => i.id !== 'path' && i.id !== 'cli');
@@ -143,13 +108,10 @@ export function buildSourceRows(
     displayPath: autoInst ? shortPath(autoInst.pathEntry ?? autoInst.realpath) : undefined,
   });
 
-  // 2. Detected installations
   rows.push(...detectedInstallationRows(installations));
 
-  // 3. Install options not yet detected
   rows.push(...installOptionRows(installOptions, installations));
 
-  // 4. Path override
   const pathInst = installations.find((i) => i.id === 'path');
   rows.push({
     ref: { kind: 'path', path: pathInst?.pathEntry ?? '' },
@@ -157,7 +119,6 @@ export function buildSourceRows(
     status: pathInst?.status ?? 'missing',
   });
 
-  // 5. CLI override
   const cliInst = installations.find((i) => i.id === 'cli');
   rows.push({
     ref: { kind: 'cli', command: cliInst?.pathEntry ?? '' },
@@ -174,4 +135,24 @@ export function buildSourceRows(
  */
 export function refFromUsed(used: SelectedSource | undefined): SelectedSource {
   return used ?? { kind: 'auto' };
+}
+
+/**
+ * Derives the initial selectedSource for an agent:
+ *   1. A non-auto persisted override (user previously chose explicitly) — use it.
+ *   2. Agent is uninstalled + a recommended install option exists — pre-select it.
+ *   3. Otherwise fall back to auto.
+ */
+export function seedSource(
+  used: SelectedSource | undefined,
+  status: string,
+  installOptions: InstallOption[]
+): SelectedSource {
+  const liveRef = refFromUsed(used);
+  if (liveRef.kind !== 'auto') return liveRef;
+  if (status !== 'available') {
+    const recommended = installOptions.find((o) => o.recommended);
+    if (recommended) return { kind: 'method', method: recommended.method };
+  }
+  return { kind: 'auto' };
 }

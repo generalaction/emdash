@@ -1,6 +1,4 @@
-import type { OpenTarget, TabProvider, TabResource } from './tab-provider';
-
-// ── Type aliases ──────────────────────────────────────────────────────────────
+import type { OpenTarget, TabProvider } from './tab-provider';
 
 // oxlint-disable-next-line typescript/no-explicit-any
 export type AnyTabProvider = TabProvider<any, any, any, any>;
@@ -22,46 +20,17 @@ export type OpenArgsOf<R extends TabRegistry, K extends KindOf<R>> =
     : unknown;
 
 /**
- * Extract the resource type (T) for a given kind from a typed registry.
- */
-export type ResourceOf<R extends TabRegistry, K extends KindOf<R>> =
-  R extends TypedTabRegistry<infer P>
-    ? Extract<P[number], { kind: K }> extends TabProvider<K, infer _S, infer T, infer _A>
-      ? T
-      : TabResource
-    : TabResource;
-
-/**
- * Strongly-typed discriminated union of all open-arg shapes in a registry.
- * Used by the public layout-level open() entry point.
- *
- * Each member is { kind: K } & OpenArgsOf<R, K>, so callers get
- * exhaustive completions and type errors for unknown kinds.
- */
-export type TabOpenArgs<R extends TabRegistry> = {
-  [K in KindOf<R>]: { kind: K } & OpenArgsOf<R, K>;
-}[KindOf<R>];
-
-/**
- * Control flags that may accompany any TabOpenArgs call.
- * Stripped before the args reach onBeforeOpen.
+ * Control flags passed alongside the open args, as a separate argument.
  */
 export interface TabOpenOptions {
   /** When true, opens as a preview tab (replaced on next preview open). */
   preview?: boolean;
-  /**
-   * When true and the tab is already open (single-mount hit), replace its
-   * current state with the new open args. Ignored for multi-mount providers.
-   */
-  overrideState?: boolean;
   /**
    * Which pane to open into. Defaults to 'active' (focused pane).
    * 'right'/'left' will split if needed; { paneId } targets an explicit pane.
    */
   target?: OpenTarget;
 }
-
-// ── Registry interface ────────────────────────────────────────────────────────
 
 /**
  * Immutable registry of tab providers, constructed via createTabRegistry.
@@ -78,28 +47,6 @@ export interface TabRegistry {
 export interface TypedTabRegistry<P extends readonly AnyTabProvider[]> extends TabRegistry {
   /** @internal Used for type-level inference only; do not call at runtime. */
   readonly _providers: P;
-}
-
-// ── Factories ─────────────────────────────────────────────────────────────────
-
-/**
- * Identity helper that captures the generic parameters so providers
- * can be authored as plain object literals without losing type inference.
- *
- * ```ts
- * export const myTabProvider = createTabProvider({
- *   kind: 'my-kind',
- *   mount: { type: 'single', dedupKey: (s) => s.id },
- *   initialize: (entry, handle, ctx) => { ... },
- *   dispose: (entry, resource, ctx) => { ... },
- *   ...
- * });
- * ```
- */
-export function createTabProvider<K extends string, S, T extends TabResource, OpenArgs = S>(
-  impl: TabProvider<K, S, T, OpenArgs>
-): TabProvider<K, S, T, OpenArgs> {
-  return impl;
 }
 
 /**

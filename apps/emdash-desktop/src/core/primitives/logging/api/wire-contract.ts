@@ -13,5 +13,3 @@ export const loggingWireContract = defineContract({
     output: z.void(),
   }),
 });
-
-export type LoggingWireContract = typeof loggingWireContract;

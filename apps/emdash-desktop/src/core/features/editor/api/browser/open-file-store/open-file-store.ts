@@ -41,10 +41,7 @@ export const FIRST_LOAD_DEADLINE_MS = 10_000;
  */
 export const OPEN_FILE_LINGER_MS = 15_000;
 
-/**
- * Debounce for crash-recovery autosave of dirty buffer text (spec §7),
- * harvested from the Monaco model registry's buffer debounce.
- */
+/** Debounce for crash-recovery autosave of dirty buffer text (spec §7). */
 export const BUFFER_AUTOSAVE_DEBOUNCE_MS = 2_000;
 
 /** How soon a backup lookup that failed (the store was locked) is tried again. */
@@ -102,8 +99,6 @@ const ORPHANED: ContentStatus = { kind: 'orphaned' };
 
 type ContentRemote = RemoteModel<typeof filesWireContract.content>;
 type ContentMember = ReturnType<ContentRemote>;
-type WriteInvocation = Awaited<ReturnType<ContentMember['mutations']['write']>>;
-type WriteFailure = Extract<WriteInvocation['result'], { success: false }>['error'];
 
 type SourceBinding = {
   scope: Scope;
@@ -289,9 +284,8 @@ export class OpenFileStore {
     }
 
     let released = false;
-    const publicEntry: OpenFileEntry = entry;
     return {
-      entry: publicEntry,
+      entry,
       release: () => {
         if (released) return;
         released = true;
@@ -415,7 +409,7 @@ export class OpenFileStore {
           });
           return err({ type: 'conflict' as const });
         }
-        return err({ type: 'write-failed' as const, message: describeWriteError(failure) });
+        return err({ type: 'write-failed' as const, message: JSON.stringify(failure) });
       }
       await invocation.settled;
 
@@ -909,8 +903,7 @@ export class OpenFileStore {
   /**
    * Applies the current disk text to the handles: the mirror always follows;
    * the buffer follows when clean (or already matching) and flags a conflict
-   * when dirty against a changed base etag — the policy harvested from the
-   * Monaco model registry's disk-update reconciliation.
+   * when dirty against a changed base etag.
    */
   private applyDiskText(entry: OpenFileEntryImpl): void {
     const text = entry.lastDiskText;
@@ -1293,15 +1286,6 @@ export class OpenFileStore {
   }
 }
 
-function describeWriteError(failure: WriteFailure): string {
-  return JSON.stringify(failure);
-}
-
-/**
- * The app-global instance (spec §4): one per app, never per workspace, so the
- * same file opened from two workspaces — or from outside any workspace —
- * shares one entry. File tabs acquire buffer+disk facets from it on mount.
- */
 /** Stores `content` as the backup, or removes the backup when it is over the size cap. */
 function writeBackupRow(
   client: Awaited<ReturnType<typeof getEditorClient>>,
@@ -1329,6 +1313,7 @@ async function replaceBackupRow(
   }
 }
 
+/** One per app, never per workspace, so a file opened from two workspaces shares one entry. */
 export const openFileStore = new OpenFileStore();
 
 /** Writes pending backups as soon as the window loses focus or is hidden; returns a disposer. */

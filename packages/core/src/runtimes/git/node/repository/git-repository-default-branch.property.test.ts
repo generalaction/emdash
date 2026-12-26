@@ -12,7 +12,6 @@
  */
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import type { RepositoryIdentity } from '#runtimes/git/node/allocation/identity';
 import { ExecError } from '#services/exec/api';
 import { GitRepository } from './git-repository';
 
@@ -41,12 +40,6 @@ function repositoryWith(answers: { symbolic: string | null; advertised: string }
     },
   };
   return new GitRepository({
-    identity: {
-      repositoryId: 'r',
-      objectStoreId: 'o',
-      gitCommonDir: '/r/.git',
-      objectStoreDir: '/r/.git/objects',
-    } as RepositoryIdentity,
     exec: exec as never,
   });
 }

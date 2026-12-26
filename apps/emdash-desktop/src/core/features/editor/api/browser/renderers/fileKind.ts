@@ -51,12 +51,8 @@ export const BINARY_EXTS = new Set([
   'avi',
 ]);
 
-/**
- * Determine the kind of a file purely from its extension, with no I/O.
- * Returns everything except `'too-large'`, which is set after reading the file
- * and checking the `truncated` flag from the FS layer.
- */
-export function getFileKind(filePath: string): Exclude<ManagedFileKind, 'too-large'> {
+/** Determine the kind of a file purely from its extension, with no I/O. */
+export function getFileKind(filePath: string): ManagedFileKind {
   const ext = filePath.split('.').pop()?.toLowerCase() ?? '';
   if (RASTER_EXTS.has(ext)) return 'image';
   if (ext === 'svg') return 'svg';
@@ -81,10 +77,4 @@ export function isMonacoBackedKind(kind: ManagedFileKind): boolean {
 export function isBinaryForDiff(filePath: string): boolean {
   const kind = getFileKind(filePath);
   return kind === 'binary' || kind === 'image' || kind === 'svg';
-}
-
-/** True for files the diff viewer renders as an `<img>` preview instead of text. */
-export function isImageForDiff(filePath: string): boolean {
-  const kind = getFileKind(filePath);
-  return kind === 'image' || kind === 'svg';
 }

@@ -1,29 +1,13 @@
 /**
- * ChatCaches — per-ChatRoot instance data caches.
+ * ChatCaches — data caches behind measurement and rendering.
  *
- * Each mounted ChatRoot creates its own bundle via `createChatCaches()`.
- * The bundle owns four Map-backed caches (blocks, rich-inline text, syntax
- * highlight tokens, and diff rows) so different instances never share mutable
- * state and teardown is a single `caches.clear()` call.
+ * SharedCaches are created once per ChatContext (createSharedCaches) and shared
+ * by its views. ParseCaches are owned by each ChatState. ChatRoot merges both
+ * into the ChatCaches bundle, which measure code reaches through
+ * MeasureCtx.caches and Solid components through useCaches().
  *
- * Distribution of global vs instance-scoped state
- * ─────────────────────────────────────────────────
- * Stays global (intentional):
- *   _highlighter (Shiki engine)  — stateless, expensive one-time init.
- *   nodeMemo / blockMemo         — WeakMap keyed by object identity, GC'd.
- *   pretext internal caches      — third-party global; flushed via clearTextMeasure().
- *   SUPPORTED_LANGS etc.         — immutable constants.
- *
- * Moved to per-instance (this file):
- *   blockCache       — string-keyed by messageId; unbounded; conflict vector.
- *   richInlineCache  — content-keyed; bounded two-tier weighted LRU (normal + large).
- *   highlightCache   — content-keyed; bounded LRU 200, but leaked across instances.
- *   diffCache        — content-keyed; bounded LRU 100, but leaked across instances.
- *
- * ── Reaching the bundle ──────────────────────────────────────────────────────
- * Two execution contexts need caches:
- *   Measure path  — has MeasureCtx → add ctx.caches.
- *   Render leaves — Solid components deep in Project → add CachesContext + useCaches().
+ * createChatCaches() builds a standalone bundle for tests, benches and the
+ * CachesContext fallback.
  */
 
 import { clearCache as clearPretextInternalCaches } from '@chenglou/pretext';
@@ -328,8 +312,6 @@ export type ParseCaches = {
    * exists (not streaming / not yet parsed).
    */
   settledBlockCount(id: string): number;
-  /** Drop the cached blocks for one message (call after text is frozen). */
-  evictBlocks(id: string): void;
   /** Drop all parse caches. Call when the ChatState disposes. */
   clearAll(): void;
 };
@@ -559,11 +541,6 @@ export function createParseCaches(
 
     settledBlockCount(id) {
       return streamCache.get(id)?.counter ?? 0;
-    },
-
-    evictBlocks(id) {
-      blockCache.delete(id);
-      streamCache.delete(id);
     },
 
     clearAll() {

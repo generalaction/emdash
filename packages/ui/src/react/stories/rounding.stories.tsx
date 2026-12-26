@@ -28,12 +28,12 @@ export const Scale: Story = {
   render: () => (
     <Box display="flex" flexDirection="column" gap="6" padding="4">
       <Box>
-        <h2 className={cx(sx({ fontSize: 'sm', color: 'foreground' }))}>Radius scale</h2>
-        <p className={cx(sx({ marginTop: '1', fontSize: 'xs', color: 'foregroundMuted' }))}>
+        <h2 className={sx({ fontSize: 'sm', color: 'foreground' })}>Radius scale</h2>
+        <p className={sx({ marginTop: '1', fontSize: 'xs', color: 'foregroundMuted' })}>
           Each swatch uses{' '}
-          <code className={cx(sx({ fontFamily: 'mono' }))}>border-radius: var(--em-radius-*)</code>.
-          The anchor is <code className={cx(sx({ fontFamily: 'mono' }))}>--radius: 0.5rem</code>;
-          change it to rescale the whole system.
+          <code className={sx({ fontFamily: 'mono' })}>border-radius: var(--em-radius-*)</code>. The
+          anchor is <code className={sx({ fontFamily: 'mono' })}>--radius: 0.5rem</code>; change it
+          to rescale the whole system.
         </p>
       </Box>
       <Box display="grid" gap="6" className={cx(s.cols4, s.lgCols7)}>
@@ -49,13 +49,11 @@ export const Scale: Story = {
             />
             <Box textAlign="center">
               <p
-                className={cx(
-                  sx({
-                    fontFamily: 'mono',
-                    fontSize: 'xs',
-                    color: 'foreground',
-                  })
-                )}
+                className={sx({
+                  fontFamily: 'mono',
+                  fontSize: 'xs',
+                  color: 'foreground',
+                })}
               >
                 {cssVar}
               </p>
@@ -80,11 +78,11 @@ export const InContext: Story = {
   render: () => (
     <Box display="flex" flexDirection="column" gap="6" padding="4">
       <Box>
-        <h2 className={cx(sx({ fontSize: 'sm', color: 'foreground' }))}>Tokens in use</h2>
-        <p className={cx(sx({ marginTop: '1', fontSize: 'xs', color: 'foregroundMuted' }))}>
-          Buttons use <code className={cx(sx({ fontFamily: 'mono' }))}>--radius-lg</code> (base) and{' '}
-          <code className={cx(sx({ fontFamily: 'mono' }))}>--radius-md</code> (sm). Inputs use{' '}
-          <code className={cx(sx({ fontFamily: 'mono' }))}>--radius-md</code>.
+        <h2 className={sx({ fontSize: 'sm', color: 'foreground' })}>Tokens in use</h2>
+        <p className={sx({ marginTop: '1', fontSize: 'xs', color: 'foregroundMuted' })}>
+          Buttons use <code className={sx({ fontFamily: 'mono' })}>--radius-lg</code> (base) and{' '}
+          <code className={sx({ fontFamily: 'mono' })}>--radius-md</code> (sm). Inputs use{' '}
+          <code className={sx({ fontFamily: 'mono' })}>--radius-md</code>.
         </p>
       </Box>
       <Box display="flex" flexWrap="wrap" alignItems="center" gap="3">

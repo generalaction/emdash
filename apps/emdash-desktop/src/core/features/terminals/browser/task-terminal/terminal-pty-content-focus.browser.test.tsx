@@ -41,10 +41,15 @@ vi.mock('@core/primitives/workbench-shell/browser/tabs/pane-dimension-provider',
   usePaneDimensions: () => ({ width: 800, height: 400 }),
 }));
 
-/** A real session whose connector attaches instantly, as after a Host reconnect. */
+let attachFails = false;
+
+/** A real session whose connector attaches (or fails) instantly, as after a Host reconnect. */
 function createSession(): PtySession {
   return new PtySession('session-1', undefined, undefined, undefined, {
-    connect: () => () => {},
+    connect: () => {
+      if (attachFails) throw new Error('attach failed');
+      return () => {};
+    },
     sendInput: () => {},
   });
 }
@@ -75,6 +80,7 @@ describe('TerminalPtyContent focus across a session re-attach (#3452)', () => {
     outside = document.createElement('button');
     outside.textContent = 'elsewhere';
     document.body.append(outside, host);
+    attachFails = false;
     session = createSession();
     await session.connect();
     root = createRoot(host);
@@ -116,12 +122,32 @@ describe('TerminalPtyContent focus across a session re-attach (#3452)', () => {
     expect(terminalInput()).toBe(before);
   }
 
+  /** An attach that fails, then a retry that succeeds: the terminal is unmounted in between. */
+  async function reattachAfterFailure(): Promise<void> {
+    const before = terminalInput();
+    attachFails = true;
+    await act(async () => {
+      await expect(session.refreshAttachment()).rejects.toThrow('attach failed');
+    });
+    await settle();
+    expect(session.status).toBe('disconnected');
+    expect(terminalInput()).toBeNull();
+
+    attachFails = false;
+    await act(async () => {
+      await session.connect();
+    });
+    await settle();
+    expect(session.status).toBe('ready');
+    expect(terminalInput()).not.toBe(before);
+  }
+
   it('returns focus to the terminal after it is remounted', async () => {
     expect(session.status).toBe('ready');
     terminalInput()?.focus();
     expect(document.activeElement).toBe(terminalInput());
 
-    await reattach();
+    await reattachAfterFailure();
 
     expect(terminalInput()).not.toBeNull();
     expect(document.activeElement).toBe(terminalInput());

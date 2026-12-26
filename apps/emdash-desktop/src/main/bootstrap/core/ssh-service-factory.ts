@@ -31,7 +31,6 @@ export function createSshService(deps: CreateSshServiceDeps): SshServiceHandle {
   });
   const manager = new SshConnectionManager({
     publishEvent: (event) => connections.publishEvent(event),
-    log: deps.logger,
   });
   const ssh = new SshService({
     db: deps.db,

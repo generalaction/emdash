@@ -3,7 +3,6 @@ export { PromptEditorModel } from './prompt-editor/prompt-editor-model';
 export type {
   ChatComposerProps,
   ComposerAttachment,
-  ComposerAgentOption,
   ComposerCollaborationModeOption,
   ComposerModelOption,
   ComposerEffortOption,
@@ -14,7 +13,6 @@ export type {
   ComposerQueuedPromptEdit,
   ContextUsage,
   MentionItem,
-  MentionKind,
   CommandItem,
   CommandBehavior,
   ContextMentionProvider,
@@ -22,17 +20,13 @@ export type {
 } from './chat-composer';
 export { ComposerSurface } from './chat-composer/composer-surface';
 export { QueuedPromptsBand } from './chat-composer/queued-prompts-band';
-export type {
-  QueuedPromptsBandProps,
-  ComposerQueuedPrompt as QueuedPromptsBandItem,
-} from './chat-composer/queued-prompts-band';
+export type { QueuedPromptsBandProps } from './chat-composer/queued-prompts-band';
 export { PermissionBand } from './chat-composer/permission-band';
 export type {
   PermissionBandProps,
   ComposerPermissionRequest,
   ComposerPermissionOption,
 } from './chat-composer/permission-band';
-export { ConfirmationDialog, type ConfirmationDialogProps } from './confirmation-dialog';
 export {
   DirectorySelector,
   type DirectoryEntry,
@@ -51,7 +45,6 @@ export {
   type FileTreeRowState,
 } from './file-tree/file-tree';
 export {
-  FileTreeHeader,
   FileTreeToolbar,
   FileTreeToolbarSearch,
   type FileTreeDraftKind,
@@ -59,16 +52,13 @@ export {
 } from './file-tree/file-tree-header';
 export {
   SearchResultsTree,
-  type HighlightSegment,
   type SearchResultFile,
   type SearchResultMatch,
   type SearchResultRange,
   type SearchResultsTreeProps,
-} from './search-results-tree';
+} from './search-results-tree/search-results-tree';
 export {
   ancestorPathsFor,
-  buildFileTreeNodes,
-  buildFlatFileRows,
   canMoveNode,
   creationTargetPath,
   dedupeDescendantPaths,
@@ -83,7 +73,6 @@ export {
   sortFileNodes,
   type ChildrenById,
   type FileTreeDropTarget,
-  type FileTreeFlatRow,
   type FileTreeNode,
   type FileTreeNodeType,
   type FileTreeSymlinkTargetKind,
@@ -111,11 +100,7 @@ export {
   type AgentStatusKind,
   type AgentStatusProps,
 } from './agent-status/agent-status';
-export {
-  BrailleSpinner,
-  type BrailleSpinnerProps,
-  type BrailleSpinnerVariant,
-} from './agent-status/braille-spinner';
+export { BrailleSpinner, type BrailleSpinnerProps } from './agent-status/braille-spinner';
 export {
   MachineStatus,
   type MachineStatusKind,

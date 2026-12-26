@@ -7,9 +7,6 @@ import { getProjectManagerStore } from '@core/features/projects/api/browser/stor
 import { useModalController } from '@core/manifests/browser/modal-api';
 import { ConfirmButton } from '@core/primitives/keybindings/browser/confirm-button';
 import { defineModal } from '@core/primitives/modals/react';
-import type { SshConfig } from '@core/primitives/ssh/api';
-
-type MachineOption = SshConfig & { id: string };
 
 export const RelinkProjectModal = observer(function RelinkProjectModal({
   projectId,
@@ -18,9 +15,7 @@ export const RelinkProjectModal = observer(function RelinkProjectModal({
 }) {
   const modal = useModalController('relinkProjectModal');
   const machineFieldId = useId();
-  const machines = getMachinesStore().connections.filter(
-    (connection): connection is MachineOption => connection.id !== undefined
-  );
+  const machines = getMachinesStore().connections;
   const [connectionId, setConnectionId] = useState<string | null>(null);
   const [isRelinking, setIsRelinking] = useState(false);
   const selectedConnectionId = connectionId ?? machines[0]?.id ?? null;

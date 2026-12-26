@@ -1,3 +1,4 @@
+import { noopLogger } from '@emdash/shared/logger';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { IntegrationHostContext } from '../../host';
 import { provider } from './index';
@@ -22,16 +23,7 @@ vi.mock('@makeplane/plane-node-sdk', () => ({
 const auth = provider.behavior.auth;
 if (!auth) throw new Error('Plane integration plugin has no auth behavior');
 
-const host: IntegrationHostContext = {
-  log: {
-    level: 'error',
-    debug: () => {},
-    info: () => {},
-    warn: () => {},
-    error: () => {},
-    child: () => host.log,
-  },
-};
+const host: IntegrationHostContext = { log: noopLogger };
 
 describe('plane integration verify', () => {
   afterEach(() => {

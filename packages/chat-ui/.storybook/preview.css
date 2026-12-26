@@ -27,8 +27,3 @@
   background-color: color-mix(in srgb, var(--selection, #6474c4) 35%, transparent);
   color: var(--selection-foreground, #fff);
 }
-
-::-moz-selection {
-  background-color: color-mix(in srgb, var(--selection, #6474c4) 35%, transparent);
-  color: var(--selection-foreground, #fff);
-}

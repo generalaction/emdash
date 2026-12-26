@@ -23,8 +23,6 @@ export type WaitlistSignupConfig = {
   apiUrl: string;
   /** Where the signup came from, e.g. "desktop app v1.2.10". */
   source: string;
-  /** Request timeout in milliseconds. Defaults to 15 seconds. */
-  timeoutMs?: number;
 };
 
 /** A failed signup: `message` is safe to show to the user, `detail` is for logs. */
@@ -51,7 +49,6 @@ export async function joinWaitlist(
 
   const note = truncate(args.note.replace(NOTE_DISALLOWED_CHARS, '').trim(), NOTE_MAX_LENGTH);
   const source = normalizeSource(config.source);
-  const timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
   let response: Response;
   try {
@@ -59,13 +56,10 @@ export async function joinWaitlist(
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify(note ? { email, note, source } : { email, source }),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
     });
   } catch (error) {
-    throw new WaitlistJoinError(
-      WAITLIST_ERROR_MESSAGES.unreachable,
-      describeFetchError(error, timeoutMs)
-    );
+    throw new WaitlistJoinError(WAITLIST_ERROR_MESSAGES.unreachable, describeFetchError(error));
   }
 
   const body = await readJsonObject(response);
@@ -113,8 +107,8 @@ async function readJsonObject(response: Response): Promise<Record<string, unknow
   }
 }
 
-function describeFetchError(error: unknown, timeoutMs: number): string {
+function describeFetchError(error: unknown): string {
   if (!(error instanceof Error)) return String(error);
-  if (error.name === 'TimeoutError') return `timed out after ${timeoutMs}ms`;
+  if (error.name === 'TimeoutError') return `timed out after ${DEFAULT_TIMEOUT_MS}ms`;
   return error.cause instanceof Error ? `${error.message}: ${error.cause.message}` : error.message;
 }

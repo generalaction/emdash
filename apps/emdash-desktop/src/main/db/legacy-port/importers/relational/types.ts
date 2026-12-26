@@ -2,10 +2,8 @@ import type Database from 'better-sqlite3';
 import type { AppDb } from '@core/services/app-db/node/db';
 import type { RemapTables } from './remap';
 
-export type RelationalImportDb = AppDb;
-
 export type PortContext = {
-  appDb: RelationalImportDb;
+  appDb: AppDb;
   legacyDb: Database.Database;
   remap: RemapTables;
 };

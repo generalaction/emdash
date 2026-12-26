@@ -1,9 +1,7 @@
 import { BlockStackView } from '@components/primitives/BlockStackView';
-import {
-  PlanCompletedIcon,
-  PlanInProgressIcon,
-  PlanPendingIcon,
-} from '@components/primitives/icons';
+import { PlanCompletedIcon } from '@components/primitives/icons/PlanCompletedIcon';
+import { PlanInProgressIcon } from '@components/primitives/icons/PlanInProgressIcon';
+import { PlanPendingIcon } from '@components/primitives/icons/PlanPendingIcon';
 import { Match, Switch, For } from 'solid-js';
 import type { PlanEntryPriority, PlanEntryStatus } from '@/model';
 import type { PlanEntryLaid } from './plan.def';

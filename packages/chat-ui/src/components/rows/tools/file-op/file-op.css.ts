@@ -44,19 +44,6 @@ export const fileRow = recipe({
   },
 });
 
-export const fileOpHeader = style({
-  display: 'flex',
-  alignItems: 'center',
-  gap: '6px',
-  cursor: 'pointer',
-  color: vars.fgPassive,
-  fontSize: vars.typeBodyFontSize,
-  userSelect: 'none',
-  selectors: {
-    '&:hover': { color: vars.fgMuted },
-  },
-});
-
 export const monoRunning = style({
   fontFamily: 'monospace',
   fontSize: vars.typeBodyFontSize,
@@ -89,17 +76,3 @@ export const fileOpErrorIcon = style([
     color: vars.fgError,
   },
 ]);
-
-export const chevronSm = recipe({
-  base: {
-    display: 'inline-block',
-    fontSize: '10px',
-    transition: 'transform 150ms ease-out',
-  },
-  variants: {
-    expanded: {
-      true: { transform: 'rotate(90deg)' },
-      false: {},
-    },
-  },
-});

@@ -76,13 +76,12 @@ export class AutomationDeploymentStore {
       .map(({ payload }) => parseDeploymentPayload(payload));
   }
 
-  removeDeployment(id: AutomationId): boolean {
-    return this.handle.transaction(() => {
-      const result = this.handle.db
+  removeDeployment(id: AutomationId): void {
+    this.handle.transaction(() => {
+      this.handle.db
         .delete(automationDeployments)
         .where(eq(automationDeployments.automationId, id))
         .run();
-      return (typeof result.changes === 'bigint' ? Number(result.changes) : result.changes) > 0;
     });
   }
 }

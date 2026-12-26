@@ -9,8 +9,7 @@ import {
   useWorkspace,
 } from '@core/features/workbench/api/browser/task-composition-context';
 import { useOpenModal } from '@core/manifests/browser/modal-api';
-import { HEAD_REF } from '@core/primitives/git/api';
-import { commitRef } from '@core/primitives/git/api';
+import { HEAD_REF, commitRef } from '@core/primitives/git/api';
 import { activeDiffResource } from '../pane-selectors';
 import { ActionCard } from './components/action-card';
 import { ChangesListOrTree } from './components/changes-list-or-tree';
@@ -67,7 +66,7 @@ export const UnstagedSectionBody = observer(function UnstagedSectionBody() {
 
   if (!diffView || !changesView) return null;
 
-  const handleSelectChange = (change: GitChange) => {
+  const openChange = (change: GitChange, preview: boolean) => {
     taskView.activePane.open(
       'diff',
       {
@@ -79,23 +78,7 @@ export const UnstagedSectionBody = observer(function UnstagedSectionBody() {
         },
         status: change.status,
       },
-      { preview: true }
-    );
-  };
-
-  const handleDoubleClickChange = (change: GitChange) => {
-    taskView.activePane.open(
-      'diff',
-      {
-        activeFile: {
-          path: change.path,
-          type: 'disk',
-          group: 'disk',
-          originalRef: commitRef('HEAD'),
-        },
-        status: change.status,
-      },
-      { preview: false }
+      { preview }
     );
   };
 
@@ -178,7 +161,6 @@ export const UnstagedSectionBody = observer(function UnstagedSectionBody() {
               <Button
                 variant="link"
                 size="xs"
-                disabled={!hasChanges}
                 onClick={handleDiscardAll}
                 title="Discard all changes"
                 className="text-foreground-destructive"
@@ -189,7 +171,6 @@ export const UnstagedSectionBody = observer(function UnstagedSectionBody() {
               <Button
                 variant="secondary"
                 size="xs"
-                disabled={!hasChanges}
                 onClick={handleStageAll}
                 title="Stage all changes"
               >
@@ -208,8 +189,8 @@ export const UnstagedSectionBody = observer(function UnstagedSectionBody() {
           isSelected={(path) => changesView.unstagedSelection.has(path)}
           onToggleSelect={(path) => changesView.toggleUnstagedItem(path)}
           activePath={activePath}
-          onSelectChange={handleSelectChange}
-          onDoubleClickChange={handleDoubleClickChange}
+          onSelectChange={(change) => openChange(change, true)}
+          onDoubleClickChange={(change) => openChange(change, false)}
           onPrefetch={(change) => prefetch(change.path)}
         />
       </div>

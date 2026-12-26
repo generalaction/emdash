@@ -6,10 +6,8 @@ import { FileIcon } from '@core/features/editor/contributions/browser/file-icon'
 import { useTaskComposition } from '@core/features/workbench/api/browser/task-composition-context';
 import { openModal } from '@core/manifests/browser/modal-api';
 import { useDelayedBoolean } from '@core/primitives/react-hooks/browser/use-delay-boolean';
-import type {
-  TabBarItemProps,
-  ResolvedTab,
-} from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
+import type { TabBarItemProps } from '@core/primitives/workbench-shell/browser/tabs/core/tab-host';
+import type { ResolvedTab } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider';
 import {
   GenericTabDragPreview,
   GenericTabItem,
@@ -36,7 +34,6 @@ function fileTabErrorTooltip(status: ContentStatus): string | undefined {
 export const FileTabBarItem = observer(function FileTabBarItem({
   tab,
   host,
-  ctx,
 }: TabBarItemProps<FileTabResource>) {
   const resource = tab.resource;
   const taskView = useTaskComposition();
@@ -47,7 +44,6 @@ export const FileTabBarItem = observer(function FileTabBarItem({
       id: 'file:reveal',
       label: 'Reveal File',
       icon: FolderOpen,
-      group: 'file',
       run: () => {
         taskView.revealWorkspaceFile(resource.path);
       },
@@ -58,7 +54,6 @@ export const FileTabBarItem = observer(function FileTabBarItem({
       id: 'file:language-services',
       label: 'Language services…',
       icon: Code,
-      group: 'file',
       run: () => {
         void openModal('languageServicesDialog', { file });
       },
@@ -74,7 +69,6 @@ export const FileTabBarItem = observer(function FileTabBarItem({
     <GenericTabItem
       tab={tab}
       host={host}
-      ctx={ctx}
       label={fileName}
       tooltip={tooltip}
       preSlot={

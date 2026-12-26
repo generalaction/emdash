@@ -1,6 +1,5 @@
 import type { HostRef } from '@emdash/core/primitives/host/api';
 import type {
-  GitBranchRef,
   GitRemotesState,
   LocalBranchRef,
   RepositorySelector,
@@ -13,7 +12,6 @@ import { previewServerService } from '@core/features/preview-servers/api/node/pr
 import type { RepoFactsSource } from '@core/features/projects/api/node/settings/effective-settings';
 import type { ProjectSettingsProvider } from '@core/features/projects/api/node/settings/provider';
 import type { TaskSessionManager } from '@core/features/tasks/api/node/task-session-manager';
-import type { WorkspaceType } from '@core/features/workspaces/api/node/workspace-factory';
 import { nativePathFromHost } from '@core/primitives/desktop-runtime/api';
 import {
   projectHostRef,
@@ -48,14 +46,11 @@ export type ProvisionResult = {
   persistData: {
     workspaceId: string;
     sshConnectionId?: string;
-    worktreeGitDir?: string;
   };
 };
 
 export interface TaskProvider {
   readonly taskId: string;
-  readonly taskBranch: string | undefined;
-  readonly sourceBranch: GitBranchRef | undefined;
   readonly conversations: ConversationProvider;
 }
 
@@ -64,8 +59,6 @@ export interface TaskProvider {
  * Pure data — no lifecycle methods.
  */
 export type ProjectProviderTransport = {
-  readonly kind: string;
-  readonly defaultWorkspaceType: WorkspaceType;
   readonly files: FilesClientScope;
   readonly projectConfigPath: string;
   /**
@@ -85,7 +78,6 @@ export type ProjectProviderTransport = {
 };
 
 export class ProjectProvider implements Disposable {
-  readonly type: string;
   readonly project: Project;
   readonly projectId: string;
   readonly repoPath: string;
@@ -97,13 +89,13 @@ export class ProjectProvider implements Disposable {
   readonly hasRepository: boolean;
   readonly files: FilesClientScope;
   readonly projectConfigPath: string;
+  /** Transitional desktop-owned path helper. See ProjectProviderTransport. */
+  readonly resolveProjectPath: (relativePath: string) => string;
+  /** Transitional desktop-owned path helper. See ProjectProviderTransport. */
+  readonly configPathForDirectory: (directoryPath: string) => string;
   readonly terminals: TerminalsRuntimeClient;
   readonly workspaceRegistry: WorkspaceRegistryRuntimeClient;
-  /** Workspace type for worktree tasks on this project's host. */
-  readonly defaultWorkspaceType: WorkspaceType;
 
-  private readonly _resolveProjectPath: (relativePath: string) => string;
-  private readonly _configPathForDirectory: (directoryPath: string) => string;
   private releasePromise: Promise<void> | undefined;
   private disposePromise: Promise<void> | undefined;
 
@@ -119,7 +111,6 @@ export class ProjectProvider implements Disposable {
     private readonly taskSessions: Pick<TaskSessionManager, 'teardownAllForProject'>,
     private readonly _releaseProjectLeases: () => void | Promise<void>
   ) {
-    this.type = transport.kind;
     this.project = project;
     this.projectId = project.id;
     this.repoPath = project.path;
@@ -128,36 +119,17 @@ export class ProjectProvider implements Disposable {
     this.repoFacts = transport.repoFacts;
     this.files = transport.files;
     this.projectConfigPath = transport.projectConfigPath;
-    this._resolveProjectPath = transport.resolveProjectPath;
-    this._configPathForDirectory = transport.configPathForDirectory;
+    this.resolveProjectPath = transport.resolveProjectPath;
+    this.configPathForDirectory = transport.configPathForDirectory;
     this.git = git;
     this.terminals = terminals;
     this.repository = repository;
     this.gitRepository = gitRepository;
     this.hasRepository = hasRepository;
-    this.defaultWorkspaceType = transport.defaultWorkspaceType;
   }
 
   get host(): HostRef {
     return projectHostRef(this.project);
-  }
-
-  /**
-   * Transitional desktop-owned path helper. See ProjectProviderTransport.
-   */
-  resolveProjectPath(relativePath: string): string {
-    return this._resolveProjectPath(relativePath);
-  }
-
-  /**
-   * Transitional desktop-owned path helper. See ProjectProviderTransport.
-   */
-  configPathForDirectory(directoryPath: string): string {
-    return this._configPathForDirectory(directoryPath);
-  }
-
-  getRemoteState(): Promise<ProjectRemoteState> {
-    return this.gitRepository.getRemoteState();
   }
 
   async findTaskWorktree(taskBranch: LocalBranchRef): Promise<string | null> {

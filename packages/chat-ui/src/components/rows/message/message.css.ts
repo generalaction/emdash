@@ -1,18 +1,8 @@
 import { style } from '@vanilla-extract/css';
-import { recipe } from '@vanilla-extract/recipes';
 import { messageGroup } from '@components/primitives/copy-button.css';
 import { vars } from '@styles/theme.css';
 
-export const messageText = recipe({
-  variants: {
-    role: {
-      assistant: { color: vars.fgBody },
-      thought: { color: vars.fgMuted, fontStyle: 'italic' },
-    },
-  },
-});
-
-export const assistantOuter = style([messageGroup, { position: 'relative' }]);
+export const assistantOuter = style([messageGroup, { position: 'relative', color: vars.fgBody }]);
 
 export const srOnly = style({
   position: 'absolute',

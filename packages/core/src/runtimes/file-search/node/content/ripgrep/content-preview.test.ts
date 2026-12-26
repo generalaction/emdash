@@ -86,7 +86,6 @@ describe('createContentSearchPreview', () => {
     const text = `${'a'.repeat(210_000)}lol${'b'.repeat(210_000)}`;
     const preview = createContentSearchPreview(text, [range(210_001, 210_004)]);
 
-    expect(preview.previewText.length).toBeLessThanOrEqual(16_384);
     expect(preview.previewText.length).toBeLessThan(1_100);
     expect(preview.locationsOmitted).toBe(false);
     assertLocationsSelectSourceText(text, preview);
@@ -137,12 +136,11 @@ describe('createContentSearchPreview', () => {
     assertLocationsSelectSourceText(text, preview);
   });
 
-  it('does not split UTF-16 surrogate pairs at preview boundaries', () => {
+  it('uses the default context ratio without splitting UTF-16 surrogate pairs', () => {
     const text = `${'😀'.repeat(30)}needle${'🚀'.repeat(30)}`;
     const preview = createContentSearchPreview(text, [range(61, 67)], {
       charsPerMatch: 21,
       maxLength: 80,
-      leadingContextRatio: 0.5,
     });
 
     expect(hasUnpairedSurrogate(preview.previewText)).toBe(false);

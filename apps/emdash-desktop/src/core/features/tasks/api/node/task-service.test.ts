@@ -265,9 +265,7 @@ describe('TaskService workspace activation', () => {
         files: {},
       })
     );
-    operationMocks.buildTaskFromWorkspace.mockResolvedValue(
-      ok({ taskProvider: {}, conversationProvider: {} })
-    );
+    operationMocks.buildTaskFromWorkspace.mockResolvedValue(ok({ taskProvider: {} }));
     const service = new TaskService({
       db: {},
       creations: { pending: () => undefined },

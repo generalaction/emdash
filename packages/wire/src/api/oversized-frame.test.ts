@@ -3,81 +3,30 @@ import { createManualClock } from '@emdash/shared/testing';
 import { describe, expect, it } from 'vitest';
 import { LiveStateSource } from '../live/state/source';
 import type { LiveUpdate } from './channel';
-import { connect } from './connect';
-import type { Controller } from './controller';
+import {
+  link as pipeLink,
+  liveController,
+  MAX_FRAME_BYTES,
+  MiB,
+  type Sources,
+} from './oversized-test-link';
 import { WireError, type WireMessage } from './protocol';
-import { serve } from './serve';
-import { replaceableTransport } from './transports/replaceable';
 import { streamTransport } from './transports/stream';
 
-const MAX_FRAME_BYTES = 16 * 1024 * 1024;
-const MiB = 1024 * 1024;
-
-/** A byte pipe like a socket: writes reach the other side's input on a later microtask. */
-function pipe() {
-  const input = new EventEmitter();
-  let written = 0;
-  const output = {
-    write(chunk: string | Uint8Array) {
-      written += typeof chunk === 'string' ? chunk.length : chunk.byteLength;
-      queueMicrotask(() => input.emit('data', chunk));
-      return true;
-    },
-    // A socket has events: the server side then queues through its outbound scheduler.
-    on() {},
-  };
-  return {
-    input,
-    output,
-    get written() {
-      return written;
-    },
-  };
-}
-
-/**
- * The desktop <-> workspace-server shape: `serve()` over a stream transport on one side, and
- * `connect(replaceableTransport(streamTransport), { maxHeldCalls: 0 })` on the other.
- */
-function link(clock = createManualClock()) {
+/** The desktop <-> workspace-server link, serving one live state and a few test calls. */
+function link() {
+  const clock = createManualClock();
   const state = new LiveStateSource<{ text: string }>({ text: '' }, 1);
-  const controller: Controller = {
-    call: async (path, input) => {
-      const { size } = (input ?? {}) as { size?: number };
-      if (path === 'reply') return 'x'.repeat(size ?? 0);
-      if (path === 'quotes') return '"'.repeat(size ?? 0);
-      if (path === 'fail') throw new Error('e'.repeat(size ?? 0));
-      if (path === 'echo') return typeof input === 'string' ? input.length : input;
-      return undefined;
-    },
-    resolveLive: (topic) => (topic === 'state' ? state : null),
-    acquireLive: (topic) =>
-      topic === 'state' ? { ready: async () => state, release: async () => {} } : null,
-    liveTopicKind: () => 'liveModel',
-  };
-  const toClient = pipe();
-  const toServer = pipe();
-  const serverTransport = streamTransport(toServer.input as never, toClient.output);
-  const clientTransport = streamTransport(toClient.input as never, toServer.output);
-  const disconnects: string[] = [];
-  serverTransport.onDisconnect(() => disconnects.push('server'));
-  clientTransport.onDisconnect(() => disconnects.push('client'));
-  const stop = serve(serverTransport, controller, { clock });
-  const transport = replaceableTransport();
-  transport.onDisconnect(() => disconnects.push('replaceable'));
-  transport.install(clientTransport);
-  const connection = connect(transport, { maxHeldCalls: 0, callTimeoutMs: 0 });
-  return {
-    clock,
-    connection,
-    state,
-    disconnects,
-    toServer,
-    close() {
-      connection.dispose();
-      stop();
-    },
-  };
+  const sources: Sources = new Map([['state', { source: state, kind: 'liveModel' }]]);
+  const controller = liveController(sources, async (path, input) => {
+    const { size } = (input ?? {}) as { size?: number };
+    if (path === 'reply') return 'x'.repeat(size ?? 0);
+    if (path === 'quotes') return '"'.repeat(size ?? 0);
+    if (path === 'fail') throw new Error('e'.repeat(size ?? 0));
+    if (path === 'echo') return typeof input === 'string' ? input.length : input;
+    return undefined;
+  });
+  return { ...pipeLink(controller, undefined, { clock }), clock, state };
 }
 
 async function failure(promise: Promise<unknown>): Promise<WireError> {
@@ -124,13 +73,13 @@ describe('oversized messages fail one call, never the link', () => {
   it('rejects an oversized request before sending it while other calls complete', async () => {
     const h = link();
     const before = h.connection.call('echo', 'a');
-    const writtenBefore = h.toServer.written;
+    const framesBefore = h.toServer.frames.length;
     const error = await failure(h.connection.call('echo', 'y'.repeat(17 * MiB)));
     expect(error.code).toBe('TOO_LARGE');
     expect(error.delivery).toBe('not-sent');
     expect(error.message).toMatch(/^Wire call 'echo' is too large to send: /);
     // Nothing of the oversized request reached the stream.
-    expect(h.toServer.written).toBe(writtenBefore);
+    expect(h.toServer.frames).toHaveLength(framesBefore);
     await expect(before).resolves.toBe(1);
     await expect(h.connection.call('echo', 'abc')).resolves.toBe(3);
     expect(h.disconnects).toEqual([]);

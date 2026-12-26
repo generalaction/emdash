@@ -189,10 +189,3 @@ export const footerActions = style({
   gap: '0.5rem',
   marginTop: '0.5rem',
 });
-
-export const footerActionsRight = style({
-  display: 'flex',
-  alignItems: 'center',
-  gap: '0.5rem',
-  marginLeft: 'auto',
-});

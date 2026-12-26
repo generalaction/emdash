@@ -31,16 +31,15 @@ export type ProjectHostAccessState =
   | { kind: 'ready'; hostGeneration: number }
   | {
       kind: 'degraded';
-      situation:
-        | 'offline'
-        | 'connecting'
-        | 'provisioning'
-        | 'handshaking'
-        | 'checking'
-        | 'attaching'
-        | 'recovering'
-        | 'attention'
-        | 'suspended';
+      /** The Host is being prepared or reconnected, which always continues by itself. */
+      situation: 'connecting' | 'provisioning' | 'handshaking' | 'checking' | 'recovering';
+      recovery: 'automatic';
+      issue?: ProjectAttachmentError;
+      nextAttemptAt?: number;
+    }
+  | {
+      kind: 'degraded';
+      situation: 'offline' | 'attaching' | 'attention' | 'suspended';
       recovery: 'automatic' | 'manual' | 'blocked';
       issue?: ProjectAttachmentError;
       nextAttemptAt?: number;

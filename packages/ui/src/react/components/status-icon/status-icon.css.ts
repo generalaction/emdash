@@ -92,8 +92,6 @@ export const statusIcon = recipe({
   },
 });
 
-export type StatusIconVariants = NonNullable<RecipeVariants<typeof statusIcon>>;
-
 export const icon = recipe({
   base: {
     '@layer': {

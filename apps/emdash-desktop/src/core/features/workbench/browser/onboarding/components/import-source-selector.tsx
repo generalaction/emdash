@@ -4,7 +4,7 @@ import {
   type LegacyPortPreviewSource,
 } from '@core/primitives/legacy-port/api/legacy-port';
 import { cn } from '@core/primitives/styling/browser/cn';
-import { formatCount, sourceLabel } from './import-format';
+import { formatCount } from './import-format';
 
 function SourceCard({
   source,
@@ -34,7 +34,7 @@ function SourceCard({
       )}
     >
       <span className="flex w-full items-center justify-between gap-3">
-        <span className="text-base font-medium">{sourceLabel(source)}</span>
+        <span className="text-base font-medium">{source}</span>
         <span
           className={cn(
             'flex h-5 w-5 items-center justify-center border',
@@ -52,42 +52,34 @@ function SourceCard({
 }
 
 export function ImportSourceSelector({
-  sources,
   v0Preview,
   betaPreview,
   selectedSources,
   disabled = false,
   onToggle,
 }: {
-  sources: LegacyImportSource[];
   v0Preview: LegacyPortPreviewSource;
   betaPreview: LegacyPortPreviewSource;
   selectedSources: LegacyImportSource[];
   disabled?: boolean;
   onToggle: (source: LegacyImportSource) => void;
 }) {
-  if (sources.length === 0) return null;
-
   return (
     <div className="grid shrink-0 grid-cols-1 gap-3 sm:grid-cols-2">
-      {sources.includes('v0') && (
-        <SourceCard
-          source="v0"
-          preview={v0Preview}
-          selected={selectedSources.includes('v0')}
-          disabled={disabled}
-          onToggle={() => onToggle('v0')}
-        />
-      )}
-      {sources.includes('v1-beta') && (
-        <SourceCard
-          source="v1-beta"
-          preview={betaPreview}
-          selected={selectedSources.includes('v1-beta')}
-          disabled={disabled}
-          onToggle={() => onToggle('v1-beta')}
-        />
-      )}
+      <SourceCard
+        source="v0"
+        preview={v0Preview}
+        selected={selectedSources.includes('v0')}
+        disabled={disabled}
+        onToggle={() => onToggle('v0')}
+      />
+      <SourceCard
+        source="v1-beta"
+        preview={betaPreview}
+        selected={selectedSources.includes('v1-beta')}
+        disabled={disabled}
+        onToggle={() => onToggle('v1-beta')}
+      />
     </div>
   );
 }

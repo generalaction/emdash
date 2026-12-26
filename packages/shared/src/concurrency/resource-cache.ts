@@ -42,9 +42,6 @@ export function createResourceCache<K, T>(
     : createScope({ label: options.label, clock });
   const entries = new Map<string, Entry<K, T>>();
   const idleTtlMs = options.idleTtlMs ?? 0;
-  let disposed = false;
-  let disposePromise: Promise<void> | undefined;
-  let disposeEntriesPromise: Promise<void> | undefined;
 
   cacheScope.add(() => disposeEntries());
 
@@ -61,11 +58,8 @@ export function createResourceCache<K, T>(
       if (!entry) return;
       await disposeEntry(entry);
     },
-    async dispose(): Promise<void> {
-      if (disposePromise) return disposePromise;
-      disposed = true;
-      disposePromise = cacheScope.dispose();
-      return disposePromise;
+    dispose(): Promise<void> {
+      return cacheScope.dispose();
     },
   };
 
@@ -74,13 +68,13 @@ export function createResourceCache<K, T>(
     let released = false;
 
     const ready = (async (): Promise<T> => {
-      if (disposed || cacheScope.disposed) throw new Error('ResourceCache is disposed');
+      if (cacheScope.disposed) throw new Error('ResourceCache is disposed');
 
       const keyId = options.key(key);
       let current = entries.get(keyId);
       while (current?.disposePromise) {
         await current.disposePromise;
-        if (disposed || cacheScope.disposed) throw new Error('ResourceCache is disposed');
+        if (cacheScope.disposed) throw new Error('ResourceCache is disposed');
         if (released) throw new Error('ResourceCache lease was released before ready');
         current = entries.get(keyId);
       }
@@ -136,14 +130,9 @@ export function createResourceCache<K, T>(
   }
 
   async function disposeEntries(): Promise<void> {
-    if (disposeEntriesPromise) return disposeEntriesPromise;
-    disposed = true;
-    disposeEntriesPromise = (async () => {
-      const current = [...entries.values()];
-      await Promise.all(current.map((entry) => disposeEntry(entry)));
-      entries.clear();
-    })();
-    return disposeEntriesPromise;
+    const current = [...entries.values()];
+    await Promise.all(current.map((entry) => disposeEntry(entry)));
+    entries.clear();
   }
 
   function ensureCreated(entry: Entry<K, T>): Promise<T> {
@@ -155,7 +144,7 @@ export function createResourceCache<K, T>(
       .value()
       .then((value) => {
         entry.createPromise = undefined;
-        if (disposed || entries.get(entry.keyId) !== entry || entry.scope.disposed) {
+        if (cacheScope.disposed || entries.get(entry.keyId) !== entry || entry.scope.disposed) {
           throw new Error('ResourceCache entry was disposed during creation');
         }
         entry.hasValue = true;

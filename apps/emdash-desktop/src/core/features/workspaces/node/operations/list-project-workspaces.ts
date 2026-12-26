@@ -15,13 +15,7 @@ import type {
   ProjectWorkspaceRow,
   ProjectWorkspaceTask,
   ProjectWorkspacesResult,
-} from '@core/primitives/workspaces/api';
-import type {
-  WorkspaceConfig,
-  WorkspaceCreateOutcome,
-  WorkspaceDeletionTombstone,
   WorkspaceObservedGit,
-  WorkspaceRuntimeOverlay,
 } from '@core/primitives/workspaces/api';
 import type { AppDb } from '@core/services/app-db/node/db';
 import { projects, tasks } from '@core/services/app-db/node/schema';
@@ -41,21 +35,7 @@ export type ListProjectWorkspacesDependencies = {
   taskSessions: Pick<TaskSessionManager, 'getTask'>;
 };
 
-type WorkspaceRow = {
-  id: string;
-  type: 'local' | 'project-ssh';
-  kind: 'worktree' | 'repository' | 'directory' | null;
-  location: 'local' | 'remote' | null;
-  sshConnectionId: string | null;
-  path: string | null;
-  config: WorkspaceConfig | null;
-  observedStatus: 'present' | 'missing' | null;
-  observedGit: WorkspaceObservedGit | null;
-  observedAt: number | null;
-  deletionTombstone: WorkspaceDeletionTombstone | null;
-  lastCreateOutcome: WorkspaceCreateOutcome | null;
-  runtimeOverlay: WorkspaceRuntimeOverlay | null;
-};
+type WorkspaceRow = Awaited<ReturnType<typeof getWorkspaceRows>>[number];
 
 type TaskRow = {
   taskId: string;
@@ -78,10 +58,10 @@ type RowCandidate = {
 };
 
 /**
- * A pure mirror read (planning ticket 09): the host registry sync keeps the mirror's
- * observation columns fresh, so listing never scans the host. Callers wanting an
- * eager re-observation use the registry `refresh` verb; staleness is displayed from
- * `lastObservedAt`, not hidden behind a scan.
+ * A pure mirror read: the host registry sync keeps the mirror's observation columns
+ * fresh, so listing never scans the host. Callers wanting an eager re-observation use
+ * the registry `refresh` verb; staleness is displayed from `lastObservedAt`, not
+ * hidden behind a scan.
  */
 export async function listProjectWorkspaces(
   dependencies: ListProjectWorkspacesDependencies,
@@ -95,7 +75,6 @@ export async function listProjectWorkspaces(
     taskRows.flatMap((row) => (row.workspaceId ? [row.workspaceId] : []))
   );
 
-  const workspacesById = new Map(workspaceRows.map((workspace) => [workspace.id, workspace]));
   const tasksByWorkspaceId = groupTasks(taskRows);
   const candidates: RowCandidate[] = [];
 
@@ -119,17 +98,13 @@ export async function listProjectWorkspaces(
   }
 
   if (!candidates.some((candidate) => candidate.isMain)) {
-    const rootWorkspace = project.repositoryWorkspaceId
-      ? workspacesById.get(project.repositoryWorkspaceId)
-      : undefined;
     candidates.push({
       kind: 'root',
       path: project.path,
-      branch: rootWorkspace?.observedGit?.branch ?? workspaceBranch(rootWorkspace),
       isMain: true,
       prunable: false,
-      workspace: rootWorkspace,
-      tasks: rootWorkspace ? (tasksByWorkspaceId.get(rootWorkspace.id) ?? []) : [],
+      workspace: undefined,
+      tasks: [],
     });
   }
 
@@ -143,40 +118,7 @@ export async function listProjectWorkspaces(
     return left.path.localeCompare(right.path);
   });
 
-  const latestObservation = workspaceRows.reduce<number>(
-    (latest, row) => Math.max(latest, row.observedAt ?? 0),
-    0
-  );
-
-  return {
-    scannedAt: new Date(latestObservation > 0 ? latestObservation : Date.now()).toISOString(),
-    projectId,
-    rows,
-    totalBytes: rows.reduce((sum, row) => sum + (row.usage?.totalBytes ?? 0), 0),
-    artifactBytes: rows.reduce((sum, row) => sum + (row.usage?.artifactBytes ?? 0), 0),
-    warnings: [],
-  };
-}
-
-export async function mapWithConcurrency<T, U>(
-  items: readonly T[],
-  limit: number,
-  mapItem: (item: T) => Promise<U>
-): Promise<U[]> {
-  const results = new Array<U>(items.length);
-  let nextIndex = 0;
-
-  async function worker() {
-    while (nextIndex < items.length) {
-      const index = nextIndex;
-      nextIndex += 1;
-      results[index] = await mapItem(items[index]!);
-    }
-  }
-
-  const workers = Array.from({ length: Math.min(limit, items.length) }, () => worker());
-  await Promise.all(workers);
-  return results;
+  return { rows, warnings: [] };
 }
 
 function buildCandidateRow(
@@ -287,7 +229,7 @@ async function getWorkspaceRows(
   db: AppDb,
   repositoryWorkspaceId: string | null,
   taskWorkspaceIds: readonly string[]
-): Promise<WorkspaceRow[]> {
+) {
   const scope = repositoryWorkspaceId
     ? or(
         eq(workspaces.id, repositoryWorkspaceId),
@@ -298,7 +240,7 @@ async function getWorkspaceRows(
       ? inArray(workspaces.id, [...taskWorkspaceIds])
       : undefined;
   if (!scope) return [];
-  return (await db
+  return await db
     .select({
       id: workspaces.id,
       type: workspaces.type,
@@ -315,7 +257,7 @@ async function getWorkspaceRows(
       runtimeOverlay: workspaces.runtimeOverlay,
     })
     .from(workspaces)
-    .where(and(scope, isNotNull(workspaces.path), liveWorkspaces()))) as WorkspaceRow[];
+    .where(and(scope, isNotNull(workspaces.path), liveWorkspaces()));
 }
 
 async function getTaskRows(db: AppDb, projectId: string): Promise<TaskRow[]> {
@@ -351,8 +293,7 @@ function groupTasks(rows: TaskRow[]): Map<string, ProjectWorkspaceTask[]> {
   return grouped;
 }
 
-function workspaceBranch(workspace: WorkspaceRow | undefined): string | undefined {
-  if (!workspace) return undefined;
+function workspaceBranch(workspace: WorkspaceRow): string | undefined {
   return (
     getProvisionedWorkspaceBranch({ kind: workspace.kind, config: workspace.config }) ?? undefined
   );

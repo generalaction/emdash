@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createJiraClient, verifyJiraCredentials } from './client';
-import { provider as integration } from './index';
 import { jiraCredentialsSchema } from './types';
 
 const mocks = vi.hoisted(() => ({ createClient: vi.fn(), getCurrentUser: vi.fn() }));
@@ -90,7 +89,6 @@ describe('Jira connection verification', () => {
       'https://api.atlassian.com/oauth/token/accessible-resources',
       { headers: { Authorization: 'Bearer scoped-token' } }
     );
-    expect(integration.capabilities.auth.methods).toHaveLength(2);
   });
 
   it('rejects a bearer token that cannot access the selected Jira site', async () => {

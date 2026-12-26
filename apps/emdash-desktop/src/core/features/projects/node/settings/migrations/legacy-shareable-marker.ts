@@ -6,8 +6,7 @@ const LEGACY_SHAREABLE_CONFIG_MIGRATED_AT = '__legacyShareableConfigMigratedAt';
 function readLegacyShareableConfigMigratedAt(raw: string): string | undefined {
   try {
     const parsed = parseJsonObject(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
-    const value = (parsed as Record<string, unknown>)[LEGACY_SHAREABLE_CONFIG_MIGRATED_AT];
+    const value = parsed[LEGACY_SHAREABLE_CONFIG_MIGRATED_AT];
     return typeof value === 'string' && value.trim() ? value : undefined;
   } catch {
     return undefined;

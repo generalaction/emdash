@@ -1,5 +1,6 @@
 import { ContextMenu as ContextMenuPrimitive } from '@base-ui/react/context-menu';
 import { cx } from '@styles/utilities/cx';
+import * as menuStyles from '../dropdown-menu/dropdown-menu.css';
 import * as styles from './context-menu.css';
 
 function ContextMenuRoot({ ...props }: ContextMenuPrimitive.Root.Props) {
@@ -10,19 +11,15 @@ function ContextMenuTrigger({ ...props }: ContextMenuPrimitive.Trigger.Props) {
   return <ContextMenuPrimitive.Trigger data-slot="context-menu-trigger" {...props} />;
 }
 
-function ContextMenuContent({
-  className,
-  sideOffset = 4,
-  ...props
-}: ContextMenuPrimitive.Popup.Props & Pick<ContextMenuPrimitive.Positioner.Props, 'sideOffset'>) {
+function ContextMenuContent({ className, ...props }: ContextMenuPrimitive.Popup.Props) {
   return (
     <ContextMenuPrimitive.Portal>
-      <ContextMenuPrimitive.Positioner className={styles.positioner} sideOffset={sideOffset}>
+      <ContextMenuPrimitive.Positioner className={menuStyles.positioner} sideOffset={4}>
         <ContextMenuPrimitive.Popup
           data-slot="context-menu-content"
           className={cx(
             'surface-elevated',
-            styles.menuContent,
+            menuStyles.menuContent,
             styles.contextMenuContent,
             className
           )}
@@ -37,18 +34,11 @@ function ContextMenuGroup({ ...props }: ContextMenuPrimitive.Group.Props) {
   return <ContextMenuPrimitive.Group data-slot="context-menu-group" {...props} />;
 }
 
-function ContextMenuLabel({
-  className,
-  inset,
-  ...props
-}: ContextMenuPrimitive.GroupLabel.Props & {
-  inset?: boolean;
-}) {
+function ContextMenuLabel({ className, ...props }: ContextMenuPrimitive.GroupLabel.Props) {
   return (
     <ContextMenuPrimitive.GroupLabel
       data-slot="context-menu-label"
-      data-inset={inset}
-      className={cx(styles.menuLabel, className)}
+      className={cx(menuStyles.menuLabel, className)}
       {...props}
     />
   );
@@ -56,19 +46,16 @@ function ContextMenuLabel({
 
 function ContextMenuItem({
   className,
-  inset,
   variant = 'default',
   ...props
 }: ContextMenuPrimitive.Item.Props & {
-  inset?: boolean;
   variant?: 'default' | 'destructive';
 }) {
   return (
     <ContextMenuPrimitive.Item
       data-slot="context-menu-item"
-      data-inset={inset}
       data-variant={variant}
-      className={cx(styles.menuItem, className)}
+      className={cx(menuStyles.menuItem, className)}
       {...props}
     />
   );
@@ -78,7 +65,7 @@ function ContextMenuSeparator({ className, ...props }: ContextMenuPrimitive.Sepa
   return (
     <ContextMenuPrimitive.Separator
       data-slot="context-menu-separator"
-      className={cx(styles.menuSeparator, className)}
+      className={cx(menuStyles.menuSeparator, className)}
       {...props}
     />
   );

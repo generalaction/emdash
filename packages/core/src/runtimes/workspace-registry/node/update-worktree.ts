@@ -131,15 +131,22 @@ export async function executeUpdateWorktree(
 
 function isTrackingRefRace(error: unknown): boolean {
   if (!(error instanceof ExecError) || error.exitCode !== 1) return false;
-  // Registry git runs in the C locale. Exclude remote-prefixed output and
+  // Registry git runs in the C locale. Ignore informational output and reject
   // mixed failures, even if one of the diagnostics is a tracking ref race.
-  const diagnostics = error.stderr.split(/\r?\n/).filter((line) => /^(error|fatal):/.test(line));
-  if (diagnostics.length !== 1) return false;
-  const match =
-    /^error: cannot lock ref 'refs\/remotes\/[^/'\s]+\/[^'\s]+': is at ([0-9a-f]{40}|[0-9a-f]{64}) but expected ([0-9a-f]{40}|[0-9a-f]{64})$/.exec(
-      diagnostics[0]
+  const lines = error.stderr.split(/\r?\n/);
+  const diagnostics = lines.filter((line) => /^(error|fatal):/.test(line));
+  if (diagnostics.length === 0) return false;
+  return diagnostics.every((diagnostic) => {
+    const oldFormat =
+      /^error: cannot lock ref 'refs\/remotes\/[^/'\s]+\/[^'\s]+': is at ([0-9a-f]{40}|[0-9a-f]{64}) but expected ([0-9a-f]{40}|[0-9a-f]{64})$/.exec(
+        diagnostic
+      );
+    if (oldFormat)
+      return oldFormat[1].length === oldFormat[2].length && oldFormat[1] !== oldFormat[2];
+    return /^error: fetching ref refs\/remotes\/[^/\s]+\/[^\s]+ failed: incorrect old value provided$/.test(
+      diagnostic
     );
-  return match !== null && match[1].length === match[2].length && match[1] !== match[2];
+  });
 }
 
 async function isDirty(exec: BoundExec): Promise<boolean> {

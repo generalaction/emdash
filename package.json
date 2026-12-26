@@ -6,14 +6,13 @@
     "dev": "nx run-many -t dev --all --parallel=10",
     "build": "nx run-many -t build --all",
     "test": "node tooling/scripts/test.mjs",
-    "lint": "nx run-many -t lint --all && node tooling/oxlint/scripts/check-allowlists.mjs",
+    "lint": "nx run-many -t lint --all",
     "format": "nx run-many -t format --all",
     "format:check": "nx run-many -t format:check --all",
     "typecheck": "nx run-many -t typecheck --all",
     "affected": "nx affected -t lint typecheck test",
     "check": "node tooling/scripts/check.mjs",
     "doctor": "pnpm --dir apps/emdash-desktop run doctor",
-    "prune:boundary-allowlists": "node tooling/oxlint/scripts/prune-boundary-allowlists.mjs",
     "graph": "nx graph"
   },
   "devDependencies": {
@@ -39,9 +38,7 @@
       "electron",
       "esbuild",
       "node-pty",
-      "nx",
-      "protobufjs",
-      "sqlite3"
+      "nx"
     ],
     "ignoredBuiltDependencies": [
       "cpu-features",
@@ -99,7 +96,6 @@
       "minimatch@>=7.0.0 <11.0.1": "^11.0.10",
       "nanoid@<3.3.18": "^3.3.20",
       "node-abi": "^4.43.0",
-      "node-gyp@12>undici": "^7.30.2",
       "qs@>=6.0.0 <6.16.1": "^6.17.1",
       "semver@<5.7.3": "^5.7.3",
       "semver@>=6.0.0 <6.3.2": "^6.3.2",

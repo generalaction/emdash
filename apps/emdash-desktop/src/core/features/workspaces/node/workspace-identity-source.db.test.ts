@@ -52,14 +52,12 @@ describe('workspace identity database source', () => {
     registerDirectory('directory', '/old/path');
     const service = createWorkspaceIdentityService({ db: fixture.db });
     await service.resolve('directory');
-    await service.resolveProject('project-directory');
     await service.findByPath('/old/path', LOCAL_HOST_REF);
 
     const registry = createWorkspaceRegistry(fixture.db);
     registry.refresh('directory', { path: '/new/path' });
 
     expect(await service.resolve('directory')).toMatchObject({ path: '/new/path' });
-    expect(await service.resolveProject('project-directory')).toMatchObject({ path: '/new/path' });
     expect(await service.findByPath('/old/path', LOCAL_HOST_REF)).toBeNull();
     expect(await service.findByPath('/new/path', LOCAL_HOST_REF)).toMatchObject({
       workspaceId: 'directory',
@@ -68,7 +66,6 @@ describe('workspace identity database source', () => {
     registry.untrack(['directory'], new Date().toISOString());
 
     expect(await service.resolve('directory')).toBeNull();
-    expect(await service.resolveProject('project-directory')).toBeNull();
     expect(await service.findByPath('/new/path', LOCAL_HOST_REF)).toBeNull();
   });
 

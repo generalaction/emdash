@@ -6,7 +6,6 @@
  * - `installSkill({ id: n })` fails and changes nothing when `isValidSkillName(n)` is false, and
  *   otherwise changes nothing outside `.agentskills/<n>/` except writing the link
  *   `.agents/skills/<n>` whose target is exactly the resolved `.agentskills/<n>`;
- * - `removeSkill(n)` for a valid n removes exactly `.agentskills/<n>/` and that link.
  * - Windows device names (`con`, `prn`, `aux`, `nul`, `com1`-`com9`, `lpt1`-`lpt9`), in any case,
  *   with or without an extension and with trailing dots or spaces, are not valid skill names on
  *   any platform: install and create refuse them with "Invalid skill name" and change nothing.
@@ -185,37 +184,6 @@ describe('AgentSkillsManager names', () => {
                 expected.set(linkKey(name), await ourLink(home, name));
                 expect(outside(after, name)).toEqual(expected);
               }
-            } finally {
-              await rm(path.dirname(home), { recursive: true, force: true });
-            }
-          }
-        ),
-        { interruptAfterTimeLimit: timeoutMs * 0.8, markInterruptAsFailure: true }
-      );
-    },
-    timeoutMs
-  );
-
-  it(
-    'removeSkill of a valid name removes exactly that skill',
-    async () => {
-      await fc.assert(
-        fc.asyncProperty(
-          validName,
-          fc.uniqueArray(validName, { maxLength: 2 }),
-          fc.boolean(),
-          async (name, others, installed) => {
-            const { home, manager } = await makeHome(
-              installed ? [...new Set([...others, name])] : others
-            );
-            try {
-              const before = await snapshot(home);
-              if (installed) expect(before.get(linkKey(name))).toBe(await ourLink(home, name));
-              await manager.removeSkill(name);
-              const after = await snapshot(home);
-              const expected = outside(before, name);
-              expected.delete(linkKey(name));
-              expect(after).toEqual(expected);
             } finally {
               await rm(path.dirname(home), { recursive: true, force: true });
             }

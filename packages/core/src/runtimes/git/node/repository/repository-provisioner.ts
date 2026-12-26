@@ -253,7 +253,7 @@ export class GitRepositoryProvisioner {
       return ok({
         kind: 'repository',
         rootPath,
-        baseRef: computeBaseRef(undefined, remoteName, branch),
+        baseRef: computeBaseRef(remoteName, branch),
       });
     } catch (error) {
       if (error instanceof ExecError) {

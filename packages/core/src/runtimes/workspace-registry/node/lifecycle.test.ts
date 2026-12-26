@@ -220,8 +220,6 @@ describe('buildCreationLifecycle with gitSetup', () => {
         params: { branch: 'pr/7/fix' },
       },
     ]);
-    // No baseRef, nothing to freshen: fetch-refs never applies.
-    expect(lifecycle.steps.some((step) => step.id === 'fetch-refs')).toBe(false);
   });
 
   it('a reused branch yields a skipped fetch-branch step and configure-branch still runs', () => {

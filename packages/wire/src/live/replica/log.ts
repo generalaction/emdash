@@ -1,11 +1,11 @@
 import { createEmitter, type PendingLease, type Unsubscribe } from '@emdash/shared';
-import { stableStringify } from '@emdash/shared/util';
 import type { LiveLogSnapshotData, LiveSnapshot, LiveSource, LiveUpdate } from '../../api/channel';
 import type { LiveLogClientHandle } from '../../api/client';
 import type { LiveLogEndpointDef, LiveLogKey } from '../../api/define';
 import type { WireInstrumentation } from '../../api/instrumentation';
 import { resyncRetry, type LiveResyncFailurePolicy } from '../follower';
 import { LiveLogSource, LiveLogClient, type LiveLogSourceOptions } from '../log';
+import { byteLength } from '../log/source';
 import { createReplicaResourceCache } from './retention';
 import { resourceCachedLiveSource } from './source';
 
@@ -49,7 +49,7 @@ export class ReplicaLog implements LiveSource {
       topic: handle.topic,
     });
     const firstSnapshot = handle.snapshot();
-    // A failed first snapshot leaves the follower to resync on the next update, as before.
+    // A failed first snapshot leaves the follower to resync on the next update.
     void firstSnapshot.catch(() => {
       if (!this.disposed) this.client.seedFailed();
     });
@@ -141,7 +141,6 @@ export function createLiveLogReplicaCache<Def extends LiveLogEndpointDef>(
   options: LiveLogReplicaCacheOptions = {}
 ): LiveLogReplicaCache<Def> {
   const source = createReplicaResourceCache<LiveLogKey<Def>, ReplicaLog>({
-    key: stableStringify,
     lingerMs: options.lingerMs,
     async create(key, scope) {
       const { store, ...replicaOptions } = options;
@@ -174,12 +173,6 @@ function asReadableLogStore(store: LogSink | undefined): LogStore | undefined {
   if (!store) return undefined;
   const candidate = store as Partial<LogStore>;
   return typeof candidate.text === 'function' ? (store as LogStore) : undefined;
-}
-
-const encoder = new TextEncoder();
-
-function byteLength(text: string): number {
-  return encoder.encode(text).byteLength;
 }
 
 export function isLiveLogReplicaCache(value: unknown): value is LiveLogReplicaCache {

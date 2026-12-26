@@ -797,15 +797,11 @@ function createFakeExec(options: {
   installedAfterStreaming?: boolean;
   initiallyInstalled?: boolean;
   exitCode?: number;
-  installerMissing?: boolean;
   hostElevation?: HostElevation;
   binaryName?: string;
   streamOutput?: string;
   resolvedPath?: string;
-  dependencyProbe?: (context: {
-    call: number;
-    installed: boolean;
-  }) => string | null | Promise<string | null>;
+  dependencyProbe?: (context: { call: number }) => string | null | Promise<string | null>;
 }): { exec: IExecutionContext; setInstalled(installed: boolean): void } {
   let installed = options.initiallyInstalled ?? false;
   let dependencyProbeCall = 0;
@@ -813,8 +809,6 @@ function createFakeExec(options: {
   const resolvedPath = options.resolvedPath ?? `/usr/local/bin/${binaryName}`;
   const hostElevation = options.hostElevation ?? 'unavailable';
   const exec: IExecutionContext = {
-    root: '',
-    supportsLocalSpawn: true,
     exec: vi.fn(async (command, args = []) => {
       if (command === 'id' && args[0] === '-u') {
         return { stdout: hostElevation === 'root' ? '0\n' : '1000\n', stderr: '' };
@@ -828,14 +822,12 @@ function createFakeExec(options: {
         return { stdout: '', stderr: '' };
       }
       if (command === 'which' && ['npm', 'apt-get', 'brew'].includes(args[0] ?? '')) {
-        if (options.installerMissing) throw new Error('not found');
         return { stdout: `/usr/bin/${args[0]}\n`, stderr: '' };
       }
       if (command === 'which' && args[0] === '-a' && args[1] === binaryName) {
         if (options.dependencyProbe) {
           const path = await options.dependencyProbe({
             call: ++dependencyProbeCall,
-            installed,
           });
           if (!path) throw new Error('not found');
           return { stdout: `${path}\n`, stderr: '' };

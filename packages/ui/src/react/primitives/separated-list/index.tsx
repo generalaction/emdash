@@ -8,12 +8,6 @@ export interface SeparatedListProps extends React.HTMLAttributes<HTMLDivElement>
    * Accepts any CSS length value. Default: `'0.5rem'` (≈ gap-2).
    */
   gap?: string;
-  /**
-   * Layout direction.
-   * - `column` (default): items stacked vertically, separators are horizontal lines.
-   * - `row`: items laid out horizontally, separators are vertical lines.
-   */
-  direction?: 'row' | 'column';
 }
 
 /**
@@ -32,7 +26,6 @@ export interface SeparatedListProps extends React.HTMLAttributes<HTMLDivElement>
 export function SeparatedList({
   children,
   gap = '0.5rem',
-  direction = 'column',
   className,
   style,
   ...props
@@ -43,17 +36,12 @@ export function SeparatedList({
     <div
       data-slot="separated-list"
       className={cx(styles.root, className)}
-      style={{ flexDirection: direction, gap, ...style }}
+      style={{ flexDirection: 'column', gap, ...style }}
       {...props}
     >
       {items.map((child, i) => (
         <React.Fragment key={(child as React.ReactElement).key ?? i}>
-          {i > 0 && (
-            <div
-              aria-hidden
-              className={direction === 'row' ? styles.separatorV : styles.separatorH}
-            />
-          )}
+          {i > 0 && <div aria-hidden className={styles.separatorH} />}
           {child}
         </React.Fragment>
       ))}

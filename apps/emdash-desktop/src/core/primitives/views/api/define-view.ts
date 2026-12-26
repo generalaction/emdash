@@ -2,11 +2,8 @@ import type { z } from 'zod';
 import { deepFreeze, type JsonObject, type JsonValue } from '@core/primitives/json/api';
 import type { LayoutDef } from '@core/primitives/layouts/api';
 import type { Subject } from '@core/primitives/subjects/api';
-import type { ViewScopeRef } from '@core/primitives/view-scopes/api';
 
 declare const viewRefBrand: unique symbol;
-
-export type ViewTrait = 'library';
 
 export type RefArgs<TSchema extends z.ZodType<JsonObject>> =
   Record<string, never> extends z.input<TSchema>
@@ -36,11 +33,9 @@ export interface ViewDef<
   readonly id: TId;
   readonly params: TParamsSchema;
   readonly layout: TLayout;
-  readonly traits: ReadonlySet<ViewTrait>;
   readonly telemetryEvent: TTelemetryEvent | undefined;
   readonly historyKey: (params: z.output<TParamsSchema>) => string;
   readonly subject: ((params: z.output<TParamsSchema>) => Subject) | undefined;
-  readonly scope: ((params: z.output<TParamsSchema>) => ViewScopeRef) | undefined;
   readonly location: LocationContract<TLocationSchema> | undefined;
   safeRef(params: unknown): ViewRef<TId, z.output<TParamsSchema>> | undefined;
 }
@@ -55,11 +50,9 @@ export interface DefineViewOptions<
   readonly id: TId;
   readonly params: TParamsSchema;
   readonly layout: TLayout;
-  readonly traits?: readonly ViewTrait[];
   readonly telemetryEvent?: TTelemetryEvent;
   readonly historyKey?: (params: z.output<TParamsSchema>) => string;
   readonly subject?: (params: z.output<TParamsSchema>) => Subject;
-  readonly scope?: (params: z.output<TParamsSchema>) => ViewScopeRef;
   readonly location?: LocationContract<TLocationSchema>;
 }
 
@@ -96,11 +89,9 @@ export function defineView<
       id: options.id,
       params: options.params,
       layout: options.layout,
-      traits: Object.freeze(new Set(options.traits ?? [])),
       telemetryEvent: options.telemetryEvent,
       historyKey,
       subject: options.subject,
-      scope: options.scope,
       location: options.location,
       safeRef: (input: unknown) => {
         const parsed = options.params.safeParse(input === undefined ? {} : input);
@@ -112,12 +103,6 @@ export function defineView<
 
 export type ViewParams<TDef> = TDef extends {
   readonly params: infer TSchema extends z.ZodType<JsonObject>;
-}
-  ? z.output<TSchema>
-  : never;
-
-export type ViewLocation<TDef> = TDef extends {
-  readonly location: LocationContract<infer TSchema extends z.ZodType<JsonValue>> | undefined;
 }
   ? z.output<TSchema>
   : never;

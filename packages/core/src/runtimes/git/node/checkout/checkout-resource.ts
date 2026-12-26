@@ -57,7 +57,6 @@ export type CheckoutResourceOptions = Readonly<{
   watchIgnore: readonly string[];
   onError?: (context: string, error: unknown) => void;
   clock?: Clock;
-  maxFileContentStates?: number;
 }>;
 
 /** One canonical checkout, including commands, live state, ordering, and reconciliation. */
@@ -79,11 +78,7 @@ export class CheckoutResource {
   private readonly onError: (context: string, error: unknown) => void;
   private disposed = false;
 
-  static async create(options: CheckoutResourceOptions): Promise<CheckoutResource> {
-    return new CheckoutResource(options);
-  }
-
-  private constructor(options: CheckoutResourceOptions) {
+  constructor(options: CheckoutResourceOptions) {
     this.identity = options.identity;
     this.commands = options.commands;
     this.repository = options.repository;
@@ -96,7 +91,6 @@ export class CheckoutResource {
     this.fileContents = new GitFileContentRegistry({
       commands: this.commands,
       execute: (run, signal) => this.repository.readContent(signal, run),
-      maxEntries: options.maxFileContentStates,
       onError: this.onError,
     });
     this.worktreeWatch = this.attachWorktreeWatch(options.watcher, options.watchIgnore);
@@ -206,7 +200,7 @@ export class CheckoutResource {
   async revert(context: CheckoutMutationContext<'revert'>) {
     const result = await this.execute(() => this.commands.revert(context.input.paths));
     this.fileContents.invalidate(context.input.paths, 'index');
-    if (result.success) await this.settleContentChange(context);
+    if (result.success) await this.observeMutationState(context, 'status');
     else this.invalidate('status');
     return result;
   }
@@ -214,7 +208,7 @@ export class CheckoutResource {
   async revertAll(context: CheckoutMutationContext<'revertAll'>) {
     const result = await this.execute(() => this.commands.revertAll());
     this.fileContents.invalidate('all', 'index');
-    if (result.success) await this.settleContentChange(context);
+    if (result.success) await this.observeMutationState(context, 'status');
     else this.invalidate('status');
     return result;
   }
@@ -303,12 +297,6 @@ export class CheckoutResource {
     }
   }
 
-  private settleContentChange(
-    context: CheckoutMutationContext<'revert' | 'revertAll'>
-  ): Promise<void> {
-    return this.observeMutationState(context, 'status');
-  }
-
   private async settleHistoryChange(context: CheckoutMutationContext<'commit'>): Promise<void> {
     this.fileContents.invalidate('all', 'history');
     this.repository.invalidate('refs');
@@ -352,14 +340,10 @@ export class CheckoutResource {
 
   private attachWorktreeWatch(watcher: IWatchService, ignore: readonly string[]): WatchHandle {
     const context = `watch ${this.identity.checkoutRoot}`;
-    const handle = watcher.watch(
-      this.identity.checkoutRoot,
-      (events) => this.onWorktreeEvents(events),
-      {
-        ignore: [...ignore],
-        onResync: () => this.onWorktreeResync(),
-      }
-    );
+    const handle = watcher.watch(this.identity.checkoutRoot, () => this.invalidate('status'), {
+      ignore: [...ignore],
+      onResync: () => this.onWorktreeResync(),
+    });
     void handle.ready().then(
       (attached) => {
         if (this.disposed) return;
@@ -406,10 +390,6 @@ export class CheckoutResource {
       }
     );
     return handle;
-  }
-
-  private onWorktreeEvents(_events: { path: string }[]): void {
-    this.invalidate('status');
   }
 
   private onWorktreeResync(): void {

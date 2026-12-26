@@ -11,13 +11,13 @@ import {
 import { S3mini } from 's3mini';
 import {
   artifactArchiveName,
+  isRecord,
   parsePackageTarget,
   releaseTargets,
   type PackageTarget,
 } from './package-helpers';
 import {
   artifactVersionFromArchiveName,
-  assertPointerVersionPublishedInRun,
   cacheControlForObjectKey,
   contentTypeForObjectKey,
   expectedArtifactNames,
@@ -81,9 +81,6 @@ async function main(): Promise<void> {
   for (const artifact of [...artifacts, versionedInstallScript]) {
     await uploadImmutableArtifact(s3, artifact);
   }
-  const publishedVersions = new Set([version]);
-
-  assertPointerVersionPublishedInRun(pointer, publishedVersions);
   for (const key of mutableReleaseObjectKeys(options.channels, protocolMajor())) {
     await uploadMutableObject(s3, key, pointerData);
   }
@@ -113,7 +110,6 @@ async function resolveLatestDevArtifactVersion(targets: readonly PackageTarget[]
   }
 
   const target = targets[0];
-  if (target === undefined) throw new Error('At least one upload target is required');
 
   const entries = await readdir(artifactsDirectory, { withFileTypes: true });
   let latest: { archiveName: string; version: string; mtimeMs: number } | undefined;
@@ -283,10 +279,6 @@ function sha256(data: Uint8Array): string {
 function uploadHeadersForObjectKey(key: string): Parameters<S3mini['putObject']>[4] {
   // s3mini forwards arbitrary additional headers but narrows this parameter to x-amz-* headers.
   return { 'Cache-Control': cacheControlForObjectKey(key) } as Parameters<S3mini['putObject']>[4];
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
 }
 
 void main().catch((error: unknown) => {

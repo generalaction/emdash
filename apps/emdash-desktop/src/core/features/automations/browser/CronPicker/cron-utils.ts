@@ -120,13 +120,13 @@ export function parseCron(expr: string): CronState | null {
     isWildcard(monPart) &&
     isWildcard(dowPart)
   ) {
-    if (min < 0 || min > 59) return null;
+    if (min > 59) return null;
     return { ...DEFAULT_CRON_STATE, period: 'hour', minute: min };
   }
 
   // Every day / week: require M H, dom=*, mon=*
   if (min !== null && hour !== null && isWildcard(domPart) && isWildcard(monPart)) {
-    if (min < 0 || min > 59 || hour < 0 || hour > 23) return null;
+    if (min > 59 || hour > 23) return null;
 
     // Every day: dow=*
     if (isWildcard(dowPart)) {
@@ -134,7 +134,7 @@ export function parseCron(expr: string): CronState | null {
     }
 
     // Every week: dow is numeric 0-6
-    if (dow !== null && dow >= 0 && dow <= 6) {
+    if (dow !== null && dow <= 6) {
       return { ...DEFAULT_CRON_STATE, period: 'week', minute: min, hour, weekDay: dow };
     }
 
@@ -143,7 +143,7 @@ export function parseCron(expr: string): CronState | null {
 
   // Every month / year: require M H DOM, dow=*
   if (min !== null && hour !== null && dom !== null && isWildcard(dowPart)) {
-    if (min < 0 || min > 59 || hour < 0 || hour > 23 || dom < 1 || dom > 31) return null;
+    if (min > 59 || hour > 23 || dom < 1 || dom > 31) return null;
 
     // Every month: mon=*
     if (isWildcard(monPart)) {
@@ -168,9 +168,6 @@ export function parseCron(expr: string): CronState | null {
   return null;
 }
 
-/**
- * Converts a CronState to a cron expression string.
- */
 export function toCron(state: CronState): string {
   switch (state.period) {
     case 'minute':
@@ -219,22 +216,9 @@ export function neverRunsReason(expr: string): string {
 }
 
 /**
- * When changing period, carry forward compatible fields and set sensible defaults
- * for newly relevant fields.
+ * Switches the period and keeps every other field. The fields the new period needs already
+ * hold a value, because `parseCron` starts from `DEFAULT_CRON_STATE`.
  */
 export function changePeriod(prev: CronState, period: CronPeriod): CronState {
-  switch (period) {
-    case 'minute':
-      return { ...prev, period };
-    case 'hour':
-      return { ...prev, period };
-    case 'day':
-      return { ...prev, period };
-    case 'week':
-      return { ...prev, period, weekDay: prev.weekDay };
-    case 'month':
-      return { ...prev, period, monthDay: prev.monthDay };
-    case 'year':
-      return { ...prev, period, monthDay: prev.monthDay, month: prev.month };
-  }
+  return { ...prev, period };
 }

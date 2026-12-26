@@ -99,5 +99,3 @@ export type ListChangedRunsInput = z.infer<typeof listChangedRunsInputSchema>;
 export type ListChangedRunsResult = z.infer<typeof listChangedRunsResultSchema>;
 export type GetRunOverviewInput = z.infer<typeof getRunOverviewInputSchema>;
 export type GetRunOverviewResult = z.infer<typeof getRunOverviewResultSchema>;
-export type RunEventsKey = z.infer<typeof runEventsKeySchema>;
-export type RunEventsEvent = z.infer<typeof runEventsEventSchema>;

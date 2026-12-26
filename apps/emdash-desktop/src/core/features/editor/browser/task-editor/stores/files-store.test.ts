@@ -1,6 +1,6 @@
 import { encodeResourceUri } from '@emdash/core/primitives/path/api';
 import { listingEntryKey, type FolderListing, type FsError } from '@emdash/core/runtimes/files/api';
-import { ok, type Result } from '@emdash/shared';
+import { type Result, err, ok } from '@emdash/shared';
 import { deferred, waitFor } from '@emdash/shared/testing';
 import { defineContract } from '@emdash/wire/rpc';
 import { cell, expose, type Cell } from '@emdash/wire/state';
@@ -502,6 +502,7 @@ describe('FilesStore', () => {
     await expect(store.createDirectory('/repo/src/lib')).resolves.toEqual(ok(undefined));
     await expect(store.rename('/repo/README.md', 'README2.md')).resolves.toEqual(ok(undefined));
     await expect(store.move('/repo/README.md', '/repo/src')).resolves.toEqual(ok(undefined));
+    await expect(store.copy('/repo/README.md', '/repo/src')).resolves.toEqual(ok(undefined));
     await expect(store.deleteEntry('/repo/src/index.ts', true)).resolves.toEqual(ok(undefined));
 
     const uri = (path: string) => encodeResourceUri(hostFileRefFromNativePath(path));
@@ -513,6 +514,10 @@ describe('FilesStore', () => {
       to: uri('/repo/README2.md'),
     });
     expect(named('move')[0]?.input).toEqual({
+      from: uri('/repo/README.md'),
+      to: uri('/repo/src/README.md'),
+    });
+    expect(named('copy')[0]?.input).toEqual({
       from: uri('/repo/README.md'),
       to: uri('/repo/src/README.md'),
     });
@@ -549,21 +554,6 @@ describe('FilesStore', () => {
         name: 'copy',
         input: { from: uri(String.raw`/a\plain.ts`), to: uri(String.raw`/b\plain.ts`) },
       },
-    ]);
-  });
-
-  it('keeps normal nested mutation joins unchanged', async () => {
-    const { store, fsCalls } = setup();
-    const uri = (path: string) => encodeResourceUri(hostFileRefFromNativePath(path));
-
-    await expect(store.rename('/repo/README.md', 'README2.md')).resolves.toEqual(ok(undefined));
-    await expect(store.move('/repo/README.md', '/repo/src')).resolves.toEqual(ok(undefined));
-    await expect(store.copy('/repo/README.md', '/repo/src')).resolves.toEqual(ok(undefined));
-
-    expect(fsCalls.map(({ name, input }) => ({ name, input }))).toEqual([
-      { name: 'rename', input: { from: uri('/repo/README.md'), to: uri('/repo/README2.md') } },
-      { name: 'move', input: { from: uri('/repo/README.md'), to: uri('/repo/src/README.md') } },
-      { name: 'copy', input: { from: uri('/repo/README.md'), to: uri('/repo/src/README.md') } },
     ]);
   });
 
@@ -621,10 +611,12 @@ describe('FilesStore', () => {
 
     expect(store.observation.kind).toBe('stale');
     expect(store.rootNodes.map((node) => node.path)).toEqual(['/repo/src', '/repo/README.md']);
-    await expect(store.createFile('/repo/offline.ts')).resolves.toMatchObject({
-      success: false,
-      error: { type: 'unavailable' },
+    const unavailable = err({
+      type: 'unavailable',
+      message: 'Live actions are unavailable for this Project.',
     });
+    await expect(store.createFile('/repo/offline.ts')).resolves.toEqual(unavailable);
+    await expect(store.revealFile('/repo/src/index.ts')).resolves.toEqual(unavailable);
     expect(fsCalls).toEqual([]);
 
     runInAction(() => state.set({ kind: 'ready', hostGeneration: 2 }));

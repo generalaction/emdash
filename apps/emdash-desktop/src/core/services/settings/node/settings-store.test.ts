@@ -5,11 +5,7 @@ import {
   appSettingsContributions,
   getDefaultForKey,
 } from '@core/manifests/node/settings-contributions';
-import {
-  AppSettingsKeys,
-  type AppSettings,
-  type AppSettingsKey,
-} from '@core/manifests/shared/settings-contributions';
+import type { AppSettings, AppSettingsKey } from '@core/manifests/shared/settings-contributions';
 import {
   defineSettingsContribution,
   type SettingsContributionMap,
@@ -123,7 +119,7 @@ describe('SettingsStore contributions', () => {
     expect(await restarted.get('interface')).toEqual(value);
   });
 
-  for (const key of AppSettingsKeys) {
+  for (const key of Object.keys(appSettingsContributions) as AppSettingsKey[]) {
     it(`round-trips the ${key} contribution defaults`, async () => {
       rows.clear();
       await roundTripDefault(key);
@@ -155,19 +151,19 @@ describe('SettingsStore contributions', () => {
 
   it('treats a single value field as a setting delta, not a storage envelope', async () => {
     const valueContribution = defineSettingsContribution({
-      key: 'browserPreview',
+      key: 'interface',
       schema: z.object({ value: z.string() }),
       defaults: { value: 'default' },
     });
     const contributions = {
       ...appSettingsContributions,
-      browserPreview: valueContribution,
+      interface: valueContribution,
     } as unknown as SettingsContributionMap<AppSettings>;
-    rows.set('browserPreview', JSON.stringify({ value: 'custom' }));
+    rows.set('interface', JSON.stringify({ value: 'custom' }));
 
     const settings = new SettingsStore(db, contributions);
 
-    await expect(settings.get('browserPreview')).resolves.toEqual({ value: 'custom' });
+    await expect(settings.get('interface')).resolves.toEqual({ value: 'custom' });
   });
 
   it('reports scalar overrides without returning the scalar as an overrides object', async () => {

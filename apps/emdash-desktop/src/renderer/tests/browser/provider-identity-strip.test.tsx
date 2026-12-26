@@ -253,7 +253,7 @@ describe('ProviderIdentityStrip', () => {
     });
 
     expect(strip().textContent).toContain('work-bot');
-    expect(strip().textContent).not.toContain('(default)');
+    expect(strip().textContent).not.toMatch(/default/i);
   });
 
   it('fails closed inline on an unresolvable pin with change-account as the fix', async () => {

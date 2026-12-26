@@ -16,7 +16,6 @@ export const updateAppStoreContributions: readonly AppScopedStoreContribution[] 
   }),
 ];
 
-/** Returns the app-scoped UpdateStore. */
 export function getUpdateStore(): UpdateStore {
   return getAppStores().get(updateStoreToken);
 }

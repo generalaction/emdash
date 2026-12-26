@@ -1,25 +1,18 @@
 import { Loader2 } from 'lucide-react';
 import type { HostDependencyInstallation } from '@core/features/agents/api/browser/use-agent-installation-statuses';
-import type { InstallMethod, InstallOption } from '@core/primitives/agents/api';
+import type { InstallOption } from '@core/primitives/agents/api';
 import {
   CommandActionButton,
   CommandRow,
 } from '@core/primitives/agents/browser/install-command-row';
 import { SudoRetryPanel } from '@core/primitives/agents/browser/SudoRetryPanel';
-import { cn } from '@core/primitives/styling/browser/cn';
 
 export type InstallDependencyCardProps = {
   vm: HostDependencyInstallation;
   /** The filtered install options to display. Parent passes the relevant method(s). */
   installOptions: InstallOption[];
-  /** Whether an install is currently in progress (any method). */
-  isInstalling?: boolean;
-  /** The install method currently being installed, if any. */
-  installingMethod?: InstallMethod;
-  dependencyName?: string;
+  dependencyName: string;
   compact?: boolean;
-  /** Additional class name for the container. */
-  className?: string;
 };
 
 /**
@@ -29,18 +22,15 @@ export type InstallDependencyCardProps = {
 export function InstallDependencyCard({
   vm,
   installOptions,
-  isInstalling = false,
-  installingMethod,
   dependencyName,
   compact = false,
-  className,
 }: InstallDependencyCardProps) {
-  const { install } = vm;
+  const { install, isInstalling, installingMethod } = vm;
 
   if (installOptions.length === 0) return null;
 
   return (
-    <div className={cn('space-y-2 rounded-lg border p-3', className)}>
+    <div className="space-y-2 rounded-lg border p-3">
       <div className="text-sm text-foreground-muted">Install</div>
       {installOptions.map((opt) => {
         const isInstallingThis =
@@ -66,7 +56,7 @@ export function InstallDependencyCard({
             {failure ? (
               <SudoRetryPanel
                 error={failure.error}
-                dependencyName={dependencyName ?? vm.data?.id ?? 'this dependency'}
+                dependencyName={dependencyName}
                 isRetrying={isInstallingThis}
                 onRetry={() => void install(opt.method, true)}
                 onDismiss={vm.dismissInstallFailure}

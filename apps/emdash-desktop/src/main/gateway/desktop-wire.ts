@@ -20,7 +20,7 @@ const controllersPromise = new Promise<Record<string, Controller>>((resolve) => 
  * `registerDesktopWireControllers` provides the bundle.
  */
 export function installDesktopWire(): void {
-  if (installed || typeof ipcMain?.handle !== 'function') return;
+  if (installed) return;
   installed = true;
 
   // Validation happens inside each routed controller: `createController`
@@ -99,12 +99,11 @@ function deferredLiveSource(topic: string): LiveSource {
  * error codes.
  */
 function deferredLiveLease(topic: string): PendingLease<LiveSource> {
-  let inner: PendingLease<LiveSource> | null | undefined;
   const acquired = controllersPromise.then((controllers) => {
     const routed = route(topic, controllers);
-    inner = routed.controller.acquireLive(routed.path);
-    if (!inner) throw new WireError('UNKNOWN_TOPIC', `Unknown live topic '${topic}'`);
-    return inner;
+    const lease = routed.controller.acquireLive(routed.path);
+    if (!lease) throw new WireError('UNKNOWN_TOPIC', `Unknown live topic '${topic}'`);
+    return lease;
   });
   acquired.catch(() => {});
   return {

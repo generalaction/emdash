@@ -4,12 +4,7 @@
 
 import type { Meta, StoryObj } from 'storybook-solidjs-vite';
 import type { ChatPlanEntry } from '@/model';
-import {
-  ChatHost,
-  ChatHostExpanded,
-  ScriptedChat,
-  type ScriptStep,
-} from '@/stories/_harness/chat-host';
+import { ChatHost, ScriptedChat, type ScriptStep } from '@/stories/_harness/chat-host';
 import { PlanStateMatrix } from '@/stories/_harness/state-matrix';
 import { applyTurnEvent } from '@/stories/_harness/turn-reducer';
 
@@ -33,7 +28,7 @@ const ENTRIES_IN_PROGRESS: ChatPlanEntry[] = [
   { content: 'Run typecheck, lint, and tests', status: 'pending', priority: 'high' },
 ];
 
-/** Collapsed plan — header only with progress badge. */
+/** Collapsed plan — header with progress count above a capped preview of the task list. */
 export const Collapsed: Story = {
   render: () => (
     <ChatHost items={[{ kind: 'plan', id: 'plan-1', entries: ENTRIES_IN_PROGRESS }]} height={80} />
@@ -43,7 +38,7 @@ export const Collapsed: Story = {
 /** Expanded plan — full task list with mixed statuses. */
 export const Expanded: Story = {
   render: () => (
-    <ChatHostExpanded
+    <ChatHost
       expandId="plan-1"
       items={[{ kind: 'plan', id: 'plan-1', entries: ENTRIES_IN_PROGRESS }]}
       height={280}
@@ -126,7 +121,7 @@ function planUpdateStep(
 /** All tasks completed. */
 export const AllDone: Story = {
   render: () => (
-    <ChatHostExpanded
+    <ChatHost
       expandId="plan-2"
       items={[{ kind: 'plan', id: 'plan-2', entries: ENTRIES_DONE }]}
       height={280}

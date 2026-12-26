@@ -1,6 +1,5 @@
 import { makeObservable, observable, runInAction } from 'mobx';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { browserDiagnosticsStore } from '@core/features/browser/api/browser/browser-diagnostics-store';
 import { browserSessionStore } from '@core/features/browser/api/browser/browser-session-store';
 import type { BrowserEvent } from '@core/primitives/browser/api';
 
@@ -26,7 +25,7 @@ vi.mock('@core/features/projects/api/browser/stores/project-selectors', async (i
 }));
 
 vi.mock('@core/features/machines/contributions/app-stores', () => ({
-  getMachinesStore: () => ({ healthFor: vi.fn(() => ({ status: 'ok' })) }),
+  getMachinesStore: () => ({}),
 }));
 
 vi.mock('@core/primitives/telemetry/browser/telemetry-scope', () => ({
@@ -98,22 +97,19 @@ function browserResource(tab: ResolvedTab | undefined): BrowserTabResource | und
 class FakeTerminalManagerStore {
   terminals = observable.map<string, TerminalStore>();
   sessions = observable.map();
-  isLoaded: boolean;
+  isLoaded = true;
   dispose = vi.fn();
 
-  constructor({ terminalIds, isLoaded }: { terminalIds: string[]; isLoaded: boolean }) {
-    this.isLoaded = isLoaded;
-    for (const id of terminalIds) {
-      this.terminals.set(id, {
-        data: {
-          id,
-          projectId: 'project-1',
-          taskId: 'task-1',
-          shellId: 'system',
-          name: 'Terminal 1',
-        },
-      } as TerminalStore);
-    }
+  constructor() {
+    this.terminals.set('terminal-1', {
+      data: {
+        id: 'terminal-1',
+        projectId: 'project-1',
+        taskId: 'task-1',
+        shellId: 'system',
+        name: 'Terminal 1',
+      },
+    } as TerminalStore);
     makeObservable(this, {
       terminals: observable,
       sessions: observable,
@@ -124,13 +120,11 @@ class FakeTerminalManagerStore {
 
 function terminalRegistryEntries(): {
   set(taskId: string, manager: TerminalManagerStore): void;
-  delete(taskId: string): boolean;
 } {
   return (
     terminalRegistry as unknown as {
       entries: {
         set(taskId: string, manager: TerminalManagerStore): void;
-        delete(taskId: string): boolean;
       };
     }
   ).entries;
@@ -139,13 +133,17 @@ function terminalRegistryEntries(): {
 describe('PaneStore browser tabs', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    browserDiagnosticsStore.clear();
     browserSessionStore.clear();
   });
 
-  afterEach(() => {
-    terminalRegistry.release('task-1');
-    terminalRegistryEntries().delete('task-1');
+  it('replaces the preview tab when a standalone pane opens another preview', () => {
+    const manager = createTabManager();
+    manager.open('browser', {});
+    manager.open('browser', {}, { preview: true });
+    manager.open('browser', {}, { preview: true });
+
+    expect(manager.resolvedTabs.map((tab) => tab.isPreview)).toEqual([false, true]);
+    manager.dispose();
   });
 
   it('opens browser tabs backed by the default browser profile session', () => {
@@ -191,17 +189,10 @@ describe('PaneStore browser tabs', () => {
     manager.open('browser', {});
     const tab = manager.resolvedTabs[0];
     const browserId = browserResource(tab)?.browserId ?? '';
-    browserDiagnosticsStore.append({
-      browserId,
-      level: 'error',
-      source: 'console',
-      message: 'failure',
-    });
 
     manager.closeTab(tab?.tabId ?? '');
 
     expect(browserSessionStore.getSession(browserId)).toBeUndefined();
-    expect(browserDiagnosticsStore.entriesForBrowser(browserId)).toEqual([]);
     expect(manager.resolvedTabs).toEqual([]);
   });
 
@@ -271,16 +262,12 @@ describe('PaneStore terminal tabs', () => {
     vi.clearAllMocks();
     terminalRegistryEntries().set(
       'task-1',
-      new FakeTerminalManagerStore({
-        terminalIds: ['terminal-1'],
-        isLoaded: true,
-      }) as unknown as TerminalManagerStore
+      new FakeTerminalManagerStore() as unknown as TerminalManagerStore
     );
   });
 
   afterEach(() => {
     terminalRegistry.release('task-1');
-    terminalRegistryEntries().delete('task-1');
   });
 
   it('opens and snapshots an existing terminal as a task tab', () => {

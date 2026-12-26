@@ -59,9 +59,6 @@ import { watchReturnedPrompts } from './returned-prompts-handback';
 
 export interface AgentAffordances {
   isWorking: boolean;
-  isBusy: boolean;
-  isResuming: boolean;
-  hasPendingPermission: boolean;
   canSubmit: boolean;
   canCancel: boolean;
 }
@@ -206,7 +203,6 @@ export class AcpChatStore {
       queuedPromptEdit: observable.ref,
       queuedPromptEditFailed: observable,
       savingQueuedPromptEdit: observable,
-      usage: computed,
       affordances: computed,
       isEmpty: computed,
       submitPrompt: action,
@@ -363,23 +359,11 @@ export class AcpChatStore {
     }));
   }
 
-  get usage(): {
-    contextUsed: number;
-    contextSize: number;
-    cost?: { amount: number; currency: string } | null;
-  } | null {
-    return this.session?.usage.current() ?? null;
-  }
-
   get affordances(): AgentAffordances {
     const state = this.session?.sessionState.current();
     const liveActionsEnabled = this.liveActionsEnabled;
-    const isResuming = state?.lifecycle === 'starting' || state?.lifecycle === 'replaying';
     return {
       isWorking: state?.isGenerating ?? false,
-      isBusy: state?.isGenerating ?? false,
-      isResuming,
-      hasPendingPermission: (state?.pendingPermissions.length ?? 0) > 0,
       canSubmit:
         liveActionsEnabled &&
         this.loadError?.kind !== 'session_not_found' &&

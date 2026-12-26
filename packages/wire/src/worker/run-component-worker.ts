@@ -5,11 +5,6 @@ import type { ContractDefinitions } from '../api/define';
 import { serve } from '../api/serve';
 import { client } from '../rpc/client';
 import {
-  type ResolvedWireComponentRequirements,
-  type WireComponentDefinition,
-  type WireComponentRequirements,
-} from './component';
-import {
   isWireComponentBootstrapResponse,
   parentPortChannelTransport,
   RUNTIME_CHANNEL,
@@ -20,13 +15,18 @@ import {
   componentControllerSymbol,
   type InternalWireComponentInstance,
 } from './component/internal';
+import {
+  type ResolvedWireComponentRequirements,
+  type WireComponentDefinition,
+  type WireComponentRequirements,
+} from './component/types';
 import { WORKER_READY_SIGNAL, isWorkerSignal } from './protocol';
 import type { WorkerParentPort } from './types';
 
 const BOOTSTRAP_RETRY_MS = 50;
 
-// This module only runs in node (or Electron utility) processes, but its types
-// ride into browser programs through the worker barrel via defineWireComponent.
+// This module only runs in node processes, but its types ride into browser
+// programs through the worker barrel via defineWireComponent.
 // Declare the exact process surface used so no node ambient types are needed.
 declare const process: {
   exit(code: number): never;
@@ -35,17 +35,11 @@ declare const process: {
   on(event: 'disconnect', cb: () => void): void;
   off(event: 'message', cb: (message: unknown) => void): void;
   off(event: 'disconnect', cb: () => void): void;
-  parentPort?: {
-    postMessage(message: unknown): void;
-    on(event: 'message', cb: (event: { data: unknown }) => void): void;
-    off(event: 'message', cb: (event: { data: unknown }) => void): void;
-  };
 };
 
 export type RunWireComponentWorkerOptions = {
   port?: WorkerParentPort;
   logger?: Logger;
-  env?: Record<string, string | undefined>;
   exit?: (code: number) => void;
 };
 
@@ -188,23 +182,6 @@ function buildDependencies<
 
 function resolveParentPort(): WorkerParentPort {
   const currentProcess = process;
-
-  if (currentProcess.parentPort) {
-    const parentPort = currentProcess.parentPort;
-    return {
-      send(message) {
-        parentPort.postMessage(message);
-      },
-      onMessage(cb) {
-        const listener = (event: { data: unknown }): void => cb(event.data);
-        parentPort.on('message', listener);
-        return () => parentPort.off('message', listener);
-      },
-      onDisconnect() {
-        return () => {};
-      },
-    };
-  }
 
   if (typeof currentProcess.send !== 'function') {
     throw new Error('runWireComponentWorker requires an IPC channel to the parent process');

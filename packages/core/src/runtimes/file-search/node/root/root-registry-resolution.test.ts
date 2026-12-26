@@ -3,8 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createScope, type Scope } from '@emdash/shared/concurrency';
 import { afterEach, describe, expect, it } from 'vitest';
-import { RootWatchError } from '../path/index/errors';
-import { hostPath as absolute } from '../testing/paths';
+import { hostAbsolutePathFromNative } from '../native-paths';
 import type { RegisteredRoot, StoredFileSearchRoot } from './registered-root';
 import { NodeFileSearchRootResolver } from './root-identity';
 import { FileSearchRootRegistry, type RootCatalogStore } from './root-registry';
@@ -18,36 +17,36 @@ afterEach(async () => {
 describe('FileSearchRootRegistry.resolveRegisteredRoot', () => {
   it('maps idle and starting roots as unregistered, then resolves the ready root', async () => {
     const rootPath = await createRootDirectory();
-    const root = absolute(rootPath);
+    const root = hostAbsolutePathFromNative(rootPath);
     const { registry } = createRegistry();
 
-    expect(resolveRoot(registry, root)).toMatchObject({
+    expect(registry.resolveRegisteredRoot(root)).toMatchObject({
       success: false,
       error: { type: 'root-not-registered' },
     });
 
     const acquisition = registry.acquireRoot({ root });
-    expect(resolveRoot(registry, root)).toMatchObject({
+    expect(registry.resolveRegisteredRoot(root)).toMatchObject({
       success: false,
       error: { type: 'root-not-registered' },
     });
 
     await expect(acquisition).resolves.toMatchObject({ success: true });
-    expect(resolveRoot(registry, root)).toMatchObject({ success: true });
+    expect(registry.resolveRegisteredRoot(root)).toMatchObject({ success: true });
   });
 
   it('preserves start failures and maps stopping roots as unregistered', async () => {
     const rootPath = await createRootDirectory();
-    const root = absolute(rootPath);
+    const root = hostAbsolutePathFromNative(rootPath);
     const failure = Object.assign(new Error('root disappeared'), { code: 'ENOENT' });
     const failed = createRegistry({
       createRoot: (_record, _scope, _exclusions, _fingerprint) => {
-        throw new RootWatchError('watcher attach failed', failure);
+        throw failure;
       },
     }).registry;
 
     await expect(failed.acquireRoot({ root })).resolves.toMatchObject({ success: false });
-    expect(resolveRoot(failed, root)).toMatchObject({
+    expect(failed.resolveRegisteredRoot(root)).toMatchObject({
       success: false,
       error: { type: 'root-unavailable', reason: 'not-found' },
     });
@@ -56,7 +55,7 @@ describe('FileSearchRootRegistry.resolveRegisteredRoot', () => {
     const lease = await registry.acquireRoot({ root });
     if (!lease.success) throw new Error('Expected lease to acquire');
     const releasing = lease.data.release();
-    expect(resolveRoot(registry, root)).toMatchObject({
+    expect(registry.resolveRegisteredRoot(root)).toMatchObject({
       success: false,
       error: { type: 'root-not-registered' },
     });
@@ -65,7 +64,7 @@ describe('FileSearchRootRegistry.resolveRegisteredRoot', () => {
 
   it('keeps the catalog row when eviction fails and rejects access after disposal', async () => {
     const rootPath = await createRootDirectory();
-    const root = absolute(rootPath);
+    const root = hostAbsolutePathFromNative(rootPath);
     const catalog = new MemoryCatalog();
     const { registry } = createRegistry({ catalog });
     await registry.acquireRoot({ root });
@@ -74,7 +73,7 @@ describe('FileSearchRootRegistry.resolveRegisteredRoot', () => {
     // Maintenance release succeeds; only the durable deletion fails, so the row
     // survives as cold cache while the root is no longer actively registered.
     await expect(registry.evictRoot({ root })).resolves.toMatchObject({ success: false });
-    expect(resolveRoot(registry, root)).toMatchObject({
+    expect(registry.resolveRegisteredRoot(root)).toMatchObject({
       success: false,
       error: { type: 'root-not-registered' },
     });
@@ -88,7 +87,7 @@ describe('FileSearchRootRegistry.resolveRegisteredRoot', () => {
     expect(catalog.listRoots()).toEqual([]);
 
     await registry.dispose();
-    expect(() => resolveRoot(registry, root)).toThrow('disposed');
+    expect(() => registry.resolveRegisteredRoot(root)).toThrow('disposed');
   });
 });
 
@@ -154,10 +153,6 @@ function fakeRoot(
   exclusionsFingerprint = '[]'
 ): RegisteredRoot {
   return { record, scope, index: {} as RegisteredRoot['index'], exclusionsFingerprint };
-}
-
-function resolveRoot(registry: FileSearchRootRegistry, root: ReturnType<typeof absolute>) {
-  return registry.resolveRegisteredRoot(root);
 }
 
 async function createRootDirectory(): Promise<string> {

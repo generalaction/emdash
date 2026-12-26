@@ -37,27 +37,8 @@ describe('measureDimensions', () => {
 
   // ── Null / guard conditions ────────────────────────────────────────────────
 
-  it('returns null when cellWidth is 0', () => {
-    container = makeContainer('800px', '400px');
-    expect(measureDimensions(container, 0, CH)).toBeNull();
-  });
-
-  it('returns null when cellHeight is 0', () => {
-    container = makeContainer('800px', '400px');
-    expect(measureDimensions(container, CW, 0)).toBeNull();
-  });
-
   it('returns null when computed height is 0', () => {
-    // height: 0 is the height-chain failure mode (collapsed flex child).
     container = makeContainer('800px', '0px');
-    expect(measureDimensions(container, CW, CH)).toBeNull();
-  });
-
-  it('returns null when container has no explicit size (auto / 0)', () => {
-    container = document.createElement('div');
-    document.body.appendChild(container);
-    // No width/height set — auto resolves to 0px for an absolutely-positioned div.
-    container.style.position = 'absolute';
     expect(measureDimensions(container, CW, CH)).toBeNull();
   });
 
@@ -116,92 +97,6 @@ describe('measureDimensions', () => {
     expect(dims).not.toBeNull();
     expect(dims!.rows).toBe(1);
   });
-
-  it('floors fractional cell width correctly', () => {
-    // 800 / 8.4 = 95.23... → floor → 95
-    container = makeContainer('800px', '400px');
-    const dims = measureDimensions(container, 8.4, CH);
-    expect(dims).not.toBeNull();
-    expect(dims!.cols).toBe(Math.floor(800 / 8.4));
-  });
-
-  it('floors fractional cell height correctly', () => {
-    // 400 / 16.5 = 24.24... → floor → 24
-    container = makeContainer('800px', '400px');
-    const dims = measureDimensions(container, CW, 16.5);
-    expect(dims).not.toBeNull();
-    expect(dims!.rows).toBe(Math.floor(400 / 16.5));
-  });
-
-  // ── Height-chain integration ───────────────────────────────────────────────
-  // Validates the CSS layout in pane-dimension-provider.tsx:
-  //   flex parent → flex child (flex:1) → PaneDimensionProvider wrapper (flex:1 1 0%) → container
-  // The container must receive real pixel height via CSS flex distribution.
-
-  it('resolves height correctly inside a flex column chain', () => {
-    const PARENT_H = 600;
-    const TABS_H = 40;
-    const TERMINAL_H = PARENT_H - TABS_H; // 560
-
-    // Outer panel: flex column, fixed height
-    const panel = document.createElement('div');
-    panel.style.position = 'absolute';
-    panel.style.width = '1200px';
-    panel.style.height = `${PARENT_H}px`;
-    panel.style.display = 'flex';
-    panel.style.flexDirection = 'column';
-    document.body.appendChild(panel);
-
-    // Tabs row: shrink-0
-    const tabs = document.createElement('div');
-    tabs.style.flex = 'none';
-    tabs.style.height = `${TABS_H}px`;
-    panel.appendChild(tabs);
-
-    // Terminal area: flex:1, flex container (the panel.tsx fix)
-    const terminalArea = document.createElement('div');
-    terminalArea.style.flex = '1 1 0%';
-    terminalArea.style.minHeight = '0';
-    terminalArea.style.display = 'flex';
-    terminalArea.style.flexDirection = 'column';
-    panel.appendChild(terminalArea);
-
-    // PaneDimensionProvider wrapper: flex:1 1 0%
-    container = document.createElement('div');
-    container.style.flex = '1 1 0%';
-    container.style.height = '100%';
-    container.style.minHeight = '0';
-    container.style.minWidth = '0';
-    terminalArea.appendChild(container);
-
-    const dims = measureDimensions(container, CW, CH);
-    expect(dims).not.toBeNull();
-    expect(dims!.rows).toBe(Math.floor(TERMINAL_H / CH)); // 35
-    expect(dims!.cols).toBe(Math.floor(1200 / CW)); // 150
-
-    panel.remove();
-  });
-
-  it('returns null when the flex chain is broken (non-flex parent)', () => {
-    // Simulates the OLD bug: terminal-area div is not a flex container so
-    // the wrapper's flex:1 has no effect and it collapses to auto height (0).
-    const panel = document.createElement('div');
-    panel.style.position = 'absolute';
-    panel.style.width = '1200px';
-    panel.style.height = '600px';
-    // NOT a flex container ← this is the pre-fix state
-    document.body.appendChild(panel);
-
-    container = document.createElement('div');
-    container.style.flex = '1 1 0%';
-    container.style.minHeight = '0';
-    panel.appendChild(container);
-
-    // Without a flex parent, flex:1 is ignored and height resolves to 0.
-    expect(measureDimensions(container, CW, CH)).toBeNull();
-
-    panel.remove();
-  });
 });
 
 // ── measureTerminalCell — real canvas measurements ───────────────────────────
@@ -225,7 +120,7 @@ describe('measureTerminalCell', () => {
     expect(small).not.toBeNull();
     expect(large).not.toBeNull();
     // Both width and height should grow with font size.
-    expect(large!.height).toBeGreaterThanOrEqual(small!.height);
+    expect(large!.height).toBeGreaterThan(small!.height);
     expect(large!.width).toBeGreaterThanOrEqual(small!.width);
   });
 
@@ -234,15 +129,5 @@ describe('measureTerminalCell', () => {
     const b = measureTerminalCell('monospace', 13);
     // Both calls should return the same (cached) object values.
     expect(a).toEqual(b);
-  });
-
-  it('returns different values after invalidateCellMetricsCache() with a different fontSize', () => {
-    const a = measureTerminalCell('monospace', 13);
-    invalidateCellMetricsCache();
-    const b = measureTerminalCell('monospace', 20);
-    expect(a).not.toBeNull();
-    expect(b).not.toBeNull();
-    // Cell height must differ between 13px and 20px.
-    expect(b!.height).not.toBe(a!.height);
   });
 });

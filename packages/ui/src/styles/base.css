@@ -28,29 +28,8 @@
     color: var(--em-selection-foreground);
   }
 
-  ::-moz-selection {
-    background-color: color-mix(in srgb, var(--em-selection) 35%, transparent);
-    color: var(--em-selection-foreground);
-  }
-
   * {
     scrollbar-width: thin;
     scrollbar-color: var(--em-border) transparent;
-  }
-
-  *::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-  }
-
-  *::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  *::-webkit-scrollbar-thumb {
-    background-color: var(--em-border);
-    border-radius: 4px;
-    border: 2px solid transparent;
-    background-clip: content-box;
   }
 }

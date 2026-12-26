@@ -4,6 +4,7 @@ import fc from 'fast-check';
 import { act, createContext, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ModalHostContext, type ModalHostController } from '@core/primitives/modals/react';
 import type * as ModalStoreModule from '@core/primitives/modals/react/modal-store';
 import { ModalStore } from '@core/primitives/modals/react/modal-store';
 import { ModalRenderer } from './modal-renderer';
@@ -38,7 +39,15 @@ type PopupProps = { initialFocus: () => HTMLElement | boolean; onPointerDownCapt
 
 const h = vi.hoisted(() => ({
   store: null as unknown,
-  handles: new Map<string, { root: RootProps; popup: PopupProps; element: HTMLElement | null }>(),
+  handles: new Map<
+    string,
+    {
+      root: RootProps;
+      popup: PopupProps;
+      element: HTMLElement | null;
+      controller?: ModalHostController;
+    }
+  >(),
 }));
 
 const RootContext = createContext<RootProps | null>(null);
@@ -95,8 +104,14 @@ vi.mock('@core/manifests/browser/modal-catalog', async () => {
   function ProbeModal({ tag, autofocus }: { tag: string; autofocus: string | null }) {
     const rootProps = use(RootContext);
     const popup = use(PopupContext);
+    const controller = use(ModalHostContext)?.controller;
     if (rootProps && popup) {
-      h.handles.set(tag, { root: rootProps, popup: popup.props, element: popup.element() });
+      h.handles.set(tag, {
+        root: rootProps,
+        popup: popup.props,
+        element: popup.element(),
+        controller,
+      });
     }
     return createElement(
       'form',
@@ -319,6 +334,24 @@ describe('ModalRenderer', () => {
     },
     timeout
   );
+
+  it('ignores an outside press only while the modal holds its close guard', () => {
+    const store = h.store as ModalStore;
+    mount();
+    act(() => void store.open('plain', { tag: 'busy', autofocus: null }));
+    const setCloseGuard = (active: boolean) =>
+      act(() => h.handles.get('busy')?.controller?.setCloseGuard(active));
+    const pressOutside = () =>
+      act(() => h.handles.get('busy')?.root.onOpenChange(false, { reason: 'outside-press' }));
+
+    setCloseGuard(true);
+    pressOutside();
+    expect(store.topEntry?.closing).toBe(false);
+
+    setCloseGuard(false);
+    pressOutside();
+    expect(store.topEntry?.closing).toBe(true);
+  });
 
   // ── Law 2: initial focus ─────────────────────────────────────────────────────────────────
 

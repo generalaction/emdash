@@ -214,11 +214,6 @@ export async function createProvider(
     );
 
     const transport: ProjectProviderTransport = {
-      kind: project.type,
-      defaultWorkspaceType:
-        project.type === 'ssh'
-          ? { kind: 'ssh', connectionId: project.connectionId }
-          : { kind: 'local' },
       files: projectFiles,
       projectConfigPath: joinHostPath(project.path, '.emdash.json'),
       resolveProjectPath: (relativePath) => joinHostPath(project.path, relativePath),

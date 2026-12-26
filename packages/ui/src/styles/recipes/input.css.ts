@@ -1,5 +1,5 @@
 /**
- * inputVariants — Vanilla Extract recipe replacing the CVA inputVariants.
+ * inputVariants — Vanilla Extract recipe.
  * Used by Input, Textarea, and InputGroup control slots.
  *
  * Visual shell (border, background, focus ring, hover, invalid) is composed
@@ -50,9 +50,7 @@ export const inputVariants = recipe({
       true: {
         border: 0,
         backgroundColor: 'transparent',
-        boxShadow: 'none',
         selectors: {
-          '&:hover': { borderColor: 'inherit' },
           '&:focus-visible': { borderColor: 'inherit', boxShadow: 'none' },
           '&[aria-invalid="true"]': { borderColor: 'inherit', boxShadow: 'none' },
         },

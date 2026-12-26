@@ -5,7 +5,6 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 // renderer where `window` exists; declare it with the structural type wire needs.
 declare const window: WindowLike;
 
-// Expose protected methods that allow the renderer process to use
 contextBridge.exposeInMainWorld('electronAPI', {
   getPathForFile: (file: File) => {
     try {

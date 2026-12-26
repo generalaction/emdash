@@ -5,17 +5,8 @@ import type {
   Provenance,
   SelectedSource,
 } from '@core/primitives/agents/api';
-import { sourceKey } from '@core/primitives/agents/api';
-import {
-  buildSourceRows,
-  findInstallation,
-  refFromUsed,
-  toSelection,
-} from './installation-sources';
-
-// ---------------------------------------------------------------------------
-// Test fixture helpers
-// ---------------------------------------------------------------------------
+import { resolveActiveInstallation, sourceKey } from '@core/primitives/agents/api';
+import { buildSourceRows, refFromUsed, seedSource, toSelection } from './installation-sources';
 
 function makeInstall(opts: {
   realpath?: string;
@@ -49,11 +40,7 @@ const installOptions: InstallOption[] = [
   { method: 'homebrew', command: 'brew install mytool' },
 ];
 
-// ---------------------------------------------------------------------------
-// sourceKey
-// ---------------------------------------------------------------------------
-
-describe('sourceKey (installIdOf)', () => {
+describe('sourceKey', () => {
   it('returns auto for auto', () => expect(sourceKey({ kind: 'auto' })).toBe('auto'));
   it('returns method:<m> for method', () =>
     expect(sourceKey({ kind: 'method', method: 'npm' })).toBe('method:npm'));
@@ -66,11 +53,7 @@ describe('sourceKey (installIdOf)', () => {
     ));
 });
 
-// ---------------------------------------------------------------------------
-// findInstallation (uses resolveActiveInstallation)
-// ---------------------------------------------------------------------------
-
-describe('findInstallation', () => {
+describe('resolveActiveInstallation', () => {
   const npmInstall = makeInstall({
     realpath: '/usr/local/lib/node_modules/.bin/tool',
     isActive: true,
@@ -88,11 +71,11 @@ describe('findInstallation', () => {
   const installs = [npmInstall, pathOverride];
 
   it('finds by auto ref (isActive installation)', () => {
-    expect(findInstallation(installs, { kind: 'auto' })?.isActive).toBe(true);
+    expect(resolveActiveInstallation(installs, { kind: 'auto' })?.isActive).toBe(true);
   });
 
   it('returns undefined for a method ref, which names a way to install', () => {
-    expect(findInstallation(installs, { kind: 'method', method: 'npm' })).toBeUndefined();
+    expect(resolveActiveInstallation(installs, { kind: 'method', method: 'npm' })).toBeUndefined();
   });
 
   it('finds by pinned ref (realpath match)', () => {
@@ -100,41 +83,27 @@ describe('findInstallation', () => {
       kind: 'pinned',
       realpath: '/usr/local/lib/node_modules/.bin/tool',
     };
-    expect(findInstallation(installs, ref)?.realpath).toBe('/usr/local/lib/node_modules/.bin/tool');
+    expect(resolveActiveInstallation(installs, ref)?.realpath).toBe(
+      '/usr/local/lib/node_modules/.bin/tool'
+    );
   });
 
   it('finds path override by id', () => {
-    expect(findInstallation(installs, { kind: 'path', path: '/custom/tool' })?.id).toBe('path');
+    expect(resolveActiveInstallation(installs, { kind: 'path', path: '/custom/tool' })?.id).toBe(
+      'path'
+    );
   });
 
   it('returns undefined for missing cli ref', () => {
-    expect(findInstallation(installs, { kind: 'cli', command: 'tool' })).toBeUndefined();
+    expect(resolveActiveInstallation(installs, { kind: 'cli', command: 'tool' })).toBeUndefined();
   });
 });
-
-// ---------------------------------------------------------------------------
-// toSelection
-// ---------------------------------------------------------------------------
 
 describe('toSelection', () => {
   it('normalizes a pinned source to a path selection', () => {
     expect(toSelection({ kind: 'pinned', realpath: '/opt/homebrew/bin/tool' })).toEqual({
       kind: 'path',
       path: '/opt/homebrew/bin/tool',
-    });
-  });
-
-  it('builds path selection', () => {
-    expect(toSelection({ kind: 'path', path: '' }, { path: '/usr/bin/foo' })).toEqual({
-      kind: 'path',
-      path: '/usr/bin/foo',
-    });
-  });
-
-  it('builds cli selection', () => {
-    expect(toSelection({ kind: 'cli', command: '' }, { cli: 'foo' })).toEqual({
-      kind: 'cli',
-      command: 'foo',
     });
   });
 
@@ -146,10 +115,6 @@ describe('toSelection', () => {
     expect(toSelection({ kind: 'auto' })).toBeNull();
   });
 });
-
-// ---------------------------------------------------------------------------
-// buildSourceRows
-// ---------------------------------------------------------------------------
 
 describe('buildSourceRows', () => {
   it('shows the discovered default in Auto even while an override is active', () => {
@@ -205,19 +170,6 @@ describe('buildSourceRows', () => {
     expect(homebrewMethod).toHaveLength(1);
   });
 
-  it('auto row shows missing when no installation is active', () => {
-    const rows = buildSourceRows(installOptions, []);
-    const autoRow = rows.find((r) => r.ref.kind === 'auto');
-    expect(autoRow?.status).toBe('missing');
-  });
-
-  it('auto row shows available when an active installation exists', () => {
-    const activeInst = makeInstall({ realpath: '/usr/bin/tool', isActive: true });
-    const rows = buildSourceRows(installOptions, [activeInst]);
-    const autoRow = rows.find((r) => r.ref.kind === 'auto');
-    expect(autoRow?.status).toBe('available');
-  });
-
   it('auto row exposes the resolved active path as displayPath', () => {
     const activeInst = makeInstall({
       realpath: '/opt/homebrew/Cellar/tool/1.0.0/bin/tool',
@@ -263,61 +215,16 @@ describe('buildSourceRows', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// refFromUsed
-// ---------------------------------------------------------------------------
-
 describe('refFromUsed', () => {
   it('returns auto when used is undefined', () => {
     expect(refFromUsed(undefined)).toEqual({ kind: 'auto' });
-  });
-
-  it('returns auto for auto SelectedSource', () => {
-    expect(refFromUsed({ kind: 'auto' })).toEqual({ kind: 'auto' });
   });
 
   it('returns pinned ref for pinned SelectedSource', () => {
     const pinned: SelectedSource = { kind: 'pinned', realpath: '/opt/homebrew/bin/tool' };
     expect(refFromUsed(pinned)).toEqual(pinned);
   });
-
-  it('returns method ref for method SelectedSource', () => {
-    expect(refFromUsed({ kind: 'method', method: 'npm' })).toEqual({
-      kind: 'method',
-      method: 'npm',
-    });
-  });
-
-  it('returns path ref for path SelectedSource', () => {
-    const pathSrc: SelectedSource = { kind: 'path', path: '/usr/bin/foo' };
-    expect(refFromUsed(pathSrc)).toEqual(pathSrc);
-  });
-
-  it('returns cli ref for cli SelectedSource', () => {
-    const cliSrc: SelectedSource = { kind: 'cli', command: 'foo' };
-    expect(refFromUsed(cliSrc)).toEqual(cliSrc);
-  });
 });
-
-// ---------------------------------------------------------------------------
-// seedSource logic — tests use the same primitives to replicate the helper
-// behaviour without importing it directly from the React module.
-// ---------------------------------------------------------------------------
-
-/** Replicates InstallSection.seedSource logic for unit-testing purposes. */
-function seedSource(
-  used: SelectedSource | undefined,
-  status: string,
-  opts: InstallOption[]
-): SelectedSource {
-  const liveRef = refFromUsed(used);
-  if (liveRef.kind !== 'auto') return liveRef;
-  if (status !== 'available') {
-    const rec = opts.find((o) => o.recommended);
-    if (rec) return { kind: 'method', method: rec.method } as SelectedSource;
-  }
-  return { kind: 'auto' };
-}
 
 describe('seedSource (initial selectedSource seeding)', () => {
   const optsWithRecommended: InstallOption[] = [

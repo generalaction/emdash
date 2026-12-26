@@ -1,16 +1,11 @@
 import { formatAbsolute } from '@emdash/core/primitives/path/api';
-import type {
-  CloneRepositoryError,
-  FetchError,
-  PullError,
-  PushError,
-} from '@emdash/core/runtimes/git/api';
+import type { CloneRepositoryError } from '@emdash/core/runtimes/git/api';
 
 type GitErrorMessageOptions = { isSshProject?: boolean };
 type GitLikeError = { type: string; message?: string };
-type FetchLikeError = FetchError | GitLikeError;
-type PullLikeError = PullError | GitLikeError;
-type PushLikeError = PushError | GitLikeError;
+type FetchLikeError = GitLikeError;
+type PullLikeError = GitLikeError;
+type PushLikeError = GitLikeError;
 type CloneTargetExistsError = Extract<CloneRepositoryError, { type: 'target_exists' }>;
 type GitRemoteAccessError = {
   type: 'auth_required' | 'auth_failed' | 'network_error' | 'remote_not_found';
@@ -52,7 +47,7 @@ export function formatFetchErrorDetail(
 }
 
 export function formatPushErrorDetail(error: PushLikeError, opts?: GitErrorMessageOptions): string {
-  const message = 'message' in error ? (error.message ?? error.type) : error.type;
+  const message = error.message ?? error.type;
   if (isRemoteAccessError(error)) return formatRemoteAccessError(error, opts);
 
   switch (error.type) {

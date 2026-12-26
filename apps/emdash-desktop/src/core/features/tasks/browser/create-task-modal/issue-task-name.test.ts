@@ -53,18 +53,7 @@ describe('getIssueTaskName', () => {
     ).toBe('t-1070-fix-login-bug');
   });
 
-  it('returns null for Plain issues without a synthesized branch name', () => {
-    expect(
-      getIssueTaskName({
-        provider: 'plain',
-        url: '',
-        title: 'Fix login bug',
-        identifier: 'T-1070',
-      })
-    ).toBeNull();
-  });
-
-  it('returns null when Linear did not provide a branch name', () => {
+  it('returns null when the issue has no branch name', () => {
     expect(
       getIssueTaskName({
         provider: 'linear',

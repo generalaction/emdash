@@ -24,6 +24,23 @@ describe('createAsyncCache', () => {
     await cache.dispose();
   });
 
+  it('does not let an older load overwrite a newer set', async () => {
+    const gate = deferred<string>();
+    const cache = createAsyncCache<string, string>({
+      key: (key) => key,
+      load: () => gate.promise,
+    });
+
+    const pending = cache.get('a');
+    cache.set('a', 'new');
+    gate.resolve('old');
+
+    await expect(pending).resolves.toBe('old');
+    expect(cache.peek('a')).toBe('new');
+
+    await cache.dispose();
+  });
+
   describe('peek purity', () => {
     it('returns undefined past expiry without loading', async () => {
       const clock = createManualClock();

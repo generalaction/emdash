@@ -52,10 +52,7 @@ type LoginKey = {
 type StatusKey = { providerId: string; epoch: number; fingerprint: string };
 
 type LoginSession = {
-  providerId: string;
-  generation: string;
   pty: PtySession;
-  seenUrls: Set<string>;
 };
 
 type LoginLease = {
@@ -150,14 +147,6 @@ export class AgentAuthManager {
     this.publishedEnvs.delete(providerId);
     this.publishStatus(providerId, { kind: 'unknown' });
     this.pruneStatusEntries(providerId);
-  }
-
-  markUnauthenticated(providerId: string, message?: string): AgentAuthStatus {
-    const status: AgentAuthStatus = { kind: 'unauthenticated', message };
-    this.nextStatusGeneration(providerId);
-    this.statusCache.set(this.statusEntry(providerId, 'none').key, status);
-    this.publishStatus(providerId, status);
-    return status;
   }
 
   async refreshAuthStatus(
@@ -293,7 +282,7 @@ export class AgentAuthManager {
     scope.add(() => {
       if (this.ptys.get(providerId) === pty) this.ptys.dispose(providerId);
     });
-    return { providerId, generation, pty, seenUrls };
+    return { pty };
   }
 
   private async handleLoginExit(
@@ -303,7 +292,7 @@ export class AgentAuthManager {
     env: AgentEnv | undefined
   ): Promise<void> {
     if (!this.isCurrentLogin(providerId, generation)) return;
-    this.publishLoginExit(providerId, generation, info);
+    this.publishLoginExit(providerId, info);
     await this.releaseLogin(providerId, generation);
     if (this.scope.disposed) return;
     await this.getStatus(providerId, { refresh: true, env }).catch((error) => {
@@ -423,8 +412,7 @@ export class AgentAuthManager {
     });
   }
 
-  private publishLoginExit(providerId: string, generation: string, exit: PtyExitInfo): void {
-    if (!this.isCurrentLogin(providerId, generation)) return;
+  private publishLoginExit(providerId: string, exit: PtyExitInfo): void {
     this.publish(providerId, (current) => {
       if (!current.login) return current;
       return {
@@ -464,9 +452,8 @@ export class AgentAuthManager {
 
   private currentLogin(providerId: string): LoginSession | null {
     const active = this.loginLeases.get(providerId);
-    const session = active ? this.loginSource.peek(active.key) : undefined;
-    if (!session || !this.isCurrentLogin(providerId, session.generation)) return null;
-    return session;
+    if (!active) return null;
+    return this.loginSource.peek(active.key) ?? null;
   }
 
   private isCurrentLogin(providerId: string, generation: string): boolean {

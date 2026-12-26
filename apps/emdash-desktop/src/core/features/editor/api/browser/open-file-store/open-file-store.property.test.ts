@@ -23,18 +23,17 @@
 // disposed on close was not re-attached on re-open).
 import { encodeResourceUri } from '@emdash/core/primitives/path/api';
 import type { ContentUnavailableCode, FileContentModel } from '@emdash/core/runtimes/files/api';
-import { err, ok } from '@emdash/shared';
+import { ok } from '@emdash/shared';
 import { createManualClock, type ManualClock } from '@emdash/shared/testing';
-import { stableStringify } from '@emdash/shared/util';
 import { defineContract } from '@emdash/wire/rpc';
-import { cell, expose, snapshot, type Cell } from '@emdash/wire/state';
+import { expose } from '@emdash/wire/state';
 import { createTestWire } from '@emdash/wire/testing';
 import fc from 'fast-check';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { filesWireContract, type FilesContentKey } from '@core/features/files/api';
 import { hostFileRefFromNativePath, portablePath } from '@core/primitives/desktop-runtime/api';
 import { HEAD_REF } from '@core/primitives/git/api';
-import type { FacetDescriptor, FacetHandle, FacetHandleBinder } from './facet-handle';
+import type { FacetHandleBinder } from './facet-handle';
 import {
   BUFFER_AUTOSAVE_DEBOUNCE_MS,
   OPEN_FILE_LINGER_MS,
@@ -42,6 +41,12 @@ import {
   type OpenFileEntry,
   type OpenFileLease,
 } from './open-file-store';
+import {
+  createContentCells,
+  exposeWritableContent,
+  FakeFacetHandle,
+  textContent,
+} from './testing/fakes';
 
 const wireClient = vi.hoisted(() => ({ current: undefined as unknown }));
 const editorClient = vi.hoisted(() => ({ current: undefined as unknown }));
@@ -59,48 +64,6 @@ const DISK = { kind: 'disk' } as const;
 const GIT_HEAD = { kind: 'git', ref: HEAD_REF } as const;
 const FILE_PATH = '/repo/src/file.ts';
 
-class FakeFacetHandle implements FacetHandle {
-  private text: string;
-  private readonly listeners = new Set<() => void>();
-
-  constructor(descriptor: FacetDescriptor) {
-    this.text = descriptor.initialText;
-  }
-
-  getText(): string {
-    return this.text;
-  }
-
-  setReadOnly(): void {}
-
-  setText(text: string): void {
-    if (text === this.text) return;
-    this.text = text;
-    for (const listener of [...this.listeners]) listener();
-  }
-
-  onDidChange(listener: () => void): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
-  }
-
-  dispose(): void {
-    this.listeners.clear();
-  }
-}
-
-function textContent(content: string, etag: string): Extract<FileContentModel, { kind: 'text' }> {
-  return {
-    kind: 'text',
-    path: portablePath('file.ts'),
-    etag,
-    byteSize: content.length,
-    readonly: false,
-    content,
-    eol: 'lf',
-  };
-}
-
 type Harness = {
   store: OpenFileStore;
   clock: ManualClock;
@@ -116,17 +79,7 @@ const live: Harness[] = [];
 
 function setup(): Harness {
   const clock = createManualClock();
-  const cells = new Map<string, Cell<FileContentModel | undefined>>();
-  const cellFor = (key: FilesContentKey) => {
-    const id = stableStringify(key);
-    let existing = cells.get(id);
-    if (!existing) {
-      existing = cell<FileContentModel | undefined>(undefined);
-      existing.set(undefined, { status: 'loading', notify: false });
-      cells.set(id, existing);
-    }
-    return existing;
-  };
+  const cellFor = createContentCells();
   const provider = expose(
     filesWireContract.content,
     { content: (key) => cellFor(key) },
@@ -354,50 +307,9 @@ const uriOf = (path: FilePath) => encodeResourceUri(refOf(path));
 
 function setupBackups(): BackupReal {
   const clock = createManualClock();
-  const cells = new Map<string, Cell<FileContentModel | undefined>>();
-  const cellFor = (key: FilesContentKey) => {
-    const id = stableStringify(key);
-    let existing = cells.get(id);
-    if (!existing) {
-      existing = cell<FileContentModel | undefined>(undefined);
-      existing.set(undefined, { status: 'loading', notify: false });
-      cells.set(id, existing);
-    }
-    return existing;
-  };
-  let writes = 0;
-  const provider = expose(
-    filesWireContract.content,
-    { content: (key) => cellFor(key) },
-    {
-      lingerMs: 0,
-      mutations: {
-        write: async (context) => {
-          const contentCell = cellFor(context.key);
-          const current = snapshot(contentCell).value;
-          const etag = current?.kind === 'text' ? current.etag : '';
-          const precondition = context.input.precondition;
-          if (precondition.kind === 'etag' && precondition.etag !== etag) {
-            return err({
-              type: 'etag-mismatch' as const,
-              path: 'file.ts',
-              expected: precondition.etag,
-              actual: etag,
-            });
-          }
-          writes += 1;
-          const revision = contentCell.update(
-            () => textContent(context.input.content, `write-${writes}`),
-            { mutationIds: [context.mutationId] }
-          );
-          await context.observed('content', revision);
-          return ok(undefined);
-        },
-      },
-    }
-  );
+  const cellFor = createContentCells();
   const wire = createTestWire(defineContract({ content: filesWireContract.content }), {
-    content: provider,
+    content: exposeWritableContent(cellFor),
   });
   wireClient.current = wire.client;
   const backups = new Map<string, string>();

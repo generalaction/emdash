@@ -1,15 +1,19 @@
 import '@emdash/ui/style.css';
 import { Dialog, Toaster } from '@emdash/ui/react/primitives';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, render } from 'vitest-browser-react';
 import { page } from 'vitest/browser';
 import type { IntegrationProviderDescriptor } from '@core/features/integrations/api/contract';
 import { GitHubIntegrationAuth } from './github-integration-auth';
 
-const mocks = vi.hoisted(() => ({ importCliAccounts: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  getGithubClient: vi.fn(),
+  importCliAccounts: vi.fn(),
+}));
 
-vi.mock('@core/features/github/api/browser/use-github-auth', () => ({
-  useImportGitHubCliAccounts: () => ({ mutateAsync: mocks.importCliAccounts }),
+vi.mock('@core/features/github/api/browser/client', () => ({
+  getGithubClient: mocks.getGithubClient,
 }));
 vi.mock('@core/features/account/api/browser/useAccount', () => ({
   useAccountSession: () => ({ data: { isSignedIn: false, hasAccount: false } }),
@@ -28,6 +32,7 @@ afterEach(async () => {
 });
 
 async function renderAuth() {
+  mocks.getGithubClient.mockResolvedValue({ importCliAccounts: mocks.importCliAccounts });
   const onSuccess = vi.fn();
   const metadata = {
     id: 'github',
@@ -35,14 +40,14 @@ async function renderAuth() {
     auth: { methods: [{ kind: 'cli-import', cli: 'gh' }] },
   } as unknown as IntegrationProviderDescriptor;
   await render(
-    <>
+    <QueryClientProvider client={new QueryClient()}>
       <Dialog.Root open>
         <Dialog.Content>
           <GitHubIntegrationAuth metadata={metadata} onSuccess={onSuccess} onClose={vi.fn()} />
         </Dialog.Content>
       </Dialog.Root>
       <Toaster />
-    </>
+    </QueryClientProvider>
   );
 
   return { onSuccess, importButton: page.getByRole('button', { name: 'Import from GitHub CLI' }) };
@@ -73,4 +78,22 @@ it('warns when only some CLI accounts were imported', async () => {
     .toBeInTheDocument();
   await expect.element(page.getByText(warning)).toBeInTheDocument();
   expect(onSuccess).toHaveBeenCalledTimes(1);
+});
+
+it('disables the CLI import button while the real mutation is pending', async () => {
+  let resolveImport!: (value: { success: true; importedAccountIds: string[] }) => void;
+  mocks.importCliAccounts.mockReturnValue(
+    new Promise<{ success: true; importedAccountIds: string[] }>((resolve) => {
+      resolveImport = resolve;
+    })
+  );
+  await renderAuth();
+
+  await page.getByRole('button', { name: 'Import from GitHub CLI' }).click();
+  await expect
+    .element(page.getByRole('button', { name: 'Checking GitHub CLI accounts' }))
+    .toBeDisabled();
+
+  resolveImport({ success: true, importedAccountIds: ['github.com:42'] });
+  await expect.element(page.getByRole('button', { name: 'Import from GitHub CLI' })).toBeEnabled();
 });

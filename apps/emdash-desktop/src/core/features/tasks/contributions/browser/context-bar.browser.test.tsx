@@ -89,7 +89,7 @@ describe('ContextBar draft comments', () => {
   beforeEach(() => {
     mocks.hostDisabledReason = null;
     mocks.session.canAcceptUserInput.mockReturnValue(true);
-    drafts = new DraftCommentsStore('task-1');
+    drafts = new DraftCommentsStore();
     mocks.drafts = drafts;
     addDraft('first');
   });

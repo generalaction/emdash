@@ -72,7 +72,7 @@ export function parseCsv(rawContent: string): CsvParseResult {
     }
   }
 
-  if (sawQuote || cell.length > 0 || row.length > 0 || content.endsWith(',')) {
+  if (sawQuote || cell.length > 0 || row.length > 0) {
     pushRow();
   }
 

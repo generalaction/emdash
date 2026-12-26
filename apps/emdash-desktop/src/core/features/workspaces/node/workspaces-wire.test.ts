@@ -1,11 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { provisionWorkspaceErrorToWorkspaceError } from '@core/features/workspaces/node/wire-controller';
-
-vi.mock('@core/services/app-db/node/schema', () => ({
-  tasks: {},
-  workspaces: {},
-  conversations: {},
-}));
 
 describe('provisionWorkspaceErrorToWorkspaceError', () => {
   it('maps missing workspace errors to workspace runtime errors', () => {
@@ -15,7 +9,7 @@ describe('provisionWorkspaceErrorToWorkspaceError', () => {
     });
   });
 
-  it('preserves setup failure step context', () => {
+  it('keeps the setup failure message', () => {
     expect(
       provisionWorkspaceErrorToWorkspaceError({
         type: 'setup-failed',
@@ -25,9 +19,7 @@ describe('provisionWorkspaceErrorToWorkspaceError', () => {
       })
     ).toEqual({
       type: 'setup-failed',
-      stageId: 'git-clone',
       message: 'Destination already exists',
-      resolutions: ['clone-destination-exists'],
     });
   });
 

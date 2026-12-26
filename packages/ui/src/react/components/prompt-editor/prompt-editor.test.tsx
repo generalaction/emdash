@@ -126,23 +126,6 @@ describe('PromptEditor', () => {
     expect(editorRef.current?.getText()).toBe('Draft prompt');
   });
 
-  it('does not submit from the keyboard when the shortcut is disabled', async () => {
-    const editorRef = createRef<PromptEditorRef>();
-    const onSubmit = vi.fn();
-    const { getByTestId } = render(
-      <PromptEditor ref={editorRef} submitShortcut="none" onSubmit={onSubmit} />
-    );
-    await waitFor(() => expect(editorRef.current).not.toBeNull());
-    act(() => editorRef.current?.setText('Draft prompt'));
-
-    const editor = getByTestId('prompt-editor');
-    fireEvent.keyDown(editor, { key: 'Enter' });
-    const modKey = navigator.platform.includes('Mac') ? { metaKey: true } : { ctrlKey: true };
-    fireEvent.keyDown(editor, { key: 'Enter', ...modKey });
-
-    expect(onSubmit).not.toHaveBeenCalled();
-  });
-
   it('keeps async mention and command sources available', async () => {
     const editorRef = createRef<PromptEditorRef>();
     const searchMentions = vi.fn().mockResolvedValue([]);
@@ -177,5 +160,38 @@ describe('PromptEditor', () => {
     fireEvent(document, new Event('selectionchange'));
 
     await waitFor(() => expect(queryCommands).toHaveBeenCalledWith('help'));
+  });
+
+  it('shows a mention kind icon and inserts a chosen command by its name', async () => {
+    // jsdom has no layout; the popup scrolls its highlighted row into view.
+    Element.prototype.scrollIntoView ??= () => {};
+    const editorRef = createRef<PromptEditorRef>();
+    const { findByRole, getByTestId } = render(
+      <PromptEditor
+        ref={editorRef}
+        mentionProvider={{ search: async () => [{ id: 'i1', label: 'EMD-1', kind: 'issue' }] }}
+        queryCommands={async () => [{ id: 'c1', name: 'review', behavior: 'insert' }]}
+      />
+    );
+    await waitFor(() => expect(editorRef.current).not.toBeNull());
+    const editor = getByTestId('prompt-editor');
+    const openSuggestions = (text: string) => {
+      act(() => editorRef.current?.setText(text));
+      fireEvent.focus(editor);
+      const caret = document.createRange();
+      caret.selectNodeContents(editor.querySelector('p')!);
+      caret.collapse(false);
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(caret);
+      fireEvent(document, new Event('selectionchange'));
+    };
+
+    openSuggestions('@EMD');
+    const mention = await findByRole('option', { name: 'EMD-1' });
+    expect(mention.querySelector('.lucide-circle-dot')).not.toBeNull();
+
+    openSuggestions('/rev');
+    fireEvent.mouseDown(await findByRole('option', { name: '/review' }));
+    expect(editorRef.current?.getText()).toBe('/review ');
   });
 });

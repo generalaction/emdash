@@ -1,4 +1,3 @@
-import { parseAbsolute } from '@emdash/core/primitives/path/api';
 import type * as HostDependenciesModule from '@emdash/core/services/host-dependencies/node';
 import { ok } from '@emdash/shared';
 import { createScope } from '@emdash/shared/concurrency';
@@ -6,6 +5,7 @@ import { TimeoutError } from '@emdash/shared/scheduling';
 import { deferred } from '@emdash/shared/testing';
 import type * as WireWorkerModule from '@emdash/wire/worker';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { hostPathFromNative } from '@core/primitives/desktop-runtime/api/paths';
 import { startDesktopWorkers } from './desktop-workers';
 
 const mocks = vi.hoisted(() => ({
@@ -82,12 +82,21 @@ const REQUIRED_WORKERS = [
   'automations',
 ];
 
+async function startWorkersForTest() {
+  const scope = createScope();
+  onTestFinished(() => scope.dispose());
+  const workers = await startDesktopWorkers({
+    scope,
+    getFilesSettings: async () => ({ watcherExclude: [] }),
+  });
+  onTestFinished(() => workers.dispose());
+  return workers;
+}
+
 describe('required worker failures', () => {
   // Boot awaits runtimeReady() (the runtimes-ready step), so its rejection is the
   // recorded boot failure that opens Recovery with the worker's error.
   it.each(REQUIRED_WORKERS)('fails runtimeReady when %s alone fails to start', async (failing) => {
-    const scope = createScope();
-    onTestFinished(() => scope.dispose());
     const failure = new TimeoutError(30_000);
     mocks.ready.mockImplementation((name) =>
       name === failing ? Promise.reject(failure) : Promise.resolve({})
@@ -96,11 +105,7 @@ describe('required worker failures', () => {
     process.on('unhandledRejection', unhandled);
     onTestFinished(() => void process.off('unhandledRejection', unhandled));
 
-    const workers = await startDesktopWorkers({
-      scope,
-      getFilesSettings: async () => ({ watcherExclude: [] }),
-    });
-    onTestFinished(() => workers.dispose());
+    const workers = await startWorkersForTest();
     await new Promise((resolve) => setImmediate(resolve));
 
     expect(unhandled).not.toHaveBeenCalled();
@@ -110,19 +115,13 @@ describe('required worker failures', () => {
   it.each(['lsp', 'provider-usage'])(
     'starts without optional %s, logs its failure, and leaves nothing waiting on it',
     async (optional) => {
-      const scope = createScope();
-      onTestFinished(() => scope.dispose());
       const failure = new TimeoutError(30_000);
       mocks.logError.mockClear();
       mocks.ready.mockImplementation((name) =>
         name === optional ? Promise.reject(failure) : Promise.resolve({ refresh: vi.fn() })
       );
 
-      const workers = await startDesktopWorkers({
-        scope,
-        getFilesSettings: async () => ({ watcherExclude: [] }),
-      });
-      onTestFinished(() => workers.dispose());
+      const workers = await startWorkersForTest();
 
       await expect(workers.runtimeReady()).resolves.toBeUndefined();
       // Optional workers start on first use; that use fails with the cause and is logged.
@@ -141,8 +140,6 @@ describe('required worker failures', () => {
 
 describe('desktop runtime readiness', () => {
   it('fails boot-critical runtimes with a worker timeout and leaves nothing rejected unobserved', async () => {
-    const scope = createScope();
-    onTestFinished(() => scope.dispose());
     const timeout = new TimeoutError(30_000);
     mocks.ready.mockImplementation((name) =>
       name === 'conversations' ? Promise.reject(timeout) : Promise.resolve({})
@@ -151,11 +148,7 @@ describe('desktop runtime readiness', () => {
     process.on('unhandledRejection', unhandled);
     onTestFinished(() => void process.off('unhandledRejection', unhandled));
 
-    const workers = await startDesktopWorkers({
-      scope,
-      getFilesSettings: async () => ({ watcherExclude: [] }),
-    });
-    onTestFinished(() => workers.dispose());
+    const workers = await startWorkersForTest();
     // Unhandled rejections are reported after the microtask queue drains.
     await new Promise((resolve) => setImmediate(resolve));
 
@@ -170,8 +163,6 @@ describe('desktop runtime readiness', () => {
   it.each(['fails', 'stalls'] as const)(
     'keeps required runtimes available and recovers after LSP startup %s',
     async (mode) => {
-      const scope = createScope();
-      onTestFinished(() => scope.dispose());
       const failure = new Error('LSP worker failed to start');
       const pending = deferred<unknown>();
       const getSettings = vi.fn(async () => ({ success: true }));
@@ -180,17 +171,12 @@ describe('desktop runtime readiness', () => {
         if (name === 'lsp') return lspReady();
         return Promise.resolve({ get: getSettings });
       });
-      const workers = await startDesktopWorkers({
-        scope,
-        getFilesSettings: async () => ({ watcherExclude: [] }),
-      });
-      onTestFinished(() => workers.dispose());
+      const workers = await startWorkersForTest();
       await expect(workers.runtimeReady()).resolves.toBeUndefined();
       expect(lspReady).not.toHaveBeenCalled();
 
-      const root = parseAbsolute('/workspace', { profile: { style: 'posix' } });
-      if (!root.success) throw new Error(root.error.message);
-      const input = { workspaceRoot: root.data, path: root.data, serverId: 'typescript' };
+      const root = hostPathFromNative('/workspace');
+      const input = { workspaceRoot: root, path: root, serverId: 'typescript' };
       const discovery = workers.clients.lsp.resolveProjectRoot(input);
       const rejected = expect(discovery).rejects.toBe(failure);
       await expect(workers.runtimeReady()).resolves.toBeUndefined();
@@ -199,15 +185,15 @@ describe('desktop runtime readiness', () => {
       await rejected;
       expect(lspReady).toHaveBeenCalledOnce();
 
-      const resolveProjectRoot = vi.fn(async () => ok(root.data));
+      const resolveProjectRoot = vi.fn(async () => ok(root));
       lspReady.mockResolvedValue({ resolveProjectRoot });
       await expect(
         Promise.all([
           workers.clients.lsp.resolveProjectRoot(input),
           workers.clients.lsp.resolveProjectRoot(input),
         ])
-      ).resolves.toEqual([ok(root.data), ok(root.data)]);
-      await expect(workers.clients.lsp.resolveProjectRoot(input)).resolves.toEqual(ok(root.data));
+      ).resolves.toEqual([ok(root), ok(root)]);
+      await expect(workers.clients.lsp.resolveProjectRoot(input)).resolves.toEqual(ok(root));
       expect(lspReady).toHaveBeenCalledTimes(2);
       expect(resolveProjectRoot).toHaveBeenCalledTimes(3);
     }
@@ -216,8 +202,6 @@ describe('desktop runtime readiness', () => {
   it.each(['fails', 'stalls'] as const)(
     'keeps required runtimes available and recovers after provider usage %s',
     async (mode) => {
-      const scope = createScope();
-      onTestFinished(() => scope.dispose());
       const failure = new Error('Usage worker failed to start');
       const pending = deferred<unknown>();
       const getSettings = vi.fn(async () => ({ success: true }));
@@ -228,11 +212,7 @@ describe('desktop runtime readiness', () => {
         if (name === 'provider-usage') return usageReady();
         return Promise.resolve({ get: getSettings });
       });
-      const workers = await startDesktopWorkers({
-        scope,
-        getFilesSettings: async () => ({ watcherExclude: [] }),
-      });
-      onTestFinished(() => workers.dispose());
+      const workers = await startWorkersForTest();
       await expect(workers.runtimeReady()).resolves.toBeUndefined();
       await expect(workers.clients.hostSettings.get()).resolves.toMatchObject({ success: true });
       expect(usageReady).not.toHaveBeenCalled();

@@ -13,7 +13,7 @@ export const root = style({
 
 /**
  * Toolbar: sticky header region above the list.
- * Consumers drop ToggleGroups, SearchInputs, Selects, and FilterButtons here.
+ * Consumers drop ToggleGroups, SearchInputs, and Selects here.
  */
 export const toolbar = style({
   display: 'flex',
@@ -22,17 +22,6 @@ export const toolbar = style({
   gap: '0.5rem',
   borderBottom: `1px solid ${vars.border}`,
   paddingBottom: '0.5rem',
-});
-
-/**
- * FilterPills: row of active-filter pills below the toolbar controls.
- * Only rendered when children are present (parent handles the null guard).
- */
-export const filterPills = style({
-  display: 'flex',
-  flexWrap: 'wrap',
-  alignItems: 'center',
-  gap: '0.375rem',
 });
 
 /** Body: the flex-1 region that contains the VirtualList scroll container. */

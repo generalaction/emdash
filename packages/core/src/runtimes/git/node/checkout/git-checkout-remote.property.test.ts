@@ -16,7 +16,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import fc from 'fast-check';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { CheckoutIdentity } from '#runtimes/git/node/allocation/identity';
+import { checkoutIdentity } from '#runtimes/git/node/testing/paths';
 import { createBoundExec } from '#services/exec/api';
 import { GitCheckout } from './git-checkout';
 
@@ -48,16 +48,7 @@ beforeAll(async () => {
   await git('git', ['add', 'file.txt'], { cwd: work });
   await git('git', ['commit', '-m', 'init'], { cwd: work });
   await git('git', ['remote', 'add', 'origin', path.join(root, 'origin.git')], { cwd: work });
-  const gitDir = path.join(work, '.git');
-  const identity = {
-    repositoryId: gitDir,
-    objectStoreId: path.join(gitDir, 'objects'),
-    checkoutId: JSON.stringify([work, gitDir]),
-    checkoutRoot: work,
-    gitDir,
-    gitCommonDir: gitDir,
-    objectStoreDir: path.join(gitDir, 'objects'),
-  } as CheckoutIdentity;
+  const identity = checkoutIdentity(work);
   checkout = new GitCheckout({ identity, exec: createBoundExec({ file: 'git', cwd: work }) });
 });
 
@@ -144,17 +135,8 @@ describe('push and publish remotes', () => {
     await writeFile(path.join(repo, 'file.txt'), 'content\n');
     await run('add', 'file.txt');
     await run('commit', '-m', 'feature');
-    const gitDir = path.join(repo, '.git');
     const featureCheckout = new GitCheckout({
-      identity: {
-        repositoryId: gitDir,
-        objectStoreId: path.join(gitDir, 'objects'),
-        checkoutId: JSON.stringify([repo, gitDir]),
-        checkoutRoot: repo,
-        gitDir,
-        gitCommonDir: gitDir,
-        objectStoreDir: path.join(gitDir, 'objects'),
-      } as CheckoutIdentity,
+      identity: checkoutIdentity(repo),
       exec: createBoundExec({ file: 'git', cwd: repo }),
     });
 

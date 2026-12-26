@@ -13,7 +13,6 @@ export type UpdateStatus =
   | {
       type: 'update-download-available';
       version: string;
-      size: number;
       onDownload: () => Promise<void>;
     }
   | { type: 'update-downloading'; version: string; progress?: number }
@@ -39,7 +38,7 @@ const downloadingDescription = (version: string, app: string) =>
 export function UpdateCard({
   currentVersion,
   status,
-  appName = 'app',
+  appName,
   onCheckForUpdates,
   error,
 }: UpdateCardProps) {

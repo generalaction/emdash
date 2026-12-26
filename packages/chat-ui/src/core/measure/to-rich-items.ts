@@ -6,20 +6,14 @@
  * pretext and FontConfig — keeping it out of core/markdown/ preserves that
  * module as a pure, dependency-free document model.
  *
- * Mention icon geometry (mentionIconW, mentionIconGap) is now read from the
+ * Mention icon geometry (mentionIconW, mentionIconGap) is read from the
  * FontConfig passed in so there is no import-time coupling to the Prose renderer.
  */
 
 import type { RichInlineItem } from '@chenglou/pretext/rich-inline';
 import type { FontConfig } from '@core/config';
 import { mentionDisplayText } from '@core/markdown/document';
-import type {
-  InlineCode,
-  InlineMention,
-  InlineRun,
-  InlineText,
-  ProseVariant,
-} from '@core/markdown/document';
+import type { InlineRun, ProseVariant } from '@core/markdown/document';
 
 /**
  * Returns the heading font shorthand for heading variants, or null for non-headings.
@@ -64,16 +58,16 @@ export function runsToRichItems(
     // break:'never' constraint — mirroring the renderer's blanket heading class.
     if (headingFont !== null) {
       let text: string;
-      if (run.kind === 'code') text = (run as InlineCode).text;
-      else if (run.kind === 'mention') text = mentionDisplayText(run as InlineMention);
-      else text = (run as InlineText).text;
+      if (run.kind === 'code') text = run.text;
+      else if (run.kind === 'mention') text = mentionDisplayText(run);
+      else text = run.text;
       return text ? [{ text, font: headingFont }] : [];
     }
 
     if (run.kind === 'code') {
       return [
         {
-          text: (run as InlineCode).text,
+          text: run.text,
           font: fonts.inlineCode.font,
           break: 'never',
           extraWidth: fonts.inlineCodeExtraWidth,
@@ -81,12 +75,11 @@ export function runsToRichItems(
       ];
     }
     if (run.kind === 'mention') {
-      const mention = run as InlineMention;
       // Resolved mentions display the short name and include extra space for the
       // leading icon container. fonts.mentionIconW + fonts.mentionIconGap must equal
       // the px values used in Prose.tsx so rendering and measurement stay in sync.
-      const displayText = mentionDisplayText(mention);
-      const iconWidth = mention.mentionKind ? fonts.mentionIconW + fonts.mentionIconGap : 0;
+      const displayText = mentionDisplayText(run);
+      const iconWidth = run.mentionKind ? fonts.mentionIconW + fonts.mentionIconGap : 0;
       return [
         {
           text: displayText,
@@ -96,12 +89,11 @@ export function runsToRichItems(
         },
       ];
     }
-    const t = run as InlineText;
     let font = fonts.body.font;
-    if (t.bold && t.italic) font = fonts.boldItalic.font;
-    else if (t.bold) font = fonts.bold.font;
-    else if (t.italic) font = fonts.italic.font;
-    else if (t.href) font = fonts.link.font;
-    return [{ text: t.text, font }];
+    if (run.bold && run.italic) font = fonts.boldItalic.font;
+    else if (run.bold) font = fonts.bold.font;
+    else if (run.italic) font = fonts.italic.font;
+    else if (run.href) font = fonts.link.font;
+    return [{ text: run.text, font }];
   });
 }

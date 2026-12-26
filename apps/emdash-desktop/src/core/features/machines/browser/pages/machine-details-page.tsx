@@ -186,7 +186,7 @@ export const MachineDetailsPage = observer(function MachineDetailsPage({
   };
 
   const editConnectionSettings = () => {
-    void openMachineModal({ dismissControl: 'close', initialConfig: machine });
+    void openMachineModal({ initialConfig: machine });
   };
 
   const requestDelete = async () => {
@@ -305,7 +305,7 @@ export const MachineDetailsPage = observer(function MachineDetailsPage({
         {section === 'system' && (
           <>
             <SettingsCard>
-              <SeparatedList gap="1rem" direction="column">
+              <SeparatedList gap="1rem">
                 <MachineConnectionRow
                   machine={machine}
                   state={state}

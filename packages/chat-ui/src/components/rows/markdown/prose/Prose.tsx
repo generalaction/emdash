@@ -2,12 +2,10 @@ import { useCommands } from '@components/contexts/CommandsContext';
 import { useStreamAnimation } from '@components/contexts/StreamContext';
 import { useTheme } from '@components/contexts/ThemeContext';
 import { BlockFrame } from '@components/engine/block-frame';
-import {
-  MentionAtIcon,
-  MentionFileIcon,
-  MentionIssueIcon,
-  MentionSymbolIcon,
-} from '@components/primitives/icons';
+import { MentionAtIcon } from '@components/primitives/icons/MentionAtIcon';
+import { MentionFileIcon } from '@components/primitives/icons/MentionFileIcon';
+import { MentionIssueIcon } from '@components/primitives/icons/MentionIssueIcon';
+import { MentionSymbolIcon } from '@components/primitives/icons/MentionSymbolIcon';
 import type { BulletLayout, LineLayout, ProseLaidOut } from '@core/layout/layout-types';
 import { mentionDisplayText } from '@core/markdown/document';
 import type { InlineMention, InlineRun } from '@core/markdown/document';
@@ -658,8 +656,8 @@ export function Prose(props: ProseProps) {
           lineWords += wc;
         }
 
-        // Also reuse if the previous frame had a cached wordCount of 0 (e.g. from
-        // non-streaming) or had identical content with no streaming spans needed.
+        // Also reuse the previous line when neither frame needs streaming spans
+        // and the content is identical.
         if (
           prev !== undefined &&
           prev.fragWordOffsets === undefined &&

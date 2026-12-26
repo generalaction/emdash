@@ -9,7 +9,6 @@ export default defineConfig({
     vanillaExtractPlugin(),
     solid(),
     dts({
-      rollupTypes: true,
       tsconfigPath: './tsconfig.json',
     }),
   ],

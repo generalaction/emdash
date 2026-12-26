@@ -6,8 +6,6 @@ import {
   measureTerminalCell,
 } from '@core/features/terminals/api/browser/pty/pty-dimensions';
 
-// ── measureDimensions (node-safe, uses mock window/getComputedStyle) ──────────
-
 describe('measureDimensions', () => {
   it('returns null when cellWidth is 0', () => {
     const el = { style: {} } as unknown as HTMLElement;
@@ -51,8 +49,6 @@ describe('computeGridDimensions', () => {
   });
 });
 
-// ── measureTerminalCell — guard conditions (no real DOM in node env) ──────────
-
 describe('measureTerminalCell', () => {
   afterEach(() => {
     invalidateCellMetricsCache();
@@ -73,32 +69,13 @@ describe('measureTerminalCell', () => {
     expect(measureTerminalCell('monospace', 13)).toBeNull();
   });
 
-  it('returns positive width and height from a canvas stub', () => {
-    const mockCtx = {
-      font: '',
-      measureText: (text: string) => ({
-        width: text === 'W' ? 8 : 7,
-        actualBoundingBoxAscent: 10,
-        actualBoundingBoxDescent: 3,
-      }),
-    };
-    vi.stubGlobal('document', {
-      createElement: () => ({ getContext: () => mockCtx }),
-    });
-    vi.stubGlobal('window', { devicePixelRatio: 1 });
-    const result = measureTerminalCell('monospace', 13);
-    expect(result).not.toBeNull();
-    expect(result!.width).toBeGreaterThan(0);
-    expect(result!.height).toBeGreaterThan(0);
-  });
-
-  it('uses ceil(width) for cell width and ceil(ascent+descent) for cell height', () => {
+  it('uses ceil(width) for cell width and floor(ascent+descent) for cell height', () => {
     const mockCtx = {
       font: '',
       measureText: (text: string) => ({
         width: text === 'W' ? 7.6 : 6,
         actualBoundingBoxAscent: 10.2,
-        actualBoundingBoxDescent: 2.8,
+        actualBoundingBoxDescent: 3.1,
       }),
     };
     vi.stubGlobal('document', {
@@ -106,7 +83,7 @@ describe('measureTerminalCell', () => {
     });
     vi.stubGlobal('window', { devicePixelRatio: 1 });
     const result = measureTerminalCell('monospace', 13);
-    expect(result).toEqual({ width: 8, height: 13 }); // ceil(7.6)=8, ceil(10.2+2.8)=ceil(13)=13
+    expect(result).toEqual({ width: 8, height: 13 }); // ceil(7.6)=8, floor(10.2+3.1)=13
   });
 
   it('caches the result for the same (fontFamily, fontSize, dpr)', () => {
@@ -164,7 +141,7 @@ describe('measureTerminalCell', () => {
       createElement: () => ({ getContext: () => mockCtx }),
     });
     vi.stubGlobal('window', { devicePixelRatio: 1 });
-    // When ascent+descent = 0, falls back to fontSize (13), ceil(13) = 13.
+    // When ascent+descent = 0, falls back to fontSize (13).
     const result = measureTerminalCell('monospace', 13);
     expect(result!.height).toBe(13);
   });

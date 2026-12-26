@@ -95,10 +95,7 @@ export class HostSettingsRuntime {
   }
 
   update(input: UpdateHostSettingsInput): Promise<Result<HostSettingsState, HostSettingsError>> {
-    const run = this.writeQueue.then(
-      () => this.executeUpdate(input),
-      () => this.executeUpdate(input)
-    );
+    const run = this.writeQueue.then(() => this.executeUpdate(input));
     this.writeQueue = run.catch(() => undefined);
     return run;
   }

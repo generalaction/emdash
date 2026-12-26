@@ -299,7 +299,6 @@ const ActiveTaskTitlebar = observer(function ActiveTaskTitlebar({
                 }}
                 projectId={projectId}
                 repositoryUrl={getGitRepositoryStore(projectId)?.canonicalRepositoryUrl ?? ''}
-                projectPath={workspace.path}
                 excludeTaskId={taskId}
               />
             </Popover.Content>

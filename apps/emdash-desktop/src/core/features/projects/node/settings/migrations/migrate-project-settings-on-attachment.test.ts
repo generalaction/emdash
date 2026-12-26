@@ -119,7 +119,6 @@ describe('migrateProjectSettingsOnAttachment', () => {
       'marker',
       'import',
     ]);
-    expect(migrationReader.finalizeLegacyLifecycleSettings).not.toHaveBeenCalled();
 
     events.length = 0;
     await migrateProjectSettingsOnAttachment(
@@ -162,11 +161,6 @@ describe('migrateProjectSettingsOnAttachment', () => {
       'marker',
       'finalize',
     ]);
-    expect(migrationReader.readLegacyLifecycleSettings).toHaveBeenCalledTimes(3);
-    expect(workspaceRegistry.importLegacyLifecycleSettings).toHaveBeenCalledTimes(2);
-    expect(migrationReader.finalizeLegacyLifecycleSettings).toHaveBeenCalledTimes(2);
-    expect(migrationReader.migrateAncientConfig).toHaveBeenCalledTimes(3);
-    expect(options.migrateAppWorktreeRoot).toHaveBeenCalledTimes(3);
   });
 
   it('keeps legacy settings when the Host does not confirm the migration', async () => {

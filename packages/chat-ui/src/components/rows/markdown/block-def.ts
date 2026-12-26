@@ -4,8 +4,6 @@ import type { Block } from '@core/markdown/document';
 import type { Margin } from '@core/spacing';
 import type { JSX } from 'solid-js';
 
-export type { Margin };
-
 export type BlockDef<B extends Block, L extends BlockLeafLayout> = {
   kind: B['kind'];
   /**

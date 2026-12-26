@@ -7,5 +7,3 @@ export const sampleFailedErrorSchema = z.object({
 });
 
 export const resourceUsageErrorSchema = z.discriminatedUnion('type', [sampleFailedErrorSchema]);
-
-export type ResourceUsageError = z.infer<typeof resourceUsageErrorSchema>;

@@ -2,7 +2,7 @@ import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
 import type { BoundExec } from '#services/exec/api';
-import { defaultGitExecFactory, type GitExecFactory } from '#services/exec/node/git-exec';
+import { createNonInteractiveGitExec, type GitExecFactory } from '#services/exec/node/git-exec';
 
 /** How to recover from a worktree root that overlaps the repository. */
 const WORKTREE_ROOT_OVERLAP_GUIDANCE =
@@ -21,7 +21,6 @@ export type ValidateWorktreePathOptions = {
   repoPath: string;
   targetPath: string;
   mutation: WorktreePathMutation;
-  signal?: AbortSignal;
   createGitExec?: GitExecFactory;
   pathExists?: (path: string) => Promise<boolean>;
   canonicalPath?: (path: string) => Promise<string>;
@@ -30,16 +29,15 @@ export type ValidateWorktreePathOptions = {
 };
 
 /**
- * Preserves the applicable safety guarantees from the legacy lifecycle helper.
- *
- * The registry never recursively removes an unregistered stale path, so the old
- * pool-containment escape hatch is intentionally absent. Existing targets must be
- * Git worktrees owned by the requested repository; missing remove targets are safe no-ops.
+ * This check has no pool-containment exception: an existing target must be a Git
+ * worktree owned by the requested repository; missing remove targets are safe no-ops.
+ * The one removal of a directory git no longer knows is the registry-created leftover
+ * in delete-worktree.ts, removed only when `leftoverRemovalRefusal` finds no reason to refuse.
  */
 export async function validateWorktreePath(
   options: ValidateWorktreePathOptions
 ): Promise<Result<void, WorktreePathError>> {
-  const createGitExec = options.createGitExec ?? defaultGitExecFactory;
+  const createGitExec = options.createGitExec ?? createNonInteractiveGitExec;
   const exists = options.pathExists ?? defaultPathExists;
   const pathOps = options.pathImpl ?? path;
   const canonical =
@@ -79,8 +77,8 @@ export async function validateWorktreePath(
   }
 
   const [targetCommonDir, repositoryCommonDir] = await Promise.all([
-    gitCommonDir(createGitExec(targetPath), options.signal),
-    gitCommonDir(createGitExec(repoPath), options.signal),
+    gitCommonDir(createGitExec(targetPath)),
+    gitCommonDir(createGitExec(repoPath)),
   ]);
   if (!targetCommonDir) {
     return unsafe(options.targetPath, 'the existing target is not a Git worktree');
@@ -96,11 +94,9 @@ export async function validateWorktreePath(
   return canonicalTarget === canonicalRepository ? ok() : foreign(options.targetPath);
 }
 
-async function gitCommonDir(exec: BoundExec, signal?: AbortSignal): Promise<string | null> {
+async function gitCommonDir(exec: BoundExec): Promise<string | null> {
   try {
-    const result = await exec.exec(['rev-parse', '--path-format=absolute', '--git-common-dir'], {
-      signal,
-    });
+    const result = await exec.exec(['rev-parse', '--path-format=absolute', '--git-common-dir']);
     return result.stdout.trim() || null;
   } catch {
     return null;

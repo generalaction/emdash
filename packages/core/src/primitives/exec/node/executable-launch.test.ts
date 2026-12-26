@@ -41,6 +41,47 @@ describe('planExecutableLaunch', () => {
     });
   });
 
+  it('preserves an already quoted command for POSIX and Windows shell paths', () => {
+    const commandLine = '"echo hello"';
+
+    expect(
+      planShellLaunch({
+        platform: 'linux',
+        commandLine,
+        env: {},
+      })
+    ).toEqual({ kind: 'argv', executable: '/bin/sh', argv: ['-c', commandLine] });
+
+    expect(
+      planShellLaunch({
+        platform: 'win32',
+        commandLine,
+        env: { ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
+      })
+    ).toEqual({
+      kind: 'windows-command-line',
+      executable: 'C:\\Windows\\System32\\cmd.exe',
+      rawArguments: '/d /s /c ""echo hello""',
+    });
+
+    expect(
+      planShellLaunch({
+        platform: 'win32',
+        commandLine,
+        env: {},
+        shellProfile: {
+          executable: 'C:\\Program Files\\PowerShell\\pwsh.exe',
+          family: 'powershell',
+          commandArgs: ['-Command'],
+        },
+      })
+    ).toEqual({
+      kind: 'argv',
+      executable: 'C:\\Program Files\\PowerShell\\pwsh.exe',
+      argv: ['-Command', commandLine],
+    });
+  });
+
   it('resolves an npm-style cmd shim from a quoted mixed-case Path', () => {
     const provider = 'C:\\Program Files\\npm shims\\provider.CMD';
     const plan = planExecutableLaunch({

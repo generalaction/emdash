@@ -2,7 +2,7 @@
 
 Signatures are the design contract for the implementation in this folder.
 Names are deliberately boring: `cell`, `derived`, `query`, `family`,
-`observe`, `peek`, `batch`, `pokeChannel` — plus the wire
+`observe`, `peek`, `pokeChannel` — plus the wire
 bridges `expose` and `remote` documented in
 [04-wire-integration.md](./04-wire-integration.md).
 
@@ -104,7 +104,6 @@ function query<T>(options: {
   initial?: T;                            // makes the snapshot value T instead of T | undefined
   debounceMs?: number;                    // poke → refetch coalescing window (default 0)
   revalidateEveryMs?: number;             // periodic freshness while observed
-  lane?: Lane;                            // serialize fetch/settle against other work
   name?: string;
   onError?: (error: unknown) => void;
   scope?: Scope;                         // optional owner for dispose()
@@ -145,9 +144,8 @@ The two write channels ([01-concepts.md §8](./01-concepts.md#8-two-write-channe
   supersede the in-flight result. That result publishes with the mutation
   acknowledgements captured before the read started.
 - `settle()`: "truth changed; here is the result" — publish now, without IO.
-  Ordering rules: refreshes run on the query's `lane`; `settle` is a
-  synchronous write-through, and any fetch *started before* the settle is
-  discarded when it resolves, even if the settled value is equal to the
+  Ordering rules: `settle` is a synchronous write-through, and any fetch
+  *started before* the settle is discarded when it resolves, even if the settled value is equal to the
   current value. Freshness-only revision changes do not trigger this guard. A
   reducer-style `settle(prev => ...)` on a cold query (no `prev`) is dropped —
   there is nothing to patch, and the next observation fetches anyway.
@@ -237,18 +235,6 @@ snapshot(node)  // full Snapshot<T> — status, revision, mutationIds
 Use `peek` inside `derived` when a value should inform but not invalidate
 (rare; document each use). Equivalent of Solid's `untrack`.
 
-## `batch`
-
-```ts
-function batch<T>(fn: () => T, meta?: { mutationIds?: readonly string[] }): T;
-```
-
-Writes inside `fn` land in a single turn (they would anyway if synchronous —
-`batch` exists to make the grouping explicit across helper calls) and share
-`meta.mutationIds`, so one logical mutation touching several cells/settles is
-acknowledged as one unit. Not required for coalescing; required only for
-shared metadata.
-
 ## `pokeChannel`
 
 The bridge from external change detection into queries. Channels are cheap,
@@ -334,38 +320,20 @@ client optimistic apply, host write-through, tests.
 
 Replaces: the `ctx.produce` optimistic recipes of `mutations/group.ts`.
 
-## `pin` and `prefetch`
+## `pin`
 
-Demand helpers built on `observe` — the client-side answer to *when does
+A demand helper built on `observe` — the client-side answer to *when does
 state initialize* (see
 [01-concepts.md §6](./01-concepts.md#demand-is-a-policy-not-a-rendering-accident)).
 A pin is observation owned by a lifecycle scope: the fetch starts at the
 boundary (mount, navigation, intent), not at render.
 
 ```ts
-function pin(scope: Scope, nodes: readonly Readable<unknown>[]): PinSet;
-
-interface PinSet {
-  readonly status: 'loading' | 'stale' | 'live' | 'error';  // aggregate, weakest-wins
-  settled(): Promise<void>;          // resolves when all pins leave 'loading'
-}
-
-/** A pin on a detached, timer-disposed scope — for navigation-intent warming. */
-function prefetch(node: Readable<unknown>, opts: { ttlMs: number }): void;
+function pin(scope: Scope, nodes: readonly Readable<unknown>[]): void;
 ```
 
 Usage pattern (renderer): view-scope instantiation pins the models the view
-needs; scope disposal releases them (they linger, then GC). Pending state gets
-one owner — `pins.status` per boundary — instead of per-component spinners.
-The anti-spinner stack is four independent layers: persistent-store seeding
-(render `'stale'` immediately), pin-at-intent (fetch before render),
-linger (instant back-navigation), and boundary-level gating via
-`pins.settled()`.
-
-## `lane`
-
-Not a new abstraction — `query` accepts a `Lane` compatible with the existing
-keyed-lane machinery (`KeyedLanes`, `RepositoryFamilyLane`) so fetches and
-settles serialize against mutation commands hitting the same external
-resource (git's object-store lock, per-file mutation mutexes). The kernel
-only *awaits* lanes; it does not own them.
+needs; scope disposal releases them (they linger, then GC). The anti-spinner
+stack is three independent layers: persistent-store seeding (render `'stale'`
+immediately), pin-at-intent (fetch before render), and linger (instant
+back-navigation).

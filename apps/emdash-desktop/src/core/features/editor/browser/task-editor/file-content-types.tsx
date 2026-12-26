@@ -1,14 +1,10 @@
 /**
  * FILE_CONTENT_TYPES — single source of truth for file rendering capabilities.
  *
- * Each entry declares:
- *   editable  — true when the file has a Monaco source view (text/csv/markdown/html/svg)
- *   Preview   — present when the file has a rendered preview component
- *
- * The FileContent container derives showSource / showPreview / canToggle from these
- * two flags plus FileTabResource.viewMode. Load-time states (loading, errors,
- * orphaned) are not kinds: they come from the tab's OpenFileStore entry and render
- * as FileStatusPlaceholder above this map.
+ * The FileContent container derives showSource / showPreview / canToggle from each
+ * entry's `editable` and `Preview` plus FileTabResource.viewMode. Load-time states
+ * (loading, errors, orphaned) are not kinds: they come from the tab's OpenFileStore
+ * entry and render as FileStatusPlaceholder above this map.
  */
 
 import { Spinner } from '@emdash/ui/react/primitives';
@@ -29,24 +25,6 @@ export interface FileContentTypeDef {
   editable: boolean;
   /** Present when the file type has a rendered preview component. */
   Preview?: ComponentType<{ tab: FileTabResource }>;
-}
-
-// Stable wrapper components so React never sees a new reference on re-render.
-
-function CsvPreview({ tab }: { tab: FileTabResource }) {
-  return <CsvRenderer tab={tab} />;
-}
-
-function MarkdownPreview({ tab }: { tab: FileTabResource }) {
-  return <MarkdownEditorRenderer tab={tab} />;
-}
-
-function HtmlPreview({ tab }: { tab: FileTabResource }) {
-  return <HtmlRenderer tab={tab} />;
-}
-
-function SvgPreview({ tab }: { tab: FileTabResource }) {
-  return <SvgRenderer tab={tab} />;
 }
 
 /**
@@ -104,15 +82,12 @@ function BinaryPreview({ tab }: { tab: FileTabResource }) {
   return <BinaryRenderer file={tab} />;
 }
 
-export const FILE_CONTENT_TYPES: Record<
-  Exclude<ManagedFileKind, 'too-large'>,
-  FileContentTypeDef
-> = {
+export const FILE_CONTENT_TYPES: Record<ManagedFileKind, FileContentTypeDef> = {
   text: { editable: true },
-  csv: { editable: true, Preview: CsvPreview },
-  markdown: { editable: true, Preview: MarkdownPreview },
-  html: { editable: true, Preview: HtmlPreview },
-  svg: { editable: true, Preview: SvgPreview },
+  csv: { editable: true, Preview: CsvRenderer },
+  markdown: { editable: true, Preview: MarkdownEditorRenderer },
+  html: { editable: true, Preview: HtmlRenderer },
+  svg: { editable: true, Preview: SvgRenderer },
   image: { editable: false, Preview: ImagePreview },
   binary: { editable: false, Preview: BinaryPreview },
 };

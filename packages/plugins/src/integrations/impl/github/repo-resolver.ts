@@ -3,12 +3,10 @@ import { type RemoteRepository, resolveRemoteRepository } from '../../helpers/re
 import type { IntegrationError } from '../../types';
 import type { GitHubCredentials } from './types';
 
-export type GitHubRepository = RemoteRepository;
-
 export function resolveGitHubRepository(
   credentials: GitHubCredentials,
   repositoryUrl: string | undefined
-): Result<GitHubRepository, IntegrationError> {
+): Result<RemoteRepository, IntegrationError> {
   let apiHost: string;
   try {
     apiHost = new URL(credentials.apiBaseUrl).host;

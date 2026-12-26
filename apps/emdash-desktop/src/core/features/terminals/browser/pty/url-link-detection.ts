@@ -1,6 +1,11 @@
 import { normalizeTerminalHttpUrl } from '@emdash/core/services/preview-detection/api';
 import type { ILink } from '@xterm/xterm';
-import type { BufferLike, BufferLineLike } from './file-link-detection';
+import {
+  mapOffsetRangeToBufferRange,
+  type BufferLike,
+  type BufferLineLike,
+  type LogicalLine,
+} from './file-link-detection';
 import { columnMapForLine } from './terminal-cell-columns';
 
 const URL_PATTERN = /https?:\/\/[^\s"'<>`]+/gi;
@@ -21,11 +26,7 @@ type Row = {
   text: string;
 };
 
-type WrappedSpan = {
-  startBufferIndex: number;
-  lineTexts: string[];
-  columnForOffsetOnLine: Array<(offset: number) => number>;
-  text: string;
+type WrappedSpan = LogicalLine & {
   /** The scan stopped at the length cap while the soft-wrapped line continued. */
   truncatedStart: boolean;
   truncatedEnd: boolean;
@@ -118,35 +119,6 @@ function readRow(buffer: BufferLike, bufferIndex: number): Row | null {
   return line ? { line, text: line.translateToString(true) } : null;
 }
 
-function mapOffsetRangeToBufferRange(
-  span: WrappedSpan,
-  startOffset: number,
-  endOffset: number
-): ILink['range'] | null {
-  const start = mapOffsetToBufferPosition(span, startOffset);
-  const end = mapOffsetToBufferPosition(span, endOffset - 1);
-  if (!start || !end) return null;
-  return { start, end };
-}
-
 function rangeContainsBufferLine(range: ILink['range'], bufferLineNumber: number): boolean {
   return range.start.y <= bufferLineNumber && range.end.y >= bufferLineNumber;
-}
-
-function mapOffsetToBufferPosition(
-  span: WrappedSpan,
-  offset: number
-): ILink['range']['start'] | null {
-  let remaining = offset;
-  for (let lineIndex = 0; lineIndex < span.lineTexts.length; lineIndex += 1) {
-    const lineLength = span.lineTexts[lineIndex]?.length ?? 0;
-    if (remaining < lineLength) {
-      return {
-        x: span.columnForOffsetOnLine[lineIndex]?.(remaining) ?? remaining + 1,
-        y: span.startBufferIndex + lineIndex + 1,
-      };
-    }
-    remaining -= lineLength;
-  }
-  return null;
 }

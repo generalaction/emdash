@@ -47,12 +47,12 @@ if (!platform || !['mac', 'linux', 'win'].includes(platform)) {
   );
 }
 
-const channel = (values.channel ?? 'stable') as ReleaseChannel;
+const channel = values.channel as ReleaseChannel;
 if (!['stable', 'canary'].includes(channel)) {
   fail(`Unknown channel "${channel}"; must be "stable" or "canary"`);
 }
 
-const archInput = values.arch ?? 'both';
+const archInput = values.arch;
 if (!['x64', 'arm64', 'both'].includes(archInput)) {
   fail(`Unknown arch: ${archInput}`);
 }
@@ -130,7 +130,7 @@ cpSync('drizzle', join(deployDir, 'drizzle'), { recursive: true });
 
 const electronVersion = exec(`node -p "require('electron/package.json').version"`);
 
-const configName = basename(values.config ?? 'electron-builder.config.ts');
+const configName = basename(values.config);
 const baseConfig: Configuration =
   configName === 'electron-builder.config.ts'
     ? stableConfig

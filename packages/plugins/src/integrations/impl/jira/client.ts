@@ -1,5 +1,6 @@
 import { err, ok, type Result } from '@emdash/shared';
 import { Version3Client } from 'jira.js';
+import type { VerifiedConnection } from '../../capabilities/auth';
 import { parseCredentials } from '../../helpers/credentials';
 import { toIntegrationError } from '../../helpers/error';
 import type { IntegrationCredentials } from '../../host';
@@ -10,7 +11,6 @@ import {
   jiraConnectionInputSchema,
   type JiraCredentials,
   jiraCredentialsSchema,
-  type JiraVerifiedConnection,
 } from './types';
 
 export function readJiraCredentials(
@@ -41,7 +41,7 @@ export function createJiraClient(credentials: JiraCredentials): JiraClient {
 export async function verifyJiraCredentials(
   rawCredentials: IntegrationCredentials,
   methodId?: string
-): Promise<Result<JiraVerifiedConnection, IntegrationError>> {
+): Promise<Result<VerifiedConnection<JiraCredentials>, IntegrationError>> {
   const credentials = parseCredentials(
     jiraConnectionInputSchema,
     methodId === undefined ? rawCredentials : { ...rawCredentials, authMethod: methodId }

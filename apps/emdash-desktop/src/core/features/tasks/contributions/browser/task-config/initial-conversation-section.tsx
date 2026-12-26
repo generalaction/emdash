@@ -67,12 +67,12 @@ export type InitialConversationState = {
   setAutoApprove: (autoApprove: boolean) => void;
   issueContextEditorOpen: boolean;
   setIssueContextEditorOpen: (open: boolean) => void;
-  /** Selected model id, or null to use the agent CLI default. */
   settingsReady: boolean;
   settings: ProviderSettingsSnapshot;
   options: Record<string, string | boolean>;
   setOption: (id: string, value: string | boolean) => void;
   flushSettings: () => Promise<void>;
+  /** Selected model id, or null to use the agent CLI default. */
   model: string | null;
   setModel: (model: string | null) => void;
   connectionId?: string;
@@ -322,7 +322,6 @@ export function InitialConversationField({
   const { isDragOver, dropHandlers } = usePromptFileDrop({
     // Local paths would not exist on the remote host of an SSH project.
     disableLocalFiles: Boolean(state.connectionId),
-    workspaceId: state.projectId,
     onDropText: (text) =>
       state.setPrompt((current) => appendInitialConversationText(current, text)),
   });

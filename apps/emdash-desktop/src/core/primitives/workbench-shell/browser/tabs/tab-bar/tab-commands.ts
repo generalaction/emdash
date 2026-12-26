@@ -8,13 +8,7 @@ export interface TabCommand {
   id: string;
   label: string;
   icon?: React.ComponentType<{ className?: string }>;
-  /** Grouping key for separator placement. */
-  group?: 'close' | (string & {});
-  /**
-   * Shortcut hint from a contributed command or a raw chord getter.
-   */
-  shortcut?: { readonly commandId: string } | { readonly chord: () => string | undefined };
-  /** Hides the command when false (default: always visible). */
-  isAvailable?(): boolean;
+  /** Shows the shortcut bound to this contributed command. */
+  shortcut?: { readonly commandId: string };
   run(): void | Promise<void>;
 }

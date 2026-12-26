@@ -23,9 +23,10 @@
  *   pnpm run test:migrations
  */
 
+import fs from 'node:fs';
 import { openFixture } from '@tooling/utils/db';
 import { count } from 'drizzle-orm';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { projects, tasks } from '@core/services/app-db/node/schema';
 
 describe('baseline fixture integrity', () => {
@@ -60,10 +61,12 @@ describe('baseline fixture integrity', () => {
   });
 
   it('starts clean with the empty fixture', async () => {
+    const copyFileSync = vi.spyOn(fs, 'copyFileSync');
     fixture = await openFixture('empty');
 
     const [{ value: projectCount }] = await fixture.db.select({ value: count() }).from(projects);
 
     expect(projectCount).toBe(0);
+    expect(copyFileSync).not.toHaveBeenCalled();
   });
 });

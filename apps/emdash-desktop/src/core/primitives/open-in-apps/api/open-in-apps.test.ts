@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isValidOpenInAppId, OPEN_IN_APPS, type PlatformConfig } from './open-in-apps';
+import { OPEN_IN_APPS, type PlatformConfig } from './open-in-apps';
 
 describe('OPEN_IN_APPS', () => {
   it('tries the default Linux terminal before distro-specific fallbacks', () => {
@@ -12,16 +12,6 @@ describe('OPEN_IN_APPS', () => {
     ]);
   });
 
-  it('registers Kaku as an open-in terminal option', () => {
-    expect(isValidOpenInAppId('kaku')).toBe(true);
-    expect(OPEN_IN_APPS.kaku).toMatchObject({
-      id: 'kaku',
-      iconPath: 'kaku.png',
-      label: 'Kaku',
-      supportsRemote: true,
-    });
-  });
-
   it('configures Kaku launch commands for supported desktop platforms', () => {
     expect(OPEN_IN_APPS.kaku.platforms.darwin?.appNames).toContain('Kaku');
     expect(OPEN_IN_APPS.kaku.platforms.darwin?.openCommands).toContain(
@@ -31,16 +21,6 @@ describe('OPEN_IN_APPS', () => {
       'open -na "Kaku" --args start --cwd {{path}}'
     );
     expect(OPEN_IN_APPS.kaku.platforms.linux?.openCommands).toEqual(['kaku start --cwd {{path}}']);
-  });
-
-  it('registers Alacritty as an open-in terminal option', () => {
-    expect(isValidOpenInAppId('alacritty')).toBe(true);
-    expect(OPEN_IN_APPS.alacritty).toMatchObject({
-      id: 'alacritty',
-      iconPath: 'alacritty.svg',
-      label: 'Alacritty',
-      supportsRemote: true,
-    });
   });
 
   it('configures Alacritty launch commands for supported desktop platforms', () => {
@@ -56,14 +36,8 @@ describe('OPEN_IN_APPS', () => {
     );
   });
 
-  it('registers Hyper as an open-in terminal option', () => {
-    expect(isValidOpenInAppId('hyper')).toBe(true);
-    expect(OPEN_IN_APPS.hyper).toMatchObject({
-      id: 'hyper',
-      iconPath: 'hyper.svg',
-      label: 'Hyper',
-    });
-    expect(OPEN_IN_APPS.hyper.supportsRemote).toBeUndefined();
+  it.each(['hyper', 'athas'] as const)('does not offer %s for remote workspaces', (id) => {
+    expect(OPEN_IN_APPS[id].supportsRemote).toBeUndefined();
   });
 
   it('configures Hyper launch commands for supported desktop platforms', () => {
@@ -73,53 +47,6 @@ describe('OPEN_IN_APPS', () => {
     expect(OPEN_IN_APPS.hyper.platforms.darwin?.openCommands).toEqual(['open -na "Hyper"']);
     expect(OPEN_IN_APPS.hyper.platforms.win32?.openCommands).toEqual(['hyper']);
     expect(OPEN_IN_APPS.hyper.platforms.linux?.openCommands).toEqual(['hyper']);
-  });
-
-  it('registers Athas as an open-in editor option', () => {
-    expect(isValidOpenInAppId('athas')).toBe(true);
-    expect(OPEN_IN_APPS.athas).toMatchObject({
-      id: 'athas',
-      iconPath: 'athas.svg',
-      label: 'Athas',
-    });
-    expect(OPEN_IN_APPS.athas.supportsRemote).toBeUndefined();
-  });
-
-  it('configures Athas launch commands for supported desktop platforms', () => {
-    expect(OPEN_IN_APPS.athas.platforms.darwin?.bundleIds).toContain('com.code.athas');
-    expect(OPEN_IN_APPS.athas.platforms.darwin?.openCommands).toContain(
-      'command -v athas >/dev/null 2>&1 && athas {{path}}'
-    );
-    expect(OPEN_IN_APPS.athas.platforms.darwin?.openCommands).toContain(
-      'open -n -b com.code.athas --args {{path}}'
-    );
-    expect(OPEN_IN_APPS.athas.platforms.win32?.openCommands).toEqual(['athas "{{path_raw}}"']);
-    expect(OPEN_IN_APPS.athas.platforms.linux?.openCommands).toEqual(['athas {{path}}']);
-  });
-
-  it('registers Rider as an open-in JetBrains IDE option', () => {
-    expect(isValidOpenInAppId('rider')).toBe(true);
-    expect(OPEN_IN_APPS.rider).toMatchObject({
-      id: 'rider',
-      iconPath: 'rider.svg',
-      label: 'Rider',
-    });
-  });
-
-  it('configures Rider launch commands for supported desktop platforms', () => {
-    expect(OPEN_IN_APPS.rider.platforms.darwin?.appNames).toContain('JetBrains Rider');
-    expect(OPEN_IN_APPS.rider.platforms.darwin?.openCommands).toEqual([
-      'open -a "Rider" {{path}}',
-      'open -a "JetBrains Rider" {{path}}',
-    ]);
-    expect(OPEN_IN_APPS.rider.platforms.win32?.openCommands).toEqual([
-      'rider64 {{path}}',
-      'rider {{path}}',
-    ]);
-    expect(OPEN_IN_APPS.rider.platforms.linux?.openCommands).toEqual([
-      'rider {{path}}',
-      'rider.sh {{path}}',
-    ]);
   });
 });
 

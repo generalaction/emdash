@@ -1,1 +1,1 @@
-export { sourceControlContract, sourceControlDomain, type SourceControlContract } from './contract';
+export { sourceControlContract, sourceControlDomain } from './contract';

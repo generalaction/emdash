@@ -1,6 +1,6 @@
 import type { Unsubscribe } from '@emdash/shared';
 import { nodeConstructed, notifyObservedChange } from './observed-registry';
-import { activeBatchMeta, enqueueNotification } from './scheduler';
+import { enqueueNotification } from './scheduler';
 
 export type StateStatus = 'live' | 'stale' | 'loading' | 'error';
 
@@ -27,7 +27,6 @@ export type Readable<T> = {
 };
 
 export type StateInstrumentation = {
-  turnFlushed?: () => void;
   nodePublished?: (name: string | undefined) => void;
   nodeRecomputed?: (name: string | undefined) => void;
   observerError?: (error: unknown, name: string | undefined) => void;
@@ -79,10 +78,6 @@ export abstract class StateNode<T> {
       revision: 0,
     };
     nodeConstructed(this as unknown as StateNode<unknown>);
-  }
-
-  get __stateInstrumentation(): StateInstrumentation | undefined {
-    return this.options.instrumentation;
   }
 
   peek(): T {
@@ -138,7 +133,7 @@ export abstract class StateNode<T> {
   }
 
   protected commit(nextValue: T, options: CommitOptions = {}): Revision {
-    const mutationIds = mergeMutationIds(activeBatchMeta()?.mutationIds, options.mutationIds);
+    const mutationIds = mergeMutationIds(options.mutationIds);
     const nextStatus = options.status ?? this.snapshotValue.status;
     const nextError = options.error;
     const nextGeneration = options.generation ?? this.snapshotValue.generation;
@@ -198,7 +193,6 @@ export abstract class StateNode<T> {
     if (this.notificationQueued) return;
     this.notificationQueued = true;
     enqueueNotification({
-      __stateInstrumentation: this.options.instrumentation,
       __flush: () => {
         this.notificationQueued = false;
         const snapshot = this.currentSnapshot();

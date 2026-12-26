@@ -53,23 +53,6 @@ vi.mock('@emdash/ui/react/primitives', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
-    Select: {
-      Root: ({ children }: { children: React.ReactNode }) =>
-        React.createElement('div', {}, children),
-      Content: ({ children }: { children: React.ReactNode }) =>
-        React.createElement('div', {}, children),
-      Item: ({ children }: { children: React.ReactNode }) =>
-        React.createElement('div', {}, children),
-      Trigger: ({ children }: { children: React.ReactNode }) =>
-        React.createElement('div', {}, children),
-    },
-    Tooltip: {
-      Root: ({ children }: { children: React.ReactNode }) =>
-        React.createElement('div', {}, children),
-      Content: ({ children }: { children: React.ReactNode }) =>
-        React.createElement('div', {}, children),
-      Trigger: ({ render }: { render: React.ReactElement }) => render,
-    },
     Combobox: {
       Root: ({ children }: { children: React.ReactNode }) =>
         React.createElement('div', {}, children),
@@ -94,15 +77,6 @@ vi.mock('@emdash/ui/react/primitives', async (importOriginal) => {
   };
 });
 
-vi.mock('@emdash/ui/react/components', async (importOriginal) => {
-  const React = await import('react');
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    InlineMarkdown: ({ content }: { content: string }) => React.createElement('span', {}, content),
-  };
-});
-
 vi.mock('@core/primitives/navigation/browser/navigation-hooks', () => ({
   useNavigate: () => ({ navigate: vi.fn() }),
 }));
@@ -118,18 +92,6 @@ vi.mock('@core/features/integrations/contributions/browser/account-state', async
       ),
   };
 });
-
-vi.mock('@core/features/conversations/browser/acp/acp-chat-store', () => ({
-  AcpChatStore: class {
-    conversationId = '';
-    dispose() {}
-    bootstrap() {}
-  },
-}));
-
-vi.mock('@core/features/conversations/browser/acp/acp-chat-panel', () => ({
-  AcpChatPanel: () => null,
-}));
 
 describe('IssueSelector', () => {
   let dom: JSDOM;

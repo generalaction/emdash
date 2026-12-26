@@ -1,6 +1,6 @@
 import type { Unsubscribe } from '@emdash/shared';
 import type { LiveLogSnapshotData } from '../../api/channel';
-import { LIVE_LOG_DEFAULT_MAX_BUFFER_BYTES } from './source';
+import { byteLength, LIVE_LOG_DEFAULT_MAX_BUFFER_BYTES } from './source';
 
 /**
  * Guard against pathological single lines (e.g. progress bars rewriting one
@@ -36,8 +36,6 @@ export type LineLogStoreOptions = {
 export type LineLogStore = {
   reset(data: LiveLogSnapshotData): void;
   append(chunk: string): void;
-  /** Compat accessor: flushes pending appends and joins lines with `\n`. */
-  text(): string;
   /** The retained lines. Live array reference — treat as immutable. */
   lines(): readonly string[];
   /** True when either the source snapshot or client eviction dropped output. */
@@ -46,8 +44,6 @@ export type LineLogStore = {
   version(): number;
   onFlush(listener: () => void): Unsubscribe;
 };
-
-const encoder = new TextEncoder();
 
 export function createLineLogStore(options: LineLogStoreOptions = {}): LineLogStore {
   const maxBufferBytes = Math.max(0, options.maxBufferBytes ?? LIVE_LOG_DEFAULT_MAX_BUFFER_BYTES);
@@ -149,10 +145,6 @@ export function createLineLogStore(options: LineLogStoreOptions = {}): LineLogSt
         flushNow();
       });
     },
-    text() {
-      flushNow();
-      return lines.join('\n');
-    },
     lines() {
       return lines;
     },
@@ -177,8 +169,4 @@ function defaultScheduleFlush(flush: () => void): void {
     return;
   }
   setTimeout(flush, 16);
-}
-
-function byteLength(text: string): number {
-  return encoder.encode(text).byteLength;
 }

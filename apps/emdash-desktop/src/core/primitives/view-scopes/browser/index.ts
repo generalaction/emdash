@@ -1,5 +1,4 @@
 export {
-  focusScope,
   scopes,
   ViewScopes,
   ViewScopeInstance,

@@ -8,7 +8,7 @@ export interface ConcurrencyLimiter {
 class ConcurrencyLimiterImpl implements ConcurrencyLimiter {
   private active = 0;
   private readonly waiting: Array<{
-    resolve: (release: () => void) => void;
+    resolve: (value: void) => void;
   }> = [];
 
   constructor(private readonly limit: number) {
@@ -18,22 +18,22 @@ class ConcurrencyLimiterImpl implements ConcurrencyLimiter {
   }
 
   async run<T>(signal: AbortSignal, operation: () => Promise<T>): Promise<T> {
-    const release = await this.acquire(signal);
+    await this.acquire(signal);
     try {
       return await operation();
     } finally {
-      release();
+      this.release();
     }
   }
 
-  private acquire(signal: AbortSignal): Promise<() => void> {
+  private acquire(signal: AbortSignal): Promise<void> {
     if (signal.aborted) return Promise.reject(abortReason(signal, 'Operation cancelled'));
     if (this.active < this.limit) {
       this.active += 1;
-      return Promise.resolve(this.releaseOnce());
+      return Promise.resolve();
     }
 
-    return abortableWait<() => void>({ signal, fallback: 'Operation cancelled' }, (settle) => {
+    return abortableWait<void>({ signal, fallback: 'Operation cancelled' }, (settle) => {
       const waiter = { resolve: settle.resolve };
       this.waiting.push(waiter);
       return () => {
@@ -43,14 +43,9 @@ class ConcurrencyLimiterImpl implements ConcurrencyLimiter {
     });
   }
 
-  private releaseOnce(): () => void {
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      this.active -= 1;
-      this.drain();
-    };
+  private release(): void {
+    this.active -= 1;
+    this.drain();
   }
 
   private drain(): void {
@@ -59,7 +54,7 @@ class ConcurrencyLimiterImpl implements ConcurrencyLimiter {
     while (this.active < this.limit && this.waiting.length > 0) {
       const waiter = this.waiting.shift()!;
       this.active += 1;
-      waiter.resolve(this.releaseOnce());
+      waiter.resolve();
     }
   }
 }

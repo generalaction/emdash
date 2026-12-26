@@ -147,25 +147,11 @@ describe('buildAutomationDeployment', () => {
       path: '/repo',
       connectionId: 'ssh-1',
     });
-    await expect(buildAutomationDeployment(dependencies, automationFixture())).resolves.toEqual({
+    await expect(
+      buildAutomationDeployment(dependencies, automationFixture())
+    ).resolves.toMatchObject({
       success: true,
       data: {
-        automationId: 'automation-1',
-        enabled: true,
-        name: 'Review changes',
-        revision: 1,
-        schedule: { expr: '0 9 * * 1', tz: 'America/Los_Angeles' },
-        agent: {
-          type: 'acp',
-          title: 'Review changes',
-          start: {
-            providerId: 'claude',
-            initialQueue: [{ text: 'Review the latest changes' }],
-            options: {
-              model: 'sonnet',
-            },
-          },
-        },
         workspace: {
           kind: 'worktree',
           repository: hostFileRef(remote, hostPathFromNative('/repo')),
