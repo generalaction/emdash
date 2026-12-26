@@ -3,8 +3,8 @@ import type { ChatCommands } from '@core/features/conversations/api/browser/chat
 import { openFileInAdjacentPane } from '@core/features/editor/api/browser/open-file-in-file-editor';
 
 const EXPLICIT_SCHEME_RE = /^[A-Za-z][A-Za-z\d+.-]*:/u;
-const EDITOR_LOCATION_SUFFIX_RE = /(?::(\d+)(?::\d+)?|#L(\d+)(?:C\d+)?)$/u;
-const BASENAME_WITH_LINE_SUFFIX_RE = /^[^/\\:]+\.[^/\\:]+:\d+(?::\d+)?$/u;
+const EDITOR_LOCATION_SUFFIX_RE = /(?::(\d+)(?:[:-]\d+)?|#L(\d+)(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)$/u;
+const BASENAME_WITH_LINE_SUFFIX_RE = /^[^/\\:]+\.[^/\\:]+:\d+(?:[:-]\d+)?$/u;
 const WINDOWS_ABSOLUTE_PATH_RE = /^[A-Za-z]:[\\/]/u;
 const WINDOWS_UNC_PATH_RE = /^\\\\[^\\]+\\[^\\]+/u;
 
@@ -26,7 +26,8 @@ export type TranscriptFileCommands = {
  * a file path in a desktop agent transcript; explicit URI schemes, anchors,
  * query-only links, and protocol-relative URLs keep browser behavior. Editor
  * location suffixes are removed from paths and their line is passed to the
- * editor. The file opener does not accept a column. Percent-encoded paths are decoded.
+ * editor, which opens a range at its first line. The file opener does not accept a column.
+ * Percent-encoded paths are decoded.
  */
 export function classifyTranscriptLink(href: string): TranscriptLinkClassification {
   const target = href.trim();
