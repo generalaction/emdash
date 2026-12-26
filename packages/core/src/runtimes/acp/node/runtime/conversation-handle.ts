@@ -1,10 +1,15 @@
 import type { Lease, Result, Serializable } from '@emdash/shared';
 import { ok, toSerializedError } from '@emdash/shared';
 import { createLifecycleCell, type LifecycleCell, type Scope } from '@emdash/shared/concurrency';
-import { runWithTimeout, type Clock } from '@emdash/shared/scheduling';
+import {
+  runWithTimeout,
+  systemClock,
+  type Clock,
+  type RunWithTimeoutOptions,
+} from '@emdash/shared/scheduling';
 import { acpErr, type AcpSessionStartMode, type QueuedPrompt } from '#runtimes/acp/api';
 import type { AgentTerminalManager } from '#runtimes/acp/node/agent-ports/terminal-manager';
-import type { SessionConfigCatalog } from '#runtimes/acp/node/session/cell';
+import { OPTION_TIMEOUT_MS, type SessionConfigCatalog } from '#runtimes/acp/node/session/cell';
 import {
   closedSessionState,
   emptyRetainedPresentation,
@@ -97,6 +102,9 @@ export class ConversationHandle {
   // provider connection is gone. Disposing the old cell alone cannot prove that.
   private providerClose: { record: SessionRecord; task: Promise<void>; failed: boolean } | null =
     null;
+  /** Ends option changes the agent has not answered, so none outlives a stop, delete or quit. */
+  private optionCalls = new AbortController();
+  private optionChanges = 0;
   private readonly activation: LifecycleCell<
     void,
     SessionRecord,
@@ -349,8 +357,42 @@ export class ConversationHandle {
     });
   }
 
-  stopActivation(): Promise<Result<void, never>> {
-    return this.activation.stop();
+  /** Limits for one option change sent to the agent. */
+  optionLimits(timeoutMs = OPTION_TIMEOUT_MS): RunWithTimeoutOptions {
+    return { signal: this.optionCalls.signal, clock: this.deps.clock, timeoutMs };
+  }
+
+  get isChangingOption(): boolean {
+    return this.optionChanges > 0;
+  }
+
+  async trackOptionChange<T>(change: () => Promise<T>): Promise<T> {
+    this.optionChanges += 1;
+    try {
+      return await change();
+    } finally {
+      this.optionChanges -= 1;
+    }
+  }
+
+  /**
+   * The activation runs starts, option changes and stops one at a time, so an option change the
+   * agent never answers would hold this stop back forever. A slow one gets the drain time to
+   * finish, then it is ended.
+   */
+  async stopActivation(): Promise<Result<void, never>> {
+    const timer = (this.deps.clock ?? systemClock).schedule(
+      this.deps.activationDrainTimeoutMs,
+      () => this.optionCalls.abort(new Error('The session was stopped before the agent answered.'))
+    );
+    try {
+      return await this.activation.stop();
+    } finally {
+      timer.dispose();
+      if (this.isCurrent() && this.optionCalls.signal.aborted) {
+        this.optionCalls = new AbortController();
+      }
+    }
   }
 
   async interrupt(record: SessionRecord): Promise<void> {
@@ -465,6 +507,7 @@ export class ConversationHandle {
     this.stateValue = 'killed';
     this.materializationAbort?.abort(reason);
     this.materializationAbort = null;
+    this.optionCalls.abort(reason);
     this.recordValue = null;
     this.deps.projection.source.set({ kind: 'closed' });
     this.deps.listProjector.remove(this.conversationId);
@@ -713,6 +756,7 @@ export class ConversationHandle {
     if (this.disposedValue) return;
     await this.flushHeldPrompts();
     this.disposedValue = true;
+    this.optionCalls.abort(new Error('ACP conversation directory disposed'));
     if (this.stateValue !== 'killed') {
       this.epochValue += 1;
       this.materializationAbort?.abort(new Error('ACP conversation directory disposed'));
