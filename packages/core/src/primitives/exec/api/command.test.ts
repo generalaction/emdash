@@ -143,6 +143,71 @@ describe('quoteArg', () => {
     expect(quoteArg('~', 'powershell')).toBe("'~'");
     expect(quoteArg('it\u2019s', 'powershell')).toBe("'it\u2019\u2019s'");
   });
+
+  it.each([
+    'plain',
+    'start',
+    '-c',
+    '--name',
+    '--name=a-b',
+    'C:\\a\\b_c.txt',
+    '/tmp/a.b',
+    'k=v',
+    '1.50',
+  ])('leaves the plain PowerShell word %s bare', (value) => {
+    expect(quoteArg(value, 'powershell')).toBe(value);
+  });
+
+  it.each(["'", '\u2018', '\u2019', '\u201a', '\u201b'])(
+    'doubles %s, which PowerShell reads as a single quote',
+    (quote) => {
+      expect(quoteArg(quote, 'powershell')).toBe(`'${quote}${quote}'`);
+      expect(quoteArg(`a${quote}b`, 'powershell')).toBe(`'a${quote}${quote}b'`);
+    }
+  );
+
+  it.each([
+    ['a low double quote', '\u201e'],
+    ['a left double quote', '\u201c'],
+    ['a right double quote', '\u201d'],
+    ['a reversed double quote', '\u201f'],
+    ['an en dash', '\u2013'],
+    ['an em dash', '\u2014'],
+    ['a horizontal bar', '\u2015'],
+    ['a next-line character', '\u0085'],
+    ['a no-break space', '\u00a0'],
+    ['a zero-width space', '\u200b'],
+    ['a line separator', '\u2028'],
+    ['a control character', '\u0001'],
+    ['an accented letter', '\u00e9'],
+    ['an emoji', '\u{1f600}'],
+  ])('single-quotes %s for PowerShell', (_name, character) => {
+    for (const value of [character, `${character}a`, `a${character}b`, `a${character}`]) {
+      expect(quoteArg(value, 'powershell')).toBe(`'${value}'`);
+    }
+  });
+
+  it('keeps separate PowerShell arguments apart when they hold typographic double quotes', () => {
+    expect(
+      formatCommandLine(
+        { command: 'printf', args: ['\u201c', '\u201ca b\u201c', '\u201d'] },
+        'powershell'
+      )
+    ).toBe("& printf '\u201c' '\u201ca b\u201c' '\u201d'");
+  });
+
+  it.each(['-a.b', '-DX=1.2', '-a:b', '-a:'])(
+    'quotes the dash word %s, which PowerShell can split in two',
+    (value) => {
+      expect(quoteArg(value, 'powershell')).toBe(`'${value}'`);
+    }
+  );
+
+  it('refuses only the exact PowerShell stop-parsing token', () => {
+    expect(() => quoteArg('--%', 'powershell')).toThrow(UnquotableShellArgumentError);
+    expect(quoteArg('--%x', 'powershell')).toBe("'--%x'");
+    expect(quoteArg('\u2013\u2013%', 'powershell')).toBe("'\u2013\u2013%'");
+  });
 });
 
 describe('formatCommandLine', () => {

@@ -88,6 +88,10 @@ const pieces = fc.constantFrom(
   ...['!', '!!', '!$', '$', '$HOME', '${x}', '`', '~', '~root', '*', '?', '[a]', '{a,b}', '%s'],
   ...[';', '|', '&', '(', ')', '<', '>', '#', '%', '^', '=', '=sh', '-c', '--', '--%', '-v'],
   ...['é', '日', '’', '‘', '😀', '\u{10FFFF}', 'é', 'a*', 'a?', '*b'],
+  // Characters PowerShell reads as quotes, dashes and spaces.
+  ...['\u2018', '\u2019', '\u201a', '\u201b', '\u201c', '\u201d', '\u201e', '\u201f'],
+  ...['\u2013', '\u2014', '\u2015', '\u2013-%', '\u2014\u2014%', '\u0085', '\u00a0', '\u2028'],
+  ...['.', ':', '-a.b', '-a:b'],
   ...[`$(mkdir ${scratch}/a)`, `\`mkdir ${scratch}/b\``, `;mkdir ${scratch}/c;`],
   ...[`\nmkdir ${scratch}/d\n`, `'\nmkdir ${scratch}/e\n'`, `"; mkdir ${scratch}/f; "`]
 );
