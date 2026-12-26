@@ -79,10 +79,33 @@ export function formatWindowsBatchCommandLine(command: Pick<Command, 'command' |
   if (command.command.includes('"') || command.command.endsWith('\\')) {
     throw new UnquotableShellArgumentError('windows-cmd');
   }
+  assertWindowsCmdLine(command.command);
+  const executable = `"${command.command.replaceAll('%', '%%cd:~,%')}"`;
+  const hasPercent = command.args.some((value) => value.includes('%'));
+  return [executable, ...command.args.map((value) => quoteWindowsBatchArg(value, hasPercent))].join(
+    ' '
+  );
+}
+
+/**
+ * Formats a batch file and arguments for a PowerShell script. PowerShell hands a batch file its
+ * arguments without the quoting cmd.exe needs, so the script starts cmd.exe itself, with the same
+ * line a launch without PowerShell uses.
+ *
+ * In `Legacy` mode, the only one Windows PowerShell has, PowerShell puts double quotes around an
+ * argument that has a space outside double quotes and changes nothing inside it. The space after
+ * the quoted batch file is always one, so the added pair is the outer pair `cmd.exe /c` removes.
+ */
+export function formatPowerShellBatchCommandLine(
+  command: Pick<Command, 'command' | 'args'>,
+  cmdExecutable: string
+): string {
+  const line = formatWindowsBatchCommandLine(command);
+  const spaced = command.args.length === 0 ? `${line} ` : line;
   return [
-    quoteWindowsBatchArg(command.command, true),
-    ...command.args.map((value) => quoteWindowsBatchArg(value)),
-  ].join(' ');
+    "$PSNativeCommandArgumentPassing = 'Legacy'",
+    `& ${quotePowerShellString(cmdExecutable)} /e:ON /v:OFF /d /c ${quotePowerShellString(spaced)}`,
+  ].join('\n');
 }
 
 /** Formats a native executable and arguments for a cmd shell setup. */
@@ -215,9 +238,6 @@ function quoteCshArg(value: string): string {
 }
 
 function quoteCmdArg(value: string): string {
-  // A shim that invokes its target with `call` can expand or garble percent text on its second
-  // parse. Prompts containing percent signs are spilled to a file before this path, so they stay
-  // safe. A PowerShell setup before a .cmd agent has the same limitation as the main branch.
   assertWindowsCmdLine(value);
   return quoteWindowsArg(value)
     .replaceAll('%', '%%cd:~,%')
@@ -240,12 +260,21 @@ function quoteWindowsArg(value: string): string {
   return line + '\\'.repeat(backslashes * 2) + '"';
 }
 
-function quoteWindowsBatchArg(value: string, forceQuote = false): string {
-  // This follows Rust 1.86's append_bat_arg. A batch shim that invokes its target with `call`
-  // performs a second expansion, so `%` and `^` cannot be preserved through that shim. Ordinary
-  // text stays supported and the caller documents that shim-specific limitation.
+/**
+ * Quotes one argument for a batch file, following Rust 1.86's append_bat_arg. The shims npm, pnpm
+ * and Yarn write pass every argument on unchanged.
+ *
+ * A batch file that starts its target with `call` has cmd.exe read the arguments once more, which
+ * doubles `^` and drops `%` or the text up to the next `%` or `:`. No quoting is right for every
+ * batch file, so `^` and `%` can change there; prompts with either character go to a file instead.
+ * What that second reading must not do is put other text in place of `%1`, `%*` or `%NAME%`, or
+ * drop a single quote of a pair, which would end the quoting of what follows. So once a line holds
+ * a `%`, all its arguments are quoted, and a character that could continue a `%` after another `%`
+ * or a `:` stands outside the quotes: `"%"1"0"` is `%10`.
+ */
+function quoteWindowsBatchArg(value: string, lineHasPercent: boolean): string {
   assertWindowsCmdLine(value);
-  let quote = forceQuote || value.length === 0 || value.endsWith('\\');
+  let quote = lineHasPercent || value.length === 0 || value.endsWith('\\');
   for (const character of value) {
     const code = character.charCodeAt(0);
     const safe =
@@ -258,16 +287,14 @@ function quoteWindowsBatchArg(value: string, forceQuote = false): string {
 
   let result = quote ? '"' : '';
   let backslashes = 0;
+  let splitNext = false;
   for (const character of value) {
-    if (character === '\\') {
-      backslashes += 1;
-      result += '\\';
-      continue;
-    }
-    if (character === '"') result += '\\'.repeat(backslashes) + '"';
-    else if (character === '%') result += '%%cd:~,';
-    result += character;
-    backslashes = 0;
+    if (character === '"') result += '\\'.repeat(backslashes) + '""';
+    else if (character === '%') result += '%%cd:~,%';
+    else if (splitNext && /[\w*~]/.test(character)) result += `"${character}"`;
+    else result += character;
+    backslashes = character === '\\' ? backslashes + 1 : 0;
+    splitNext = lineHasPercent && (character === '%' || character === ':');
   }
   if (quote) result += '\\'.repeat(backslashes) + '"';
   return result;

@@ -102,7 +102,7 @@ describe('planExecutableLaunch', () => {
         'space trailing\\',
         'ユニコード',
         '/c',
-        'x & echo injected',
+        'x & echo y',
       ],
       cwd: 'C:\\Work Space',
       env: {
@@ -118,7 +118,7 @@ describe('planExecutableLaunch', () => {
         kind: 'windows-command-line',
         executable: 'C:\\Windows\\System32\\cmd.exe',
         rawArguments:
-          '/e:ON /v:OFF /d /c ""C:\\Program Files\\npm shims\\provider.CMD" "" "hello world" "embedded""quote" "%%cd:~,%TOKEN%%cd:~,%" "bang!" "caret^" "ampersand&" "pipe|" "less<" "greater>" "(parentheses)" "space trailing\\\\" ユニコード /c "x & echo injected""',
+          '/e:ON /v:OFF /d /c ""C:\\Program Files\\npm shims\\provider.CMD" "" "hello world" "embedded""quote" "%%cd:~,%"T"OKEN%%cd:~,%" "bang!" "caret^" "ampersand&" "pipe|" "less<" "greater>" "(parentheses)" "space trailing\\\\" "ユニコード" "/c" "x & echo y""',
       },
       cwd: 'C:\\Work Space',
       diagnostics: [],

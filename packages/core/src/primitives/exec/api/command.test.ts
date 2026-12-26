@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   canDoubleQuoteInWindowsShells,
   formatCommandLine,
+  formatPowerShellBatchCommandLine,
   formatWindowsBatchCommandLine,
   quoteArg,
   quotePowerShellString,
@@ -97,11 +98,33 @@ describe('quoteArg', () => {
         ],
       })
     ).toBe(
-      '"C:\\Program Files\\provider.cmd" "a&b" "a^b" "%%cd:~,%PATH%%cd:~,%" "a|b" "space here" "trailing\\\\" "a\\\\""b" "embedded""quote"'
+      '"C:\\Program Files\\provider.cmd" "a&b" "a^b" "%%cd:~,%"P"ATH%%cd:~,%" "a|b" "space here" "trailing\\\\" "a\\\\""b" "embedded""quote"'
     );
     expect(() =>
       formatWindowsBatchCommandLine({ command: 'provider.cmd', args: ['line\nbreak'] })
     ).toThrow('Windows cmd arguments cannot contain carriage returns or line feeds');
+  });
+
+  it('starts cmd.exe with the batch-file line from PowerShell', () => {
+    const cmd = 'C:\\Windows\\System32\\cmd.exe';
+    const command = 'C:\\Program Files\\provider.cmd';
+    expect(
+      formatPowerShellBatchCommandLine(
+        { command, args: ['run', 'a&b', '100%', "it's \u2019", 'say "hi"'] },
+        cmd
+      )
+    ).toBe(
+      "$PSNativeCommandArgumentPassing = 'Legacy'\n" +
+        "& 'C:\\Windows\\System32\\cmd.exe' /e:ON /v:OFF /d /c " +
+        `'"C:\\Program Files\\provider.cmd" "run" "a&b" "100%%cd:~,%" "it''s \u2019\u2019" "say ""hi"""'`
+    );
+    // The space makes PowerShell add the outer quotes for a line without arguments too.
+    expect(formatPowerShellBatchCommandLine({ command, args: [] }, cmd)).toContain(
+      `/c '"C:\\Program Files\\provider.cmd" '`
+    );
+    expect(() => formatPowerShellBatchCommandLine({ command, args: ['line\nbreak'] }, cmd)).toThrow(
+      'Windows cmd arguments cannot contain carriage returns or line feeds'
+    );
   });
 
   it('preserves percent arguments under cmd expansion', () => {
@@ -130,7 +153,9 @@ describe('quoteArg', () => {
         formatWindowsBatchCommandLine({ command: 'x', args: [value] }),
         quoteArg(value, 'windows-cmd'),
       ]) {
-        const expanded = expandCmdPercent(line, variables).replaceAll('^^', '^');
+        const expanded = expandCmdPercent(line, variables)
+          .replaceAll('^^', '^')
+          .replaceAll('"', '');
         expect(expanded).toContain(value);
       }
     }

@@ -1,6 +1,7 @@
 import {
   assertFitsOneArgument,
   formatCommandLine,
+  formatPowerShellBatchCommandLine,
   formatWindowsBatchCommandLine,
   formatWindowsCmdSetupCommandLine,
   formatPosixTrampoline,
@@ -287,27 +288,28 @@ function resolveWindowsSpawn(
       shellProfile: intent.shellProfile,
       fileExists,
     });
+    // A command not found before the setup runs keeps the caller's text.
+    const found = planned.diagnostics.length === 0;
+    const batchCommand = {
+      command: found ? (planned.resolvedExecutable ?? command) : command,
+      args,
+    };
     const plannedCommandLine =
       family === 'windows-cmd'
-        ? planned.diagnostics.length > 0
-          ? formatWindowsBatchCommandLine({ command, args })
-          : planned.invocation.kind === 'argv'
-            ? formatWindowsCmdSetupCommandLine({
-                command: planned.invocation.executable,
-                args: [...planned.invocation.argv],
-              })
-            : formatWindowsBatchCommandLine({
-                command: planned.resolvedExecutable ?? command,
-                args,
-              })
-        : planned.diagnostics.length > 0
-          ? formatCommandLine({ command, args }, family)
-          : planned.invocation.kind === 'argv'
+        ? found && planned.invocation.kind === 'argv'
+          ? formatWindowsCmdSetupCommandLine({
+              command: planned.invocation.executable,
+              args: [...planned.invocation.argv],
+            })
+          : formatWindowsBatchCommandLine(batchCommand)
+        : family === 'powershell' && planned.invocation.kind === 'windows-command-line'
+          ? formatPowerShellBatchCommandLine(batchCommand, planned.invocation.executable)
+          : found && planned.invocation.kind === 'argv'
             ? formatCommandLine(
                 { command: planned.invocation.executable, args: [...planned.invocation.argv] },
                 family
               )
-            : formatCommandLine({ command: planned.resolvedExecutable ?? command, args }, family);
+            : formatCommandLine(batchCommand, family);
     const batchFile = family === 'windows-cmd';
     return windowsShellLineSpawn({
       commandLine: combineShellSetup(intent.shellSetup, plannedCommandLine, family),
