@@ -85,6 +85,27 @@ export function formatWindowsBatchCommandLine(command: Pick<Command, 'command' |
   ].join(' ');
 }
 
+/**
+ * Formats a batch file and arguments for a PowerShell script. PowerShell hands a batch file its
+ * arguments without the quoting cmd.exe needs, so the script starts cmd.exe itself, with the same
+ * line a launch without PowerShell uses.
+ *
+ * In `Legacy` mode, the only one Windows PowerShell has, PowerShell puts double quotes around an
+ * argument that has a space outside double quotes and changes nothing inside it. The space after
+ * the quoted batch file is always one, so the added pair is the outer pair `cmd.exe /c` removes.
+ */
+export function formatPowerShellBatchCommandLine(
+  command: Pick<Command, 'command' | 'args'>,
+  cmdExecutable: string
+): string {
+  const line = formatWindowsBatchCommandLine(command);
+  const spaced = command.args.length === 0 ? `${line} ` : line;
+  return [
+    "$PSNativeCommandArgumentPassing = 'Legacy'",
+    `& ${quotePowerShellString(cmdExecutable)} /e:ON /v:OFF /d /c ${quotePowerShellString(spaced)}`,
+  ].join('\n');
+}
+
 /** Formats a native executable and arguments for a cmd shell setup. */
 export function formatWindowsCmdSetupCommandLine(
   command: Pick<Command, 'command' | 'args'>
@@ -215,9 +236,6 @@ function quoteCshArg(value: string): string {
 }
 
 function quoteCmdArg(value: string): string {
-  // A shim that invokes its target with `call` can expand or garble percent text on its second
-  // parse. Prompts containing percent signs are spilled to a file before this path, so they stay
-  // safe. A PowerShell setup before a .cmd agent has the same limitation as the main branch.
   assertWindowsCmdLine(value);
   return quoteWindowsArg(value)
     .replaceAll('%', '%%cd:~,%')
@@ -241,9 +259,10 @@ function quoteWindowsArg(value: string): string {
 }
 
 function quoteWindowsBatchArg(value: string, forceQuote = false): string {
-  // This follows Rust 1.86's append_bat_arg. A batch shim that invokes its target with `call`
-  // performs a second expansion, so `%` and `^` cannot be preserved through that shim. Ordinary
-  // text stays supported and the caller documents that shim-specific limitation.
+  // This follows Rust 1.86's append_bat_arg. The shims npm, pnpm and Yarn write pass every argument
+  // on unchanged. A batch file that starts its target with `call` has cmd.exe read the arguments
+  // once more, which doubles `^` and expands `%NAME%`. No quoting is right for every batch file, so
+  // `^` and `%` can change there. Prompts with either character go to a file instead.
   assertWindowsCmdLine(value);
   let quote = forceQuote || value.length === 0 || value.endsWith('\\');
   for (const character of value) {

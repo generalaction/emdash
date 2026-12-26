@@ -3,6 +3,7 @@ export {
   canDoubleQuoteInWindowsShells,
   CommandTooLongError,
   formatCommandLine,
+  formatPowerShellBatchCommandLine,
   formatWindowsBatchCommandLine,
   formatWindowsCmdSetupCommandLine,
   formatPosixTrampoline,

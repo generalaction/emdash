@@ -459,10 +459,12 @@ describe('resolveLocalPtySpawn', () => {
         executable: shellProfile.executable,
       });
       if (resolved.invocation.kind !== 'argv') throw new Error('expected argv invocation');
-      expect(resolved.invocation.argv[2]).toContain(
-        "& 'C:\\Program Files\\Provider\\provider.cmd' run"
+      expect(resolved.invocation.argv[2]).toBe(
+        '$env:COREPACK_HOME = "C:\\Corepack"\nif ($?) {\n' +
+          "$PSNativeCommandArgumentPassing = 'Legacy'\n" +
+          "& 'C:\\Windows\\System32\\cmd.exe' /e:ON /v:OFF /d /c " +
+          `'"C:\\Program Files\\Provider\\provider.cmd" run'\n}`
       );
-      expect(resolved.invocation.argv[2]).not.toContain('/d /s /c');
     } else {
       expect(resolved.invocation).toMatchObject({
         executable: shellProfile.executable,
