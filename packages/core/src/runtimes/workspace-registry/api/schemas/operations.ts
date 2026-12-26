@@ -23,8 +23,13 @@ export type DeleteWorkspaceInput = z.infer<typeof deleteWorkspaceInputSchema>;
 
 export const deleteWorktreeInputSchema = z.object({
   workspaceId: z.string().min(1),
-  /** The branch is deletable independently of its worktree. */
+  /**
+   * Also delete the branch the worktree was created with. A branch checked out there later is
+   * never deleted.
+   */
   deleteBranch: z.boolean().default(false),
+  /** That branch, for a record that does not know its own creation (registered or adopted). */
+  branch: z.string().min(1).optional(),
 });
 export type DeleteWorktreeInput = z.infer<typeof deleteWorktreeInputSchema>;
 

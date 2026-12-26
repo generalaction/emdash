@@ -70,7 +70,11 @@ import { WorkspaceActivationManager, type WorkspaceDeactivationResult } from './
 import { BackgroundStepRunner } from './background-steps';
 import { readWorkspaceConfig, type WorkspaceConfigEntry } from './config-model';
 import { executeCreateWorktree } from './create-worktree';
-import { executeDeleteWorktree, isCreatedByRegistry } from './delete-worktree';
+import {
+  executeDeleteWorktree,
+  isCreatedByRegistry,
+  replacedWorktreeRefusal,
+} from './delete-worktree';
 import { createRegistryGitContext, type RegistryGitContext } from './git-context';
 import {
   canonicalizeWorkspacePath,
@@ -577,14 +581,30 @@ export class WorkspaceRegistryRuntime {
     return this.workspaceClaims.runExclusive(input.workspaceId, async () => {
       const current = this.store.get(input.workspaceId);
       if (!current) return ok(undefined);
+      // Before the teardown script: it would run in whatever the path leads to now.
+      const replaced = await replacedWorktreeRefusal({
+        git: this.gitContext,
+        worktreePath: current.path,
+        gitAdminName: current.gitAdminName,
+      });
+      if (replaced !== null) {
+        return err(
+          await this.recordRemovalFailure(input.workspaceId, {
+            stage: 'remove',
+            class: 'terminal',
+            message: replaced,
+          })
+        );
+      }
       const teardownFailure = await this.deactivateForRemoval(current);
       if (teardownFailure) return err(teardownFailure);
       const result = await executeDeleteWorktree({
         git: this.gitContext,
         repositoryPath,
         worktreePath: current.path,
-        deleteBranch: input.deleteBranch,
-        branchHint: current.git?.branch ?? current.creation?.branch ?? null,
+        branchToDelete: input.deleteBranch
+          ? (current.creation?.branch ?? input.branch ?? null)
+          : null,
         createdByRegistry: isCreatedByRegistry(current),
         gitAdminName: current.gitAdminName,
         otherWorkspacePaths: this.store

@@ -1,7 +1,10 @@
 import { and, eq, isNull, ne } from 'drizzle-orm';
 import type { ProjectAttachmentManager } from '@core/features/projects/api/node/project-attachment-manager';
 import { createWorkspaceRegistry } from '@core/features/workspaces/api/node/registry';
-import { getProvisionedWorkspaceBranch } from '@core/features/workspaces/api/node/workspace-branch';
+import {
+  getDeletableWorkspaceBranch,
+  getProvisionedWorkspaceBranch,
+} from '@core/features/workspaces/api/node/workspace-branch';
 import type { DeletePreflightResult, TaskDeletePreflightItem } from '@core/primitives/tasks/api';
 import type { AppDb } from '@core/services/app-db/node/db';
 import { tasks } from '@core/services/app-db/node/schema';
@@ -46,9 +49,7 @@ async function getTaskPreflight(
 
   const hasWorktree = siblings.length === 0;
 
-  // A branch is deletable when it was created from a source branch (create-branch intent).
-  const fromBranch = ws.config?.git.kind === 'create-branch' ? ws.config.git.fromBranch : undefined;
-  const hasDeletableBranch = hasWorktree && !!fromBranch && provisionedBranch !== fromBranch.branch;
+  const hasDeletableBranch = hasWorktree && getDeletableWorkspaceBranch(ws) !== null;
 
   const observedGit = ws.observedGit ?? null;
   return {

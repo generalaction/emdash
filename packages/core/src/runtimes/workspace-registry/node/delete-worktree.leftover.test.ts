@@ -71,8 +71,7 @@ function execution(
     git: gitContext,
     repositoryPath: repo,
     worktreePath,
-    deleteBranch: true,
-    branchHint: `branch-${path.basename(worktreePath)}`,
+    branchToDelete: `branch-${path.basename(worktreePath)}`,
     createdByRegistry: true,
     ...overrides,
   };

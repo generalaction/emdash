@@ -20,6 +20,7 @@ import {
   workspaceRegistryTable as workspaces,
 } from '@core/features/workspaces/api/node/registry';
 import { tombstoneWorkspaceRow } from '@core/features/workspaces/api/node/registry/workspace-tombstones';
+import { branchDeletion } from '@core/features/workspaces/api/node/workspace-branch';
 import { isContractMismatch } from '@core/primitives/wire/api/contract-mismatch';
 import type { MutationAck, MutationError } from '@core/primitives/wire/api/mutations';
 import type { AppDb, DrizzleTx } from '@core/services/app-db/node/db';
@@ -54,7 +55,7 @@ export type WorkspaceRemovalBroker = {
       {
         workspaceRegistry: {
           deleteWorktree(
-            input: { workspaceId: string; deleteBranch: boolean },
+            input: { workspaceId: string; deleteBranch: boolean; branch?: string },
             options?: { timeoutMs?: number }
           ): Promise<Result<void, DeleteVerbError>>;
           deleteWorkspace(input: { workspaceId: string }): Promise<Result<void, DeleteVerbError>>;
@@ -191,7 +192,10 @@ async function removeWorkspaceThroughRegistry(
     try {
       removed =
         params.workspace.kind === 'worktree'
-          ? await verb.deleteWorktree({ workspaceId, deleteBranch: params.deleteBranch ?? false })
+          ? await verb.deleteWorktree({
+              workspaceId,
+              ...branchDeletion(params.workspace, params.deleteBranch ?? false),
+            })
           : await verb.deleteWorkspace({ workspaceId });
     } catch (error) {
       if (!isContractMismatch(error)) throw error;

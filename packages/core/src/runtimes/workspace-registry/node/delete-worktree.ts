@@ -1,7 +1,9 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { nativePathIdentityKey } from '#primitives/path/api';
 import { ExecError } from '#services/exec/api';
 import type { RegistryGitContext } from './git-context';
+import { realpathSafe } from './inspect-path';
 import { validateWorktreePath } from './worktree-path-safety';
 
 export type DeleteWorktreeExecution = {
@@ -9,9 +11,11 @@ export type DeleteWorktreeExecution = {
   git: RegistryGitContext;
   repositoryPath: string;
   worktreePath: string;
-  deleteBranch: boolean;
-  /** Fallback branch name when the worktree is already gone from disk. */
-  branchHint: string | null;
+  /**
+   * The branch to delete with the worktree, or null to keep every branch. Always the branch the
+   * worktree was created with: whatever is checked out now may be somebody else's work.
+   */
+  branchToDelete: string | null;
   /** The registry created this worktree (see `isCreatedByRegistry`). */
   createdByRegistry: boolean;
   /** The record's git admin name, when the registry has observed it. */
@@ -47,6 +51,40 @@ export type DeleteWorktreeExecutionResult =
   | { status: 'failed'; class: 'transient' | 'terminal'; message: string };
 
 /**
+ * Why the worktree now at a record's path must not be treated as that record's, or null when it
+ * may be. A path that came to pass through a link can lead to a sibling worktree, which the
+ * repository check accepts; the admin name git keeps for each worktree tells the two apart.
+ * Checked before the teardown script runs there as well as before the removal.
+ */
+export async function replacedWorktreeRefusal(
+  execution: Pick<DeleteWorktreeExecution, 'git' | 'worktreePath' | 'gitAdminName'>
+): Promise<string | null> {
+  const target = execution.worktreePath;
+  const real = await realpathSafe(target);
+  if (nativePathIdentityKey(real) === nativePathIdentityKey(target)) return null;
+  const same =
+    execution.gitAdminName != null
+      ? (await adminNameAt(execution.git, target)) === execution.gitAdminName
+      : !(await fs.lstat(target)).isSymbolicLink();
+  if (same) return null;
+  return (
+    `Refusing to remove ${target}: it now leads through a link to ${real}, which is not the ` +
+    'worktree this workspace was created for. Remove the link, then delete the workspace again.'
+  );
+}
+
+async function adminNameAt(git: RegistryGitContext, target: string): Promise<string | null> {
+  try {
+    const { stdout } = await git
+      .exec(target)
+      .exec(['rev-parse', '--path-format=absolute', '--git-dir']);
+    return path.basename(stdout.trim());
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Force-removes the worktree artifact (and optionally its branch). No dirty/unpushed
  * refusals by design — informed confirmation happens client-side from mirror
  * observations; the host executes what it is told. Path safety still applies: only
@@ -63,6 +101,8 @@ export async function executeDeleteWorktree(
 
   let safe: Awaited<ReturnType<typeof validateWorktreePath>>;
   try {
+    const replaced = await replacedWorktreeRefusal(execution);
+    if (replaced !== null) return { status: 'failed', class: 'terminal', message: replaced };
     safe = await validateWorktreePath({
       repoPath: execution.repositoryPath,
       targetPath: execution.worktreePath,
@@ -80,10 +120,6 @@ export async function executeDeleteWorktree(
   if (!safe.success && !execution.createdByRegistry) {
     return { status: 'failed', class: 'terminal', message: safe.error.message };
   }
-
-  const branch = execution.deleteBranch
-    ? ((await currentBranch(execution.git, execution.worktreePath)) ?? execution.branchHint)
-    : null;
 
   // The writer lock (spec: git concurrency model): removal mutates this worktree's
   // checkout, so probes of it wait rather than observing a half-removed tree.
@@ -139,13 +175,15 @@ export async function executeDeleteWorktree(
   );
   if (removal !== null) return removal;
 
-  if (branch) {
+  if (execution.branchToDelete !== null) {
     try {
-      await exec.exec(['branch', '-D', '--', branch]);
+      await exec.exec(['branch', '-D', '--', execution.branchToDelete]);
     } catch (error) {
-      // A branch that is already gone satisfies the request. Git says so on stderr; the
-      // error's message is redacted and truncated for sharing.
-      if (!(error instanceof ExecError && /not found/iu.test(error.stderr))) {
+      // A branch that is already gone satisfies the request, and one checked out in another
+      // worktree is in use there and stays. Git says so on stderr; the error's message is
+      // redacted and truncated for sharing.
+      const settled = /not found|(?:checked out|used by worktree) at/iu;
+      if (!(error instanceof ExecError && settled.test(error.stderr))) {
         return {
           status: 'failed',
           class: 'transient',
@@ -156,18 +194,6 @@ export async function executeDeleteWorktree(
   }
 
   return { status: 'succeeded' };
-}
-
-async function currentBranch(
-  git: RegistryGitContext,
-  worktreePath: string
-): Promise<string | null> {
-  try {
-    const result = await git.exec(worktreePath).exec(['branch', '--show-current']);
-    return result.stdout.trim() || null;
-  } catch {
-    return null;
-  }
 }
 
 /**

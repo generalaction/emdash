@@ -339,7 +339,11 @@ describe('task teardown order (property)', () => {
             expect(clientHosts).toEqual([formatHostRef(expectedHost)]);
             if (s.verb !== 'client-unavailable') {
               expect(verbCalls).toEqual([
-                { workspaceId: ids.workspace, deleteBranch: s.deleteBranch ?? false },
+                {
+                  workspaceId: ids.workspace,
+                  deleteBranch: s.deleteBranch ?? false,
+                  ...(s.deleteBranch && { branch: ids.workspace.replace('workspace', 'branch') }),
+                },
               ]);
               expect(events.at(-1)).toBe('verb-end');
             }

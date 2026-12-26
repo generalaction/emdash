@@ -133,6 +133,87 @@ describe('workspace registry deleteWorktree', () => {
     expect(branches).not.toContain('branch-drop');
   });
 
+  it('deletes the branch it created, never the one checked out there now', async () => {
+    const repoPath = await makeRepo(root, 'repo');
+    await wire.client.createWorkspace({ workspaceId: 'ws-repo', path: repoPath });
+    const worktree = await createWorktree('ws-repo', 'switched');
+    git(repoPath, 'branch', 'precious');
+    git(worktree.path, 'checkout', 'precious');
+    git(worktree.path, 'commit', '--allow-empty', '-m', 'work to keep');
+    const precious = git(repoPath, 'rev-parse', 'precious');
+    // The observed branch follows the checkout; it must not be used either.
+    await wire.client.refresh({ workspaceId: worktree.id });
+
+    expect(
+      await wire.client.deleteWorktree({ workspaceId: worktree.id, deleteBranch: true })
+    ).toEqual({ success: true, data: undefined });
+    expect(git(repoPath, 'rev-parse', 'precious')).toBe(precious);
+    expect(git(repoPath, 'branch', '--list', 'branch-switched')).toBe('');
+  });
+
+  it('keeps the created branch when another worktree has it checked out', async () => {
+    const repoPath = await makeRepo(root, 'repo');
+    await wire.client.createWorkspace({ workspaceId: 'ws-repo', path: repoPath });
+    const worktree = await createWorktree('ws-repo', 'moved');
+    git(worktree.path, 'checkout', '--detach');
+    git(repoPath, 'worktree', 'add', path.join(root, 'elsewhere'), 'branch-moved');
+
+    expect(
+      await wire.client.deleteWorktree({ workspaceId: worktree.id, deleteBranch: true })
+    ).toEqual({ success: true, data: undefined });
+    expect(git(repoPath, 'branch', '--list', 'branch-moved')).toContain('branch-moved');
+    expect((await listRecords())[worktree.id]).toBeUndefined();
+  });
+
+  it('a record without its creation deletes only the branch the caller names', async () => {
+    const repoPath = await makeRepo(root, 'repo');
+    await wire.client.createWorkspace({ workspaceId: 'ws-repo', path: repoPath });
+    for (const name of ['unnamed', 'named']) {
+      const at = path.join(root, name);
+      git(repoPath, 'worktree', 'add', '-b', name, at, 'main');
+      await wire.client.createWorkspace({ workspaceId: `ws-${name}`, path: at });
+    }
+
+    for (const input of [
+      { workspaceId: 'ws-unnamed', deleteBranch: true },
+      { workspaceId: 'ws-named', deleteBranch: true, branch: 'named' },
+    ]) {
+      expect((await wire.client.deleteWorktree(input)).success).toBe(true);
+    }
+    expect(git(repoPath, 'branch', '--list', 'unnamed')).toContain('unnamed');
+    expect(git(repoPath, 'branch', '--list', 'named')).toBe('');
+  });
+
+  it('refuses a path replaced by a link to a sibling worktree, before teardown', async () => {
+    const repoPath = await makeRepo(root, 'repo');
+    await fs.writeFile(
+      path.join(repoPath, '.emdash.json'),
+      JSON.stringify({ scripts: { teardown: 'echo teardown >> ../teardown-log' } })
+    );
+    await wire.client.createWorkspace({ workspaceId: 'ws-repo', path: repoPath });
+    await approveCurrentTeamConfig(wire.client, 'ws-repo');
+    const replaced = await createWorktree('ws-repo', 'replaced');
+    const sibling = await createWorktree('ws-repo', 'sibling');
+    await fs.writeFile(path.join(sibling.path, 'unsaved.txt'), 'keep');
+    await fs.rm(replaced.path, { recursive: true });
+    await fs.symlink(sibling.path, replaced.path, 'junction');
+
+    expect(
+      await wire.client.deleteWorktree({ workspaceId: replaced.id, deleteBranch: true })
+    ).toMatchObject({
+      success: false,
+      error: { stage: 'remove', class: 'terminal', message: expect.stringContaining('a link') },
+    });
+    expect(await fs.readFile(path.join(sibling.path, 'unsaved.txt'), 'utf8')).toBe('keep');
+    await expect(fs.stat(path.join(root, 'teardown-log'))).rejects.toThrow();
+
+    await fs.unlink(replaced.path);
+    expect(
+      await wire.client.deleteWorktree({ workspaceId: replaced.id, deleteBranch: true })
+    ).toEqual({ success: true, data: undefined });
+    expect(await fs.readFile(path.join(sibling.path, 'unsaved.txt'), 'utf8')).toBe('keep');
+  });
+
   it('a branch that is already gone satisfies deleteBranch', async () => {
     const repoPath = await makeRepo(root, 'repo');
     await wire.client.createWorkspace({ workspaceId: 'ws-repo', path: repoPath });
