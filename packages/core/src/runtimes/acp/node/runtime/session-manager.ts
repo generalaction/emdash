@@ -223,19 +223,19 @@ export class SessionManager {
   }
 
   async attach(input: AcpStartInput): Promise<Result<{ sessionId: string | null }, AcpStartError>> {
-    const startable = await this.waitUntilStartable(input.conversationId);
-    if (!startable.success) return startable;
-    const existing = this.getOrRestoreHandle(input.conversationId);
-    const entry =
-      existing ??
-      this.createHandle(input, {
-        suspended: true,
-        consumed: input.sessionId !== null || !input.initialQueue?.length,
-        everMaterialized: input.sessionId !== null,
-      });
-    if (existing) entry.refreshDescriptor(input);
-    entry.saveIntent();
-    return ok({ sessionId: entry.descriptor.sessionId });
+    return this.openConversation(input.conversationId, () => {
+      const existing = this.getOrRestoreHandle(input.conversationId);
+      const entry =
+        existing ??
+        this.createHandle(input, {
+          suspended: true,
+          consumed: input.sessionId !== null || !input.initialQueue?.length,
+          everMaterialized: input.sessionId !== null,
+        });
+      if (existing) entry.refreshDescriptor(input);
+      entry.saveIntent();
+      return { sessionId: entry.descriptor.sessionId };
+    });
   }
 
   async startSession(
@@ -249,24 +249,25 @@ export class SessionManager {
       AcpStartError
     >
   > {
-    const startable = await this.waitUntilStartable(input.conversationId);
-    if (!startable.success) return startable;
-    const existing = this.retained.get(input.conversationId);
-    const restored = existing ? null : this.getOrRestoreHandle(input.conversationId);
-    const entry =
-      existing ??
-      restored ??
-      this.createHandle(input, {
-        suspended: false,
-        everMaterialized: input.sessionId !== null,
-      });
-    if (restored || (!entry.initialQueueConsumed && !entry.descriptor.initialQueue?.length)) {
-      entry.refreshDescriptor(input);
-    }
-    if (entry.descriptor.sessionId) entry.saveIntent();
-    this.lifecycle.recordInput(input.conversationId);
-
-    return this.activateEntry(entry, !existing, mode);
+    const opened = await this.openConversation(input.conversationId, () => {
+      const existing = this.retained.get(input.conversationId);
+      const restored = existing ? null : this.getOrRestoreHandle(input.conversationId);
+      const entry =
+        existing ??
+        restored ??
+        this.createHandle(input, {
+          suspended: false,
+          everMaterialized: input.sessionId !== null,
+        });
+      if (restored || (!entry.initialQueueConsumed && !entry.descriptor.initialQueue?.length)) {
+        entry.refreshDescriptor(input);
+      }
+      if (entry.descriptor.sessionId) entry.saveIntent();
+      this.lifecycle.recordInput(input.conversationId);
+      return { entry, created: !existing };
+    });
+    if (!opened.success) return opened;
+    return this.activateEntry(opened.data.entry, opened.data.created, mode);
   }
 
   private async activateEntry(
@@ -652,6 +653,8 @@ export class SessionManager {
     configId: string,
     value: string | boolean
   ): Promise<Result<AcpSetOptionResult, AcpSetOptionError | AcpWakeFailure>> {
+    // Counted from the request, so time spent waiting behind other changes is part of it.
+    const deadline = this.clock.now() + OPTION_CHANGE_TIMEOUT_MS;
     const entry = this.retained.get(conversationId);
     if (!entry) return acpErr.conversationNotFound(conversationId);
     await entry.waitForEviction();
@@ -660,7 +663,6 @@ export class SessionManager {
     if (entry.state === 'active') {
       const result = await entry.trackOptionChange(() =>
         entry.use(async (record) => {
-          const deadline = this.clock.now() + OPTION_CHANGE_TIMEOUT_MS;
           const change = (id: string, to: string | boolean) =>
             record.cell.setOption(id, to, entry.optionLimits(deadline - this.clock.now()));
           const result = await change(configId, value);
@@ -914,8 +916,14 @@ export class SessionManager {
     return this.initialReconcilePromise?.catch(() => {}) ?? Promise.resolve();
   }
 
-  /** Waits for what must finish before a handle is created. Fails if a delete came first. */
-  private async waitUntilStartable(conversationId: string): Promise<Result<void, AcpStartError>> {
+  /**
+   * Runs `open`, which gets or creates the handle, once what must finish before it has finished.
+   * Fails if a delete came first; a delete from then on finds the handle.
+   */
+  private async openConversation<T>(
+    conversationId: string,
+    open: () => T
+  ): Promise<Result<T, AcpStartError>> {
     const start = { conversationId, deleted: this.deletions.has(conversationId) };
     this.waitingStarts.add(start);
     try {
@@ -924,15 +932,13 @@ export class SessionManager {
         const pending =
           this.sanitizations.get(conversationId) ??
           this.retained.get(conversationId)?.pendingEviction();
-        if (!pending) break;
+        if (!pending) return ok(open());
         await pending;
       }
+      return acpErr.invalidState('ACP conversation was deleted while starting');
     } finally {
       this.waitingStarts.delete(start);
     }
-    return start.deleted
-      ? acpErr.invalidState('ACP conversation was deleted while starting')
-      : ok();
   }
 
   /** Deterministic lifecycle sweep seam used by runtime tests. */

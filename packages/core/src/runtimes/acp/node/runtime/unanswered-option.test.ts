@@ -170,6 +170,25 @@ describe('ACP option changes the agent does not answer', () => {
     await vi.waitFor(() => expect(savedOptions()).toEqual({ model: 'large', effort: 'high' }));
   });
 
+  it('counts the time a change waits behind another one', async () => {
+    const clock = createManualClock();
+    const { runtime, h, hang, asked, savedOptions } = await setup({ clock });
+    hang('model');
+    const first = runtime.setOption(ID, 'model', 'large');
+    const sameTime = runtime.setOption(ID, 'effort', 'low');
+    await asked('model');
+    await clock.advanceBy(10_000);
+    const later = runtime.setOption(ID, 'effort', 'low');
+    await clock.advanceBy(15_000);
+    const timedOut = { success: false, error: { type: 'set_config_failed' } };
+    expect(await within(first)).toMatchObject(timedOut);
+    expect(await within(sameTime)).toMatchObject(timedOut);
+    expect(await within(later)).toEqual(ok({ reapplyFailures: [] }));
+    const sent = h.agent.setSessionConfigOption.mock.calls.map(([request]) => request.configId);
+    expect(sent).toEqual(['model', 'effort']);
+    await vi.waitFor(() => expect(savedOptions()).toEqual({ model: 'small', effort: 'low' }));
+  });
+
   it('does not let a late answer replace the answer to a newer change', async () => {
     const clock = createManualClock();
     const { runtime, hang, asked, answerAll } = await setup({ clock });

@@ -91,6 +91,25 @@ describe('ACP reconcile while conversations are deleted', () => {
     }
   );
 
+  it.each(['attach', 'start'] as const)(
+    'deletes a conversation at any moment of its %s',
+    async (kind) => {
+      for (let steps = 0; steps < 25; steps += 1) {
+        const { runtime, stored } = await setup([DELETED, KEPT]);
+        await runtime.reconcile();
+        const input = makeStartInput({ conversationId: DELETED, sessionId: 'saved' });
+        const opening =
+          kind === 'attach' ? runtime.attachSession(input) : runtime.startSession(input, 'resume');
+        for (let step = 0; step < steps; step += 1) await Promise.resolve();
+        expect(await runtime.terminateSession(DELETED)).toEqual(ok());
+        await opening;
+        await nextTask();
+        expect(known(runtime), `after ${steps} steps`).toEqual([KEPT]);
+        expect(stored(), `after ${steps} steps`).toEqual([KEPT]);
+      }
+    }
+  );
+
   it('does not bring back an open conversation deleted during a later reconcile', async () => {
     const { runtime, intents, stored } = await setup([DELETED, KEPT]);
     await runtime.reconcile();
