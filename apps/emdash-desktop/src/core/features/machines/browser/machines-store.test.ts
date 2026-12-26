@@ -141,6 +141,47 @@ describe('MachinesStore', () => {
     await fixture.dispose();
   });
 
+  it('drops a machine that was deleted even though its cleanup failed', async () => {
+    const other = { ...savedConnection, id: 'ssh-2', name: 'Other' };
+    const fixture = setup({ saved: [savedConnection, other] });
+    await fixture.store.start();
+    fixture.deleteMachine.mockRejectedValueOnce(new Error('saved password could not be removed'));
+    fixture.getMachines.mockResolvedValueOnce([other]);
+
+    await expect(fixture.store.deleteConnection('ssh-1')).rejects.toThrow(
+      'saved password could not be removed'
+    );
+
+    expect(fixture.store.connections).toEqual([other]);
+    expect(fixture.store.isLoading).toBe(false);
+    await fixture.dispose();
+  });
+
+  it('keeps a machine whose deletion was refused', async () => {
+    const fixture = setup({ saved: [savedConnection] });
+    await fixture.store.start();
+    fixture.deleteMachine.mockRejectedValueOnce(new Error('SSH connection is used by Project'));
+
+    await expect(fixture.store.deleteConnection('ssh-1')).rejects.toThrow(
+      'SSH connection is used by Project'
+    );
+
+    expect(fixture.store.connections).toEqual([savedConnection]);
+    await fixture.dispose();
+  });
+
+  it('reports the deletion error when the machine list cannot be checked', async () => {
+    const fixture = setup({ saved: [savedConnection] });
+    await fixture.store.start();
+    fixture.deleteMachine.mockRejectedValueOnce(new Error('delete failed'));
+    fixture.getMachines.mockRejectedValueOnce(new Error('list failed'));
+
+    await expect(fixture.store.deleteConnection('ssh-1')).rejects.toThrow('delete failed');
+
+    expect(fixture.store.connections).toEqual([savedConnection]);
+    await fixture.dispose();
+  });
+
   it('uses the new wire connection after a reset', async () => {
     const wireFor = (host: string) =>
       createInProcessWire(
@@ -209,6 +250,7 @@ function setup(
   const updateRuntime = (update: (runtime: SshConnectionsRuntime) => void): void => {
     runtime.set(produce(peek(runtime), update));
   };
+  const getMachines = vi.fn(async (): Promise<SshConfig[]> => options.saved ?? []);
   const saveMachine = vi.fn(async (input: SaveMachineInput): Promise<SshConfig> => ({
     ...input,
     id: input.id ?? 'ssh-1',
@@ -259,7 +301,7 @@ function setup(
     current: () => cell({ settings: {}, parseError: false }),
   });
   const machinesWire = createTestWire(machinesContract, {
-    getMachines: async () => options.saved ?? [],
+    getMachines,
     getMachineUsage: async () => ({}),
     getMachineMetrics: async () => null as never,
     systemDependencies,
@@ -285,6 +327,7 @@ function setup(
   return {
     store,
     updateRuntime,
+    getMachines,
     saveMachine,
     renameMachine,
     deleteMachine,
