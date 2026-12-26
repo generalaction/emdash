@@ -1,9 +1,12 @@
 import type { ILink } from '@xterm/xterm';
 import { columnMapForLine, lineFillsWidth } from './terminal-cell-columns';
 
-// Lookbehind on `:` keeps URLs (`https://...`) with WebLinksAddon.
-const FILE_PATH_PATTERN =
-  '(?<![\\w\\-./@:])(~/|/|\\.{1,2}/)?(?:[\\w\\-.@]+/)+[\\w\\-.@]+\\.[a-zA-Z][a-zA-Z0-9]{0,9}\\b';
+// Route folders such as `[id]`, `[[...slug]]` and `(auth)` are part of a path.
+const PATH_NAME = '(?:[\\w\\-.@]|\\[{1,2}[\\w\\-.@]+\\]{1,2}|\\([\\w\\-.@]+\\))+';
+// Lookbehind on `:` keeps URLs (`https://...`) with WebLinksAddon. The lookahead keeps a log tag
+// such as `[vite]` out of the path after it.
+const FILE_PATH_PATTERN = `(?<![\\w\\-./@:])(?:~/|/|\\.{1,2}/|(?=[\\w\\-.@]))(?:${PATH_NAME}/)+${PATH_NAME}\\.[a-zA-Z][a-zA-Z0-9]{0,9}\\b`;
+const ROUTE_FOLDER_PATTERN = /(?<=\/)(?:\[{1,2}[\w\-.@]+\]{1,2}|\([\w\-.@]+\))/g;
 const URL_PROTOCOL_PATTERN = /[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
 const MAX_WRAPPED_LINE_LENGTH = 4096;
 
@@ -122,8 +125,7 @@ function expandHardLineBreakPathContinuations(
     previousBufferLine !== undefined &&
     previousLine !== undefined &&
     lineFillsWidth(previousBufferLine) &&
-    endsWithPathContinuation(previousLine) &&
-    startsWithPathContinuation(firstLine)
+    continuesPath(previousLine, firstLine)
   ) {
     expanded = {
       startBufferIndex: expanded.startBufferIndex - 1,
@@ -151,8 +153,7 @@ function expandHardLineBreakPathContinuations(
     nextBufferLine !== undefined &&
     nextLine !== undefined &&
     lineFillsWidth(lastBufferLine) &&
-    endsWithPathContinuation(expanded.text) &&
-    startsWithPathContinuation(nextLine)
+    continuesPath(expanded.text, nextLine)
   ) {
     const trimmedNextLine = trimPathContinuationStart(nextLine);
     expanded = {
@@ -176,14 +177,25 @@ function skipOffsets(
   return (offset) => columnForOffset?.(offset + skipped) ?? offset + skipped + 1;
 }
 
+function continuesPath(previous: string, next: string): boolean {
+  // Read a route folder as a plain name, also when the break is inside it.
+  const joined = (previous + trimPathContinuationStart(next)).replace(
+    ROUTE_FOLDER_PATTERN,
+    (folder) => '_'.repeat(folder.length)
+  );
+  return (
+    endsWithPathContinuation(joined.slice(0, previous.length)) &&
+    startsWithPathContinuation(joined.slice(previous.length))
+  );
+}
+
 function endsWithPathContinuation(text: string): boolean {
   const fragment = trailingToken(text);
   return fragment.includes('/') && !isEmbeddedInUrl(text, text.length - fragment.length);
 }
 
 function startsWithPathContinuation(text: string): boolean {
-  const trimmed = trimPathContinuationStart(text);
-  return /^[\w.\-@]+(?:\/|[\w.\-@]*\.[a-zA-Z][a-zA-Z0-9]{0,9}\b)/.test(trimmed);
+  return /^[\w.\-@]+(?:\/|[\w.\-@]*\.[a-zA-Z][a-zA-Z0-9]{0,9}\b)/.test(text);
 }
 
 function trimPathContinuationStart(text: string): string {

@@ -74,6 +74,32 @@ describe('file link provider', () => {
     expect(rows.map((_, index) => findFileLinks(buffer, index + 1)[0]?.text)).toEqual(links);
   });
 
+  it.each([
+    ['src/app/[id]/settings/page.tsx', 'src/app/[id]/settings/page.tsx'],
+    ['src/app/(auth)/login/page.tsx', 'src/app/(auth)/login/page.tsx'],
+    ['pages/docs/[[...slug]].tsx', 'pages/docs/[[...slug]].tsx'],
+    ['[vite]src/app.ts', 'src/app.ts'],
+    ['[app](src/app.ts)', 'src/app.ts'],
+  ])('keeps route folders in the path but not brackets around it: %s', (line, text) => {
+    const links = findFileLinks(makeBuffer([bufferRow(line)]), 1);
+
+    expect(links).toMatchObject([{ text, isExternal: false }]);
+  });
+
+  it.each([
+    ['src/app/', '[id]/settings/page.tsx'],
+    ['src/app/[i', 'd]/settings/page.tsx'],
+    ['src/app/[id]/', 'settings/page.tsx'],
+    ['src/app/', '(auth)/login/page.tsx'],
+    ['pages/docs/', '[[...slug]].tsx'],
+    ['pages/docs/[[...sl', 'ug]].tsx'],
+  ])('joins a path that a hard line break splits at a route folder: %s | %s', (first, second) => {
+    const buffer = makeBuffer([bufferRow(first, false, first.length), bufferRow(`  ${second}`)]);
+
+    expect(findFileLinks(buffer, 1)[0]?.text).toBe(first + second);
+    expect(findFileLinks(buffer, 2)[0]?.text).toBe(first + second);
+  });
+
   it('path after CJK text maps to cell columns', () => {
     const buffer = makeBuffer([bufferRow('中文 src/a.ts')]);
 
