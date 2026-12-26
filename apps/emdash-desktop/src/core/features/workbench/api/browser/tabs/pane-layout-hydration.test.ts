@@ -11,17 +11,25 @@ import type {
 
 type Mount = 'single' | 'multi';
 type State = { name: string; session: string };
+type SavedTab = { kind: Mount; name: string; preview?: boolean };
+type Failure = 'memento' | 'saved tab';
 
-/** Memento that becomes ready when the test says so. */
+/** Memento that becomes ready, or fails, when the test says so. */
 class Memento implements PaneLayoutSnapshotMemento {
-  readonly ready: Promise<void>;
+  ready!: Promise<void>;
   hasStoredValue: boolean;
   resolve!: () => void;
+  reject!: (error: Error) => void;
 
   constructor(private value: PaneLayoutSnapshotDocument | undefined) {
     this.hasStoredValue = value !== undefined;
-    this.ready = new Promise((resolve) => {
+    this.load();
+  }
+
+  load(): void {
+    this.ready = new Promise((resolve, reject) => {
       this.resolve = resolve;
+      this.reject = reject;
     });
   }
 
@@ -45,9 +53,10 @@ class Memento implements PaneLayoutSnapshotMemento {
  * A layout with one provider per mount kind. Like the Browser provider, every open creates a
  * session in `onBeforeOpen`, a restored tab brings its own back, and `dispose` ends it.
  */
-function harness(savedTabs?: Array<{ kind: Mount; name: string }>) {
+function harness(savedTabs?: SavedTab[]) {
   const created: string[] = [];
   const live: string[] = [];
+  let brokenTabId: string | undefined;
   const provider = <K extends Mount>(mount: K) => ({
     kind: mount,
     mount,
@@ -58,10 +67,12 @@ function harness(savedTabs?: Array<{ kind: Mount; name: string }>) {
       return { name: args.name, session };
     },
     initialize(entry: TabEntry<State>) {
+      if (entry.tabId === brokenTabId) throw new Error('unavailable');
       live.push(entry.state.session);
       return { dispose() {} };
     },
     dispose(entry: TabEntry<State>) {
+      expect(live).toContain(entry.state.session);
       live.splice(live.indexOf(entry.state.session), 1);
     },
     TabBarItem: () => null,
@@ -75,10 +86,10 @@ function harness(savedTabs?: Array<{ kind: Mount; name: string }>) {
         {
           groupId: 'saved',
           tabManager: {
-            tabs: savedTabs.map(({ kind, name }) => ({
+            tabs: savedTabs.map(({ kind, name, preview = false }) => ({
               kind,
               tabId: `saved-${kind}-${name}`,
-              isPreview: false,
+              isPreview: preview,
               name,
               session: `saved-session-${kind}-${name}`,
             })),
@@ -106,6 +117,19 @@ function harness(savedTabs?: Array<{ kind: Mount; name: string }>) {
     onActiveTabChange,
     entries,
     names: () => entries().map((entry) => (entry.state as State).name),
+    /** Runs one restore that fails: the memento does, or the last saved tab. */
+    async failRestore(failure: Failure) {
+      const last = savedTabs?.at(-1);
+      const hydrated = layout.hydrate();
+      if (failure === 'memento' || !last) memento.reject(new Error('unavailable'));
+      else {
+        brokenTabId = `saved-${last.kind}-${last.name}`;
+        memento.resolve();
+      }
+      await expect(hydrated).rejects.toThrow('unavailable');
+      brokenTabId = undefined;
+      memento.load();
+    },
     async restore() {
       const hydrated = layout.hydrate();
       memento.resolve();
@@ -221,6 +245,62 @@ describe.each(['single', 'multi'] as const)('tabs opened before the restore (%s 
     expect(h.layout.focusedPane.activeEntry?.state).toMatchObject({ name: 'first' });
     h.layout.dispose();
   });
+
+  it('keeps the open tabs as they are when a saved tab cannot be restored', async () => {
+    const h = harness([...saved, { kind, name: 'broken' }]);
+    h.layout.open(kind, { name: 'opened' });
+    const [opened] = h.entries();
+
+    await h.failRestore('saved tab');
+
+    expect(h.entries()).toHaveLength(1);
+    expect(h.layout.focusedPane.activeEntry).toBe(opened);
+    expect(h.live).toEqual(h.created);
+    h.layout.dispose();
+    expect(h.live).toEqual([]);
+  });
+
+  it('replaces the saved preview with an opened one', async () => {
+    const h = harness([...saved, { kind, name: 'preview', preview: true }, { kind, name: 'last' }]);
+    h.layout.open(kind, { name: 'opened' }, { preview: true });
+
+    await h.restore();
+
+    expect(h.names()).toEqual(['saved', 'opened', 'last']);
+    expect(h.layout.focusedPane.activeEntry?.state).toMatchObject({ name: 'opened' });
+    expect(h.live).toHaveLength(3);
+    h.layout.open(kind, { name: 'next' }, { preview: true });
+    h.layout.focusedPane.reopenClosedTab();
+    expect(h.names()).toEqual(['saved', 'next', 'last']);
+    h.layout.dispose();
+    expect(h.live).toEqual([]);
+  });
+
+  it.each(['memento', 'saved tab'] as const)(
+    'restores on the next try and saves nothing before it when the %s fails',
+    async (failure) => {
+      const h = harness(saved);
+      const stored = h.memento.read();
+      h.layout.open(kind, { name: 'opened' });
+      h.layout.prepareHydration();
+      h.layout.open(kind, { name: 'queued' });
+      await h.failRestore(failure);
+      expect(h.names()).toEqual(['opened', 'queued']);
+
+      h.layout.startPersistence();
+      h.layout.open(kind, { name: 'later' });
+      expect(h.memento.read()).toBe(stored);
+
+      await h.restore();
+
+      expect(h.names()).toEqual(['saved', 'opened', 'queued', 'later']);
+      expect(h.live).toHaveLength(4);
+      h.layout.startPersistence();
+      h.layout.open(kind, { name: 'last' });
+      expect(h.memento.read().groups[0]!.tabManager.tabs).toHaveLength(5);
+      h.layout.dispose();
+    }
+  );
 
   it('puts a tab opened to the right beside the saved pane', async () => {
     const h = harness(saved);
@@ -403,20 +483,25 @@ const savedArb = fc.option(
   { nil: undefined }
 );
 
+const stepsArb = fc.array(stepArb, { maxLength: 12 });
+const failureArb = fc.option(fc.constantFrom<Failure>('memento', 'saved tab'), { nil: undefined });
+
 /**
  * Law: whatever is opened, queued, closed and focused before the restore, afterwards the layout
  * holds every saved tab, every open tab and every queued tab exactly once. Single tabs count per
  * name, multi tabs per open. Each open runs its provider once for a multi tab, and the live
- * sessions are exactly those of the tabs on screen.
+ * sessions are exactly those of the tabs on screen. A restore that fails in between changes
+ * nothing, and the saved layout is not written before a restore succeeds.
  */
 it('keeps every tab exactly once for any steps before the restore (property)', async () => {
   await fc.assert(
-    fc.asyncProperty(savedArb, fc.array(stepArb, { maxLength: 12 }), async (saved, steps) => {
+    fc.asyncProperty(savedArb, stepsArb, failureArb, stepsArb, async (saved, steps, fail, more) => {
       const h = harness(saved);
+      const stored = h.memento.read();
       let paused = false;
       let queue: Array<{ kind: Mount; name: string }> = [];
       let multiOpens = 0;
-      for (const step of steps) {
+      const play = (step: Step) => {
         if (step.type === 'open') {
           if (step.kind === 'multi') multiOpens += 1;
           h.layout.open(
@@ -428,7 +513,7 @@ it('keeps every tab exactly once for any steps before the restore (property)', a
         } else if (step.type === 'close' || step.type === 'focus') {
           const entry = h.entries()[step.index % Math.max(1, h.entries().length)];
           const group = h.layout.groups.find(({ pane }) => entry && pane.entries.has(entry.tabId));
-          if (!entry || !group) continue;
+          if (!entry || !group) return;
           if (step.type === 'close') group.pane.closeTab(entry.tabId);
           else {
             h.layout.setActiveGroup(group.paneId);
@@ -442,7 +527,15 @@ it('keeps every tab exactly once for any steps before the restore (property)', a
           paused = false;
           queue = [];
         } else h.layout.startPersistence();
+      };
+      steps.forEach(play);
+      if (fail) {
+        await h.failRestore(fail);
+        paused = false;
+        queue = [];
+        more.forEach(play);
       }
+      expect(h.memento.read()).toEqual(stored);
 
       const label = (kind: string, name: string) => `${kind}:${name}`;
       const before = h.entries();

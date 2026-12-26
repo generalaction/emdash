@@ -529,20 +529,25 @@ export class PaneStore<R extends TabRegistry = TabRegistry> implements TabHost {
   /**
    * Adopts a detached entry+resource from another pane WITHOUT calling initialize.
    * Used by moveTab — the resource continues with no lifecycle transition.
+   * With `replacePreview`, an adopted preview takes the place of this pane's preview of its kind.
    */
   adoptEntry(
     entry: TabEntryImpl,
     resource: TabResource,
-    opts?: { insertBeforeTabId?: string; activate?: boolean }
+    opts?: { insertBeforeTabId?: string; activate?: boolean; replacePreview?: boolean }
   ): void {
+    const replaced =
+      opts?.replacePreview && entry.isPreview ? this._previewEntryOfKind(entry.kind) : undefined;
+    const insertBeforeTabId = replaced?.tabId ?? opts?.insertBeforeTabId;
     this.entries.set(entry.tabId, entry);
     this._resources.set(entry.tabId, resource);
-    const insertIdx = opts?.insertBeforeTabId ? this.tabOrder.indexOf(opts.insertBeforeTabId) : -1;
+    const insertIdx = insertBeforeTabId ? this.tabOrder.indexOf(insertBeforeTabId) : -1;
     if (insertIdx === -1) {
       this.tabOrder.push(entry.tabId);
     } else {
       this.tabOrder.splice(insertIdx, 0, entry.tabId);
     }
+    if (replaced) this._removeTab(replaced.tabId, { recordHistory: false });
     if (opts?.activate ?? false) this.activeTabId = entry.tabId;
   }
 
