@@ -74,16 +74,14 @@ describe.each(hosts)('TaskSessionManager ends the tmux sessions of a task on %s'
     const killTmuxSessions = vi.fn(async (_input: unknown): Promise<unknown> => done);
     const stop = vi.fn(async (_input: unknown): Promise<unknown> => done);
     const deactivateWorkspace = vi.fn(async () => done);
-    const client = vi.fn(
-      async (_host: unknown): Promise<unknown> => ({
-        success: true,
-        data: {
-          terminals: { kill, killTmuxSessions },
-          tuiAgents: { stop },
-          workspaceRegistry: { deactivateWorkspace },
-        },
-      })
-    );
+    const client = vi.fn(async (_host: unknown): Promise<unknown> => ({
+      success: true,
+      data: {
+        terminals: { kill, killTmuxSessions },
+        tuiAgents: { stop },
+        workspaceRegistry: { deactivateWorkspace },
+      },
+    }));
     const resolveWorkspace = vi.fn(async () => ({
       workspaceId: 'ws',
       projectId: 'p',
