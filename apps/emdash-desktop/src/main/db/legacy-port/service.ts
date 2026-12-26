@@ -13,6 +13,7 @@ import {
   copyAttachedBetaDatabaseIntoDestination,
   importBetaDatabaseIntoDestination,
   withBetaDatabaseAttached,
+  withMigratedBetaDatabase,
 } from './beta-import';
 import { deleteProjectsById } from './destination-cleanup';
 import { portConversations, renameLegacyTmuxSessions } from './importers/relational/conversations';
@@ -133,7 +134,9 @@ async function runLegacyPortExclusive(
   if (selectedSources.has('v1-beta') && !selectedSources.has('v0')) {
     const betaPath = resolveExistingBetaDatabasePath(userDataPath);
     if (hasBetaDatabaseFile(userDataPath)) {
-      importBetaDatabaseIntoDestination(appTarget.sqlite, betaPath);
+      await withMigratedBetaDatabase(betaPath, userDataPath, (migratedBetaPath) =>
+        importBetaDatabaseIntoDestination(appTarget.sqlite, migratedBetaPath)
+      );
     } else {
       log.warn('legacy-port: v1-beta source selected but emdash3.db was not found', { betaPath });
     }
@@ -244,7 +247,9 @@ async function runLegacyPortExclusive(
 
   try {
     const { sshSummary, projectsSummary, taskResult, conversationsResult } = shouldCopyBeta
-      ? withBetaDatabaseAttached(appTarget.sqlite, betaPath, runImport)
+      ? await withMigratedBetaDatabase(betaPath, userDataPath, (migratedBetaPath) =>
+          withBetaDatabaseAttached(appTarget.sqlite, migratedBetaPath, runImport)
+        )
       : runImport();
 
     logSummary(sshSummary);
