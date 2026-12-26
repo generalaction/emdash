@@ -8,6 +8,10 @@ export const OPENCODE_PLUGIN_CONTENT = `\
 const settledSessions = new Set();
 const childSessions = new Set();
 
+// OpenCode 1.x does not wait for event handlers. Queue the requests so a late
+// start cannot arrive after its stop and leave the task marked as working.
+let delivery = Promise.resolve();
+
 // OpenCode up to 1.3.3 calls the named export. Later 1.x releases call only
 // default.server(), and 2.x calls only default.setup().
 export const EmdashNotifications = async () => ({ event: handleOpenCodeEvent });
@@ -47,13 +51,17 @@ async function handleOpenCodeEvent({ event }) {
     return;
   }
   const payload = toEmdashPayload(event, sessionId ?? ptyId);
-  if (sessionId) {
-    await postToEmdash({ port, token, ptyId, type: 'session', body: { sessionId } });
-  }
+  if (!sessionId && !payload) return;
 
-  if (!payload) return;
-
-  await postToEmdash({ port, token, ptyId, type: payload.type, body: payload.body });
+  delivery = delivery.then(async () => {
+    if (sessionId) {
+      await postToEmdash({ port, token, ptyId, type: 'session', body: { sessionId } });
+    }
+    if (payload) {
+      await postToEmdash({ port, token, ptyId, type: payload.type, body: payload.body });
+    }
+  });
+  await delivery;
 }
 
 function recordChildSession(event) {

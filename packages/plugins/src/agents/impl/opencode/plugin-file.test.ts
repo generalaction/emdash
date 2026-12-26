@@ -107,6 +107,30 @@ describe('OpenCode plugin hooks', () => {
     expect(hookTypes(fetchMock)).toEqual(['session', 'start', 'session', 'stop', 'session']);
   });
 
+  it('keeps hooks in order when OpenCode does not wait for the event handler', async () => {
+    const { fetchMock, plugin } = await stubHookEnv();
+    const received: string[] = [];
+    let delay = 20;
+    fetchMock.mockImplementation(async (_url: string, init: RequestInit) => {
+      // Each request is faster than the one before it, so parallel requests would overtake.
+      await new Promise((resolve) => setTimeout(resolve, (delay -= 5)));
+      received.push(new Headers(init.headers).get('X-Emdash-Event-Type') ?? '');
+      return new Response();
+    });
+    const [hook] = await loadWithV1Loader(plugin);
+
+    void hook.event({
+      event: {
+        type: 'session.status',
+        properties: { sessionID: 'ses_order', status: { type: 'busy' } },
+      },
+    });
+    void hook.event({ event: { type: 'session.idle', properties: { sessionID: 'ses_order' } } });
+
+    await vi.waitFor(() => expect(received).toHaveLength(4));
+    expect(received).toEqual(['session', 'start', 'session', 'stop']);
+  });
+
   it('ignores child sessions through default.server()', async () => {
     const { fetchMock, plugin } = await stubHookEnv();
     const [hook] = await loadWithV1Loader(plugin);
