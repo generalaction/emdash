@@ -34,6 +34,12 @@ function contextWithGitHook(
   };
 }
 
+/** Windows allows no newline in a path; Git lists such a worktree correctly since 2.36 (`-z`). */
+function listsNewlinePaths(): boolean {
+  const [major = 0, minor = 0] = git(os.tmpdir(), '--version').match(/\d+/g)!.map(Number);
+  return process.platform !== 'win32' && (major > 2 || (major === 2 && minor >= 36));
+}
+
 /**
  * Seeds a bare "remote" carrying a PR-style ref (refs/pull/7/head) whose commit is not
  * on main, plus main itself. Returns the remote path and the PR head's OID.
@@ -688,8 +694,7 @@ describe('executeCreateWorktree rollback ownership', () => {
     expect(branchOid('feature/stuck')).toBe('');
   });
 
-  // Windows does not allow a newline in a path.
-  it.each(['wt', ...(process.platform === 'win32' ? [] : ['new\nline'])])(
+  it.each(['wt', ...(listsNewlinePaths() ? ['new\nline'] : [])])(
     'clears the lock of an interrupted creation on reuse, but no other lock (%j)',
     async (name) => {
       worktreePath = path.join(root, name);
