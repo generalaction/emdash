@@ -140,6 +140,9 @@ describe('OpenCode plugin hooks', () => {
     const [hook] = await loadWithV1Loader(plugin);
     vi.useFakeTimers();
     try {
+      await hook.dispose();
+      expect(vi.getTimerCount()).toBe(0);
+
       fetchMock.mockReturnValue(new Promise(() => {}));
       void hook.event({ event: { type: 'session.idle', properties: { sessionID: 'ses_hung' } } });
 

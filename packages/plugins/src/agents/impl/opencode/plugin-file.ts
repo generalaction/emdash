@@ -69,7 +69,12 @@ async function handleOpenCodeEvent({ event }) {
 
 // Send the last stop before a one-shot run exits, without holding up shutdown.
 async function flushDelivery() {
-  await Promise.race([delivery, new Promise((resolve) => setTimeout(resolve, 2000))]);
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(resolve, 2000);
+  });
+  await Promise.race([delivery, timeout]);
+  clearTimeout(timer);
 }
 
 function recordChildSession(event) {
