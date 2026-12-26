@@ -144,6 +144,71 @@ describe('MementoClient', () => {
     ]);
   });
 
+  describe('when the stored value cannot be read', () => {
+    const subject = taskSubject({ taskId: 'task-1' });
+    const key = { mementoId: drawerMemento.id, kind: 'task', key: 'task-1' };
+    const stored = {
+      version: '2',
+      data: JSON.stringify({ version: '2', open: true, height: 300 }),
+      updatedAt: 1,
+    };
+    const change = { version: '2' as const, open: false, height: 10 };
+
+    async function failReads(setup: Awaited<ReturnType<typeof createSetup>>, times = Infinity) {
+      const getRow = setup.persistence.getRow.bind(setup.persistence);
+      return vi.spyOn(setup.persistence, 'getRow').mockImplementation((rowKey) => {
+        if (times-- > 0) throw new Error('database is locked');
+        return getRow(rowKey);
+      });
+    }
+
+    it('reads again and becomes ready with the stored value', async () => {
+      const setup = await createSetup(cleanups);
+      setup.persistence.upsert(key, stored);
+      const reads = await failReads(setup, 1);
+      const handle = setup.client.subject(subject).handle(drawerMemento);
+      await handle.ready;
+
+      expect(reads.mock.calls.length).toBeGreaterThan(1);
+      expect(handle.value).toEqual({ version: '2', open: true, height: 300 });
+      handle.update(change);
+      await handle.flush();
+      expect(JSON.parse(setup.persistence.snapshot()[0]!.data)).toEqual(change);
+    });
+
+    it('never saves over a value it could not show, also once reads work again', async () => {
+      const setup = await createSetup(cleanups);
+      setup.persistence.upsert(key, stored);
+      const reads = await failReads(setup);
+      const handle = setup.client.subject(subject).handle(drawerMemento);
+      await handle.ready;
+      expect(handle.value).toBe(drawerMemento.default);
+
+      handle.update(change);
+      await expect(handle.flush()).rejects.toThrow('was not saved');
+      reads.mockRestore();
+      await expect(handle.flush()).rejects.toThrow('was not saved');
+      expect(setup.persistence.snapshot()).toEqual([expect.objectContaining({ data: stored.data })]);
+
+      await handle.reset();
+      handle.update(change);
+      await handle.flush();
+      expect(JSON.parse(setup.persistence.snapshot()[0]!.data)).toEqual(change);
+    });
+
+    it('saves once the store confirms that nothing is stored', async () => {
+      const setup = await createSetup(cleanups);
+      const reads = await failReads(setup);
+      const handle = setup.client.subject(subject).handle(drawerMemento);
+      await handle.ready;
+      handle.update(change);
+      await expect(handle.flush()).rejects.toThrow('was not saved');
+      reads.mockRestore();
+      await handle.flush();
+      expect(JSON.parse(setup.persistence.snapshot()[0]!.data)).toEqual(change);
+    });
+  });
+
   it('debounces persistence and preserves value identity across the authoritative echo', async () => {
     vi.useFakeTimers();
     const setup = await createSetup(cleanups, { debounceMs: 50 });
