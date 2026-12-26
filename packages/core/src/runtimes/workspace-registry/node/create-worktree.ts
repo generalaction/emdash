@@ -1,4 +1,5 @@
 import { promises as fs } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { listGitWorktrees } from '#primitives/git/api';
 import { nativePathIdentityKey } from '#primitives/path/api';
@@ -47,7 +48,7 @@ export type CreateWorktreeExecutionResult =
  * added locked with a reason unique to the attempt and unlocked as the last step, so the
  * lock identifies it even when `worktree add` itself fails late (a post-checkout hook),
  * and keeps everyone else from removing or replacing it meanwhile. The branch is deleted
- * only while it still points at the commit this attempt created it at.
+ * only while it still points at the commit this attempt created it at and nobody uses it.
  */
 export async function executeCreateWorktree(
   execution: CreateWorktreeExecution
@@ -96,11 +97,11 @@ export async function executeCreateWorktree(
     const reused = worktrees.find((worktree) => !worktree.prunable && worktree.identity === target);
     existing = reused !== undefined;
     if (reused) {
-      const current = (
-        await execution.git
-          .exec(execution.worktreePath, { tier: 'creation', repository: execution.repositoryPath })
-          .exec(['branch', '--show-current'])
-      ).stdout.trim();
+      const worktreeExec = execution.git.exec(execution.worktreePath, {
+        tier: 'creation',
+        repository: execution.repositoryPath,
+      });
+      const current = (await worktreeExec.exec(['branch', '--show-current'])).stdout.trim();
       if (current !== execution.branch) {
         return {
           status: 'failed',
@@ -110,7 +111,11 @@ export async function executeCreateWorktree(
             `${current || 'a detached HEAD'}, not ${execution.branch}`,
         };
       }
-      if (reused.locked) await adoptAttemptLock(exec, reused.path);
+      if (reused.locked) {
+        await execution.git.locks.withWriter(execution.worktreePath, () =>
+          adoptAttemptLock(exec, worktreeExec, execution.worktreePath)
+        );
+      }
     }
   } catch (error) {
     return await fail('inspect', error);
@@ -345,19 +350,8 @@ function rejectedReasonOption(error: unknown): boolean {
 
 /** Whether a worktree is locked with exactly this reason. Git prints plain ASCII verbatim. */
 async function isLockHeld(exec: BoundExec, reason: string): Promise<boolean> {
-  return [...(await listLockReasons(exec)).values()].includes(reason);
-}
-
-/** Lock reasons by worktree path, as Git prints them. */
-async function listLockReasons(exec: BoundExec): Promise<Map<string, string>> {
   const { stdout } = await exec.exec(['worktree', 'list', '--porcelain']);
-  const reasons = new Map<string, string>();
-  let worktree = '';
-  for (const line of stdout.split(/\r?\n/)) {
-    if (line.startsWith('worktree ')) worktree = line.slice('worktree '.length);
-    else if (line.startsWith('locked ')) reasons.set(worktree, line.slice('locked '.length));
-  }
-  return reasons;
+  return stdout.split(/\r?\n/).includes(`locked ${reason}`);
 }
 
 async function releaseAttemptLock(
@@ -377,11 +371,19 @@ async function releaseAttemptLock(
 /**
  * Reusing a worktree takes over the lock of the attempt that added it: a crash leaves that
  * lock behind and it would block deletion, and an attempt still running must not roll back
- * a worktree that is now in use here. Anybody else's lock stays.
+ * a worktree that is now in use here. Anybody else's lock stays. Runs under the worktree's
+ * writer lock, as rollback does, so an attempt cannot be removing the worktree meanwhile.
  */
-async function adoptAttemptLock(exec: BoundExec, worktreePath: string): Promise<void> {
-  const reason = (await listLockReasons(exec)).get(worktreePath);
-  if (!reason?.startsWith(ATTEMPT_LOCK_PREFIX)) return;
+async function adoptAttemptLock(
+  exec: BoundExec,
+  worktreeExec: BoundExec,
+  worktreePath: string
+): Promise<void> {
+  const adminDir = (
+    await worktreeExec.exec(['rev-parse', '--path-format=absolute', '--git-dir'])
+  ).stdout.trim();
+  const reason = await fs.readFile(path.join(adminDir, 'locked'), 'utf8').catch(() => '');
+  if (!reason.startsWith(ATTEMPT_LOCK_PREFIX)) return;
   // The attempt that holds it may release it first.
   await exec.exec(['worktree', 'unlock', worktreePath]).catch(() => undefined);
 }
@@ -392,34 +394,51 @@ async function rollback(
   attempt: CreationAttempt
 ): Promise<void> {
   try {
-    if (attempt.lockReason === null) {
-      if (attempt.createdWorktree) {
-        await exec.exec(['worktree', 'remove', '--force', execution.worktreePath]);
+    await execution.git.locks.withWriter(execution.worktreePath, async () => {
+      if (attempt.lockReason === null) {
+        if (attempt.createdWorktree) {
+          await exec.exec(['worktree', 'remove', '--force', execution.worktreePath]);
+        }
+      } else if (await isLockHeld(exec, attempt.lockReason)) {
+        // `worktree add -b` refuses an existing branch before it adds the worktree, so a
+        // worktree of ours means the branch is ours too, even though the add failed.
+        if (!attempt.createdWorktree && attempt.branchOid !== null) attempt.createdBranch = true;
+        // Twice: once for uncommitted files, once for our own lock.
+        await exec.exec(['worktree', 'remove', '--force', '--force', execution.worktreePath]);
       }
-    } else if (await isLockHeld(exec, attempt.lockReason)) {
-      // `worktree add -b` refuses an existing branch before it adds the worktree, so a
-      // worktree of ours means the branch is ours too, even though the add failed.
-      if (!attempt.createdWorktree && attempt.branchOid !== null) attempt.createdBranch = true;
-      // Twice: once for uncommitted files, once for our own lock.
-      await exec.exec(['worktree', 'remove', '--force', '--force', execution.worktreePath]);
-    }
+    });
     if (attempt.createdBranch) await deleteCreatedBranch(exec, execution.branch, attempt);
   } catch {
     // Best-effort only: leftover debris is surfaced by adoption, never hidden.
   }
 }
 
-/** Deletes the branch unless it moved or is checked out: then somebody else is using it. */
+/**
+ * Deletes the branch unless it moved or somebody has it checked out. `update-ref` compares
+ * the OID atomically but ignores checkouts, so an empty worktree of ours holds the branch
+ * meanwhile: Git refuses to add it while the branch is in use, and refuses every other
+ * checkout of the branch while it exists.
+ */
 async function deleteCreatedBranch(
   exec: BoundExec,
   branch: string,
   attempt: CreationAttempt
 ): Promise<void> {
-  const oid = attempt.branchOid;
-  if (oid === null) return;
-  // `update-ref` compares the OID atomically but, unlike `branch -D`, ignores checkouts.
-  if ((await listWorktrees(exec)).some((worktree) => worktree.branch === branch)) return;
-  await retryTransientLock(() => exec.exec(['update-ref', '-d', `refs/heads/${branch}`, oid]));
+  if (attempt.branchOid === null) return;
+  const args = ['update-ref', '-d', `refs/heads/${branch}`, attempt.branchOid];
+  const holdRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'emdash-branch-hold-'));
+  const hold = path.join(holdRoot, 'hold');
+  try {
+    // Without a checkout Git runs no post-checkout hook either.
+    await exec.exec(['worktree', 'add', '--no-checkout', '--end-of-options', hold, branch]);
+    try {
+      await retryTransientLock(() => exec.exec(args));
+    } finally {
+      await exec.exec(['worktree', 'remove', '--force', hold]);
+    }
+  } finally {
+    await fs.rm(holdRoot, { recursive: true, force: true });
+  }
   if (attempt.configuredBranch) {
     await exec.exec(['config', '--remove-section', `branch.${branch}`]);
   }

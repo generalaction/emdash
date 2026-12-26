@@ -29,7 +29,8 @@
 - a failed creation rolls back only what that attempt provably made. The worktree is added with
   `git worktree add --lock --reason <attempt>` and unlocked as the last step, so it is recognized
   even when a `post-checkout` hook fails the add; the branch is deleted only while it still points
-  at the commit it was created at and no worktree uses it. Without that proof the debris stays:
+  at the commit it was created at and no worktree uses it (an empty `--no-checkout` worktree holds
+  it during the delete, so nobody can check it out meanwhile). Without that proof the debris stays:
   Git before 2.33 (no `--reason`), or a checkout failure, where Git removes the worktree but
   keeps the new branch. Reusing a worktree clears a lock left by an interrupted creation
 - `fetchBranch` fetches into a private `refs/emdash/create/<uuid>` ref and then creates the branch

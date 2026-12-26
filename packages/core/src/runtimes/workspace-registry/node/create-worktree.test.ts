@@ -605,6 +605,62 @@ describe('executeCreateWorktree rollback ownership', () => {
     });
   });
 
+  it('never removes a worktree while another creation is taking it over', async () => {
+    let second: ReturnType<typeof create> | undefined;
+    const context: RegistryGitContext = {
+      ...contextWithGitHook(repoPath, async (args) => {
+        if (args[1] !== 'remove' || second) return;
+        // Our lock check has passed; the other creation now finds the worktree.
+        second = create('feature/taken');
+        await Promise.race([second, new Promise((resolve) => setTimeout(resolve, 500))]);
+      }),
+      locks: gitContext.locks,
+    };
+    await installPostCheckout('exit 1');
+
+    const first = await create('feature/taken', { git: context });
+
+    expect(first).toMatchObject({ status: 'failed', stage: 'add-worktree' });
+    // It must not report a worktree that is gone.
+    expect(await second).toMatchObject({ status: 'failed' });
+    expect(await exists(worktreePath)).toBe(false);
+  });
+
+  it('keeps the branch when somebody checks it out during rollback', async () => {
+    const other = path.join(root, 'other');
+    const context = contextWithGitHook(repoPath, (args) => {
+      if (args[1] === 'unlock') throw new Error('injected unlock failure');
+      if (args[1] === 'add' && args.includes('--no-checkout')) {
+        git(repoPath, 'worktree', 'add', other, 'feature/wanted');
+      }
+    });
+
+    const result = await create('feature/wanted', { git: context });
+
+    expect(result).toMatchObject({ status: 'failed', stage: 'verify' });
+    expect(branchOid('feature/wanted')).toBe(mainOid);
+    expect(git(other, 'status', '--porcelain')).toBe('');
+  });
+
+  it('lets nobody check the branch out while it is being deleted', async () => {
+    let refusal = '';
+    const context = contextWithGitHook(repoPath, (args) => {
+      if (args[1] === 'unlock') throw new Error('injected unlock failure');
+      if (args[0] !== 'update-ref' || args[2] !== 'refs/heads/feature/going') return;
+      try {
+        git(repoPath, 'worktree', 'add', path.join(root, 'other'), 'feature/going');
+      } catch (error) {
+        refusal = String(error);
+      }
+    });
+
+    await create('feature/going', { git: context });
+
+    expect(refusal).toMatch(/already (checked out|used by worktree) at/);
+    expect(branchOid('feature/going')).toBe('');
+    expect(registrations().match(/^worktree /gm)).toHaveLength(1);
+  });
+
   it('leaves the worktree unlocked after a passing post-checkout hook', async () => {
     await installPostCheckout('echo made > hook-created.txt');
 
@@ -632,25 +688,30 @@ describe('executeCreateWorktree rollback ownership', () => {
     expect(branchOid('feature/stuck')).toBe('');
   });
 
-  it('clears the lock of an interrupted creation on reuse, but no other lock', async () => {
-    let reason = '';
-    const interrupted = contextWithGitHook(repoPath, (args) => {
-      if (args[1] === 'add') reason = args[args.indexOf('--reason') + 1] ?? '';
-    });
-    await create('feature/reused', { git: interrupted });
-    expect(reason).not.toBe('');
+  // Windows does not allow a newline in a path.
+  it.each(['wt', ...(process.platform === 'win32' ? [] : ['new\nline'])])(
+    'clears the lock of an interrupted creation on reuse, but no other lock (%j)',
+    async (name) => {
+      worktreePath = path.join(root, name);
+      let reason = '';
+      const interrupted = contextWithGitHook(repoPath, (args) => {
+        if (args[1] === 'add') reason = args[args.indexOf('--reason') + 1] ?? '';
+      });
+      await create('feature/reused', { git: interrupted });
+      expect(reason).not.toBe('');
 
-    git(repoPath, 'worktree', 'lock', '--reason', reason, worktreePath);
-    expect(await create('feature/reused')).toMatchObject({
-      status: 'succeeded',
-      createdWorktree: false,
-    });
-    expect(registrations()).not.toContain('locked');
+      git(repoPath, 'worktree', 'lock', '--reason', reason, worktreePath);
+      expect(await create('feature/reused')).toMatchObject({
+        status: 'succeeded',
+        createdWorktree: false,
+      });
+      expect(registrations()).not.toContain('locked');
 
-    git(repoPath, 'worktree', 'lock', '--reason', 'offline drive', worktreePath);
-    expect(await create('feature/reused')).toMatchObject({ status: 'succeeded' });
-    expect(registrations()).toContain('locked offline drive');
-  });
+      git(repoPath, 'worktree', 'lock', '--reason', 'offline drive', worktreePath);
+      expect(await create('feature/reused')).toMatchObject({ status: 'succeeded' });
+      expect(registrations()).toContain('locked offline drive');
+    }
+  );
 
   it('adds the worktree unlocked when git does not know --reason', async () => {
     const adds: string[][] = [];
