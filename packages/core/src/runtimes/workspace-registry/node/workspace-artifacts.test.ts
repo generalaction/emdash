@@ -36,7 +36,7 @@ describe('workspace artifacts', () => {
 
   it('skips and reports an artifact whose directory resolves outside the workspace', async () => {
     await write(path.join(root, 'outside', 'secret.txt'));
-    await fs.symlink(path.join(root, 'outside'), path.join(workspace, 'linked'));
+    await fs.symlink(path.join(root, 'outside'), path.join(workspace, 'linked'), 'junction');
     await write(path.join(workspace, 'dist', 'bundle.js'));
 
     const removed = await removeWorkspaceArtifacts({

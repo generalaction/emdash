@@ -216,8 +216,8 @@ describe('leftover refusals', () => {
 
   it('a path through a symbolic link: the directory itself or an ancestor', async () => {
     const leftover = await makeLeftover(repo, path.join(root, 'wt'));
-    await fs.symlink(leftover, path.join(root, 'alias'));
-    await fs.symlink(root, path.join(outside, 'root-alias'));
+    await fs.symlink(leftover, path.join(root, 'alias'), 'junction');
+    await fs.symlink(root, path.join(outside, 'root-alias'), 'junction');
     expect(await refusal(path.join(root, 'alias'))).toBe('its path passes through a symbolic link');
     expect(await refusal(path.join(outside, 'root-alias', 'wt'))).toBe(
       'its path passes through a symbolic link'
@@ -374,7 +374,7 @@ describe('leftover refusals', () => {
     // Below a link is never scanned or deleted: a repository there does not refuse.
     await fs.rm(path.join(leftover, 'modules'), { recursive: true });
     await makeRepo(path.join(outside, 'linked-repo'));
-    await fs.symlink(path.join(outside, 'linked-repo'), path.join(leftover, 'linked'));
+    await fs.symlink(path.join(outside, 'linked-repo'), path.join(leftover, 'linked'), 'junction');
     expect(await refusal(leftover)).toBeNull();
   });
 

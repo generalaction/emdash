@@ -130,7 +130,7 @@ describe('workspace registry cleanArtifacts', () => {
     // An artifact symlinked outside the workspace goes as a link; its target stays.
     const outside = path.join(root, 'outside');
     await write(path.join(outside, 'keep.txt'), 'outside\n');
-    await fs.symlink(outside, path.join(worktree, 'node_modules/linked'));
+    await fs.symlink(outside, path.join(worktree, 'node_modules/linked'), 'junction');
     const statusBefore = git(worktree, 'status', '--porcelain=v1', '--untracked-files=all');
 
     const before = await measure('wt-feature');

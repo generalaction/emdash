@@ -308,8 +308,8 @@ describe.each([undefined, 'test-remote'])('file tree end to end (host=%s)', (ssh
 
   it('traverses directory symlinks, reports broken links, and deletes only a link', async () => {
     const { store, at, reveal } = await setup();
-    await symlink('src', at('linked'), 'dir');
-    await symlink('missing', at('broken'), 'file');
+    await symlink(at('src'), at('linked'), 'junction');
+    await symlink(at('missing'), at('broken'), 'junction');
     await expect(store.refresh()).resolves.toEqual(ok(undefined));
     await expect(reveal(at('linked/deep/file.ts'))).resolves.toMatchObject({ success: true });
     expect(store.nodes.get(at('linked'))?.symlink?.targetType).toBe('directory');

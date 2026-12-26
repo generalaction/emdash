@@ -313,7 +313,9 @@ describe('executeCopyArtifacts', () => {
   });
 
   it('clones symlinks as symlinks, never following them', async () => {
-    await fs.symlink('/etc', path.join(repoPath, 'ignored-link'));
+    const target = path.join(root, 'outside');
+    await fs.mkdir(target);
+    await fs.symlink(target, path.join(repoPath, 'ignored-link'), 'junction');
     await fs.appendFile(path.join(repoPath, '.gitignore'), 'ignored-link\n');
     git(repoPath, 'add', '.gitignore');
     git(repoPath, 'commit', '-m', 'ignore link');
@@ -327,7 +329,9 @@ describe('executeCopyArtifacts', () => {
     expect(outcome.status).toBe('succeeded');
     const stat = await fs.lstat(path.join(worktreePath, 'ignored-link'));
     expect(stat.isSymbolicLink()).toBe(true);
-    expect(await fs.readlink(path.join(worktreePath, 'ignored-link'))).toBe('/etc');
+    expect(await fs.readlink(path.join(worktreePath, 'ignored-link'))).toBe(
+      await fs.readlink(path.join(repoPath, 'ignored-link'))
+    );
   });
 
   it('preserves a broken external link without dereferencing its target', async () => {
@@ -398,9 +402,9 @@ describe('executeCopyArtifacts', () => {
     async (_, entry, failing, swapAt) => {
       await fs.mkdir(path.join(repoPath, 'packages', 'a', 'node_modules'), { recursive: true });
       await fs.writeFile(path.join(repoPath, 'packages', 'a', 'node_modules', 'x.js'), 'x\n');
-      await fs.symlink('/etc/hostname', path.join(repoPath, 'packages', 'a', 'debug.log'));
       const name = `${path.basename(entry)}.emdash-clone-tmp`;
       const elsewhere = path.join(root, 'elsewhere');
+      await fs.symlink(elsewhere, path.join(repoPath, 'packages', 'a', 'debug.log'), 'junction');
       await fs.mkdir(path.join(elsewhere, name), { recursive: true });
       await fs.writeFile(path.join(elsewhere, name, 'keep'), 'keep\n');
       const real = nodeCopyWriteOps(systemClock);

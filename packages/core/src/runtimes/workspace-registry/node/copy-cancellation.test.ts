@@ -52,7 +52,8 @@ beforeEach(async () => {
   await fs.writeFile(path.join(repoPath, 'dist', 'out.js'), 'out\n');
   await fs.mkdir(path.join(repoPath, 'packages', 'a', 'node_modules', 'dep'), { recursive: true });
   await fs.writeFile(path.join(repoPath, 'packages', 'a', 'node_modules', 'dep', 'i.js'), 'i\n');
-  await fs.symlink('/etc', path.join(repoPath, 'ignored-link'));
+  await fs.mkdir(path.join(root, 'outside'));
+  await fs.symlink(path.join(root, 'outside'), path.join(repoPath, 'ignored-link'), 'junction');
 });
 
 afterEach(async () => {
