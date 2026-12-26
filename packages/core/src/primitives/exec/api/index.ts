@@ -1,5 +1,6 @@
 export {
   assertFitsOneArgument,
+  canDoubleQuoteInWindowsShells,
   CommandTooLongError,
   formatCommandLine,
   formatWindowsBatchCommandLine,
@@ -7,6 +8,7 @@ export {
   formatPosixTrampoline,
   MAX_ARGUMENT_BYTES,
   quoteArg,
+  quotePowerShellString,
   UnquotableShellArgumentError,
   type Command,
   type ShellFamily,

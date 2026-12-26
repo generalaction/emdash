@@ -69,6 +69,9 @@ describe('parseGitDubiousOwnership', () => {
     [128, "fatal: detected dubious ownership in repository at '/srv/repo'\n"],
     [128, "fatal: cannot change to '/srv/repo': Permission denied"],
     [128, refusal('/srv/repo', "'/srv/unterminated")],
+    // No command line can carry these, so there is no command to suggest.
+    [128, refusal('C:/a', "'C:/a\0b'")],
+    [128, refusal('/srv/a', "'/srv/a\ud800'")],
   ])('does not classify exit %s with stderr %j', (exitCode, stderr) => {
     expect(parseGitDubiousOwnership({ exitCode, stderr })).toBeNull();
   });
@@ -94,6 +97,7 @@ describe('safeDirectoryCommand', () => {
       '%(prefix)///wsl.localhost/Ubuntu/home/me/my repo',
       `${add} "%(prefix)///wsl.localhost/Ubuntu/home/me/my repo"`,
     ],
+    ['C:/Users/J\u00fcrgen\u2019s repo', `${add} "C:/Users/J\u00fcrgen\u2019s repo"`],
   ])('double-quotes a Git for Windows value %j for every Windows shell', (value, command) => {
     expect(safeDirectoryCommand(value)).toEqual({ command, requiresPowerShell: false });
   });
@@ -103,7 +107,17 @@ describe('safeDirectoryCommand', () => {
     ["C:/Users/me/50% it's", `${add} 'C:/Users/me/50% it''s'`],
     ['%(prefix)///server/share/wow!', `${add} '%(prefix)///server/share/wow!'`],
     ['C:/Users/me/`tick`', `${add} 'C:/Users/me/\`tick\`'`],
-  ])('falls back to PowerShell quoting when a Windows shell would expand %j', (value, command) => {
+    // PowerShell reads typographic double quotes as ASCII ones.
+    ['C:/Users/me/\u201cmy\u201d repo', `${add} 'C:/Users/me/\u201cmy\u201d repo'`],
+    ['C:/Users/me/\u201elow\u2019s', `${add} 'C:/Users/me/\u201elow\u2019\u2019s'`],
+    ['%(prefix)///server/share/\u201dx', `${add} '%(prefix)///server/share/\u201dx'`],
+    // Git Bash halves a doubled backslash, and a trailing one joins the closing quote.
+    ['C:/Users/me/a\\\\b c', `${add} 'C:/Users/me/a\\\\b c'`],
+    ['C:/repo\\', `${add} C:/repo\\`],
+    ['C:/Users/me/a\nb', `${add} 'C:/Users/me/a\nb'`],
+    ['C:/Users/me/a\u0085b', `${add} 'C:/Users/me/a\u0085b'`],
+    ['C:/Users/me/a\u2028b', `${add} 'C:/Users/me/a\u2028b'`],
+  ])('falls back to PowerShell quoting when a Windows shell would change %j', (value, command) => {
     expect(safeDirectoryCommand(value)).toEqual({ command, requiresPowerShell: true });
   });
 });

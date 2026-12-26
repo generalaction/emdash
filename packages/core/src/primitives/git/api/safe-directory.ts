@@ -1,4 +1,8 @@
-import { quoteArg } from '#primitives/exec/api';
+import {
+  canDoubleQuoteInWindowsShells,
+  quoteArg,
+  UnquotableShellArgumentError,
+} from '#primitives/exec/api';
 
 /**
  * Git's refusal to open a repository it does not consider owned by the current user
@@ -20,8 +24,6 @@ const DUBIOUS_OWNERSHIP = /^fatal: detected dubious ownership in repository at '
 const LEGACY_UNSAFE_REPOSITORY = /^fatal: unsafe repository \('(.*)' is owned by someone else\)$/m;
 const SUGGESTED_COMMAND = '\tgit config --global --add safe.directory ';
 const PREFIX_INTERPOLATION = '%(prefix)/';
-// Characters cmd.exe, PowerShell or Git Bash still expand inside double quotes.
-const EXPANDED_IN_DOUBLE_QUOTES = /[$`%!"]/;
 
 /** A command that adds a `safe.directory` value, quoted for the shells it is pasted into. */
 export type SafeDirectoryCommand = {
@@ -47,7 +49,7 @@ export function parseGitDubiousOwnership(failure: {
   const safeDirectory = unquoteGitArgument(
     stderr.slice(suggestion + SUGGESTED_COMMAND.length).replace(/\n+$/, '')
   );
-  if (!safeDirectory) return null;
+  if (!safeDirectory || !hasCommand(safeDirectory)) return null;
   return { repositoryPath: reported[1], safeDirectory };
 }
 
@@ -58,8 +60,11 @@ export function parseGitDubiousOwnership(failure: {
  *
  * Values Git for Windows reports (drive paths, and UNC paths behind `%(prefix)/`) are therefore
  * double-quoted, which groups them identically in cmd.exe, PowerShell and Git Bash; Windows paths
- * cannot contain `"`. When the path holds a character one of those shells would still expand,
- * the command falls back to PowerShell's literal single quotes.
+ * cannot contain `"`. When one of those shells would still change the path, the command falls back
+ * to PowerShell's literal single quotes.
+ *
+ * Throws {@link UnquotableShellArgumentError} for values no command line can carry, which
+ * {@link parseGitDubiousOwnership} never returns.
  */
 export function safeDirectoryCommand(safeDirectory: string): SafeDirectoryCommand {
   const add = 'git config --global --add safe.directory';
@@ -69,7 +74,7 @@ export function safeDirectoryCommand(safeDirectory: string): SafeDirectoryComman
   const path = safeDirectory.startsWith(PREFIX_INTERPOLATION)
     ? safeDirectory.slice(PREFIX_INTERPOLATION.length)
     : safeDirectory;
-  if (!EXPANDED_IN_DOUBLE_QUOTES.test(path)) {
+  if (canDoubleQuoteInWindowsShells(path)) {
     return { command: `${add} "${safeDirectory}"`, requiresPowerShell: false };
   }
   return { command: `${add} ${quoteArg(safeDirectory, 'powershell')}`, requiresPowerShell: true };
@@ -96,6 +101,17 @@ export function safeDirectoryValueProblem(value: string): string | null {
     return 'The safe.directory value contains relative path segments.';
   }
   return null;
+}
+
+/** Whether {@link safeDirectoryCommand} can write a command for the value. */
+function hasCommand(value: string): boolean {
+  try {
+    safeDirectoryCommand(value);
+    return true;
+  } catch (error) {
+    if (error instanceof UnquotableShellArgumentError) return false;
+    throw error;
+  }
 }
 
 /** Git for Windows reports drive paths, and prefixes the UNC paths it reports with `%(prefix)/`. */

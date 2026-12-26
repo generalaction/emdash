@@ -6,7 +6,11 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import { isIPv4, isIPv6, SocketAddress } from 'node:net';
 import { dirname, join } from 'node:path';
-import { quoteArg } from '@emdash/core/primitives/exec/api';
+import {
+  canDoubleQuoteInWindowsShells,
+  quoteArg,
+  UnquotableShellArgumentError,
+} from '@emdash/core/primitives/exec/api';
 import type { Logger } from '@emdash/shared/logger';
 import type { ServerHostKeyAlgorithm, SyncHostVerifier } from 'ssh2';
 import { SshConnectionFailure } from '@core/primitives/ssh/api/node/connection-control';
@@ -54,9 +58,6 @@ const HASHED_PREFIX = '|1|';
 const MAX_KEY_TYPE_LENGTH = 64;
 /** How OpenSSH for Windows spells its system directory in the paths `ssh -G` prints. */
 const PROGRAM_DATA_PLACEHOLDER = '__PROGRAMDATA__';
-// What cmd.exe, PowerShell or Git Bash still rewrite inside double quotes: the characters
-// they expand, and the doubled backslash of a network path, which Git Bash halves.
-const REWRITTEN_IN_DOUBLE_QUOTES = /[$`%!"]|\\\\/;
 
 /**
  * ssh2's host key algorithms in its default order of preference, each with the key type
@@ -463,22 +464,27 @@ export function createHostKeyVerifier(options: HostKeyVerifierOptions): HostKeyV
  * `ssh-keygen` command, so copying it picks up no closing quote or full stop. The command
  * is quoted for the shells it is pasted into: POSIX rules, or on Windows double quotes,
  * which cmd.exe (Emdash's default terminal there), PowerShell and Git Bash group alike.
- * When a value holds something one of those still rewrites, only PowerShell's literal
- * single quotes are safe, and the text says so.
+ * When one of those would still change a value, only PowerShell's literal single quotes keep
+ * it, and the text says so. A value no command line can carry leaves editing the file.
  */
 function forgetHostAdvice(file: string, name: string, platform: NodeJS.Platform): string {
   const command = (quote: (value: string) => string) =>
     `ssh-keygen -f ${quote(file)} -R ${quote(name)}`;
-  if (platform !== 'win32') {
-    return `remove the old key with: ${command((value) => quoteArg(value, 'posix'))}`;
+  try {
+    if (platform !== 'win32') {
+      return `remove the old key with: ${command((value) => quoteArg(value, 'posix'))}`;
+    }
+    if (canDoubleQuoteInWindowsShells(file) && canDoubleQuoteInWindowsShells(name)) {
+      return `remove the old key with: ${command((value) => `"${value}"`)}`;
+    }
+    return (
+      'remove the old key by running this in PowerShell: ' +
+      command((value) => quoteArg(value, 'powershell'))
+    );
+  } catch (error) {
+    if (!(error instanceof UnquotableShellArgumentError)) throw error;
+    return 'remove the old key by deleting its line from that file';
   }
-  if (!REWRITTEN_IN_DOUBLE_QUOTES.test(file + name)) {
-    return `remove the old key with: ${command((value) => `"${value}"`)}`;
-  }
-  return (
-    'remove the old key by running this in PowerShell: ' +
-    command((value) => quoteArg(value, 'powershell'))
-  );
 }
 
 function matchesHashedPattern(pattern: string, name: string): boolean {
