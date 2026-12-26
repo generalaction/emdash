@@ -232,12 +232,13 @@ export class AutomationRunStore {
     state.error = null;
     this.notify();
     try {
-      const before = reset
-        ? undefined
-        : state.ids
-            .map((id) => this.runs.get(id)?.seq)
-            .filter((seq): seq is number => seq !== undefined)
-            .at(-1);
+      let before: number | undefined;
+      if (!reset) {
+        for (let i = state.ids.length - 1; i >= 0; i--) {
+          before = this.runs.get(state.ids[i])?.seq;
+          if (before !== undefined) break;
+        }
+      }
       const client = await getAutomationsClient();
       const result = await client.listRuns({
         projectId: this.projectId,
@@ -249,7 +250,12 @@ export class AutomationRunStore {
       if (!result.success) throw new Error(result.error.message);
       for (const run of result.data.runs) this.merge(run);
       const ids = result.data.runs.map((run) => run.id);
-      state.ids = reset ? ids : [...state.ids, ...ids.filter((id) => !state.ids.includes(id))];
+      if (reset) {
+        state.ids = ids;
+      } else {
+        const existing = new Set(state.ids);
+        state.ids = [...state.ids, ...ids.filter((id) => !existing.has(id))];
+      }
       state.hasMore = result.data.runs.length === limit;
       state.loaded = true;
     } catch (error) {
