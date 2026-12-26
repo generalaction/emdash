@@ -28,7 +28,9 @@ export function parseGitRemoteUrl(remoteUrl: string): ParsedGitRemote | null {
   if (!value) return null;
 
   if (!value.includes('://')) {
-    const scpMatch = /^[^@\s]+@([^:\s]+):(.+)$/.exec(value);
+    // Without a user, a one-letter host is a Windows drive and `host::` names a remote helper.
+    const scpMatch =
+      /^[^@\s]+@([^:\s]+):(.+)$/.exec(value) ?? /^([^@:/\\\s]{2,}):(?!:)(.+)$/.exec(value);
     if (scpMatch) return toRemote(scpMatch[1], scpMatch[2]);
   }
 

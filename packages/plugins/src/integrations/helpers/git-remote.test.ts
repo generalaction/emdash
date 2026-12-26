@@ -9,6 +9,13 @@ describe('parseGitRemoteUrl', () => {
     });
   });
 
+  it('parses scp-like remotes without a user', () => {
+    expect(parseGitRemoteUrl('gitlab.com:group/repo.git')).toEqual({
+      host: 'gitlab.com',
+      slug: 'group/repo',
+    });
+  });
+
   it('parses ssh remotes', () => {
     expect(parseGitRemoteUrl('ssh://git@gitlab.example.com/group/repo.git')).toEqual({
       host: 'gitlab.example.com',
@@ -40,5 +47,15 @@ describe('parseGitRemoteUrl', () => {
   it('returns null for invalid remotes', () => {
     expect(parseGitRemoteUrl('')).toBeNull();
     expect(parseGitRemoteUrl('not-a-remote')).toBeNull();
+  });
+
+  it.each([
+    'C:/repos/owner/repo',
+    'C:\\repos\\owner\\repo',
+    './owner:x/repo/sub',
+    '/srv/git:x/repo/sub',
+    'ext::ssh host /owner/repo',
+  ])('does not read the local path or remote helper %s as a host', (remote) => {
+    expect(parseGitRemoteUrl(remote)).toBeNull();
   });
 });
