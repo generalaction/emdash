@@ -79,10 +79,12 @@ export function formatWindowsBatchCommandLine(command: Pick<Command, 'command' |
   if (command.command.includes('"') || command.command.endsWith('\\')) {
     throw new UnquotableShellArgumentError('windows-cmd');
   }
-  return [
-    quoteWindowsBatchArg(command.command, true),
-    ...command.args.map((value) => quoteWindowsBatchArg(value)),
-  ].join(' ');
+  assertWindowsCmdLine(command.command);
+  const executable = `"${command.command.replaceAll('%', '%%cd:~,%')}"`;
+  const hasPercent = command.args.some((value) => value.includes('%'));
+  return [executable, ...command.args.map((value) => quoteWindowsBatchArg(value, hasPercent))].join(
+    ' '
+  );
 }
 
 /**
@@ -258,13 +260,21 @@ function quoteWindowsArg(value: string): string {
   return line + '\\'.repeat(backslashes * 2) + '"';
 }
 
-function quoteWindowsBatchArg(value: string, forceQuote = false): string {
-  // This follows Rust 1.86's append_bat_arg. The shims npm, pnpm and Yarn write pass every argument
-  // on unchanged. A batch file that starts its target with `call` has cmd.exe read the arguments
-  // once more, which doubles `^` and expands `%NAME%`. No quoting is right for every batch file, so
-  // `^` and `%` can change there. Prompts with either character go to a file instead.
+/**
+ * Quotes one argument for a batch file, following Rust 1.86's append_bat_arg. The shims npm, pnpm
+ * and Yarn write pass every argument on unchanged.
+ *
+ * A batch file that starts its target with `call` has cmd.exe read the arguments once more, which
+ * doubles `^` and drops `%` or the text up to the next `%` or `:`. No quoting is right for every
+ * batch file, so `^` and `%` can change there; prompts with either character go to a file instead.
+ * What that second reading must not do is put other text in place of `%1`, `%*` or `%NAME%`, or
+ * drop a single quote of a pair, which would end the quoting of what follows. So once a line holds
+ * a `%`, all its arguments are quoted, and a character that could continue a `%` after another `%`
+ * or a `:` stands outside the quotes: `"%"1"0"` is `%10`.
+ */
+function quoteWindowsBatchArg(value: string, lineHasPercent: boolean): string {
   assertWindowsCmdLine(value);
-  let quote = forceQuote || value.length === 0 || value.endsWith('\\');
+  let quote = lineHasPercent || value.length === 0 || value.endsWith('\\');
   for (const character of value) {
     const code = character.charCodeAt(0);
     const safe =
@@ -277,16 +287,14 @@ function quoteWindowsBatchArg(value: string, forceQuote = false): string {
 
   let result = quote ? '"' : '';
   let backslashes = 0;
+  let splitNext = false;
   for (const character of value) {
-    if (character === '\\') {
-      backslashes += 1;
-      result += '\\';
-      continue;
-    }
-    if (character === '"') result += '\\'.repeat(backslashes) + '"';
-    else if (character === '%') result += '%%cd:~,';
-    result += character;
-    backslashes = 0;
+    if (character === '"') result += '\\'.repeat(backslashes) + '""';
+    else if (character === '%') result += '%%cd:~,%';
+    else if (splitNext && /[\w*~]/.test(character)) result += `"${character}"`;
+    else result += character;
+    backslashes = character === '\\' ? backslashes + 1 : 0;
+    splitNext = lineHasPercent && (character === '%' || character === ':');
   }
   if (quote) result += '\\'.repeat(backslashes) + '"';
   return result;

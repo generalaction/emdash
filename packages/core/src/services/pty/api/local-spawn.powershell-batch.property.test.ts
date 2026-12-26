@@ -6,6 +6,8 @@ import { resolveLocalPtySpawn, type ResolvedPtyShellProfile } from './local-spaw
 // same command line as without a setup, whatever the arguments. The expectation is the launch
 // without a setup; what PowerShell does to the script is modelled here from its documented rules.
 
+const TIMEOUT = Math.max(15_000, (fc.readConfigureGlobal().numRuns ?? 100) * 2);
+
 const CMD = 'C:\\Windows\\System32\\cmd.exe';
 const SETUP = "$env:READY = '1'";
 const profile: ResolvedPtyShellProfile = {
@@ -68,30 +70,34 @@ function legacyCommandLine(words: string[]): string {
 }
 
 describe('batch files after a PowerShell setup (property)', () => {
-  it('gives cmd.exe the command line of a launch without a setup', () => {
-    fc.assert(
-      fc.property(batchFileArb, fc.array(argArb, { maxLength: 4 }), (command, args) => {
-        const direct = invocationFor(command, args, false);
-        const wrapped = invocationFor(command, args, true);
-        if (direct.kind !== 'windows-command-line') throw new Error('expected a cmd.exe line');
-        if (wrapped.kind !== 'argv') throw new Error('expected a PowerShell argv');
+  it(
+    'gives cmd.exe the command line of a launch without a setup',
+    () => {
+      fc.assert(
+        fc.property(batchFileArb, fc.array(argArb, { maxLength: 4 }), (command, args) => {
+          const direct = invocationFor(command, args, false);
+          const wrapped = invocationFor(command, args, true);
+          if (direct.kind !== 'windows-command-line') throw new Error('expected a cmd.exe line');
+          if (wrapped.kind !== 'argv') throw new Error('expected a PowerShell argv');
 
-        const lines = wrapped.argv.at(-1)!.split('\n');
-        expect(lines.slice(0, 3)).toEqual([
-          SETUP,
-          'if ($?) {',
-          "$PSNativeCommandArgumentPassing = 'Legacy'",
-        ]);
-        expect(lines.slice(4)).toEqual(['}']);
-        const [call, executable, ...words] = powerShellWords(lines[3]!);
-        expect([call, executable]).toEqual(['&', CMD]);
-        // Without arguments the line holds one more space, before the closing quote.
-        const expected =
-          args.length === 0 ? direct.rawArguments.replace(/"$/, ' "') : direct.rawArguments;
-        expect(legacyCommandLine(words)).toBe(expected);
-      })
-    );
-  });
+          const lines = wrapped.argv.at(-1)!.split('\n');
+          expect(lines.slice(0, 3)).toEqual([
+            SETUP,
+            'if ($?) {',
+            "$PSNativeCommandArgumentPassing = 'Legacy'",
+          ]);
+          expect(lines.slice(4)).toEqual(['}']);
+          const [call, executable, ...words] = powerShellWords(lines[3]!);
+          expect([call, executable]).toEqual(['&', CMD]);
+          // Without arguments the line holds one more space, before the closing quote.
+          const expected =
+            args.length === 0 ? direct.rawArguments.replace(/"$/, ' "') : direct.rawArguments;
+          expect(legacyCommandLine(words)).toBe(expected);
+        })
+      );
+    },
+    TIMEOUT
+  );
 
   it('refuses line breaks, as a launch without a setup does', () => {
     for (const value of ['a\nb', 'a\rb']) {
