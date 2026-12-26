@@ -337,7 +337,8 @@ export class SessionManager {
         const stopped = entry.pendingEviction() !== null;
         if (!committedQueue.success || stopped) {
           await entry.restoreInitialQueue(record, unstarted);
-          return stopped ? acpErr.invalidState('Session startup was stopped.') : committedQueue;
+          if (!committedQueue.success && !stopped) return committedQueue;
+          return acpErr.invalidState('Session startup was stopped.');
         }
       }
       prepared.data();
