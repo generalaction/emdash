@@ -132,8 +132,11 @@ export async function executeConversationRemoval(
 }
 
 /**
- * The identity on the tmux session of a conversation's TUI agent: `<project>:<task>:<conversation>`.
- * A conversation that no longer belongs to a task has none that can be told from its row.
+ * The identity on the tmux session of a conversation's TUI agent: `<project>:<task>:<conversation>`,
+ * with the task the agent was started in. Only the current task is recorded, so this is the
+ * identity of a conversation that has stayed in its task. One that no longer belongs to a task
+ * has none that can be told from its row, and one linked into another task since its agent
+ * started is not matched: ending those takes the host looking the session up by conversation.
  */
 export function conversationTmuxSessionIdentity(
   row: Pick<ConversationRow, 'id' | 'projectId' | 'taskId'>
