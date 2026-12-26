@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
@@ -14,6 +14,7 @@ import type { IWatchService, WatchEvent, WatchHandle, WatchOptions } from '#serv
 import { hostAbsolutePathFromNative } from '../../native-paths';
 import { SqliteFileSearchStore } from '../../storage/sqlite-file-search-store';
 import { fileSearchStore } from '../../storage/store';
+import { relativePath, tempDirectoryIgnoresLetterCase } from '../../testing/paths';
 import { searchRootPaths } from '../root-path-search';
 import type {
   PathIndexBuild,
@@ -25,6 +26,7 @@ import { RootIndex } from './root-index';
 import { NodePathScanner, type PathScanner, type PathScanOptions } from './scanner';
 
 const cleanups: Array<() => void | Promise<void>> = [];
+const ignoresLetterCase = tempDirectoryIgnoresLetterCase();
 
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
@@ -137,9 +139,13 @@ describe('RootIndex', () => {
       ])
     );
 
-    expect(scanner.scans).toEqual(['', 'created.ts']);
+    // The second spelling asks the disk whether it ignores letter case.
+    expect(scanner.scans).toEqual(['', 'created.ts', 'Created.ts']);
     expect(store.appliedPatches).toEqual([
-      [{ kind: 'upsert', entry: { path: 'created.ts', kind: 'file' } }],
+      [
+        ...(ignoresLetterCase ? [{ kind: 'delete-case-variants', path: 'created.ts' }] : []),
+        { kind: 'upsert', entry: { path: 'created.ts', kind: 'file' } },
+      ],
     ]);
   });
 
@@ -513,7 +519,7 @@ describe('RootIndex', () => {
 
     await writeFile(path.join(rootPath, 'early.ts'), 'early');
     watcher.emit([{ kind: 'create', path: path.join(rootPath, 'early.ts') }]);
-    await eventually(() => expect(scanner.scans).toEqual(['early.ts']));
+    await eventually(() => expect(scanner.scans).toEqual(['early.ts', 'Early.ts']));
     await new Promise((resolve) => setImmediate(resolve));
     expect(index.status).toEqual({ kind: 'building' });
     expect(errors).toEqual([]);
@@ -864,6 +870,160 @@ describe('RootIndex', () => {
   });
 });
 
+const letterCaseRenames = [
+  { title: 'a folder', from: 'Foo', to: 'foo', files: ['Foo/a.ts', 'Foo/Bar/b.ts', 'keep.ts'] },
+  { title: 'a nested folder', from: 'src/Foo', to: 'src/foo', files: ['src/Foo/Bar/a.ts'] },
+  { title: 'a file', from: 'Foo.ts', to: 'foo.ts', files: ['Foo.ts', 'keep.ts'] },
+] as const;
+
+const renameReports = [
+  { title: 'the old name then the new name', kinds: ['old', 'new'] },
+  { title: 'the new name then the old name', kinds: ['new', 'old'] },
+  { title: 'the new name only', kinds: ['new'] },
+  { title: 'the old name only', kinds: ['old'] },
+  { title: 'each name in its own batch', kinds: ['old', 'pause', 'new'] },
+] as const;
+
+describe.each([
+  { disk: 'an emulated disk', createScanner: () => new LetterCaseBlindScanner() },
+  ...(ignoresLetterCase
+    ? [{ disk: 'this disk', createScanner: () => new RecordingScanner() }]
+    : []),
+])('RootIndex on $disk that ignores letter case', ({ createScanner }) => {
+  describe.each(letterCaseRenames)('after renaming $title', ({ from, to, files }) => {
+    it.each(renameReports)('holds only the new spelling when told $title', async ({ kinds }) => {
+      const rootPath = await createRoot();
+      await writeFiles(rootPath, files);
+      const { store, watcher, scanner, index } = await startIndex(rootPath, createScanner());
+      expect(sortedHits(store)).toEqual(treeOf(files));
+
+      await rename(path.join(rootPath, from), path.join(rootPath, to));
+      let batch: WatchEvent[] = [];
+      for (const kind of kinds) {
+        if (kind === 'old') batch.push({ kind: 'delete', path: path.join(rootPath, from) });
+        if (kind === 'new') batch.push({ kind: 'create', path: path.join(rootPath, to) });
+        if (kind !== 'pause') continue;
+        watcher.emit(batch);
+        batch = [];
+      }
+      watcher.emit(batch);
+
+      const renamed = files.map((file) =>
+        file.startsWith(from) ? to + file.slice(from.length) : file
+      );
+      await eventually(() => expect(sortedHits(store)).toEqual(treeOf(renamed)));
+      // Patches alone got there: the index never failed over to a rebuild.
+      expect(index.status.kind).toBe('ready');
+      expect(scanner.scans.filter((scanned) => scanned === '')).toEqual(['']);
+    });
+  });
+
+  it('walks a renamed folder once when both of its names are reported', async () => {
+    const rootPath = await createRoot();
+    await writeFiles(rootPath, ['Foo/a.ts']);
+    const delegate = createStore();
+    const store = new RecordingPatchStore(delegate);
+    const { watcher } = await startIndex(rootPath, createScanner(), store, delegate);
+
+    await rename(path.join(rootPath, 'Foo'), path.join(rootPath, 'foo'));
+    watcher.emit([
+      { kind: 'delete', path: path.join(rootPath, 'Foo') },
+      { kind: 'create', path: path.join(rootPath, 'foo') },
+    ]);
+
+    await eventually(() => expect(sortedHits(delegate)).toEqual(treeOf(['foo/a.ts'])));
+    expect(store.appliedPatches).toEqual([
+      [
+        { kind: 'delete-subtree', path: 'Foo' },
+        { kind: 'delete-case-variants', path: 'foo' },
+        {
+          kind: 'replace-subtree',
+          path: 'foo',
+          entries: [
+            { path: 'foo', kind: 'directory' },
+            { path: 'foo/a.ts', kind: 'file' },
+          ],
+        },
+      ],
+    ]);
+  });
+});
+
+describe.skipIf(ignoresLetterCase)('RootIndex on a disk that tells letter case apart', () => {
+  it('keeps entries that differ only in letter case side by side', async () => {
+    const rootPath = await createRoot();
+    const files = ['Foo/a.ts', 'foo/b.ts', 'Note.ts', 'note.ts'];
+    await writeFiles(rootPath, files);
+    const delegate = createStore();
+    const store = new RecordingPatchStore(delegate);
+    const { watcher } = await startIndex(rootPath, new NodePathScanner(), store, delegate);
+    expect(sortedHits(delegate)).toEqual(treeOf(files));
+
+    await writeFiles(rootPath, ['Foo/c.ts', 'foo/d.ts']);
+    watcher.emit([
+      { kind: 'create', path: path.join(rootPath, 'Foo') },
+      { kind: 'create', path: path.join(rootPath, 'foo') },
+      { kind: 'create', path: path.join(rootPath, 'Note.ts') },
+      { kind: 'create', path: path.join(rootPath, 'note.ts') },
+    ]);
+    await eventually(() =>
+      expect(sortedHits(delegate)).toEqual(treeOf([...files, 'Foo/c.ts', 'foo/d.ts']))
+    );
+    expect(store.appliedPatches.flat().map((patch) => patch.kind)).not.toContain(
+      'delete-case-variants'
+    );
+
+    await rm(path.join(rootPath, 'foo'), { recursive: true });
+    await rm(path.join(rootPath, 'Note.ts'));
+    watcher.emit([
+      { kind: 'delete', path: path.join(rootPath, 'foo') },
+      { kind: 'delete', path: path.join(rootPath, 'Note.ts') },
+    ]);
+    await eventually(() =>
+      expect(sortedHits(delegate)).toEqual(treeOf(['Foo/a.ts', 'Foo/c.ts', 'note.ts']))
+    );
+  });
+
+  it('replaces a folder renamed by letter case when both names are reported', async () => {
+    const rootPath = await createRoot();
+    await writeFiles(rootPath, ['Foo/a.ts']);
+    const { store, watcher } = await startIndex(rootPath, new NodePathScanner());
+
+    await rename(path.join(rootPath, 'Foo'), path.join(rootPath, 'foo'));
+    watcher.emit([
+      { kind: 'delete', path: path.join(rootPath, 'Foo') },
+      { kind: 'create', path: path.join(rootPath, 'foo') },
+    ]);
+
+    await eventually(() => expect(sortedHits(store)).toEqual(treeOf(['foo/a.ts'])));
+  });
+});
+
+/**
+ * Scans a real directory the way a host that ignores letter case does: any spelling of a name
+ * finds the entry, and paths come back under the names the directory stores.
+ */
+class LetterCaseBlindScanner implements PathScanner {
+  readonly scans: PortableRelativePath[] = [];
+  private readonly delegate = new NodePathScanner();
+
+  async *scan(
+    rootPath: string,
+    relativeRoot: PortableRelativePath,
+    options: PathScanOptions
+  ): AsyncIterable<PathIndexEntry> {
+    this.scans.push(relativeRoot);
+    const stored: string[] = [];
+    for (const part of relativeRoot === '' ? [] : relativeRoot.split('/')) {
+      const names = await readdir(path.join(rootPath, ...stored)).catch(() => []);
+      const name = names.find((candidate) => candidate.toLowerCase() === part.toLowerCase());
+      if (name === undefined) return;
+      stored.push(name);
+    }
+    yield* this.delegate.scan(rootPath, relativePath(stored.join('/')), options);
+  }
+}
+
 class SnapshotPausingScanner implements PathScanner {
   readonly fullScanStarted = deferred<void>();
   readonly subtreeScanCompleted = deferred<void>();
@@ -1143,6 +1303,58 @@ async function createRoot(): Promise<string> {
   const root = await mkdtemp(path.join(os.tmpdir(), 'emdash-root-index-'));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
   return realpath(root);
+}
+
+async function writeFiles(rootPath: string, files: readonly string[]): Promise<void> {
+  for (const file of files) {
+    await mkdir(path.dirname(path.join(rootPath, file)), { recursive: true });
+    await writeFile(path.join(rootPath, file), file);
+  }
+}
+
+/** The hits a root holding exactly `files` should answer with, in code-unit order. */
+function treeOf(files: readonly string[]): PathSearchHit[] {
+  const kinds = new Map<string, PathSearchHit['kind']>();
+  for (const file of files) {
+    const parts = file.split('/');
+    for (let depth = 1; depth < parts.length; depth += 1) {
+      kinds.set(parts.slice(0, depth).join('/'), 'directory');
+    }
+    kinds.set(file, 'file');
+  }
+  return [...kinds.keys()]
+    .sort()
+    .map((hitPath) => ({ path: relativePath(hitPath), kind: kinds.get(hitPath) ?? 'file' }));
+}
+
+function sortedHits(store: SqliteFileSearchStore): PathSearchHit[] {
+  return hits(store).sort((left, right) => (left.path < right.path ? -1 : 1));
+}
+
+/** A ready index over `rootPath` whose watcher attached before the first scan. */
+async function startIndex<S extends PathScanner>(
+  rootPath: string,
+  scanner: S,
+  store: PathIndexStore = createStore(),
+  catalog: SqliteFileSearchStore = store as SqliteFileSearchStore
+) {
+  const root = catalog.upsertRoot({ rootKey: 'root-key', rootPath }).root;
+  const watcher = new FakeWatchService();
+  const scope = createScope({ label: 'root-index-letter-case-test' });
+  cleanups.push(() => scope.dispose());
+  const index = new RootIndex({
+    root,
+    store,
+    watcher,
+    scanner,
+    exclusions: new ExclusionPolicy(DEFAULT_SEARCH_EXCLUDE, { caseSensitive: true }),
+    scope,
+    runScan: async (_signal, operation) => operation(),
+    runWatchStart: async (_signal, operation) => operation(),
+  });
+  await reaches(index.watcherHealthChanges, scope, (health) => health === 'live');
+  await index.reconcile();
+  return { store: catalog, watcher, scanner, index };
 }
 
 function searchInput(rootPath: string, query: string): PathSearchInput {
