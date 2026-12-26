@@ -1,6 +1,13 @@
-import { formatHostRef, hostRef } from '@emdash/core/primitives/host/api';
+import { formatHostRef, hostRef, type HostRef } from '@emdash/core/primitives/host/api';
+import {
+  isRuntimeResolveError,
+  runtimeHostUnavailable,
+  type RuntimeBroker,
+} from '@emdash/core/services/runtime-broker/api';
+import { WireError } from '@emdash/wire/rpc';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  createLifecycleSessionCleanup,
   killLifecycleAcpSessions,
   killLifecycleTerminalSessions,
   type LifecycleSessionScope,
@@ -58,5 +65,218 @@ describe('session cleanup runtime routing', () => {
     expect(remoteAcpTerminate).toHaveBeenCalledWith({ conversationId: 'conversation-1' });
     expect(remoteTuiDelete).toHaveBeenCalledWith({ conversationId: 'conversation-2' });
     expect(remoteTerminalKill).toHaveBeenCalledOnce();
+  });
+});
+
+const ok = { success: true as const, data: undefined };
+const refused = (message: string) => ({
+  success: false as const,
+  error: { type: 'runtime-error', message },
+});
+const everything: LifecycleSessionTargets = {
+  acpConversationIds: ['acp-1', 'acp-2'],
+  tuiConversationIds: ['tui-1', 'tui-2'],
+  terminalSessionIds: ['terminal-1', 'terminal-2'],
+  tmuxSessionIdentities: ['project-1:task-1:terminal-1', 'project-1:task-1:tui-1'],
+};
+const context = { workspacePath: '/workspace/task' };
+
+type Answers = {
+  terminate?: (conversationId: string) => unknown;
+  deleteTui?: (conversationId: string) => unknown;
+  kill?: (sessionId: string) => unknown;
+  killTmuxSessions?: () => unknown;
+};
+
+/** The runtime clients of one host; they write down each call and answer as told. */
+function recordingHost(answers: Answers = {}) {
+  const calls: string[] = [];
+  const answer = async (call: string, respond: (() => unknown) | undefined) => {
+    calls.push(call);
+    return (await respond?.()) ?? ok;
+  };
+  const clients = {
+    acp: {
+      terminate: ({ conversationId }: { conversationId: string }) =>
+        answer(`acp:${conversationId}`, () => answers.terminate?.(conversationId)),
+    },
+    tuiAgents: {
+      delete: ({ conversationId }: { conversationId: string }) =>
+        answer(`tui:${conversationId}`, () => answers.deleteTui?.(conversationId)),
+    },
+    terminals: {
+      kill: ({ key }: { key: { id: string } }) =>
+        answer(`terminal:${key.id}`, () => answers.kill?.(key.id)),
+      killTmuxSessions: ({ sessionIdentities }: { sessionIdentities: string[] }) =>
+        answer(`tmux:${sessionIdentities.join(',')}`, answers.killTmuxSessions),
+    },
+  };
+  const dependencies = {
+    getAcpRuntimeClient: async () => clients.acp,
+    getTuiAgentsRuntimeClient: async () => clients.tuiAgents,
+    getTerminalsRuntimeClient: async () => clients.terminals,
+  } as unknown as SessionCleanupDependencies;
+  const client = vi.fn(async (_host: HostRef) => ({ success: true as const, data: clients }));
+  const runtimes = { client } as unknown as Pick<RuntimeBroker, 'client'>;
+  return { calls, dependencies, runtimes, client };
+}
+
+const allCalls = [
+  'acp:acp-1',
+  'acp:acp-2',
+  'tui:tui-1',
+  'tui:tui-2',
+  'terminal:terminal-1',
+  'terminal:terminal-2',
+  'tmux:project-1:task-1:terminal-1,project-1:task-1:tui-1',
+];
+
+describe('session cleanup on a host that answers', () => {
+  it('asks every ACP session to end when one refuses', async () => {
+    const host = recordingHost({
+      terminate: (id) => (id === 'acp-1' ? refused('agent did not stop') : ok),
+    });
+
+    await expect(
+      killLifecycleAcpSessions(host.dependencies, operation, everything)
+    ).rejects.toThrow('ACP conversation acp-1: agent did not stop');
+
+    expect(host.calls).toEqual(['acp:acp-1', 'acp:acp-2']);
+  });
+
+  it('ends the remaining sessions and the tmux sessions when a session refuses', async () => {
+    const host = recordingHost({
+      deleteTui: (id) => (id === 'tui-1' ? refused('agent is busy') : ok),
+      kill: (id) => (id === 'terminal-1' ? refused('shell is busy') : ok),
+    });
+
+    const killing = killLifecycleTerminalSessions(
+      host.dependencies,
+      operation,
+      context,
+      everything
+    );
+
+    await expect(killing).rejects.toThrow(
+      'TUI conversation tui-1: agent is busy; terminal terminal-1: shell is busy'
+    );
+    expect(host.calls).toEqual(allCalls.slice(2));
+  });
+
+  it('keeps asking after a call fails inside the runtime', async () => {
+    const host = recordingHost({
+      kill: (id) => {
+        if (id === 'terminal-1') throw new WireError('HANDLER_ERROR', 'tmux did not answer');
+        return ok;
+      },
+    });
+
+    const killing = killLifecycleTerminalSessions(
+      host.dependencies,
+      operation,
+      context,
+      everything
+    );
+
+    await expect(killing).rejects.toThrow('terminal terminal-1: tmux did not answer');
+    expect(host.calls).toEqual(allCalls.slice(2));
+  });
+
+  it('counts a session the host does not know as ended', async () => {
+    const missing = { success: false as const, error: { type: 'not-found', message: 'gone' } };
+    const host = recordingHost({
+      terminate: () => missing,
+      deleteTui: () => missing,
+      kill: () => missing,
+    });
+
+    await killLifecycleAcpSessions(host.dependencies, operation, everything);
+    await killLifecycleTerminalSessions(host.dependencies, operation, context, everything);
+
+    expect(host.calls).toEqual(allCalls);
+  });
+
+  it('does not ask a runtime again once a call to it timed out', async () => {
+    const host = recordingHost({
+      kill: () => {
+        throw new WireError('TIMEOUT', 'Wire call timed out');
+      },
+    });
+
+    const killing = killLifecycleTerminalSessions(
+      host.dependencies,
+      operation,
+      context,
+      everything
+    );
+
+    await expect(killing).rejects.toThrow('terminal terminal-1: Wire call timed out');
+    expect(host.calls).toEqual(['tui:tui-1', 'tui:tui-2', 'terminal:terminal-1']);
+  });
+
+  it('asks nothing more of a host whose connection is lost', async () => {
+    const host = recordingHost({
+      deleteTui: () => {
+        throw new WireError('DISCONNECTED', 'Wire transport disconnected');
+      },
+    });
+
+    const killing = killLifecycleTerminalSessions(
+      host.dependencies,
+      operation,
+      context,
+      everything
+    );
+
+    await expect(killing).rejects.toSatisfy(isRuntimeResolveError);
+    expect(host.calls).toEqual(['tui:tui-1']);
+  });
+
+  it('reports a host whose client cannot be resolved as unreachable', async () => {
+    const dependencies = {
+      getAcpRuntimeClient: async () => {
+        throw new Error('SSH host is offline');
+      },
+    } as unknown as SessionCleanupDependencies;
+
+    const killing = killLifecycleAcpSessions(dependencies, operation, everything);
+
+    await expect(killing).rejects.toSatisfy(isRuntimeResolveError);
+    await expect(killing).rejects.toThrow('SSH host is offline');
+  });
+});
+
+describe('session cleanup through the runtime broker', () => {
+  const remote = hostRef('remote', 'conn1');
+  const db = undefined as never;
+
+  it('asks the task host for the ACP, TUI and terminals clients', async () => {
+    const host = recordingHost();
+    const cleanup = createLifecycleSessionCleanup(host.runtimes);
+
+    await cleanup.killAcp(db, operation, everything);
+    await cleanup.killTerminals(db, operation, context, everything);
+
+    expect(host.client.mock.calls).toEqual([[remote], [remote], [remote]]);
+    expect(host.calls).toEqual(allCalls);
+  });
+
+  it('rejects with the broker’s error when the host runtime cannot be resolved', async () => {
+    const unavailable = runtimeHostUnavailable(remote, 'offline', 'SSH host is offline');
+    const client = vi.fn(async (_host: HostRef) => ({
+      success: false as const,
+      error: unavailable,
+    }));
+    const cleanup = createLifecycleSessionCleanup({ client } as unknown as Pick<
+      RuntimeBroker,
+      'client'
+    >);
+
+    await expect(cleanup.killAcp(db, operation, everything)).rejects.toMatchObject(unavailable);
+    await expect(cleanup.killTerminals(db, operation, context, everything)).rejects.toMatchObject(
+      unavailable
+    );
+
+    expect(client.mock.calls).toEqual([[remote], [remote]]);
   });
 });

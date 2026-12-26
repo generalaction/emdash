@@ -45,6 +45,10 @@
   `env` that `resolveLocalPtySpawn` returns. Do not use `new-session -e` or `set-environment`
   for task values: their arguments are visible too, and `-e` needs tmux 3.2 and fails beyond
   tmux's command size limit.
+- killing a tmux-backed terminal waits for its starting client to attach or exit before it
+  looks for the session (`TMUX_LAUNCH_TIMEOUT_MS`). The launcher creates the session in a
+  subshell that ignores signals, so a session looked for earlier appears after the kill and is
+  left behind. Closing the runtime does not wait and never ends a tmux session.
 - confirm renderer event flow if hook/plugin payload or agent status behavior changes
 - a Git credential channel handed in with a start request belongs to the session runtime from
   the moment the request arrives, queued or not: hold it for the session that spawns with it,
