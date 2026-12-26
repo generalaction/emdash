@@ -8,10 +8,13 @@ export const OPENCODE_PLUGIN_CONTENT = `\
 const settledSessions = new Set();
 const childSessions = new Set();
 
+// OpenCode up to 1.3.3 calls the named export. Later 1.x releases call only
+// default.server(), and 2.x calls only default.setup().
 export const EmdashNotifications = async () => ({ event: handleOpenCodeEvent });
 
 export default {
   id: 'emdash-notifications',
+  server: EmdashNotifications,
   setup: ({ event }) => {
     const controller = new AbortController();
 
