@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { getProvisionedWorkspaceBranch } from '@core/features/workspaces/api/node/workspace-branch';
+import {
+  branchDeletion,
+  getProvisionedWorkspaceBranch,
+} from '@core/features/workspaces/api/node/workspace-branch';
 import type { WorkspaceConfig } from '@core/primitives/workspaces/api';
 
 const createBranchConfig: WorkspaceConfig = {
@@ -43,5 +46,20 @@ describe('workspace branch metadata', () => {
 
   it('returns null when config is missing', () => {
     expect(getProvisionedWorkspaceBranch({ kind: null, config: null })).toBeNull();
+  });
+
+  it('names the created branch when it goes with the worktree', () => {
+    const row = { kind: 'worktree' as const, config: createBranchConfig };
+    expect(branchDeletion(row, true)).toEqual({ deleteBranch: true, branch: 'task/provisioned' });
+    expect(branchDeletion(row, false)).toEqual({ deleteBranch: false });
+  });
+
+  it('never deletes a branch the task only uses', () => {
+    const config: WorkspaceConfig = {
+      version: '2',
+      git: { kind: 'use-branch', branchName: 'develop' },
+      workspace: { kind: 'new-worktree' },
+    };
+    expect(branchDeletion({ kind: 'worktree', config }, true)).toEqual({ deleteBranch: false });
   });
 });

@@ -9,6 +9,7 @@ import {
   liveWorkspaces,
   workspaceRegistryTable as workspaces,
 } from '@core/features/workspaces/api/node/registry';
+import { branchDeletion } from '@core/features/workspaces/api/node/workspace-branch';
 import { tombstoneAttemptEpoch } from '@core/primitives/reconcile/api/tombstone-attempts';
 import { isContractMismatch } from '@core/primitives/wire/api/contract-mismatch';
 import type { AppDb } from '@core/services/app-db/node/db';
@@ -80,7 +81,7 @@ export function createWorkspaceDeletionSweepKind(options: {
           row.kind === 'worktree'
             ? await verbs.deleteWorktree({
                 workspaceId: tombstone.targetRecordId,
-                deleteBranch: tombstone.options.deleteBranch,
+                ...branchDeletion(row, tombstone.options.deleteBranch),
               })
             : await verbs.deleteWorkspace({ workspaceId: tombstone.targetRecordId });
       } catch (error) {

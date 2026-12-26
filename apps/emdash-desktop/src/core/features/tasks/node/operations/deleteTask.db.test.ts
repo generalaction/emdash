@@ -219,6 +219,7 @@ describe('deleteTask', () => {
     expect(registry.deleteWorktree).toHaveBeenCalledWith({
       workspaceId: 'workspace-1',
       deleteBranch: true,
+      branch: 'example',
     });
   });
 

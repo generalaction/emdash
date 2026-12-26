@@ -22,7 +22,7 @@ import { persistedHeldPrompts } from './session-intent-schemas';
 import type { SessionsListProjector } from './sessions-list-projector';
 import type { AcpStartInput } from './types';
 
-const HELD_PROMPTS_WRITE_ATTEMPTS = 3;
+const PROMPTS_WRITE_ATTEMPTS = 3;
 
 export type ConversationHandleState =
   | 'closed'
@@ -232,7 +232,7 @@ export class ConversationHandle {
 
   private async writeHeldPrompts(requested: string): Promise<void> {
     try {
-      for (let attempt = 0; attempt < HELD_PROMPTS_WRITE_ATTEMPTS; attempt += 1) {
+      for (let attempt = 0; attempt < PROMPTS_WRITE_ATTEMPTS; attempt += 1) {
         const saved = await this.deps.saveIntent(this.heldPromptsSuspendedCause());
         if (saved.success) {
           // A later change may have been what this queued write actually persisted; keep the
@@ -574,6 +574,21 @@ export class ConversationHandle {
 
   async commitInitialQueue(record: SessionRecord): Promise<Result<void, ActivationStartError>> {
     return this.persistSession(record, false, { consumeInitialQueue: true });
+  }
+
+  /**
+   * Takes back `commitInitialQueue` for a start that ended before sending anything, so the next
+   * start sends the first prompts. A lost session already returned them to the composer.
+   * Only a stopped start gets here, so the intent is written suspended.
+   */
+  async restoreInitialQueue(record: SessionRecord, unstarted: boolean): Promise<void> {
+    if (!this.isEpochCurrent(record.epoch) || !this.initialQueueConsumed) return;
+    if (record.cell.sessionGone) return;
+    this.initialQueueConsumed = false;
+    this.unstarted = unstarted;
+    for (let attempt = 0; attempt < PROMPTS_WRITE_ATTEMPTS; attempt += 1) {
+      if ((await this.deps.saveIntent('user')).success) return;
+    }
   }
 
   updateOption(configId: string, value: string | boolean | null): void {

@@ -334,9 +334,13 @@ export class SessionManager {
       if (entry.pendingEviction()) return acpErr.invalidState('Session startup was stopped.');
       if (record.input.initialQueue?.length) {
         const committedQueue = await entry.commitInitialQueue(record);
-        if (!committedQueue.success) return committedQueue;
+        const stopped = entry.pendingEviction() !== null;
+        if (!committedQueue.success || stopped) {
+          await entry.restoreInitialQueue(record, unstarted);
+          if (!committedQueue.success && !stopped) return committedQueue;
+          return acpErr.invalidState('Session startup was stopped.');
+        }
       }
-      if (entry.pendingEviction()) return acpErr.invalidState('Session startup was stopped.');
       prepared.data();
     } catch (error) {
       return acpErr.initializeFailed(toSerializedError(error));

@@ -1,4 +1,5 @@
 import { createScope, type Scope } from '@emdash/shared/concurrency';
+import { runWithTimeout, systemClock } from '@emdash/shared/scheduling';
 import type { ContractClient } from '@emdash/wire/rpc';
 import {
   observe,
@@ -51,8 +52,17 @@ type BoundMementoDef<TValue, TKind extends string> = MementoDef<
 >;
 type MementoUpdater<TValue> = TValue | ((current: TValue) => TValue);
 
+/** Waits before reading a stored value again after a failed load. */
+const LOAD_RETRY_DELAYS_MS = [100, 400, 1_500];
+/** Wire keeps retrying while the store is gone; nobody may wait for that. */
+const RELOAD_TIMEOUT_MS = 1_000;
+
 export interface MementoHandle<TValue> {
   readonly value: TValue;
+  /**
+   * Resolves once the stored value is loaded, or could not be: then the default is used, and
+   * saving is refused while a stored value nobody has seen would be replaced.
+   */
   readonly ready: Promise<void>;
   readonly hasStoredValue: boolean;
   read(): TValue;
@@ -323,7 +333,31 @@ class PersistentMementoModel {
       },
       { scope: this.scope }
     );
-    this.ready = whenReady(this.view, { scope: this.scope }).then(() => undefined);
+    this.ready = this.load();
+  }
+
+  /** Whether the stored row, or its absence, has been read. */
+  get loaded(): boolean {
+    return snapshot(this.view).value !== undefined;
+  }
+
+  /** Reads the stored row again; it stays unloaded when that fails. */
+  async reload(): Promise<void> {
+    await runWithTimeout(() => this.member.states.value.refresh(), {
+      timeoutMs: RELOAD_TIMEOUT_MS,
+      signal: this.scope.signal,
+    }).catch(() => {});
+    if (!this.scope.disposed) this.syncFromView();
+  }
+
+  private async load(): Promise<void> {
+    await whenReady(this.view, { scope: this.scope });
+    for (const delayMs of LOAD_RETRY_DELAYS_MS) {
+      if (this.loaded || this.scope.disposed) return;
+      await systemClock.sleep(delayMs, { signal: this.scope.signal }).catch(() => {});
+      if (this.scope.disposed) return;
+      await this.reload();
+    }
   }
 
   /**
@@ -355,6 +389,8 @@ class PersistentMementoHandle<TValue> implements MementoHandle<TValue> {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private activeWrite: Promise<void> | undefined;
   private revision = 0;
+  /** The stored value was read before anyone built on `value`, so a save may replace it. */
+  private maySave = false;
   private disposed = false;
 
   constructor(
@@ -364,7 +400,9 @@ class PersistentMementoHandle<TValue> implements MementoHandle<TValue> {
     options: { debounceMs: number; now: () => number; onError: (error: unknown) => void }
   ) {
     this.model = client.acquirePersistentModel(toModelKey(subject, definition.id));
-    this.ready = this.model.ready;
+    this.ready = this.model.ready.then(() => {
+      this.maySave = this.model.loaded;
+    });
     this.parser = new ParsedMementoValue(definition);
     this.debounceMs = options.debounceMs;
     this.now = options.now;
@@ -419,6 +457,7 @@ class PersistentMementoHandle<TValue> implements MementoHandle<TValue> {
     const invocation = await this.model.member.mutations.reset(undefined);
     if (!invocation.result.success) throw new Error(invocation.result.error.message);
     await invocation.settled;
+    this.maySave = true;
   }
 
   async flush(): Promise<void> {
@@ -426,6 +465,10 @@ class PersistentMementoHandle<TValue> implements MementoHandle<TValue> {
     while (this.activeWrite || this.dirty) {
       if (this.activeWrite) {
         await this.activeWrite;
+        continue;
+      }
+      if (!this.maySave) {
+        await this.confirmNothingStored();
         continue;
       }
       const dirty = this.dirty;
@@ -464,6 +507,19 @@ class PersistentMementoHandle<TValue> implements MementoHandle<TValue> {
       this.client.unregisterPersistentHandle(this as PersistentMementoHandle<unknown>);
       await this.model.dispose();
     }
+  }
+
+  /** After a failed load a save is allowed only once the store answers that it holds nothing. */
+  private async confirmNothingStored(): Promise<void> {
+    await this.ready;
+    if (this.maySave) return;
+    await this.model.reload();
+    if (this.model.value !== null) {
+      throw new Error(
+        `Memento '${this.definition.id}' was not saved: its stored value could not be loaded`
+      );
+    }
+    this.maySave = true;
   }
 
   private async flushDirty(dirty: DirtyValue<TValue>): Promise<void> {

@@ -57,6 +57,15 @@ const TEARDOWN_VERBS: ReadonlySet<string> = new Set([
   'workspaceRegistry.deleteWorktree',
 ]);
 
+/** Before 13.8 a Host deletes whichever branch is checked out, so it is never asked to. */
+function keepBranches(path: string, input: unknown): unknown {
+  if (path !== 'workspaceRegistry.deleteWorktree' || !input || typeof input !== 'object') {
+    return input;
+  }
+  const { branch: _branch, ...compatible } = input as Record<string, unknown>;
+  return { ...compatible, deleteBranch: false };
+}
+
 type ObservedChannel = {
   generation: number;
   evidence: ChannelLivenessEvidence;
@@ -98,10 +107,11 @@ export class HostRuntimeConnection {
     });
     this.connection = {
       ...connection,
-      call: (path, input, options) => {
+      call: (path, requested, options) => {
         // Check the installed channel immediately before dispatch, including on broker
         // rebind. A handshake cached in a chat tab can outlive the daemon it described.
         const peer = this.currentHandshake;
+        const input = peer && peer.agreedMinor < 8 ? keepBranches(path, requested) : requested;
         if (peer && peer.agreedMinor < 7 && LIFECYCLE_SCRIPT_VERBS.has(path)) {
           return this.refuseTeamCommands(connection, path, input, options?.signal).then(() =>
             connection.call(path, input, options)

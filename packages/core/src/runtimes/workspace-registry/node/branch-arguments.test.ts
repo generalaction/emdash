@@ -157,8 +157,7 @@ describe('leading-dash branch, ref and remote arguments', () => {
       git: gitContext,
       repositoryPath: repo,
       worktreePath,
-      deleteBranch: true,
-      branchHint: '-foo',
+      branchToDelete: '-foo',
       createdByRegistry: true,
     });
 

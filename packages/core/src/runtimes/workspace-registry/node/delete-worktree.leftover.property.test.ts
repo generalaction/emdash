@@ -140,8 +140,7 @@ describe('deleting a leftover worktree directory', () => {
           git: gitContext,
           repositoryPath: repository,
           worktreePath: leftover,
-          deleteBranch: false,
-          branchHint: null,
+          branchToDelete: null,
           createdByRegistry: true,
         });
 
