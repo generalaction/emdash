@@ -25,6 +25,7 @@ const quotedPaths = [
         'trailing.txt ',
         'quote"name.txt',
         'back\\slash.txt',
+        '\\\\leading-slashes.txt',
       ]),
 ];
 
@@ -1160,6 +1161,91 @@ describe('GitCheckout', () => {
     } finally {
       await cleanup();
     }
+  });
+
+  it('unstages everything in a checkout that has a file called HEAD', async () => {
+    const { repo, checkout, cleanup } = await makeCheckout();
+    try {
+      await writeFile(path.join(repo, 'HEAD'), 'ref: refs/heads/main\n', 'utf8');
+      await execFileAsync('git', ['add', 'HEAD'], { cwd: repo });
+      await execFileAsync('git', ['commit', '-m', 'add HEAD'], { cwd: repo });
+      await writeFile(path.join(repo, 'tracked.txt'), 'staged\n', 'utf8');
+      await execFileAsync('git', ['add', 'tracked.txt'], { cwd: repo });
+
+      expect(await checkout.unstageAll()).toEqual({ success: true, data: undefined });
+
+      // Nothing is staged, and neither committed file was dropped from the index.
+      expect(okStatus(await checkout.getStatus()).entries).toEqual({
+        'tracked.txt': expect.objectContaining({ index: 'unmodified', worktree: 'modified' }),
+      });
+      await expect(readFile(path.join(repo, 'tracked.txt'), 'utf8')).resolves.toBe('staged\n');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  describe.skipIf(process.platform === 'win32')('file names that start with backslashes', () => {
+    const root = '\\\\leading-slashes.txt';
+    const nested = 'sub/\\\\nested.txt';
+
+    it('stages, unstages, diffs, reverts and commits them', async () => {
+      const { repo, checkout, cleanup } = await makeCheckout();
+      const stagedFiles = async () =>
+        (await checkout.getChangedFiles({ kind: 'staged' })).map((change) => change.path).sort();
+      try {
+        await execFileAsync('mkdir', ['sub'], { cwd: repo });
+        await writeFile(path.join(repo, root), 'one\n', 'utf8');
+        await writeFile(path.join(repo, nested), 'one\ntwo\n', 'utf8');
+        expect(okStatus(await checkout.getStatus()).entries).toEqual({
+          [root]: expect.objectContaining({ index: 'untracked' }),
+          [nested]: expect.objectContaining({ index: 'untracked' }),
+        });
+
+        expect((await checkout.stage([root, nested])).success).toBe(true);
+        await expect(stagedFiles()).resolves.toEqual([root, nested].sort());
+        expect((await checkout.unstage([nested])).success).toBe(true);
+        await expect(stagedFiles()).resolves.toEqual([root]);
+        expect((await checkout.stage([nested])).success).toBe(true);
+
+        await expect(
+          checkout.getFile({ path: gitPath(nested), source: { kind: 'index' } })
+        ).resolves.toEqual({ success: true, data: { content: 'one\ntwo\n' } });
+        await writeFile(path.join(repo, root), 'two\n', 'utf8');
+        await expect(checkout.getChangedFiles({ kind: 'unstaged' })).resolves.toEqual([
+          { path: root, status: 'modified', additions: 1, deletions: 1 },
+        ]);
+        expect((await checkout.revert([root])).success).toBe(true);
+        await expect(readFile(path.join(repo, root), 'utf8')).resolves.toBe('one\n');
+
+        const commit = await checkout.commit('add backslash names');
+        if (!commit.success) throw new Error('commit failed');
+        const files = await checkout.getCommitFiles(commit.data.hash);
+        expect(files.map((file) => file.path).sort()).toEqual([root, nested].sort());
+        expect(okStatus(await checkout.getStatus()).entries).toEqual({});
+      } finally {
+        await cleanup();
+      }
+    });
+
+    it('unstages both names of a rename', async () => {
+      const { repo, checkout, cleanup } = await makeCheckout();
+      try {
+        await writeFile(path.join(repo, '\\\\old.txt'), 'one\ntwo\nthree\n', 'utf8');
+        await execFileAsync('git', ['add', '-A'], { cwd: repo });
+        await execFileAsync('git', ['commit', '-m', 'old'], { cwd: repo });
+        await execFileAsync('git', ['mv', '\\\\old.txt', root], { cwd: repo });
+
+        expect((await checkout.unstage([root])).success).toBe(true);
+
+        await expect(checkout.getChangedFiles({ kind: 'staged' })).resolves.toEqual([]);
+        expect(okStatus(await checkout.getStatus()).entries).toEqual({
+          '\\\\old.txt': expect.objectContaining({ worktree: 'deleted' }),
+          [root]: expect.objectContaining({ index: 'untracked' }),
+        });
+      } finally {
+        await cleanup();
+      }
+    });
   });
 
   // `[id].tsx` (a Next.js dynamic route) is also a pathspec glob that matches `i.tsx`.

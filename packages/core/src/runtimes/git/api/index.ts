@@ -89,6 +89,7 @@ export {
   gitFileSourceSchema,
   gitObjectRefSchema,
   normalizeDiffTarget,
+  parseGitFilePath,
   safeGitRevisionSchema,
   toRangeString,
   toRefString,

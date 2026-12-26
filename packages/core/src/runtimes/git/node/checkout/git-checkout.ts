@@ -2,10 +2,11 @@ import path from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
 import type { Logger } from '@emdash/shared/logger';
 import { blobSourceFromBytes, type BlobSource } from '@emdash/wire/rpc';
-import { parsePortableRelativePath, type PortableRelativePath } from '#primitives/path/api';
+import type { PortableRelativePath } from '#primitives/path/api';
 import {
   gitErr,
   localBranchRefSchema,
+  parseGitFilePath,
   type BlameResult,
   type CheckoutHeadState,
   type CheckoutStatusState,
@@ -132,16 +133,9 @@ export class GitCheckout {
   }
 
   async unstageAll(): Promise<Result<void, GitCommandError>> {
-    return this.commandMutation(async () => {
-      try {
-        await this.exec.exec(['reset', 'HEAD']);
-      } catch (error) {
-        if (!checkoutFailures.isUnbornHead(error)) throw error;
-        await this.exec.exec(['rm', '-r', '--cached', '--', '.']).catch((rmError) => {
-          if (!checkoutFailures.isPathNotMatched(rmError)) throw rmError;
-        });
-      }
-    });
+    // Without a revision Git resets the index to HEAD, or empties it before the first commit.
+    // Naming HEAD fails before the first commit and wherever a file is also called HEAD.
+    return this.commandMutation(() => this.exec.exec(['reset']));
   }
 
   async revert(paths: string[]): Promise<Result<void, GitCommandError>> {
@@ -440,7 +434,7 @@ export class GitCheckout {
   }
 
   private toRelativePath(filePath: string): PortableRelativePath {
-    const parsed = parsePortableRelativePath(filePath);
+    const parsed = parseGitFilePath(filePath);
     if (!parsed.success || !parsed.data || (path.sep === '\\' && parsed.data.includes('\\'))) {
       throw new InvalidCheckoutPathError(filePath);
     }

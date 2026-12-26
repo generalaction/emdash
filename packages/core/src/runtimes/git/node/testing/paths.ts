@@ -1,10 +1,10 @@
 import path from 'node:path';
 import {
   parseAbsolute,
-  parsePortableRelativePath,
   type HostAbsolutePath,
   type PortableRelativePath,
 } from '#primitives/path/api';
+import { parseGitFilePath } from '#runtimes/git/api';
 import type { CheckoutIdentity } from '#runtimes/git/node/allocation/identity';
 
 export function hostPath(input: string): HostAbsolutePath {
@@ -19,7 +19,7 @@ export function hostPath(input: string): HostAbsolutePath {
 }
 
 export function gitPath(input: string): PortableRelativePath {
-  const parsed = parsePortableRelativePath(input);
+  const parsed = parseGitFilePath(input);
   if (!parsed.success || !parsed.data) throw new Error(`Invalid Git path: ${input}`);
   return parsed.data;
 }

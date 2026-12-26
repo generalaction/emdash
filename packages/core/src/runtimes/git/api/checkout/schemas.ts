@@ -1,5 +1,11 @@
+import { err, type Result } from '@emdash/shared';
 import { z } from 'zod';
-import { portableRelativePathSchema } from '#primitives/path/api';
+import {
+  parsePortableRelativePath,
+  resultTransform,
+  type PathError,
+  type PortableRelativePath,
+} from '#primitives/path/api';
 import { gitBranchRefSchema } from '#runtimes/git/api/repository/states/refs';
 import { gitOperationCredentialsSchema } from '#runtimes/git/api/schemas';
 import { checkoutSelectorSchema } from '#runtimes/git/api/selectors';
@@ -19,10 +25,22 @@ export const gitChangeStatusSchema = z.enum([
 ]);
 export type GitChangeStatus = z.infer<typeof gitChangeStatusSchema>;
 
-export const gitFilePathSchema = portableRelativePathSchema.refine(
-  (path) => path.length > 0,
-  'Git file path must not be empty'
-);
+/**
+ * Parses a checkout-relative path as Git names it. Git separates directories with `/` on every
+ * host, so a backslash is part of a file name: `\\notes.txt` is a file in the checkout root,
+ * not a UNC share. Such a name is parsed as `./<name>`, which keeps every other portable path
+ * rule. Hosts whose separator is a backslash still refuse these names before running Git.
+ */
+export function parseGitFilePath(input: string): Result<PortableRelativePath, PathError> {
+  if (!input.startsWith('\\\\')) return parsePortableRelativePath(input);
+  const parsed = parsePortableRelativePath(`./${input}`);
+  return parsed.success ? parsed : err({ ...parsed.error, input });
+}
+
+export const gitFilePathSchema = z
+  .string()
+  .transform(resultTransform(parseGitFilePath))
+  .refine((path) => path.length > 0, 'Git file path must not be empty');
 export type GitFilePath = z.infer<typeof gitFilePathSchema>;
 
 /** Paths within a checkout use the portable, checkout-relative path vocabulary. */
