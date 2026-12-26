@@ -85,6 +85,11 @@ interface QueuedLaunch {
 }
 const RESPAWN_DELAY_MS = 500;
 const MAX_UNEXPECTED_RESPAWNS = 1;
+/**
+ * Providers whose resume, when it names no session, reopens the latest one of the host whatever
+ * its folder (`cn --resume`): every conversation of theirs in this runtime is a sibling.
+ */
+const LATEST_SESSION_SPANS_HOST: ReadonlySet<string> = new Set(['continue']);
 /** node-pty takes a 16-bit signed count on Windows and unsigned on Unix. */
 const MAX_TERMINAL_DIMENSION = 32_767;
 
@@ -144,8 +149,8 @@ export class TuiAgentsRuntime {
   private tmuxActivity = new Map<string, number>();
   private readonly unexpectedRespawns = new Map<string, number>();
   /**
-   * Where each conversation launched since the runtime started, until it is deleted. Kept past a
-   * stop or an idle eviction: the session it left can still be the latest one in its folder.
+   * Where each conversation started an agent since the runtime started. Kept past a stop, an idle
+   * eviction and a deletion: the agent keeps the session, which can still be its latest one.
    */
   private readonly launchFolders = new Map<string, { providerId: string; cwd: string }>();
   /** Each start's prompt file, with the prompt and line kind it was written for. */
@@ -405,10 +410,6 @@ export class TuiAgentsRuntime {
         ...(isResuming && !input.sessionId ? { resumeFallback: true } : {}),
       };
       this.configs.set(input.conversationId, config);
-      this.launchFolders.set(input.conversationId, {
-        providerId: input.providerId,
-        cwd: input.cwd,
-      });
       await this.gitCredentialChannels.hold(input.conversationId, input.gitCredentials);
       if (!this.isCurrentGeneration(input.conversationId, generation)) {
         return this.cancelledSpawn(input.conversationId);
@@ -431,6 +432,11 @@ export class TuiAgentsRuntime {
         await this.abandonLaunch(input.conversationId, generation);
         return result;
       }
+      // Only a started agent can have left a session behind.
+      this.launchFolders.set(input.conversationId, {
+        providerId: input.providerId,
+        cwd: input.cwd,
+      });
 
       return ok({
         outcome: isResuming ? (input.sessionId ? 'resumed' : 'fresh-fallback') : 'started',
@@ -477,7 +483,6 @@ export class TuiAgentsRuntime {
   async deleteSession(conversationId: string): Promise<Result<void, TuiSessionControlError>> {
     this.cancelQueuedLaunches(conversationId);
     this.viewSizes.delete(conversationId);
-    this.launchFolders.delete(conversationId);
     await this.evict(conversationId, { cause: 'user', intent: 'remove' });
     return ok(undefined);
   }
@@ -1460,8 +1465,8 @@ export class TuiAgentsRuntime {
 
   /**
    * Whether resuming `sessionId` could open another conversation's session: the provider's resume
-   * command does not name it (it reopens the latest session in the folder, as `--continue` does),
-   * and another conversation of the provider launched in that folder.
+   * command does not name it (it reopens the latest session, as `--continue` does), and another
+   * conversation of the provider started where that latest session is looked up.
    */
   private resumeMayOpenSiblingSession(
     provider: ResolvedTuiProvider | null,
@@ -1473,7 +1478,7 @@ export class TuiAgentsRuntime {
       ([conversationId, folder]) =>
         conversationId !== input.conversationId &&
         folder.providerId === input.providerId &&
-        folder.cwd === input.cwd
+        (LATEST_SESSION_SPANS_HOST.has(input.providerId) || folder.cwd === input.cwd)
     );
     if (!hasSibling) return false;
     try {

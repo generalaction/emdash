@@ -221,7 +221,7 @@ describe('respawn of a crashed agent beside another conversation', () => {
     }
   });
 
-  it('no longer counts a sibling that was deleted', async () => {
+  it('counts a sibling that was deleted: the agent keeps its session', async () => {
     const { runtime, launches, crash } = createRuntime();
     try {
       await runtime.resumeSession(unnamed());
@@ -229,7 +229,36 @@ describe('respawn of a crashed agent beside another conversation', () => {
       await runtime.deleteSession(SIBLING);
       await crash();
 
+      expect(launches).toEqual([['--continue'], [], []]);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it('does not count a sibling whose agent never started', async () => {
+    const { runtime, spawner, launches, crash } = createRuntime();
+    try {
+      await runtime.resumeSession(unnamed());
+      spawner.failWith = new Error('spawn failed');
+      const started = await runtime.startSession(input(SIBLING));
+      spawner.failWith = null;
+      await crash();
+
+      expect(started.success).toBe(false);
       expect(launches).toEqual([['--continue'], [], ['--continue']]);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it('counts a sibling in another folder when the latest session is host-wide', async () => {
+    const { runtime, launches, crash } = createRuntime();
+    try {
+      await runtime.resumeSession(unnamed({ providerId: 'continue' }));
+      await runtime.startSession(input(SIBLING, { providerId: 'continue', cwd: '/elsewhere' }));
+      await crash();
+
+      expect(launches).toEqual([['--continue'], [], []]);
     } finally {
       await runtime.dispose();
     }
