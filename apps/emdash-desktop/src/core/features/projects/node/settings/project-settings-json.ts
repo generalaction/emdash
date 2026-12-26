@@ -2,7 +2,8 @@ import { log } from '@emdash/shared/logger';
 import z from 'zod';
 
 export function parseJsonObject(raw: string): Record<string, unknown> {
-  const parsed = JSON.parse(raw);
+  // A leading byte order mark is not part of the JSON.
+  const parsed = JSON.parse(raw.replace(/^\uFEFF/, ''));
   return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
 }
 
