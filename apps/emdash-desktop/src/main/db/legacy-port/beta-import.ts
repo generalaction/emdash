@@ -1,12 +1,11 @@
-import type Database from 'better-sqlite3';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import Database from 'better-sqlite3';
+import { copySqliteDatabase } from '@main/db/database-file';
+import { initializeDatabase } from '@main/db/initialize';
+import { log } from '@main/lib/logger';
 import { clearDestinationDataPreservingSignIn } from './reset';
-import {
-  columnsForTable,
-  quoteIdentifier,
-  quoteSqliteString,
-  tableExists,
-  withForeignKeysDisabled,
-} from './sqlite-utils';
+import { columnsForTable, quoteIdentifier, quoteSqliteString, tableExists } from './sqlite-utils';
 
 const COPY_TABLE_ORDER = [
   'app_settings',
@@ -16,6 +15,7 @@ const COPY_TABLE_ORDER = [
   'pull_request_assignees',
   'pull_request_checks',
   'ssh_connections',
+  'workspaces',
   'projects',
   'project_remotes',
   'tasks',
@@ -53,6 +53,46 @@ export function copyAttachedBetaDatabaseIntoDestination(sqlite: Database.Databas
   copyAttachedBetaTables(sqlite);
 }
 
+/**
+ * Runs `action` with a throwaway copy of the beta database brought to the current schema.
+ *
+ * emdash3.db stopped receiving migrations when the app moved to emdash4.db, so its projects
+ * still carry their own `path` and it has no `workspaces` table. Copying it by shared column
+ * names loses every project's folder. The copy is upgraded by the same migrations a first
+ * launch applies to that file, so its rows can be copied as they are. The beta database
+ * itself is only read.
+ */
+export async function withMigratedBetaDatabase<T>(
+  betaDatabasePath: string,
+  workingDirectory: string,
+  action: (migratedBetaDatabasePath: string) => T
+): Promise<T> {
+  // A directory of its own, so overlapping callers never share a copy or its WAL files.
+  const copyDirectory = mkdtempSync(join(workingDirectory, 'emdash3-import-'));
+
+  try {
+    const migratedPath = join(copyDirectory, 'emdash3.db');
+    copySqliteDatabase(betaDatabasePath, migratedPath);
+    const migrated = new Database(migratedPath, { fileMustExist: true });
+    try {
+      await initializeDatabase(migrated);
+    } finally {
+      migrated.close();
+    }
+    return action(migratedPath);
+  } finally {
+    try {
+      rmSync(copyDirectory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch (error) {
+      // The import has already committed or rolled back: a leftover copy must not fail it.
+      log.warn('legacy-port: failed to remove the migrated beta copy', {
+        copyDirectory,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+}
+
 export function withBetaDatabaseAttached<T>(
   sqlite: Database.Database,
   betaDatabasePath: string,
@@ -65,21 +105,4 @@ export function withBetaDatabaseAttached<T>(
   } finally {
     sqlite.exec('DETACH DATABASE beta');
   }
-}
-
-export function importBetaDatabaseIntoDestination(
-  sqlite: Database.Database,
-  betaDatabasePath: string
-): void {
-  withForeignKeysDisabled(sqlite, () => {
-    sqlite.exec(`ATTACH DATABASE ${quoteSqliteString(betaDatabasePath)} AS beta`);
-
-    try {
-      sqlite.transaction(() => {
-        copyAttachedBetaTables(sqlite);
-      })();
-    } finally {
-      sqlite.exec('DETACH DATABASE beta');
-    }
-  });
 }
