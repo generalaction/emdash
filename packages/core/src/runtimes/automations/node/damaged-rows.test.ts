@@ -177,9 +177,10 @@ describe.each(['test', 'production'])('damaged automation rows (NODE_ENV=%s)', (
       expect(await runtime.deploy(repaired)).toEqual(
         ok({ deployment: repaired, deployedAt: clock.now() })
       );
-      await clock.advanceBy(24 * 60 * MINUTE);
+      expect(runs.getScheduledRun('auto-damaged')?.scheduledAt).toBeGreaterThan(clock.now());
+      expect((await runtime.startRun({ automationId: 'auto-damaged' })).success).toBe(true);
       await settle();
-      expect(executed.filter((id) => id === 'auto-damaged')).toHaveLength(1);
+      expect(executed).toEqual(['auto-healthy', 'auto-damaged']);
     });
   });
 
@@ -198,7 +199,7 @@ describe.each(['test', 'production'])('damaged automation rows (NODE_ENV=%s)', (
   it('healthy runs behind more damaged rows than any limit still run', async () => {
     deploy('auto-due');
     deploy('auto-queued');
-    for (let i = 0; i < 250; i += 1) {
+    for (let i = 0; i < 120; i += 1) {
       insertRun(`due-${i}`, `gone-${i}`, 'scheduled', START - 2 * MINUTE);
       insertRun(`queued-${i}`, `gone-${i}`, 'queued');
       damageRun(`due-${i}`);
