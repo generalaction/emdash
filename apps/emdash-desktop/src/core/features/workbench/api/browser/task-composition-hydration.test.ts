@@ -344,6 +344,32 @@ describe('TaskComposition pane hydration', () => {
     composition.dispose();
   });
 
+  it('keeps the open tabs when a saved tab fails, and restores after a restart', async () => {
+    mocks.layoutSnapshot = savedBrowserLayout();
+    browserSessionStore.clear();
+    vi.spyOn(browserSessionStore, 'restoreSession').mockImplementationOnce(() => {
+      throw new Error('session unavailable');
+    });
+    mocks.workspaceAvailable = true;
+    const { composition, taskStore } = createComposition('provisioned');
+    composition.paneLayout.open('browser', { initialUrl: 'https://queued.test' });
+    await vi.waitFor(() => expect(composition.diffView).not.toBeNull());
+    composition.paneLayout.open('browser', { initialUrl: 'https://a.test' });
+    expect(browserUrls(composition)).toEqual(['https://queued.test/', 'https://a.test/']);
+
+    startWorkspace(taskStore);
+    await vi.waitFor(() =>
+      expect(browserUrls(composition)).toEqual([
+        'https://saved.test/',
+        'https://queued.test/',
+        'https://a.test/',
+      ])
+    );
+    expect(browserSessionStore.activeSessions).toHaveLength(3);
+    composition.dispose();
+    expect(browserSessionStore.activeSessions).toHaveLength(0);
+  });
+
   it('releases a queued tab when loading the saved layout fails', async () => {
     const layoutReady = deferred<void>();
     mocks.layoutReady = layoutReady.promise;

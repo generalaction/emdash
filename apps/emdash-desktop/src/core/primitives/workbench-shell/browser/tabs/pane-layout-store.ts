@@ -385,16 +385,30 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
     };
   }
 
+  /** Replaces all panes. When a saved tab cannot be restored, throws and changes nothing. */
   restoreSnapshot(snapshot: TabGroupsSnapshot): void {
-    for (const group of this.groups) group.pane.dispose();
-    this.groups.splice(0, this.groups.length);
+    this._replacePanes(this._createSavedPanes(snapshot), snapshot);
+  }
 
-    for (const g of snapshot.groups) {
-      const pane = this._createPaneStore();
-      pane.restoreSnapshot(g.tabManager);
-      this.groups.push({ paneId: g.groupId, pane });
-      this._registerAutoClose(g.groupId, pane);
+  private _createSavedPanes(snapshot: TabGroupsSnapshot): Pane<R>[] {
+    const panes: Pane<R>[] = [];
+    try {
+      for (const g of snapshot.groups) {
+        const pane = this._createPaneStore();
+        panes.push({ paneId: g.groupId, pane });
+        pane.restoreSnapshot(g.tabManager);
+      }
+      return panes;
+    } catch (error) {
+      for (const { pane } of panes) pane.dispose();
+      throw error;
     }
+  }
+
+  private _replacePanes(panes: Pane<R>[], snapshot: TabGroupsSnapshot): void {
+    for (const group of this.groups) group.pane.dispose();
+    this.groups.splice(0, this.groups.length, ...panes);
+    for (const { paneId, pane } of panes) this._registerAutoClose(paneId, pane);
 
     this.activePaneId = snapshot.groups.some((g) => g.groupId === snapshot.activeGroupId)
       ? snapshot.activeGroupId
@@ -409,6 +423,7 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
    * that was not known before (the workspace path, for example).
    */
   private _restoreAroundOpenTabs(snapshot: TabGroupsSnapshot): void {
+    const savedPanes = this._createSavedPanes(snapshot);
     const activeTabId = this.focusedPane.resolvedActiveTabId;
     const openTabs = [...this._preHydrationOpens].flatMap(([tabId, request]) => {
       const pane = this.groups.find((group) => group.pane.entries.has(tabId))?.pane;
@@ -424,7 +439,9 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
       ];
     });
 
-    this.restoreSnapshot(snapshot);
+    this._replacePanes(savedPanes, snapshot);
+    // From here on a request is final: neither recorded nor retried.
+    this._hydrationComplete = true;
 
     let restoredActiveTabId: string | undefined;
     for (const { tabId, request, detached } of openTabs) {
@@ -433,7 +450,7 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
         this._resolveTargetPane(request.config.target ?? 'active').adoptEntry(
           detached.entry,
           detached.resource,
-          { activate: true }
+          { activate: true, replacePreview: true }
         );
       } else {
         restoredTabId = this._tryOpen(request);
@@ -468,6 +485,8 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
    * stored layout was applied. Awaiting the memento's `ready` makes restore
    * ordering a store guarantee: a hydrate() racing a slow memento hydration
    * waits for the stored value instead of silently skipping the restore.
+   *
+   * After a failure the open tabs stay as they are and a later call tries again.
    */
   async hydrate(): Promise<boolean> {
     if (this._hydrationPromise) return this._hydrationPromise;
@@ -475,18 +494,17 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
     this._hydrationPromise = (async () => {
       try {
         const memento = this._snapshotMemento;
-        if (!memento) return false;
-        await memento.ready;
-        if (this._disposed || !memento.hasStoredValue) return false;
-        const snapshot = memento.read();
-        if (snapshot.groups.length === 0) return false;
-        // From here on a request is final: neither recorded nor retried.
-        this._hydrationComplete = true;
-        runInAction(() => this._restoreAroundOpenTabs(snapshot));
-        return true;
-      } finally {
+        if (memento) await memento.ready;
+        const stored = !this._disposed && memento?.hasStoredValue ? memento.read() : undefined;
+        const snapshot = stored?.groups.length ? stored : undefined;
+        if (snapshot) runInAction(() => this._restoreAroundOpenTabs(snapshot));
         this._hydrationComplete = true;
         this._preHydrationOpens.clear();
+        return snapshot !== undefined;
+      } catch (error) {
+        this._hydrationPromise = null;
+        throw error;
+      } finally {
         this._hydrating = false;
         this._replayPendingOpens();
       }
@@ -496,7 +514,7 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
 
   /**
    * Starts persisting snapshot changes. Call after hydrate() so the baseline
-   * does not trigger a spurious save. Does nothing before hydrate() has settled:
+   * does not trigger a spurious save. Does nothing before hydrate() has succeeded:
    * saving then would replace the stored layout before it was ever restored.
    */
   startPersistence(): void {
