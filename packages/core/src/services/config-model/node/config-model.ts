@@ -30,7 +30,8 @@ export async function readConfigFile<T>(
     const empty = parse('{}');
     return { data: empty.data, parseError: false };
   }
-  const parsed = parse(content);
+  // Windows PowerShell writes UTF-8 files with a byte order mark, which JSON.parse rejects.
+  const parsed = parse(content.replace(/^\uFEFF/, ''));
   return { data: parsed.data, parseError: !parsed.success };
 }
 

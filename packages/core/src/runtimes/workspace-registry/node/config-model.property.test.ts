@@ -98,7 +98,8 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 function referenceParse(content: string): { config: EmdashConfig; parseError: boolean } {
   let doc: unknown;
   try {
-    doc = JSON.parse(content);
+    // A leading byte order mark is not part of the JSON.
+    doc = JSON.parse(content.replace(/^\uFEFF/, ''));
   } catch {
     return { config: {}, parseError: true };
   }
