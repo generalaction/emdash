@@ -52,6 +52,62 @@ describe('mergeSkillsInstalledState', () => {
     });
   });
 
+  it('keeps the installed folder name when a Skills.sh install shares a catalog id', () => {
+    // The host lists a Skills.sh install under its catalog skill id, with the folder it lives in
+    // as installId. Uninstall needs that folder, and a bundled catalog entry has no installId.
+    const installId = 'skillssh-anthropics-skills-pdf-3924e73e';
+    const merged = mergeSkillsInstalledState(catalog([skill({ id: 'pdf', source: 'anthropic' })]), [
+      skill({
+        id: 'pdf',
+        installId,
+        source: 'skillssh',
+        sourceRef: 'anthropics/skills',
+        catalogSkillId: 'pdf',
+        skillShPath: 'pdf',
+        installed: true,
+        localPath: `/home/ada/.agentskills/${installId}`,
+      }),
+    ]);
+
+    expect(merged.skills).toHaveLength(1);
+    expect(merged.skills[0]).toMatchObject({
+      id: 'pdf',
+      source: 'anthropic',
+      installed: true,
+      installId,
+      localPath: `/home/ada/.agentskills/${installId}`,
+    });
+  });
+
+  it('keeps the folder name of a Skills.sh skill installed under its legacy name', () => {
+    // The catalog entry carries the current, hashed install name; the skill is in the old folder.
+    const legacyInstallId = 'skillssh-owner-repo-react';
+    const merged = mergeSkillsInstalledState(
+      catalog([
+        skill({
+          id: 'skillssh:owner/repo/skills/react',
+          source: 'skillssh',
+          sourceRef: 'owner/repo',
+          catalogSkillId: 'react',
+          skillShPath: 'skills/react',
+          installId: 'skillssh-owner-repo-skills-react-ab12cd34',
+        }),
+      ]),
+      [
+        skill({
+          id: legacyInstallId,
+          installId: legacyInstallId,
+          source: 'local',
+          installed: true,
+          localPath: `/home/ada/.agentskills/${legacyInstallId}`,
+        }),
+      ]
+    );
+
+    expect(merged.skills).toHaveLength(1);
+    expect(merged.skills[0]).toMatchObject({ installed: true, installId: legacyInstallId });
+  });
+
   it('keeps local-only skills not present in the catalog', () => {
     const local = skill({ id: 'local-skill', installed: true, source: 'local' });
     const merged = mergeSkillsInstalledState(catalog([skill({ id: 'catalog-skill' })]), [local]);
