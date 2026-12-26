@@ -216,7 +216,12 @@ export const MachineDetailsPage = observer(function MachineDetailsPage({
       await machinesStore.deleteConnection(machine.id);
       closeDetail();
     } catch (error) {
-      toast.error('Failed to delete SSH connection', { description: String(error) });
+      const deleted = !machinesStore.connections.some(({ id }) => id === machine.id);
+      if (deleted) closeDetail();
+      toast.error(
+        deleted ? 'SSH connection deleted, but cleanup failed' : 'Failed to delete SSH connection',
+        { description: error instanceof Error ? error.message : String(error) }
+      );
     } finally {
       setDeleting(false);
     }

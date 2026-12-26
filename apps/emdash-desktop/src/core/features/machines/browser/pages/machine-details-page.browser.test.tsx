@@ -3,6 +3,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+const openModal = vi.hoisted(() => vi.fn());
+
 const machineStore = vi.hoisted(() => ({
   connections: [{ id: 'machine-1', name: 'Development machine' }],
   stateFor: () => 'connected',
@@ -23,7 +25,7 @@ vi.mock('@core/features/agents/api/browser/client', () => ({
 }));
 
 vi.mock('@core/features/machines/api/browser/client', () => ({
-  getMachinesClient: vi.fn(),
+  getMachinesClient: async () => ({ getMachineUsage: async () => ({}) }),
 }));
 
 vi.mock('@core/features/machines/contributions/app-stores', () => ({
@@ -52,7 +54,7 @@ vi.mock('@core/features/workspaces/contributions/browser/workspace-detail-page',
 }));
 
 vi.mock('@core/manifests/browser/modal-api', () => ({
-  useOpenModal: () => vi.fn(),
+  useOpenModal: () => openModal,
 }));
 
 vi.mock('@core/services/hosts/api', () => ({
@@ -154,6 +156,68 @@ describe('MachineDetailsPage tabs', () => {
     await vi.waitFor(() =>
       expect(host.querySelector('[data-sonner-toast]')?.textContent).toContain(reason)
     );
+  });
+
+  it.each([
+    {
+      name: 'leaves the page when the machine was deleted but cleanup failed',
+      remaining: [],
+      title: 'SSH connection deleted, but cleanup failed',
+      closes: 1,
+    },
+    {
+      name: 'stays on the page when the machine was not deleted',
+      remaining: machineStore.connections,
+      title: 'Failed to delete SSH connection',
+      closes: 0,
+    },
+  ])('$name', async ({ remaining, title, closes }) => {
+    const original = machineStore.connections;
+    const reason = 'its saved password could not be removed';
+    const closeDetail = vi.fn();
+    openModal.mockResolvedValueOnce({ success: true });
+    machineStore.deleteConnection.mockImplementationOnce(async () => {
+      machineStore.connections = remaining;
+      throw new Error(reason);
+    });
+    try {
+      await act(async () => {
+        root.render(
+          <>
+            <MachineDetailsPage
+              path={['machine-1']}
+              detailId="machine-1"
+              openDetail={vi.fn()}
+              closeDetail={closeDetail}
+            />
+            <Toaster />
+          </>
+        );
+      });
+      await act(async () =>
+        host.querySelector<HTMLButtonElement>('[aria-label="Machine actions"]')?.click()
+      );
+      const deleteItem = await vi.waitFor(() => {
+        const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+          (element) => element.textContent === 'Delete'
+        );
+        if (!item) throw new Error('Delete menu item is not open');
+        return item;
+      });
+      await act(async () => deleteItem.click());
+
+      await vi.waitFor(() => {
+        const toasts = [...host.querySelectorAll('[data-sonner-toast]')].map(
+          (element) => element.textContent
+        );
+        expect(toasts).toContainEqual(expect.stringContaining(title));
+        expect(toasts).toContainEqual(expect.stringContaining(reason));
+      });
+      expect(machineStore.deleteConnection).toHaveBeenCalledWith('machine-1');
+      expect(closeDetail).toHaveBeenCalledTimes(closes);
+    } finally {
+      machineStore.connections = original;
+    }
   });
 
   it('switches machine sections and keeps the panel labelled by the active pill', async () => {

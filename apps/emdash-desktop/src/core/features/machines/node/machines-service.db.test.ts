@@ -1,4 +1,4 @@
-import { secret } from '@emdash/shared';
+import { secret, type Secret } from '@emdash/shared';
 import { openFixture } from '@tooling/utils/db';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,6 +14,7 @@ import {
 import { tombstoneWorkspaceRow } from '@core/features/workspaces/api/node/registry/workspace-tombstones';
 import type { AppDb } from '@core/services/app-db/node/db';
 import { projects, sshConnections, tasks } from '@core/services/app-db/node/schema';
+import { SshCredentialService } from '@core/services/ssh/node/credentials/ssh-credential-service';
 
 async function insertSshConnection(db: AppDb): Promise<void> {
   await db.insert(sshConnections).values({
@@ -53,7 +54,7 @@ describe('MachinesService', () => {
 
   beforeEach(async () => {
     fixture = await openFixture('empty');
-    deleteAllCredentials.mockReset();
+    deleteAllCredentials.mockReset().mockResolvedValue([]);
     dropConnection.mockReset().mockResolvedValue(undefined);
     removeRuntimeState.mockReset();
     getPassword.mockReset().mockResolvedValue(secret('saved-password'));
@@ -308,6 +309,7 @@ describe('MachinesService', () => {
         .prepare('SELECT COUNT(*) AS count FROM ssh_connections WHERE id = ?')
         .get(connectionId) as { count: number };
       credentialDeleteSawConnectionRows = row.count;
+      return [];
     });
 
     await service.deleteMachine('ssh-1');
@@ -504,5 +506,70 @@ describe('MachinesService', () => {
       .where(eq(sshConnections.id, 'ssh-1'));
     expect(remainingConnections).toHaveLength(0);
     expect(removeRuntimeState).toHaveBeenCalledWith('ssh-1');
+  });
+
+  describe('with the real credential service', () => {
+    const stored = new Map<string, Secret<string>>();
+    let undeletable: string[];
+    let events: unknown[];
+
+    beforeEach(async () => {
+      stored.clear();
+      undeletable = [];
+      events = [];
+      const credentials = new SshCredentialService({
+        getSecret: async (key) => stored.get(key) ?? null,
+        setSecret: async (key, value) => void stored.set(key, value),
+        deleteSecret: async (key) => {
+          if (undeletable.includes(key)) throw new Error('Keychain unavailable');
+          stored.delete(key);
+        },
+      });
+      await credentials.storePassword('ssh-1', secret('hunter2'));
+      await credentials.storePassphrase('ssh-1', secret('correct horse'));
+      await insertSshConnection(fixture.db);
+      service = new MachinesService({
+        db: fixture.db,
+        credentials,
+        prepareCredentials: () => () => {},
+        ssh: { dropConnection, removeRuntimeState },
+        log: { warn: vi.fn() },
+      });
+      service.on('machine:mutated', (event) => {
+        events.push(event);
+      });
+    });
+
+    it.each([
+      { failed: ['password'], named: 'saved password could not be removed' },
+      { failed: ['passphrase'], named: 'saved passphrase could not be removed' },
+      {
+        failed: ['password', 'passphrase'],
+        named: 'saved password and passphrase could not be removed',
+      },
+    ])('reports $failed left behind after deleting the machine', async ({ failed, named }) => {
+      undeletable = failed.map((type) => `ssh:ssh-1:${type}`);
+
+      const error = await service.deleteMachine('ssh-1').then(
+        () => undefined,
+        (reason: unknown) => reason
+      );
+
+      expect(String(error)).toContain(named);
+      expect(String(error)).not.toMatch(/hunter2|correct horse/);
+      expect([...stored.keys()]).toEqual(undeletable);
+      await expect(service.getMachines()).resolves.toEqual([]);
+      expect(removeRuntimeState).toHaveBeenCalledWith('ssh-1');
+      expect(events).toEqual([{ type: 'deleted', connectionId: 'ssh-1' }]);
+    });
+
+    it('deletes the machine and its credentials without an error', async () => {
+      await expect(service.deleteMachine('ssh-1')).resolves.toBeUndefined();
+
+      expect(stored.size).toBe(0);
+      await expect(service.getMachines()).resolves.toEqual([]);
+      expect(removeRuntimeState).toHaveBeenCalledWith('ssh-1');
+      expect(events).toEqual([{ type: 'deleted', connectionId: 'ssh-1' }]);
+    });
   });
 });
