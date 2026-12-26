@@ -67,7 +67,7 @@ describe('workspace registry config live model', () => {
     scriptsWire.dispose();
     scriptsRuntime.dispose();
     handle.close();
-    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
   async function writeConfig(dir: string, config: unknown): Promise<void> {

@@ -66,7 +66,7 @@ describe('workspace registry deleteWorktree', () => {
     scriptsWire.dispose();
     scriptsRuntime.dispose();
     handle.close();
-    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
   async function listRecords() {
@@ -391,7 +391,12 @@ describe('workspace registry deleteWorktree', () => {
     await createWorktree('ws-repo', 'stuck');
     // The owning repository vanishes while the worktree directory remains: removal has
     // no repository to prune from and cannot converge without user intervention.
-    await fs.rm(repoPath, { recursive: true, force: true });
+    await fs.rm(repoPath, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 50,
+    });
 
     await clock.advanceBy(2_000);
     const deleted = await wire.client.deleteWorktree({

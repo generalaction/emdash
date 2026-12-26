@@ -48,7 +48,7 @@ describe('WorkspaceRegistryRuntime script facts', () => {
   afterEach(async () => {
     runtime.dispose();
     handle.close();
-    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
   it('preserves a local slash branch in EMDASH_DEFAULT_BRANCH for script runs', async () => {

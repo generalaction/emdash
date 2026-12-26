@@ -48,7 +48,7 @@ describe('workspace registry cleanArtifacts', () => {
     wire.dispose();
     runtime.dispose();
     handle.close();
-    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
   /** A registered repository whose `.gitignore` covers the usual artifact kinds. */
