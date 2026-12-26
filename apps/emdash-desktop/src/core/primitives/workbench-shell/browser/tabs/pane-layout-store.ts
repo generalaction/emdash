@@ -139,7 +139,7 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
   }
 
   splitRight(): void {
-    if (!this.canInsertPane) return;
+    if (this._disposed || !this.canInsertPane) return;
 
     const focusedIndex = this.groups.findIndex((g) => g.paneId === this.activePaneId);
     const sourceGroup = this.groups[focusedIndex === -1 ? 0 : focusedIndex];
@@ -156,7 +156,7 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
   }
 
   insertPane(relativeToPaneId: string, side: SplitSide): string | undefined {
-    if (!this.canInsertPane) return undefined;
+    if (this._disposed || !this.canInsertPane) return undefined;
     const index = this.groups.findIndex((g) => g.paneId === relativeToPaneId);
     if (index === -1) return undefined;
 
@@ -166,7 +166,7 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
   }
 
   closePane(paneId: string): void {
-    if (this.groups.length <= 1) return;
+    if (this._disposed || this.groups.length <= 1) return;
 
     const index = this.groups.findIndex((g) => g.paneId === paneId);
     if (index === -1) return;
@@ -385,8 +385,12 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
     };
   }
 
-  /** Replaces all panes. When a saved tab cannot be restored, throws and changes nothing. */
+  /**
+   * Replaces all panes. When a saved tab cannot be restored, throws and changes nothing.
+   * Does nothing after dispose(): nobody would release the restored panes.
+   */
   restoreSnapshot(snapshot: TabGroupsSnapshot): void {
+    if (this._disposed) return;
     this._replacePanes(this._createSavedPanes(snapshot), snapshot);
   }
 
@@ -406,6 +410,8 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
   }
 
   private _replacePanes(panes: Pane<R>[], snapshot: TabGroupsSnapshot): void {
+    // A restored pane can have the id of the pane it replaces, so stop watching the old one first.
+    this._disposeAutoClose();
     for (const group of this.groups) group.pane.dispose();
     this.groups.splice(0, this.groups.length, ...panes);
     for (const { paneId, pane } of panes) this._registerAutoClose(paneId, pane);
@@ -487,15 +493,18 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
    * waits for the stored value instead of silently skipping the restore.
    *
    * After a failure the open tabs stay as they are and a later call tries again.
+   * Resolves false without restoring when the layout is disposed before the memento is ready.
    */
   async hydrate(): Promise<boolean> {
+    if (this._disposed) return false;
     if (this._hydrationPromise) return this._hydrationPromise;
     this.prepareHydration();
     this._hydrationPromise = (async () => {
       try {
         const memento = this._snapshotMemento;
         if (memento) await memento.ready;
-        const stored = !this._disposed && memento?.hasStoredValue ? memento.read() : undefined;
+        if (this._disposed) return false;
+        const stored = memento?.hasStoredValue ? memento.read() : undefined;
         const snapshot = stored?.groups.length ? stored : undefined;
         if (snapshot) runInAction(() => this._restoreAroundOpenTabs(snapshot));
         this._hydrationComplete = true;
@@ -515,11 +524,12 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
   /**
    * Starts persisting snapshot changes. Call after hydrate() so the baseline
    * does not trigger a spurious save. Does nothing before hydrate() has succeeded:
-   * saving then would replace the stored layout before it was ever restored.
+   * saving then would replace the stored layout before it was ever restored. Does nothing
+   * after dispose() either.
    */
   startPersistence(): void {
     const memento = this._snapshotMemento;
-    if (!memento || !this._hydrationComplete) return;
+    if (this._disposed || !memento || !this._hydrationComplete) return;
     this._persistDisposer?.();
     this._persistDisposer = memento.autoPersist(() => {
       const snapshot = this.snapshot;
@@ -535,16 +545,14 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
   }
 
   dispose(): void {
+    if (this._disposed) return;
     this._disposed = true;
     this._hydrating = false;
     this._pendingOpens.length = 0;
     this._preHydrationOpens.clear();
     this._activeTabDisposer();
     this.stopPersistence();
-    for (const disposer of this._autoCloseDisposers.values()) {
-      disposer();
-    }
-    this._autoCloseDisposers.clear();
+    this._disposeAutoClose();
     for (const { pane } of this.groups) {
       pane.dispose();
     }
@@ -627,5 +635,10 @@ export class PaneLayoutStore<R extends TabRegistry = TabRegistry> {
       }
     );
     this._autoCloseDisposers.set(paneId, disposer);
+  }
+
+  private _disposeAutoClose(): void {
+    for (const disposer of this._autoCloseDisposers.values()) disposer();
+    this._autoCloseDisposers.clear();
   }
 }

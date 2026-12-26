@@ -108,6 +108,8 @@ export class PaneStore<R extends TabRegistry = TabRegistry> implements TabHost {
   private _contentFocuser: (() => void) | null = null;
   /** Disposes the per-pane onActivate effect reaction. */
   private readonly _onActivateDisposer: () => void;
+  /** Set by dispose(). From then on no resource is created here, and none is disposed again. */
+  private _disposed = false;
 
   get ctx(): TabViewContext {
     return this._ctx;
@@ -305,6 +307,7 @@ export class PaneStore<R extends TabRegistry = TabRegistry> implements TabHost {
     initialState: unknown,
     opts?: { isPreview?: boolean }
   ): string | undefined {
+    if (this._disposed) return undefined;
     const isPreview = opts?.isPreview ?? false;
 
     if (!this.registry.has(kind)) {
@@ -483,6 +486,7 @@ export class PaneStore<R extends TabRegistry = TabRegistry> implements TabHost {
   }
 
   restoreSnapshot(snapshot: Partial<TabManagerSnapshot>): void {
+    if (this._disposed) return;
     if (snapshot.tabs) {
       // Dispose all current entries.
       for (const id of [...this.tabOrder]) {
@@ -504,6 +508,8 @@ export class PaneStore<R extends TabRegistry = TabRegistry> implements TabHost {
   }
 
   dispose(): void {
+    if (this._disposed) return;
+    this._disposed = true;
     this._onActivateDisposer();
     for (const id of [...this.tabOrder]) {
       this._disposeEntry(id);
@@ -559,6 +565,7 @@ export class PaneStore<R extends TabRegistry = TabRegistry> implements TabHost {
    *   3. Initialize the new resource.
    */
   retargetEntry(tabId: string, update: { state: unknown; isPreview?: boolean }): void {
+    if (this._disposed) return;
     const oldEntry = this.entries.get(tabId);
     if (!oldEntry) return;
 
@@ -589,6 +596,7 @@ export class PaneStore<R extends TabRegistry = TabRegistry> implements TabHost {
    * reopen never creates a second tab for the same resource.
    */
   reopenClosedTab(): void {
+    if (this._disposed) return;
     for (let record = this._closedTabHistory.pop(); record; record = this._closedTabHistory.pop()) {
       const { desc, index } = record;
       if (!this.registry.has(desc.kind)) continue;
@@ -637,7 +645,8 @@ export class PaneStore<R extends TabRegistry = TabRegistry> implements TabHost {
       }
     }
 
-    this._disposeEntry(id);
+    // A close confirmed after dispose() must not release the resource a second time.
+    if (!this._disposed) this._disposeEntry(id);
     this.entries.delete(id);
     this._resources.delete(id);
     removeTabId(this, id);
