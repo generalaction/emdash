@@ -581,12 +581,14 @@ export class WorkspaceRegistryRuntime {
     return this.workspaceClaims.runExclusive(input.workspaceId, async () => {
       const current = this.store.get(input.workspaceId);
       if (!current) return ok(undefined);
+      const unfinishedBranch =
+        current.lastCreateOutcome?.status === 'succeeded' ? null : current.creation?.branch;
       // Before the teardown script: it would run in whatever the path leads to now.
       const replaced = await replacedWorktreeRefusal({
         git: this.gitContext,
         worktreePath: current.path,
         gitAdminName: current.gitAdminName,
-        createdBranch: current.creation?.branch,
+        unfinishedBranch,
       });
       if (replaced !== null) {
         return err(
@@ -608,7 +610,7 @@ export class WorkspaceRegistryRuntime {
           : null,
         createdByRegistry: isCreatedByRegistry(current),
         gitAdminName: current.gitAdminName,
-        createdBranch: current.creation?.branch,
+        unfinishedBranch,
         otherWorkspacePaths: this.store
           .list()
           .flatMap((other) => (other.id === current.id ? [] : [other.path])),

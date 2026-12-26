@@ -20,8 +20,11 @@ export type DeleteWorktreeExecution = {
   createdByRegistry: boolean;
   /** The record's git admin name, when the registry has observed it. */
   gitAdminName?: string | null;
-  /** The branch the registry created the worktree with, when it did. */
-  createdBranch?: string | null;
+  /**
+   * The branch of a creation that never finished. Only such a record can hold a path that went
+   * through a link from the start: a finished creation stores the resolved one.
+   */
+  unfinishedBranch?: string | null;
   /** Every other registered workspace path, and the other repositories, on this host. */
   otherWorkspacePaths?: readonly string[];
   otherRepositoryPaths?: readonly string[];
@@ -57,13 +60,13 @@ export type DeleteWorktreeExecutionResult =
  * may be. A path that came to pass through a link can lead to a sibling worktree, which the
  * repository check accepts; the admin name git keeps for each worktree tells the two apart.
  * A record that never learned its admin name is matched by the path git recorded for the
- * worktree, or by the created branch still checked out there.
+ * worktree, or by the branch of its unfinished creation below a linked directory.
  * Checked before the teardown script runs there as well as before the removal.
  */
 export async function replacedWorktreeRefusal(
   execution: Pick<
     DeleteWorktreeExecution,
-    'git' | 'worktreePath' | 'gitAdminName' | 'createdBranch'
+    'git' | 'worktreePath' | 'gitAdminName' | 'unfinishedBranch'
   >
 ): Promise<string | null> {
   const target = execution.worktreePath;
@@ -75,7 +78,9 @@ export async function replacedWorktreeRefusal(
     (execution.gitAdminName != null
       ? found.adminName === execution.gitAdminName
       : nativePathIdentityKey(found.recordedPath) === nativePathIdentityKey(target) ||
-        (execution.createdBranch != null && found.branch === execution.createdBranch));
+        (execution.unfinishedBranch != null &&
+          found.branch === execution.unfinishedBranch &&
+          !(await fs.lstat(target)).isSymbolicLink()));
   if (same) return null;
   return (
     `Refusing to remove ${target}: it now leads through a link to ${real}, which is not the ` +

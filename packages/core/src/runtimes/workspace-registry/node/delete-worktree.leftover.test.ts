@@ -175,12 +175,12 @@ describe('a record without an admin name whose path leads through a link', () =>
     await fs.symlink(path.join(root, 'other'), path.join(root, 'pool'), 'junction');
 
     expect(
-      await executeDeleteWorktree(execution(worktree, { createdBranch: 'branch-wt' }))
+      await executeDeleteWorktree(execution(worktree, { unfinishedBranch: 'branch-wt' }))
     ).toMatchObject({ status: 'failed', class: 'terminal' });
     expect(await exists(path.join(root, 'other', 'wt', 'README.md'))).toBe(true);
   });
 
-  it('removes its own worktree through a linked parent, by recorded path or created branch', async () => {
+  it('removes its own worktree through a linked parent, by recorded path or unfinished branch', async () => {
     const worktree = await linkedPool();
     await fs.rename(path.join(root, 'pool'), path.join(root, 'moved'));
     await fs.symlink(path.join(root, 'moved'), path.join(root, 'pool'), 'junction');
@@ -189,9 +189,24 @@ describe('a record without an admin name whose path leads through a link', () =>
     git(repo, 'worktree', 'repair', path.join(root, 'moved', 'wt'));
     expect(await replacedWorktreeRefusal(execution(worktree))).toContain('a link');
     expect(
-      await executeDeleteWorktree(execution(worktree, { createdBranch: 'branch-wt' }))
+      await executeDeleteWorktree(execution(worktree, { unfinishedBranch: 'branch-wt' }))
     ).toEqual({ status: 'succeeded' });
     expect(await exists(path.join(root, 'moved', 'wt'))).toBe(false);
+  });
+});
+
+describe('a record path replaced by a link to a sibling that took over its branch', () => {
+  it.each([undefined, 'branch-wt'])('refuses (unfinished branch %s)', async (unfinishedBranch) => {
+    const worktree = path.join(root, 'wt');
+    const sibling = path.join(root, 'sibling');
+    git(repo, 'worktree', 'add', '-b', 'branch-wt', sibling, 'main');
+    await fs.symlink(sibling, worktree, 'junction');
+
+    expect(await executeDeleteWorktree(execution(worktree, { unfinishedBranch }))).toMatchObject({
+      status: 'failed',
+      class: 'terminal',
+    });
+    expect(await exists(path.join(sibling, 'README.md'))).toBe(true);
   });
 });
 
