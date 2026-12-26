@@ -118,15 +118,21 @@ export class PrStore {
       reaction(
         () => this.pullRequests.map((pr) => ({ url: pr.url, status: pr.status })),
         (current, previous) => {
-          const prevStatus = new Map((previous ?? []).map((entry) => [entry.url, entry.status]));
+          if (!previous || previous.length === 0) return;
+          const prevStatus = new Map<string, (typeof previous)[number]['status']>();
+          for (const entry of previous) {
+            prevStatus.set(entry.url, entry.status);
+          }
+          const currentUrls = new Set<string>();
           for (const { url, status } of current) {
+            currentUrls.add(url);
             const before = prevStatus.get(url);
             if (before !== undefined && before !== status) {
               this._forgetFallbacksForUrl(url);
             }
           }
-          for (const { url } of previous ?? []) {
-            if (!current.some((entry) => entry.url === url)) {
+          for (const { url } of previous) {
+            if (!currentUrls.has(url)) {
               this._forgetFallbacksForUrl(url);
             }
           }
