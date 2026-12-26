@@ -182,9 +182,6 @@
             "env": "VITE_BUILD"
           },
           {
-            "env": "VITE_FEEDBACK_RELAY_URL"
-          },
-          {
             "env": "VITE_WAITLIST_API_URL"
           },
           {

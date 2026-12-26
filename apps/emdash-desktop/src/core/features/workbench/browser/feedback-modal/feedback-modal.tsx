@@ -8,8 +8,9 @@ import {
   Tooltip,
 } from '@emdash/ui/react/primitives';
 import { useQuery } from '@tanstack/react-query';
-import { ExternalLink, ImageIcon, Info, Paperclip, XIcon } from 'lucide-react';
-import React, { useState } from 'react';
+import { ImageIcon, Info, Paperclip, XIcon } from 'lucide-react';
+import React, { useCallback, useState } from 'react';
+import { useAccountSession } from '@core/features/account/api/browser/useAccount';
 import { useAccounts } from '@core/features/integrations/api/browser/use-provider-accounts';
 import { getUpdateStore } from '@core/features/updates/contributions/app-stores';
 import { useModalController } from '@core/manifests/browser/modal-api';
@@ -18,7 +19,9 @@ import { ConfirmButton } from '@core/primitives/keybindings/browser/confirm-butt
 import { defineModal } from '@core/primitives/modals/react';
 import { useAttachments } from '@core/primitives/react-hooks/browser/use-attachments';
 import { cn } from '@core/primitives/styling/browser/cn';
-import { EMDASH_ISSUES_NEW_URL } from '@core/primitives/urls/api/urls';
+import { FEEDBACK_IMAGE_TYPES, selectFeedbackImages } from './feedback-limits';
+import { FeedbackSignIn } from './feedback-sign-in';
+import { GitHubIssueLink } from './github-issue-link';
 import { useFeedbackSubmit } from './use-feedback-submit';
 
 function AttachmentThumbnail({
@@ -50,6 +53,7 @@ function AttachmentThumbnail({
 
 export function FeedbackModal() {
   const controller = useModalController('feedbackModal');
+  const { data: session } = useAccountSession();
   const [includeDiagnosticLogs, setIncludeDiagnosticLogs] = useState(false);
   const { data: githubAccounts } = useAccounts('github');
   const githubLogin = githubAccounts?.find((account) => account.isDefault)?.login;
@@ -60,21 +64,6 @@ export function FeedbackModal() {
     staleTime: Infinity,
   });
   const {
-    attachments,
-    isDraggingOver,
-    fileInputRef,
-    removeAttachment,
-    openFilePicker,
-    handleFileInputChange,
-    handlePaste,
-    handleDrop,
-    handleDragOver,
-    handleDragEnter,
-    handleDragLeave,
-    reset: resetAttachments,
-  } = useAttachments();
-
-  const {
     feedbackDetails,
     setFeedbackDetails,
     contactEmail,
@@ -82,6 +71,7 @@ export function FeedbackModal() {
     submitting,
     errorMessage,
     contactEmailError,
+    setErrorMessage,
     clearError,
     clearContactEmailError,
     handleSubmit,
@@ -96,6 +86,29 @@ export function FeedbackModal() {
       controller.complete();
     },
   });
+
+  const selectFiles = useCallback(
+    (files: File[], attachedCount: number) => {
+      const { accepted, error } = selectFeedbackImages(files, attachedCount, includeDiagnosticLogs);
+      setErrorMessage(error);
+      return accepted;
+    },
+    [includeDiagnosticLogs, setErrorMessage]
+  );
+  const {
+    attachments,
+    isDraggingOver,
+    fileInputRef,
+    removeAttachment,
+    openFilePicker,
+    handleFileInputChange,
+    handlePaste,
+    handleDrop,
+    handleDragOver,
+    handleDragEnter,
+    handleDragLeave,
+    reset: resetAttachments,
+  } = useAttachments({ selectFiles });
 
   const handleFormSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -113,6 +126,24 @@ export function FeedbackModal() {
     );
   };
 
+  const header = (
+    <Dialog.Header>
+      <div className="flex flex-col gap-1">
+        <Dialog.Title>Feedback</Dialog.Title>
+      </div>
+    </Dialog.Header>
+  );
+
+  // The draft lives in this component, so it survives signing in again after a session expires.
+  if (!session?.isSignedIn) {
+    return (
+      <>
+        {header}
+        <FeedbackSignIn notice={errorMessage} onSignedIn={clearError} />
+      </>
+    );
+  }
+
   return (
     <div
       className="relative flex min-h-0 flex-1 flex-col"
@@ -129,11 +160,7 @@ export function FeedbackModal() {
           </div>
         </div>
       )}
-      <Dialog.Header>
-        <div className="flex flex-col gap-1">
-          <Dialog.Title>Feedback</Dialog.Title>
-        </div>
-      </Dialog.Header>
+      {header}
       <Dialog.Body>
         <form id="feedback-form" className="space-y-4 pt-0.5" onSubmit={handleFormSubmit}>
           <div className="space-y-1.5">
@@ -188,7 +215,10 @@ export function FeedbackModal() {
               <label className="flex items-center gap-2 text-sm">
                 <Checkbox
                   checked={includeDiagnosticLogs}
-                  onCheckedChange={(checked) => setIncludeDiagnosticLogs(Boolean(checked))}
+                  onCheckedChange={(checked) => {
+                    setIncludeDiagnosticLogs(Boolean(checked));
+                    if (errorMessage) clearError();
+                  }}
                   disabled={submitting}
                 />
                 <span className="min-w-0">Include diagnostic logs</span>
@@ -211,20 +241,12 @@ export function FeedbackModal() {
               </Tooltip.Provider>
             </div>
 
-            <a
-              href={EMDASH_ISSUES_NEW_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-            >
-              <span>Open Github Issue instead</span>
-              <ExternalLink className="size-3" aria-hidden="true" />
-            </a>
+            <GitHubIssueLink />
 
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*"
+              accept={FEEDBACK_IMAGE_TYPES.join(',')}
               className="hidden"
               multiple
               onChange={handleFileInputChange}
@@ -242,7 +264,10 @@ export function FeedbackModal() {
                     key={attachment.id}
                     name={attachment.file.name}
                     previewUrl={attachment.previewUrl}
-                    onRemove={() => removeAttachment(index)}
+                    onRemove={() => {
+                      removeAttachment(index);
+                      if (errorMessage) clearError();
+                    }}
                     disabled={submitting}
                   />
                 ))}

@@ -1,4 +1,5 @@
 import type { EmdashAccountService } from '@core/features/account/node/services/emdash-account-service';
+import { submitFeedback } from '@core/features/account/node/submit-feedback';
 import { provisionWorkspaceErrorToWorkspaceError } from '@core/features/workspaces/node/wire-controller';
 import type { DesktopControllerContext } from '@core/manifests/node/controllers';
 import { appOperations } from '@main/core/app/controller';
@@ -91,7 +92,7 @@ export function createDesktopWireOptions(
       getPlatform: () => appOperations.getPlatform(),
       getPlatformDisplayName: () => appOperations.getPlatformDisplayName(),
       getDiagnosticLogAttachment: () => appOperations.getDiagnosticLogAttachment(),
-      submitFeedback: (input) => appOperations.submitFeedback(input),
+      submitFeedback: (input) => submitFeedback(services.account, log, input),
     },
     hostIsReachable: services.hostIsReachable,
     issueProviders: services.issueProviders,

@@ -51,6 +51,17 @@ export interface RenewedProviderToken {
   expiresAt?: number;
 }
 
+export interface FeedbackAttachment {
+  filename: string;
+  mimeType: string;
+  bytes: Uint8Array;
+}
+
+export interface FeedbackSubmission {
+  content: string;
+  files: FeedbackAttachment[];
+}
+
 export interface SignInExchange {
   sessionToken: string;
   user: AccountUser;

@@ -8,8 +8,10 @@ import {
   type AccountRenewProviderTokenError,
   type AccountSessionPersistenceError,
   type AccountSignInError,
+  type AccountSubmitFeedbackError,
 } from '../account-errors';
 import type {
+  FeedbackSubmission,
   LinkProviderAccountResult,
   RenewedProviderToken,
   SessionState,
@@ -204,6 +206,24 @@ export class EmdashAccountService implements Hookable<AccountServiceHooks> {
       return raw;
     }
     return parseRenewedProviderTokenResponse(raw.data);
+  }
+
+  /** Sends in-app feedback as the signed-in user. A session the server rejects is cleared. */
+  async submitFeedback(
+    feedback: FeedbackSubmission
+  ): Promise<Result<void, AccountSubmitFeedbackError>> {
+    const sessionToken = await this.sessionStore.ensureTokenLoaded();
+    if (!sessionToken.success) return sessionToken;
+    if (!sessionToken.data) {
+      return err({ type: 'not_signed_in', message: 'Sign in to Emdash to send feedback.' });
+    }
+
+    const sent = await this.authServerClient.submitFeedback(sessionToken.data, feedback);
+    if (!sent.success && sent.error.type === 'session_expired') {
+      const cleared = await this.clearExpiredSession(sessionToken.data);
+      if (!cleared.success) return cleared;
+    }
+    return sent;
   }
 
   async checkServerHealth(): Promise<boolean> {

@@ -674,6 +674,83 @@ describe('EmdashAccountService', () => {
     });
   });
 
+  describe('submitFeedback()', () => {
+    const feedback = { content: 'Hello', files: [] };
+
+    it('requires an Emdash session without contacting the auth server', async () => {
+      expect(unwrapError(await service.submitFeedback(feedback))).toMatchObject({
+        type: 'not_signed_in',
+      });
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    it('sends the feedback with the session token', async () => {
+      mockCredGet.mockResolvedValue(ok('session-abc'));
+      mockFetch.mockResolvedValueOnce(Response.json({ ok: true }));
+
+      unwrapResult(await service.submitFeedback(feedback));
+
+      expect(mockFetch).toHaveBeenCalledExactlyOnceWith(
+        'https://auth.test.emdash.sh/api/v1/feedback',
+        expect.objectContaining({
+          method: 'POST',
+          headers: { Authorization: 'Bearer session-abc' },
+          body: expect.any(FormData),
+        })
+      );
+    });
+
+    it('clears an expired Emdash session', async () => {
+      const accountCleared = vi.fn();
+      service.on('accountCleared', accountCleared);
+      mockCredGet.mockResolvedValue(ok('session-abc'));
+      mockFetch.mockResolvedValueOnce(Response.json({ ok: false }, { status: 401 }));
+
+      expect(unwrapError(await service.submitFeedback(feedback))).toMatchObject({
+        type: 'session_expired',
+      });
+
+      expect(mockCredClear).toHaveBeenCalledTimes(1);
+      expect(accountCleared).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps a session that replaced the rejected one while sending', async () => {
+      const accountCleared = vi.fn();
+      service.on('accountCleared', accountCleared);
+      mockCredGet.mockResolvedValue(ok('session-old'));
+      let respond!: (response: Response) => void;
+      mockFetch.mockReturnValueOnce(new Promise((resolve) => (respond = resolve)));
+
+      const submission = service.submitFeedback(feedback);
+      await vi.waitFor(() => expect(mockFetch).toHaveBeenCalled());
+      mockExecuteOAuthFlow.mockResolvedValue({
+        sessionToken: 'session-new',
+        user: { userId: 'u1', username: 'test', avatarUrl: '', email: '' },
+      });
+      unwrapResult(await service.signIn());
+      respond(Response.json({ ok: false }, { status: 401 }));
+
+      expect(unwrapError(await submission)).toMatchObject({ type: 'session_expired' });
+      expect(mockCredClear).not.toHaveBeenCalled();
+      expect(accountCleared).not.toHaveBeenCalled();
+      expect(unwrapResult(await service.getSession()).isSignedIn).toBe(false);
+    });
+
+    it('stays signed in when the server refuses the feedback itself', async () => {
+      mockCredGet.mockResolvedValue(ok('session-abc'));
+      mockFetch.mockResolvedValueOnce(
+        Response.json({ ok: false, error: 'feedback_banned', message: 'No.' }, { status: 403 })
+      );
+
+      expect(unwrapError(await service.submitFeedback(feedback))).toMatchObject({
+        type: 'feedback_failed',
+        status: 403,
+        message: 'No.',
+      });
+      expect(mockCredClear).not.toHaveBeenCalled();
+    });
+  });
+
   describe('signOut()', () => {
     it('clears session token and preserves hasAccount in profile cache', async () => {
       const exchangeResult = {
