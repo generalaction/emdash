@@ -143,6 +143,11 @@ export class TuiAgentsRuntime {
   private readonly lifecycle: ConversationSessionLifecycle;
   private tmuxActivity = new Map<string, number>();
   private readonly unexpectedRespawns = new Map<string, number>();
+  /**
+   * Where each conversation launched since the runtime started, until it is deleted. Kept past a
+   * stop or an idle eviction: the session it left can still be the latest one in its folder.
+   */
+  private readonly launchFolders = new Map<string, { providerId: string; cwd: string }>();
   /** Each start's prompt file, with the prompt and line kind it was written for. */
   private readonly promptSpills = new Map<
     string,
@@ -400,6 +405,10 @@ export class TuiAgentsRuntime {
         ...(isResuming && !input.sessionId ? { resumeFallback: true } : {}),
       };
       this.configs.set(input.conversationId, config);
+      this.launchFolders.set(input.conversationId, {
+        providerId: input.providerId,
+        cwd: input.cwd,
+      });
       await this.gitCredentialChannels.hold(input.conversationId, input.gitCredentials);
       if (!this.isCurrentGeneration(input.conversationId, generation)) {
         return this.cancelledSpawn(input.conversationId);
@@ -468,6 +477,7 @@ export class TuiAgentsRuntime {
   async deleteSession(conversationId: string): Promise<Result<void, TuiSessionControlError>> {
     this.cancelQueuedLaunches(conversationId);
     this.viewSizes.delete(conversationId);
+    this.launchFolders.delete(conversationId);
     await this.evict(conversationId, { cause: 'user', intent: 'remove' });
     return ok(undefined);
   }
@@ -572,6 +582,7 @@ export class TuiAgentsRuntime {
     this.logs.clear();
     this.configs.clear();
     this.viewSizes.clear();
+    this.launchFolders.clear();
     await this.lifecycle.drainIntents();
   }
 
@@ -1422,18 +1433,59 @@ export class TuiAgentsRuntime {
       // A fresh command may already have acted on the prompt. Drop it even when retrying
       // by resume, since an early exit can fall back to fresh. A resume alone never sent it.
       const { initialPrompt, ...input } = latest.input;
-      this.configs.set(config.input.conversationId, {
-        ...latest,
-        input: {
-          ...input,
-          ...(config.intent === 'resume' ? { initialPrompt } : {}),
-          ...(sessionId ? { sessionId } : {}),
-        },
-        intent: sessionId ? 'resume' : latest.intent,
-      });
+      const retried = { ...input, ...(config.intent === 'resume' ? { initialPrompt } : {}) };
+      if (sessionId && this.resumeMayOpenSiblingSession(active.provider, latest.input, sessionId)) {
+        // The latest session in the folder may be the sibling's: start a new one instead.
+        this.setResumeState(config.input.conversationId, {
+          requested: true,
+          outcome: 'fresh-fallback',
+          reason: 'sibling-session-in-folder',
+        });
+        this.configs.set(config.input.conversationId, {
+          input: { ...retried, sessionId: null },
+          intent: 'fresh',
+          resumeFallback: true,
+        });
+      } else {
+        this.configs.set(config.input.conversationId, {
+          ...latest,
+          input: { ...retried, ...(sessionId ? { sessionId } : {}) },
+          intent: sessionId ? 'resume' : latest.intent,
+        });
+      }
       void this.launchCurrentConfig(config.input.conversationId);
     }, RESPAWN_DELAY_MS);
     return true;
+  }
+
+  /**
+   * Whether resuming `sessionId` could open another conversation's session: the provider's resume
+   * command does not name it (it reopens the latest session in the folder, as `--continue` does),
+   * and another conversation of the provider launched in that folder.
+   */
+  private resumeMayOpenSiblingSession(
+    provider: ResolvedTuiProvider | null,
+    input: TuiAgentStartInput,
+    sessionId: string
+  ): boolean {
+    if (!provider) return false;
+    const hasSibling = [...this.launchFolders].some(
+      ([conversationId, folder]) =>
+        conversationId !== input.conversationId &&
+        folder.providerId === input.providerId &&
+        folder.cwd === input.cwd
+    );
+    if (!hasSibling) return false;
+    try {
+      const { args, env } = provider.buildCommand({
+        ...promptCommandContext({ ...input, sessionId }, true),
+        cli: input.providerId,
+      });
+      return ![...args, ...Object.values(env)].some((value) => value.includes(sessionId));
+    } catch {
+      // The respawn builds the same command and reports its failure.
+      return false;
+    }
   }
 
   private isUnexpectedExit(info: PtyExitInfo): boolean {
