@@ -720,7 +720,7 @@ describe('GitCheckout', () => {
 
       await expect(checkout.getCommitFiles(hash.trim())).rejects.toThrow();
     } finally {
-      await rm(repo, { recursive: true, force: true });
+      await rm(repo, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   });
 

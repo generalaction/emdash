@@ -422,7 +422,9 @@ describe('createGitController', () => {
 
   it('returns selector resolution failures through fallible procedures', async () => {
     const directory = await mkdtemp(path.join(tmpdir(), 'emdash-git-controller-resolution-'));
-    onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    onTestFinished(() =>
+      rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+    );
     const runtime = new GitRuntime({ watcher: createNoopWatcher() });
     const { client: git } = makeClient(runtime);
 
