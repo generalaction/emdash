@@ -11,6 +11,7 @@ describe('local plugin fs Windows retries', () => {
   it('does not retry errors that are not transient', async () => {
     const root = mkdtempSync(join(tmpdir(), 'plugin-fs-non-transient-'));
     const fs = createLocalPluginFs(root);
+    await promises.writeFile(join(root, 'settings.json'), 'existing');
     const readFile = vi
       .spyOn(promises, 'readFile')
       .mockRejectedValue(Object.assign(new Error('invalid argument'), { code: 'EINVAL' }));
