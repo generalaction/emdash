@@ -26,6 +26,14 @@
 - when a stale git registration (worktree directory deleted out-of-band) blocks the requested
   path or branch, `inspect` runs `git worktree prune`; locked registrations are kept, and
   working-tree files are never deleted (removing by path could hit a concurrent recreation)
+- a failed creation rolls back only what that attempt provably made. The worktree is added with
+  `git worktree add --lock --reason <attempt>` and unlocked as the last step, so it is recognized
+  even when a `post-checkout` hook fails the add; the branch is deleted only while it still points
+  at the commit it was created at and no worktree uses it. Without that proof the debris stays:
+  Git before 2.33 (no `--reason`), or a checkout failure, where Git removes the worktree but
+  keeps the new branch. Reusing a worktree clears a lock left by an interrupted creation
+- `fetchBranch` fetches into a private `refs/emdash/create/<uuid>` ref and then creates the branch
+  only if it does not exist; a branch somebody else created meanwhile is reused unchanged
 - deleting a worktree the registry created finishes a removal git left half done (admin entry
   gone, directory and its `.git` file still there): the directory is removed only after the
   checks in `leftoverRemovalRefusal` pass (no overlap with the repository, a listed worktree or

@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { listGitWorktrees } from '#primitives/git/api';
 import { nativePathIdentityKey } from '#primitives/path/api';
-import type { BoundExec } from '#services/exec/api';
+import { ExecError, type BoundExec } from '#services/exec/api';
 import { isLeadingDashRef, LEADING_DASH_REF_MESSAGE, type WorkspaceGitSetup } from '../api/schemas';
 import type { RegistryGitContext } from './git-context';
 import { retryTransientLock } from './git-schedule';
@@ -42,6 +42,12 @@ export type CreateWorktreeExecutionResult =
  * freshening are background steps owned by the runtime, never awaited here. Failures
  * return stage-tagged results for the durable outcome; rollback of artifacts created in
  * this attempt is best-effort — irremovable debris is left for auto-adoption to surface.
+ *
+ * Ownership: rollback deletes only what this attempt provably created. The worktree is
+ * added locked with a reason unique to the attempt and unlocked as the last step, so the
+ * lock identifies it even when `worktree add` itself fails late (a post-checkout hook),
+ * and keeps everyone else from removing or replacing it meanwhile. The branch is deleted
+ * only while it still points at the commit this attempt created it at.
  */
 export async function executeCreateWorktree(
   execution: CreateWorktreeExecution
@@ -52,11 +58,16 @@ export async function executeCreateWorktree(
     repository: execution.repositoryPath,
   });
   let existing = false;
-  let createdWorktree = false;
-  let createdBranch = false;
+  const attempt: CreationAttempt = {
+    lockReason: `${ATTEMPT_LOCK_PREFIX}${crypto.randomUUID()}`,
+    createdWorktree: false,
+    createdBranch: false,
+    branchOid: null,
+    configuredBranch: false,
+  };
 
   const fail = async (stage: string, error: unknown): Promise<CreateWorktreeExecutionResult> => {
-    await rollback(exec, execution, { createdWorktree, createdBranch });
+    await rollback(exec, execution, attempt);
     return {
       status: 'failed',
       stage,
@@ -82,8 +93,9 @@ export async function executeCreateWorktree(
     const worktrees = await listWorktrees(exec);
     await pruneBlockingRegistrations(exec, worktrees, target, execution.branch);
     // A prunable registration's directory is gone: there is nothing to reuse.
-    existing = worktrees.some((worktree) => !worktree.prunable && worktree.identity === target);
-    if (existing) {
+    const reused = worktrees.find((worktree) => !worktree.prunable && worktree.identity === target);
+    existing = reused !== undefined;
+    if (reused) {
       const current = (
         await execution.git
           .exec(execution.worktreePath, { tier: 'creation', repository: execution.repositoryPath })
@@ -98,6 +110,7 @@ export async function executeCreateWorktree(
             `${current || 'a detached HEAD'}, not ${execution.branch}`,
         };
       }
+      if (reused.locked) await adoptAttemptLock(exec, reused.path);
     }
   } catch (error) {
     return await fail('inspect', error);
@@ -106,24 +119,14 @@ export async function executeCreateWorktree(
   if (!existing) {
     // Branch materialization from an arbitrary source ref (spec: pr-workspace-model
     // provisioning). Replay rule: an existing refs/heads/<branch> is never touched —
-    // the fetch is skipped entirely and the branch reused. The destination is always
-    // host-constructed from the verb's own branch, with a plain (never force) refspec.
+    // the fetch is skipped entirely and the branch reused, also when somebody else
+    // creates it while the fetch runs.
     const fetchBranch = execution.gitSetup?.fetchBranch;
     if (fetchBranch && !(await branchExists(exec, execution.branch))) {
       execution.onStage('fetch-branch');
       try {
-        // Same hygiene as fetch-base: no tags, no FETCH_HEAD write, no auto maintenance.
-        await exec.exec([
-          'fetch',
-          '--no-tags',
-          '--no-write-fetch-head',
-          '--no-auto-maintenance',
-          '--end-of-options',
-          fetchBranch.remote,
-          `${fetchBranch.sourceRef}:refs/heads/${execution.branch}`,
-        ]);
-        // The fetched branch belongs to this attempt: rollback deletes it on failure.
-        createdBranch = true;
+        attempt.branchOid = await fetchNewBranch(exec, execution.branch, fetchBranch);
+        attempt.createdBranch = attempt.branchOid !== null;
       } catch (error) {
         return await fail('fetch-branch', error);
       }
@@ -136,7 +139,10 @@ export async function executeCreateWorktree(
       const baseRef = execution.baseRef;
       execution.onStage('resolve-base');
       try {
-        if (!(await branchExists(exec, execution.branch)) && !(await refResolves(exec, baseRef))) {
+        if (
+          !(await branchExists(exec, execution.branch)) &&
+          (await resolveCommit(exec, baseRef)) === null
+        ) {
           const remoteRef = await parseRemoteRef(exec, baseRef);
           if (remoteRef) {
             execution.onStage('fetch-base');
@@ -167,36 +173,29 @@ export async function executeCreateWorktree(
       // ref/index lock collision retries with short backoff instead of serializing.
       // Stop option parsing so the path and ref stay positional arguments.
       if (await branchExists(exec, execution.branch)) {
-        await retryTransientLock(() =>
-          exec.exec([
-            'worktree',
-            'add',
-            '--end-of-options',
-            execution.worktreePath,
-            execution.branch,
-          ])
-        );
+        await addLockedWorktree(exec, attempt, [
+          '--end-of-options',
+          execution.worktreePath,
+          execution.branch,
+        ]);
       } else if (execution.baseRef !== null) {
-        const baseRef = execution.baseRef;
-        await retryTransientLock(() =>
-          exec.exec([
-            'worktree',
-            'add',
-            '--no-track',
-            '-b',
-            execution.branch,
-            '--end-of-options',
-            execution.worktreePath,
-            baseRef,
-          ])
-        );
-        createdBranch = true;
+        // Read first: rollback after a failed add needs to know where the branch started.
+        attempt.branchOid = await resolveCommit(exec, execution.baseRef);
+        await addLockedWorktree(exec, attempt, [
+          '--no-track',
+          '-b',
+          execution.branch,
+          '--end-of-options',
+          execution.worktreePath,
+          execution.baseRef,
+        ]);
+        attempt.createdBranch = true;
       } else {
         // Structurally unreachable: input validation requires baseRef or fetchBranch,
         // and a settled fetch-branch guarantees the branch exists.
         throw new Error(`Branch ${execution.branch} does not exist and no base ref was given`);
       }
-      createdWorktree = true;
+      attempt.createdWorktree = true;
     } catch (error) {
       return await fail('add-worktree', error);
     }
@@ -217,6 +216,7 @@ export async function executeCreateWorktree(
       if (breadcrumb) {
         entries.push([`branch.${execution.branch}.emdash-pr-url`, breadcrumb.prUrl]);
       }
+      attempt.configuredBranch = true;
       for (const [key, value] of entries) {
         await exec.exec(['config', key, value]);
       }
@@ -236,27 +236,192 @@ export async function executeCreateWorktree(
         new Error(`Worktree was not listed after creation: ${execution.worktreePath}`)
       );
     }
+    if (attempt.createdWorktree) await releaseAttemptLock(exec, execution.worktreePath, attempt);
   } catch (error) {
     return await fail('verify', error);
   }
 
-  return { status: 'succeeded', finalPath, createdWorktree, createdBranch };
+  return {
+    status: 'succeeded',
+    finalPath,
+    createdWorktree: attempt.createdWorktree,
+    createdBranch: attempt.createdBranch,
+  };
+}
+
+const ATTEMPT_LOCK_PREFIX = 'emdash is creating this worktree: ';
+
+/** What one creation attempt made, and how rollback recognizes it. */
+type CreationAttempt = {
+  /** Lock reason unique to this attempt; null when Git cannot record one (before 2.33). */
+  lockReason: string | null;
+  createdWorktree: boolean;
+  createdBranch: boolean;
+  /** The commit this attempt creates the branch at; null when unknown. */
+  branchOid: string | null;
+  configuredBranch: boolean;
+};
+
+/**
+ * Creates `refs/heads/<branch>` from a remote ref and returns its OID, or null when somebody
+ * else created the branch meanwhile. Fetching straight into the branch would fast-forward
+ * theirs, so the fetch lands in a private ref (as in `executeUpdateWorktree`) and the
+ * branch is created only if it does not exist.
+ */
+async function fetchNewBranch(
+  exec: BoundExec,
+  branch: string,
+  source: { remote: string; sourceRef: string }
+): Promise<string | null> {
+  const tempRef = `refs/emdash/create/${crypto.randomUUID()}`;
+  try {
+    // Same hygiene as fetch-base: no tags, no FETCH_HEAD write, no auto maintenance.
+    await exec.exec([
+      'fetch',
+      '--no-tags',
+      '--no-write-fetch-head',
+      '--no-auto-maintenance',
+      '--end-of-options',
+      source.remote,
+      `${source.sourceRef}:${tempRef}`,
+    ]);
+    const oid = (await exec.exec(['rev-parse', '--verify', tempRef])).stdout.trim();
+    // A worktree can sit on a branch that has no commit yet. `git fetch` refuses to create
+    // such a branch underneath it; `update-ref` would not.
+    const holder = (await listWorktrees(exec)).find((worktree) => worktree.branch === branch);
+    if (holder && !(await branchExists(exec, branch))) {
+      throw new Error(`Branch ${branch} is already checked out at ${holder.path}`);
+    }
+    try {
+      await exec.exec([
+        'update-ref',
+        '-m',
+        `branch: Created from ${source.sourceRef}`,
+        `refs/heads/${branch}`,
+        oid,
+        '0'.repeat(oid.length), // must not exist yet
+      ]);
+      return oid;
+    } catch (error) {
+      if (await branchExists(exec, branch)) return null;
+      throw error;
+    }
+  } finally {
+    await exec.exec(['update-ref', '-d', tempRef]).catch(() => undefined);
+  }
+}
+
+/**
+ * `git worktree add`, locked with the attempt's reason. Git before 2.33 rejects `--reason`
+ * while parsing options, before it touches anything; the worktree is then added unlocked and
+ * a failed add leaves its debris, since nothing tells it apart from somebody else's.
+ */
+async function addLockedWorktree(
+  exec: BoundExec,
+  attempt: CreationAttempt,
+  args: string[]
+): Promise<void> {
+  const add = (lock: string[]) =>
+    retryTransientLock(() => exec.exec(['worktree', 'add', ...lock, ...args]));
+  if (attempt.lockReason !== null) {
+    try {
+      await add(['--lock', '--reason', attempt.lockReason]);
+      return;
+    } catch (error) {
+      if (!rejectedReasonOption(error)) throw error;
+      attempt.lockReason = null;
+    }
+  }
+  await add([]);
+}
+
+function rejectedReasonOption(error: unknown): boolean {
+  return (
+    error instanceof ExecError &&
+    error.exitCode === 129 &&
+    /unknown option [`'"]?reason/i.test(error.stderr)
+  );
+}
+
+/** Whether a worktree is locked with exactly this reason. Git prints plain ASCII verbatim. */
+async function isLockHeld(exec: BoundExec, reason: string): Promise<boolean> {
+  return [...(await listLockReasons(exec)).values()].includes(reason);
+}
+
+/** Lock reasons by worktree path, as Git prints them. */
+async function listLockReasons(exec: BoundExec): Promise<Map<string, string>> {
+  const { stdout } = await exec.exec(['worktree', 'list', '--porcelain']);
+  const reasons = new Map<string, string>();
+  let worktree = '';
+  for (const line of stdout.split(/\r?\n/)) {
+    if (line.startsWith('worktree ')) worktree = line.slice('worktree '.length);
+    else if (line.startsWith('locked ')) reasons.set(worktree, line.slice('locked '.length));
+  }
+  return reasons;
+}
+
+async function releaseAttemptLock(
+  exec: BoundExec,
+  worktreePath: string,
+  attempt: CreationAttempt
+): Promise<void> {
+  if (attempt.lockReason === null) return;
+  try {
+    await exec.exec(['worktree', 'unlock', worktreePath]);
+  } catch (error) {
+    // Already unlocked by a creation that reused this worktree: nothing left to release.
+    if (await isLockHeld(exec, attempt.lockReason)) throw error;
+  }
+}
+
+/**
+ * Reusing a worktree takes over the lock of the attempt that added it: a crash leaves that
+ * lock behind and it would block deletion, and an attempt still running must not roll back
+ * a worktree that is now in use here. Anybody else's lock stays.
+ */
+async function adoptAttemptLock(exec: BoundExec, worktreePath: string): Promise<void> {
+  const reason = (await listLockReasons(exec)).get(worktreePath);
+  if (!reason?.startsWith(ATTEMPT_LOCK_PREFIX)) return;
+  // The attempt that holds it may release it first.
+  await exec.exec(['worktree', 'unlock', worktreePath]).catch(() => undefined);
 }
 
 async function rollback(
   exec: BoundExec,
   execution: CreateWorktreeExecution,
-  created: { createdWorktree: boolean; createdBranch: boolean }
+  attempt: CreationAttempt
 ): Promise<void> {
   try {
-    if (created.createdWorktree) {
-      await exec.exec(['worktree', 'remove', '--force', execution.worktreePath]);
+    if (attempt.lockReason === null) {
+      if (attempt.createdWorktree) {
+        await exec.exec(['worktree', 'remove', '--force', execution.worktreePath]);
+      }
+    } else if (await isLockHeld(exec, attempt.lockReason)) {
+      // `worktree add -b` refuses an existing branch before it adds the worktree, so a
+      // worktree of ours means the branch is ours too, even though the add failed.
+      if (!attempt.createdWorktree && attempt.branchOid !== null) attempt.createdBranch = true;
+      // Twice: once for uncommitted files, once for our own lock.
+      await exec.exec(['worktree', 'remove', '--force', '--force', execution.worktreePath]);
     }
-    if (created.createdBranch) {
-      await exec.exec(['branch', '-D', '--', execution.branch]);
-    }
+    if (attempt.createdBranch) await deleteCreatedBranch(exec, execution.branch, attempt);
   } catch {
     // Best-effort only: leftover debris is surfaced by adoption, never hidden.
+  }
+}
+
+/** Deletes the branch unless it moved or is checked out: then somebody else is using it. */
+async function deleteCreatedBranch(
+  exec: BoundExec,
+  branch: string,
+  attempt: CreationAttempt
+): Promise<void> {
+  const oid = attempt.branchOid;
+  if (oid === null) return;
+  // `update-ref` compares the OID atomically but, unlike `branch -D`, ignores checkouts.
+  if ((await listWorktrees(exec)).some((worktree) => worktree.branch === branch)) return;
+  await retryTransientLock(() => exec.exec(['update-ref', '-d', `refs/heads/${branch}`, oid]));
+  if (attempt.configuredBranch) {
+    await exec.exec(['config', '--remove-section', `branch.${branch}`]);
   }
 }
 
@@ -307,12 +472,12 @@ async function branchExists(exec: BoundExec, branch: string): Promise<boolean> {
   }
 }
 
-async function refResolves(exec: BoundExec, ref: string): Promise<boolean> {
+async function resolveCommit(exec: BoundExec, ref: string): Promise<string | null> {
   try {
-    await exec.exec(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
-    return true;
+    const args = ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`];
+    return (await exec.exec(args)).stdout.trim() || null;
   } catch {
-    return false;
+    return null;
   }
 }
 
