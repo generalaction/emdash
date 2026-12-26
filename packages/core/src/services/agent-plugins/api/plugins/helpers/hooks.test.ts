@@ -13,6 +13,7 @@ import {
   EMDASH_MARKER,
   EMDASH_HOOK_VERSION_MARKER,
   filterUserHooks,
+  makeHookPostCommand,
   makeNotificationHookCommand,
   makeStdinHookCommand,
   makeWindowsPowerShellHookCommand,
@@ -74,6 +75,18 @@ describe('hook command helpers', () => {
     expect(decodeWindowsHookScript(command)).toContain(
       `$payload = '{"notification_type":"idle_prompt"}'`
     );
+  });
+
+  it('keeps every quote PowerShell reads as a single quote inside its Windows hook strings', () => {
+    const text = "a'b \u2018c\u2019 \u201ad\u201b \u201ce\u201d";
+    const doubled = "a''b \u2018\u2018c\u2019\u2019 \u201a\u201ad\u201b\u201b \u201ce\u201d";
+    const script = decodeWindowsHookScript(
+      makeHookPostCommand(text, { json: { text } }, { platform: 'win32', stdoutJson: { text } })
+    );
+
+    expect(script).toContain(`$payload = '{"text":"${doubled}"}'; `);
+    expect(script).toContain(`'X-Emdash-Event-Type' = '${doubled}' }`);
+    expect(script).toContain(`[Console]::Out.WriteLine('{"text":"${doubled}"}')`);
   });
 
   it.skipIf(process.platform === 'win32')(

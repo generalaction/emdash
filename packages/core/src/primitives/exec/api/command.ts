@@ -61,6 +61,20 @@ export function quoteArg(value: string, family: ShellFamily, shell?: string): st
   }
 }
 
+// What at least one of cmd.exe, PowerShell and Git Bash does not keep between ASCII double quotes:
+// the characters they expand, the typographic double quotes PowerShell reads as `"`, control
+// characters and line separators, and the backslashes Git Bash drops, which are the first of a pair
+// and one right before the closing quote.
+const CHANGED_IN_WINDOWS_DOUBLE_QUOTES = /[$`%!"\u201c-\u201e\p{Cc}\u2028\u2029]|\\\\|\\$/u;
+
+/**
+ * Whether `"value"` means exactly `value` in cmd.exe, PowerShell and Git Bash alike, for commands
+ * a Windows user pastes into a shell of their choice. Other values need `quoteArg` for one shell.
+ */
+export function canDoubleQuoteInWindowsShells(value: string): boolean {
+  return !CHANGED_IN_WINDOWS_DOUBLE_QUOTES.test(value) && !UNPAIRED_SURROGATE.test(value);
+}
+
 export function formatWindowsBatchCommandLine(command: Pick<Command, 'command' | 'args'>): string {
   if (command.command.includes('"') || command.command.endsWith('\\')) {
     throw new UnquotableShellArgumentError('windows-cmd');
@@ -284,5 +298,10 @@ function quotePowerShellArg(value: string): string {
   // PowerShell also reads typographic quotes, dashes and spaces as syntax, so only known ASCII
   // characters stay bare.
   if (PLAIN_POWERSHELL_ARGUMENT.test(value)) return value;
+  return quotePowerShellString(value);
+}
+
+/** A PowerShell string literal for `value`, for use inside a script; always quoted. */
+export function quotePowerShellString(value: string): string {
   return `'${value.replace(POWERSHELL_SINGLE_QUOTES, (quote) => quote + quote)}'`;
 }

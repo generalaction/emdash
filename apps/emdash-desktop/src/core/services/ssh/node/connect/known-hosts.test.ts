@@ -467,19 +467,23 @@ describe('createHostKeyVerifier', () => {
     function adviceFor(options: {
       file: string;
       port?: number;
+      hostKeyAlias?: string;
       platform: NodeJS.Platform;
     }): string {
       const port = options.port ?? 22;
       // Another host comes first, in the file new keys are recorded to. The command must
       // name neither the first file read nor that one, only the file with the stale line.
       const recordTo = '/home/u/.ssh/recorded_here';
+      const name = knownHostsName('dev.example.com', port, options.hostKeyAlias);
       const verifier = createHostKeyVerifier({
         host: 'dev.example.com',
         port,
+        hostKeyAlias: options.hostKeyAlias,
         entries: [
           ...parseKnownHosts(line('other.example.com', hostKey()), recordTo),
+          // A hashed pattern can hold any alias; a plain one ends at the first space.
           ...parseKnownHosts(
-            line(knownHostsName('dev.example.com', port), hostKey()),
+            line(options.hostKeyAlias ? hashedPattern(name) : name, hostKey()),
             options.file
           ),
         ],
@@ -548,12 +552,47 @@ describe('createHostKeyVerifier', () => {
         '\\\\fs01\\home\\jane\\.ssh\\known_hosts',
         '\\\\fs01\\home\\jane\\.ssh\\known_hosts',
       ],
+      // PowerShell reads typographic double quotes as ASCII ones.
+      [
+        'a typographic double quote',
+        'C:\\Users\\\u201cme\u201d \u201e\\known_hosts',
+        "'C:\\Users\\\u201cme\u201d \u201e\\known_hosts'",
+      ],
+      ['a next-line character', 'C:\\a\u0085b\\known_hosts', "'C:\\a\u0085b\\known_hosts'"],
+      ['a line separator', 'C:\\a\u2028b\\known_hosts', "'C:\\a\u2028b\\known_hosts'"],
+      ['a trailing backslash', 'C:\\known_hosts\\', 'C:\\known_hosts\\'],
     ])('names PowerShell when another Windows shell would rewrite %s', (_what, file, argument) => {
       expect(adviceFor({ file, platform: 'win32' })).toBe(
         'remove the old key by running this in PowerShell: ' +
           `ssh-keygen -f ${argument} -R dev.example.com`
       );
     });
+
+    it.each([
+      ['build\u201dbox', "'build\u201dbox'"],
+      ['build\u2019s box\u201c', "'build\u2019\u2019s box\u201c'"],
+      ['build\\', 'build\\'],
+    ])('names PowerShell when another Windows shell would rewrite the alias %j', (alias, name) => {
+      const file = 'C:\\Users\\me\\.ssh\\known_hosts';
+      expect(adviceFor({ file, hostKeyAlias: alias, platform: 'win32' })).toBe(
+        `remove the old key by running this in PowerShell: ssh-keygen -f ${file} -R ${name}`
+      );
+    });
+
+    it.each([
+      // PowerShell drops a native argument that is exactly this.
+      ['--%', 'win32'],
+      ['build\0box', 'win32'],
+      ['build\ud800box', 'win32'],
+      ['build\0box', 'linux'],
+    ] as const)(
+      'names the line instead when no command can carry the alias %j (%s)',
+      (alias, platform) => {
+        expect(adviceFor({ file: '/home/u/.ssh/known_hosts', hostKeyAlias: alias, platform })).toBe(
+          'remove the old key by deleting its line from that file'
+        );
+      }
+    );
   });
 
   it('refuses a key type the host was never recorded with, and records nothing', () => {

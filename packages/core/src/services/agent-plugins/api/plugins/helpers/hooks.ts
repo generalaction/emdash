@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer';
-import { loopbackCurlCommand, quoteArg } from '#primitives/exec/api';
+import { loopbackCurlCommand, quoteArg, quotePowerShellString } from '#primitives/exec/api';
 
 export type HookCommandOptions = {
   platform?: NodeJS.Platform;
@@ -28,10 +28,6 @@ function hasEmdashMarker(serialized: string): boolean {
 /** Filter out emdash-managed entries from a hook array. */
 export function filterUserHooks<T>(entries: T[]): T[] {
   return entries.filter((entry) => !hasEmdashMarker(JSON.stringify(entry)));
-}
-
-function quotePowerShellString(value: string): string {
-  return `'${value.replace(/'/g, "''")}'`;
 }
 
 type HookPostPayload = 'stdin' | { json: Record<string, string> };
@@ -81,7 +77,7 @@ function makeWindowsHookPostCommand(
       "'Content-Type' = 'application/json'; " +
       "'X-Emdash-Token' = $env:EMDASH_HOOK_NONCE; " +
       "'X-Emdash-Pty-Id' = $env:EMDASH_PTY_ID; " +
-      `'X-Emdash-Event-Type' = '${eventType}' ` +
+      `'X-Emdash-Event-Type' = ${quotePowerShellString(eventType)} ` +
       '} -Body $payload | Out-Null } catch { exit 0 }',
   ].join('; ');
   return makeWindowsPowerShellHookCommand(

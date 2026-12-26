@@ -41,8 +41,9 @@
   ECDSA or RSA key would present a key that is not on file and be refused. Keep that ordering
   when touching `algorithms`.
 - The refusal message for a changed key ends with an `ssh-keygen -f <file> -R <name>` command
-  the user pastes into a terminal. Build it with the shared `quoteArg` helper, and double quotes
-  on Windows, where cmd.exe keeps single quotes as part of the value.
+  the user pastes into a terminal. Build it with the shared `quoteArg` helper. On Windows, where
+  cmd.exe keeps single quotes as part of the value, use double quotes when
+  `canDoubleQuoteInWindowsShells` accepts every value, and `quoteArg` for PowerShell otherwise.
 - Fence callbacks and late resources by physical generation; preserve logical client identity
   across outages, but never across destination identity edits.
 - Do not automatically restart a healthy-but-unresponsive workspace daemon to repair transport;

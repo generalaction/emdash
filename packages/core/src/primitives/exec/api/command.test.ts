@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  canDoubleQuoteInWindowsShells,
   formatCommandLine,
   formatWindowsBatchCommandLine,
   quoteArg,
+  quotePowerShellString,
   UnquotableShellArgumentError,
 } from './command';
 
@@ -207,6 +209,57 @@ describe('quoteArg', () => {
     expect(() => quoteArg('--%', 'powershell')).toThrow(UnquotableShellArgumentError);
     expect(quoteArg('--%x', 'powershell')).toBe("'--%x'");
     expect(quoteArg('\u2013\u2013%', 'powershell')).toBe("'\u2013\u2013%'");
+  });
+});
+
+describe('quotePowerShellString', () => {
+  it.each([
+    ['', "''"],
+    ['plain', "'plain'"],
+    ['--%', "'--%'"],
+    ["it's", "'it''s'"],
+    ['\u2018a\u2019 \u201ab\u201b', "'\u2018\u2018a\u2019\u2019 \u201a\u201ab\u201b\u201b'"],
+    ['\u201ca\u201d $b', "'\u201ca\u201d $b'"],
+  ])('writes %j as a PowerShell string literal', (value, literal) => {
+    expect(quotePowerShellString(value)).toBe(literal);
+  });
+});
+
+describe('canDoubleQuoteInWindowsShells', () => {
+  it.each([
+    'C:/Users/Alice Smith/repo',
+    'C:\\Users\\Alice Smith\\.ssh\\known_hosts',
+    '[example.com]:2222',
+    "it's (a) & b; c | d ^ e",
+    // Single quotes, dashes and U+201F are ordinary characters between double quotes.
+    '\u2018a\u2019 \u201ab\u201b \u201f \u2013\u2014\u2015',
+    'J\u00fcrgen \u4e2d\u6587 \u{1f600}',
+  ])('accepts %j, which every Windows shell keeps', (value) => {
+    expect(canDoubleQuoteInWindowsShells(value)).toBe(true);
+  });
+
+  it.each([
+    ['a dollar sign', 'a$b'],
+    ['a backtick', 'a`b'],
+    ['a percent sign', 'a%b'],
+    ['an exclamation mark', 'a!b'],
+    ['a double quote', 'a"b'],
+    ['a left double quote', 'a\u201cb'],
+    ['a right double quote', 'a\u201db'],
+    ['a low double quote', 'a\u201eb'],
+    ['a NUL byte', 'a\0b'],
+    ['a tab', 'a\tb'],
+    ['a line feed', 'a\nb'],
+    ['a carriage return', 'a\rb'],
+    ['a delete character', 'a\u007fb'],
+    ['a next-line character', 'a\u0085b'],
+    ['a line separator', 'a\u2028b'],
+    ['a paragraph separator', 'a\u2029b'],
+    ['a doubled backslash', 'a\\\\b'],
+    ['a trailing backslash', 'a b\\'],
+    ['an unpaired surrogate', 'a\ud800b'],
+  ])('rejects %s', (_name, value) => {
+    expect(canDoubleQuoteInWindowsShells(value)).toBe(false);
   });
 });
 
