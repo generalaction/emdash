@@ -104,9 +104,14 @@ export class DocumentSynchronizer {
 
   async documentSaved(path: HostAbsolutePath, text: string): Promise<void> {
     await this.flush();
-    const tracked = [...this.documents.values()].some(
-      (document) => formatAbsolute(document.source.path) === formatAbsolute(path)
-    );
+    const formattedPath = formatAbsolute(path);
+    let tracked = false;
+    for (const document of this.documents.values()) {
+      if (formatAbsolute(document.source.path) === formattedPath) {
+        tracked = true;
+        break;
+      }
+    }
     if (tracked) await this.enqueue(() => this.port.documentSaved(path, text));
   }
 
