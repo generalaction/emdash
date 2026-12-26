@@ -4,6 +4,7 @@ import {
   type HostRef,
   type SerializedHostRef,
 } from '@emdash/core/primitives/host/api';
+import { terminalSessionIdentity } from '@emdash/core/runtimes/terminals/api';
 import { workspaceLabel } from '@emdash/core/services/pty/api';
 import {
   isRuntimeResolveError,
@@ -28,6 +29,11 @@ export type LifecycleSessionTargets = {
   acpConversationIds: string[];
   tuiConversationIds: string[];
   terminalSessionIds: string[];
+  /**
+   * `<project>:<task>:<leaf>` of every session: the identity of TUI agents and of older
+   * terminals. The terminals runtime qualifies its own with the workspace, which is added once
+   * the workspace is known.
+   */
   tmuxSessionIdentities: string[];
 };
 
@@ -187,17 +193,23 @@ export async function killLifecycleTerminalSessions(
     const terminalClient = await reachHost(host, () =>
       dependencies.getTerminalsRuntimeClient(host)
     );
+    const tmuxIdentities = new Set(targets.tmuxSessionIdentities);
     let answering = true;
     if (workspacePath) {
       const workspace = hostFileRefFromNativePath(workspacePath, sshConnectionIdOf(host));
       answering = await endEach(failures, 'terminal', targets.terminalSessionIds, (id) =>
         terminalClient.kill({ key: { workspace, id } })
       );
+      // `kill` only knows terminals this run of the runtime has started. The tmux session of any
+      // other terminal may still be running, under its workspace-qualified identity.
+      for (const id of targets.terminalSessionIds) {
+        tmuxIdentities.add(terminalSessionIdentity({ workspace, id }));
+      }
     }
-    if (answering && targets.tmuxSessionIdentities.length > 0) {
+    if (answering && tmuxIdentities.size > 0) {
       await endEach(failures, 'tmux sessions of task', [operation.taskId], () =>
         terminalClient.killTmuxSessions({
-          sessionIdentities: targets.tmuxSessionIdentities,
+          sessionIdentities: [...tmuxIdentities],
           workspaceLabel: workspacePath ? workspaceLabel(workspacePath) : undefined,
         })
       );
