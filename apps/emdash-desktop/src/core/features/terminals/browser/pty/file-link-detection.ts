@@ -1,9 +1,11 @@
 import type { ILink } from '@xterm/xterm';
 import { columnMapForLine, lineFillsWidth } from './terminal-cell-columns';
 
-// Lookbehind on `:` keeps URLs (`https://...`) with WebLinksAddon.
-const FILE_PATH_PATTERN =
-  '(?<![\\w\\-./@:])(~/|/|\\.{1,2}/)?(?:[\\w\\-.@]+/)+[\\w\\-.@]+\\.[a-zA-Z][a-zA-Z0-9]{0,9}\\b';
+// Route folders such as `[id]`, `[[...slug]]` and `(auth)` are part of a path.
+const PATH_NAME = '(?:[\\w\\-.@]|\\[{1,2}[\\w\\-.@]+\\]{1,2}|\\([\\w\\-.@]+\\))+';
+// Lookbehind on `:` keeps URLs (`https://...`) with WebLinksAddon. The lookahead keeps a log tag
+// such as `[vite]` out of the path after it.
+const FILE_PATH_PATTERN = `(?<![\\w\\-./@:])(?:~/|/|\\.{1,2}/|(?=[\\w\\-.@]))(?:${PATH_NAME}/)+${PATH_NAME}\\.[a-zA-Z][a-zA-Z0-9]{0,9}\\b`;
 const URL_PROTOCOL_PATTERN = /[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
 const MAX_WRAPPED_LINE_LENGTH = 4096;
 
