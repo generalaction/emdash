@@ -114,6 +114,7 @@ export class GitCheckoutStore {
       error: computed,
       statusIssue: computed,
       isPublished: computed,
+      upstreamGone: computed,
       remotesKnown: computed,
       remotesLoading: computed,
       aheadCount: computed,
@@ -281,6 +282,23 @@ export class GitCheckoutStore {
     const head = this.head;
     if (!head || head.kind === 'detached') return false;
     return head.upstream.kind === 'remote';
+  }
+
+  /**
+   * The upstream branch is configured but no longer resolves: it was deleted on the remote
+   * and pruned, or never pushed in a clone of an empty repository. Ahead and behind read 0
+   * then, although the commits are not on the remote, and a plain push creates the branch
+   * again. Only a same-named upstream counts, the one a plain push recreates; that leaves
+   * out fork review checkouts, which track a pull request ref and cannot be pushed.
+   */
+  get upstreamGone(): boolean {
+    const head = this.head;
+    return (
+      head?.kind === 'branch' &&
+      head.upstream.kind === 'remote' &&
+      head.upstream.tracking.kind === 'unresolved' &&
+      head.upstream.mergeRef === head.ref
+    );
   }
 
   get aheadCount(): number {

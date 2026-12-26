@@ -44,6 +44,7 @@ export const GitStatusSection = observer(function GitStatusSection() {
     isPublished,
     aheadCount,
     behindCount,
+    upstreamGone,
     fetch,
     pull,
     push,
@@ -147,7 +148,7 @@ export const GitStatusSection = observer(function GitStatusSection() {
                         variant="secondary"
                         size="xs"
                         icon
-                        disabled={isPushing || aheadCount === 0}
+                        disabled={isPushing || (aheadCount === 0 && !upstreamGone)}
                         aria-disabled={hostActionDisabled}
                         aria-description={hostActionReason ?? undefined}
                         onClick={() => {
@@ -162,9 +163,11 @@ export const GitStatusSection = observer(function GitStatusSection() {
                     {hostActionReason ??
                       (isPushing
                         ? 'Pushing...'
-                        : aheadCount === 0
-                          ? 'Nothing to push'
-                          : 'Push changes')}
+                        : upstreamGone
+                          ? 'Push to create the missing remote branch'
+                          : aheadCount === 0
+                            ? 'Nothing to push'
+                            : 'Push changes')}
                   </Tooltip.Content>
                 </Tooltip.Root>
               </>
