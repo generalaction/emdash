@@ -5,6 +5,14 @@ import {
   type SerializedHostRef,
 } from '@emdash/core/primitives/host/api';
 import { workspaceLabel } from '@emdash/core/services/pty/api';
+import {
+  isRuntimeResolveError,
+  runtimeHostUnavailable,
+  runtimeResolveErrorAsError,
+  type RuntimeBroker,
+} from '@emdash/core/services/runtime-broker/api';
+import type { Result } from '@emdash/shared';
+import { WireError, type WireErrorCode } from '@emdash/wire/rpc';
 import { and, eq, isNull, ne, or } from 'drizzle-orm';
 import { hostFileRefFromNativePath } from '@core/primitives/desktop-runtime/api';
 import { makePtySessionId } from '@core/primitives/pty/api';
@@ -44,6 +52,34 @@ export type SessionCleanupDependencies = {
   getTerminalsRuntimeClient(host: HostRef): Promise<TerminalsRuntimeClient>;
   getTuiAgentsRuntimeClient(host: HostRef): Promise<TuiAgentsRuntimeClient>;
 };
+
+/**
+ * Session cleanup on the runtime clients of the host each task's sessions run on, in the
+ * shape task and project deletion take it.
+ */
+export function createLifecycleSessionCleanup(runtimes: Pick<RuntimeBroker, 'client'>) {
+  const hostRuntimes = async (host: HostRef) => {
+    const runtime = await runtimes.client(host);
+    if (!runtime.success) throw runtimeResolveErrorAsError(runtime.error);
+    return runtime.data;
+  };
+  const dependencies: SessionCleanupDependencies = {
+    getAcpRuntimeClient: async (host) => (await hostRuntimes(host)).acp,
+    getTerminalsRuntimeClient: async (host) => (await hostRuntimes(host)).terminals,
+    getTuiAgentsRuntimeClient: async (host) => (await hostRuntimes(host)).tuiAgents,
+  };
+  return {
+    resolve: (db: AppDb, scope: LifecycleSessionScope) => resolveLifecycleSessionTargets(db, scope),
+    killAcp: (_db: AppDb, scope: LifecycleSessionScope, targets: LifecycleSessionTargets) =>
+      killLifecycleAcpSessions(dependencies, scope, targets),
+    killTerminals: (
+      _db: AppDb,
+      scope: LifecycleSessionScope,
+      context: LifecycleSessionContext,
+      targets: LifecycleSessionTargets
+    ) => killLifecycleTerminalSessions(dependencies, scope, context, targets),
+  };
+}
 
 type SessionTargetSets = {
   [K in keyof LifecycleSessionTargets]: Set<string>;
@@ -106,21 +142,30 @@ export async function resolveLifecycleSessionTargets(
   return toArrays(targets);
 }
 
+/**
+ * Ends the task's ACP sessions. Rejects with a `RuntimeResolveError` when the host cannot be
+ * reached, and with the collected failures when a session did not end.
+ */
 export async function killLifecycleAcpSessions(
   dependencies: SessionCleanupDependencies,
   operation: LifecycleSessionScope,
   targets: LifecycleSessionTargets
 ): Promise<void> {
   if (targets.acpConversationIds.length === 0) return;
-  const client = await dependencies.getAcpRuntimeClient(parseHostRef(operation.hostRef));
-  for (const conversationId of targets.acpConversationIds) {
-    const result = await client.terminate({ conversationId });
-    if (!result.success && !isMissingError(result.error)) {
-      throw new Error(errorMessage(result.error));
-    }
-  }
+  const host = parseHostRef(operation.hostRef);
+  const client = await reachHost(host, () => dependencies.getAcpRuntimeClient(host));
+  const failures: string[] = [];
+  await endEach(host, failures, 'ACP conversation', targets.acpConversationIds, (id) =>
+    client.terminate({ conversationId: id })
+  );
+  throwFailures(failures);
 }
 
+/**
+ * Ends the task's TUI agents, terminals and tmux sessions. A session that does not end does
+ * not stop the rest or the tmux kill; the collected failures are thrown at the end. Rejects
+ * with a `RuntimeResolveError` when the host cannot be reached.
+ */
 export async function killLifecycleTerminalSessions(
   dependencies: SessionCleanupDependencies,
   operation: LifecycleSessionScope,
@@ -128,36 +173,87 @@ export async function killLifecycleTerminalSessions(
   targets: LifecycleSessionTargets
 ): Promise<void> {
   const host = parseHostRef(operation.hostRef);
+  const failures: string[] = [];
   if (targets.tuiConversationIds.length > 0) {
-    const tui = await dependencies.getTuiAgentsRuntimeClient(host);
-    for (const conversationId of targets.tuiConversationIds) {
-      const result = await tui.delete({ conversationId });
-      if (!result.success && !isMissingError(result.error)) {
-        throw new Error(errorMessage(result.error));
-      }
-    }
-  }
-
-  if (context.workspacePath) {
-    const terminalClient = await dependencies.getTerminalsRuntimeClient(host);
-    const workspace = hostFileRefFromNativePath(
-      context.workspacePath,
-      sshConnectionIdOf(parseHostRef(operation.hostRef))
+    const tui = await reachHost(host, () => dependencies.getTuiAgentsRuntimeClient(host));
+    await endEach(host, failures, 'TUI conversation', targets.tuiConversationIds, (id) =>
+      tui.delete({ conversationId: id })
     );
-    for (const sessionId of targets.terminalSessionIds) {
-      const result = await terminalClient.kill({ key: { workspace, id: sessionId } });
-      if (!result.success && !isMissingError(result.error)) {
-        throw new Error(errorMessage(result.error));
-      }
-    }
   }
 
-  if (targets.tmuxSessionIdentities.length === 0) return;
-  const terminalClient = await dependencies.getTerminalsRuntimeClient(host);
-  await terminalClient.killTmuxSessions({
-    sessionIdentities: targets.tmuxSessionIdentities,
-    workspaceLabel: context.workspacePath ? workspaceLabel(context.workspacePath) : undefined,
-  });
+  const { workspacePath } = context;
+  const killsTerminals = workspacePath !== undefined && targets.terminalSessionIds.length > 0;
+  if (killsTerminals || targets.tmuxSessionIdentities.length > 0) {
+    const terminalClient = await reachHost(host, () =>
+      dependencies.getTerminalsRuntimeClient(host)
+    );
+    let answering = true;
+    if (workspacePath) {
+      const workspace = hostFileRefFromNativePath(workspacePath, sshConnectionIdOf(host));
+      answering = await endEach(host, failures, 'terminal', targets.terminalSessionIds, (id) =>
+        terminalClient.kill({ key: { workspace, id } })
+      );
+    }
+    if (answering && targets.tmuxSessionIdentities.length > 0) {
+      await endEach(host, failures, 'tmux sessions of task', [operation.taskId], () =>
+        terminalClient.killTmuxSessions({
+          sessionIdentities: targets.tmuxSessionIdentities,
+          workspaceLabel: workspacePath ? workspaceLabel(workspacePath) : undefined,
+        })
+      );
+    }
+  }
+  throwFailures(failures);
+}
+
+/** Resolves a runtime client of the host; a host that cannot be reached is reported as such. */
+async function reachHost<T>(host: HostRef, resolve: () => Promise<T>): Promise<T> {
+  try {
+    return await resolve();
+  } catch (error) {
+    throw hostUnreachable(host, error);
+  }
+}
+
+function hostUnreachable(host: HostRef, cause: unknown): unknown {
+  if (isRuntimeResolveError(cause)) return cause;
+  return runtimeResolveErrorAsError(runtimeHostUnavailable(host, errorMessage(cause)));
+}
+
+/**
+ * Ends each session in turn and collects the ones that did not end; one that does not end
+ * does not stop the rest. A lost connection rejects as an unreachable host. A call that times
+ * out means the runtime is not answering: it is not asked again, since each further call
+ * would wait out its own deadline, and the result is false.
+ */
+async function endEach(
+  host: HostRef,
+  failures: string[],
+  kind: string,
+  ids: readonly string[],
+  end: (id: string) => Promise<Result<unknown, unknown>>
+): Promise<boolean> {
+  for (const id of ids) {
+    try {
+      const result = await end(id);
+      if (!result.success && !isMissingError(result.error)) {
+        failures.push(`${kind} ${id}: ${errorMessage(result.error)}`);
+      }
+    } catch (error) {
+      if (hasWireCode(error, 'DISCONNECTED')) throw hostUnreachable(host, error);
+      failures.push(`${kind} ${id}: ${errorMessage(error)}`);
+      if (hasWireCode(error, 'TIMEOUT')) return false;
+    }
+  }
+  return true;
+}
+
+function hasWireCode(error: unknown, code: WireErrorCode): boolean {
+  return error instanceof WireError && error.code === code;
+}
+
+function throwFailures(failures: readonly string[]): void {
+  if (failures.length > 0) throw new Error(failures.join('; '));
 }
 
 function toArrays(targets: SessionTargetSets): LifecycleSessionTargets {
