@@ -14,7 +14,7 @@ import type { AutomationsDb } from './store';
 
 type RunRow = Pick<
   typeof automationRuns.$inferSelect,
-  'id' | 'seq' | 'automationId' | 'status' | 'payload'
+  'id' | 'seq' | 'automationId' | 'status' | 'scheduledAt' | 'deadlineAt' | 'payload'
 >;
 
 const runRowColumns = {
@@ -22,6 +22,8 @@ const runRowColumns = {
   seq: automationRuns.seq,
   automationId: automationRuns.automationId,
   status: automationRuns.status,
+  scheduledAt: automationRuns.scheduledAt,
+  deadlineAt: automationRuns.deadlineAt,
   payload: automationRuns.payload,
 };
 
@@ -363,7 +365,11 @@ export class AutomationRunStore {
         run.id === row.id &&
         run.seq === row.seq &&
         run.automationId === row.automationId &&
-        run.status === row.status
+        run.status === row.status &&
+        run.scheduledAt === row.scheduledAt &&
+        run.deadlineAt === row.deadlineAt &&
+        // A scheduled run without a time would never come due.
+        (run.status !== 'scheduled' || run.scheduledAt !== null)
       ) {
         return run;
       }

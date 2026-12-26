@@ -9,6 +9,7 @@ import { AutomationDeploymentStore } from './persistence/deployment-store';
 import { AutomationRunStore } from './persistence/run-store';
 import { automationDeployments, automationRuns } from './persistence/schema';
 import { automationsStore, type AutomationsDb } from './persistence/store';
+import type { AutomationSessionPort } from './ports/session-start';
 import { AutomationsRuntime } from './runtime';
 import { configSnapshot, deployment, worktree } from './testing/deployment';
 
@@ -53,6 +54,7 @@ describe.each(['test', 'production'])('damaged automation rows (NODE_ENV=%s)', (
   let runtime: AutomationsRuntime;
   let executed: string[];
   let errors: string[];
+  let startSession: AutomationSessionPort['start'];
 
   beforeEach(async () => {
     vi.stubEnv('NODE_ENV', nodeEnv);
@@ -62,6 +64,7 @@ describe.each(['test', 'production'])('damaged automation rows (NODE_ENV=%s)', (
     runs = new AutomationRunStore(handle);
     executed = [];
     errors = [];
+    startSession = () => Promise.resolve(ok({ sessionId: 'session-1' }));
     const record = (message: string) => errors.push(message);
     const logger = { debug() {}, info() {}, warn() {}, error: record } as unknown as Logger;
     runtime = new AutomationsRuntime({
@@ -75,7 +78,7 @@ describe.each(['test', 'production'])('damaged automation rows (NODE_ENV=%s)', (
           return Promise.resolve(ok({ workspace: worktree, branchName: 'emdash-abc' }));
         },
       },
-      sessionPort: { start: () => Promise.resolve(ok({ sessionId: 'session-1' })) },
+      sessionPort: { start: (input) => startSession(input) },
     });
   });
 
@@ -247,6 +250,41 @@ describe.each(['test', 'production'])('damaged automation rows (NODE_ENV=%s)', (
     expect(handle.db.select().from(automationDeployments).all()).toEqual([]);
     expect(handle.db.select().from(automationRuns).all()).toEqual([]);
   });
+
+  it('removing an automation aborts its worker when the running row is damaged', async () => {
+    let signal: AbortSignal | undefined;
+    startSession = (input) => {
+      signal = input.signal;
+      return new Promise((resolve) => {
+        input.signal.addEventListener('abort', () => resolve(ok({ sessionId: null })));
+      });
+    };
+    deploy('auto-1');
+    const started = await runtime.startRun({ automationId: 'auto-1' });
+    if (!started.success) throw new Error('startRun failed');
+    await settle();
+    damageRun(started.data.run.id);
+    expect(signal?.aborted).toBe(false);
+
+    expect(await runtime.remove({ automationId: 'auto-1' })).toEqual(ok(undefined));
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it.each([null, START + 365 * 24 * 60 * MINUTE])(
+    'a scheduled run whose time column became %s does not hold the scheduled slot',
+    async (scheduledAt) => {
+      deploy('auto-1');
+      insertRun('damaged', 'auto-1', 'scheduled', START + MINUTE);
+      const where = eq(automationRuns.id, 'damaged');
+      handle.db.update(automationRuns).set({ scheduledAt }).where(where).run();
+
+      runtime.start();
+      expect(rawRun('damaged')?.status).toBe('failed');
+      await clock.advanceBy(MINUTE);
+      await settle();
+      expect(executed).toEqual(['auto-1']);
+    }
+  );
 
   it('a run damaged while in flight ends without starting a session', async () => {
     deploy('auto-1');

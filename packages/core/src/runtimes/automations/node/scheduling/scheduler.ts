@@ -141,6 +141,13 @@ export class AutomationScheduler {
     return cancelled;
   }
 
+  /** Aborts the automation's workers, including one whose stored run can no longer be read. */
+  abortAutomation(automationId: AutomationId): void {
+    for (const worker of this.workers.values()) {
+      if (worker.automationId === automationId) worker.abortController.abort();
+    }
+  }
+
   async idle(): Promise<void> {
     while (this.workers.size > 0) {
       await Promise.allSettled([...this.workers.values()].map((worker) => worker.done));

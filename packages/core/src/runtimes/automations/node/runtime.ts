@@ -131,6 +131,7 @@ export class AutomationsRuntime {
       if (run.automationId !== automationId) continue;
       this.scheduler.cancelRun(run.id);
     }
+    this.scheduler.abortAutomation(automationId);
     this.runStore.deleteRunsForAutomation(automationId);
     this.deploymentStore.removeDeployment(automationId);
     return ok(undefined);
