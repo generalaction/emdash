@@ -152,6 +152,17 @@ you select an OrcaRouter model from the OpenCode model picker.
   with a `command` field. Overrides accept executable files or PATH names; use a wrapper script for
   commands with arguments, such as `srt claude`.
 - Claude uses deterministic `--session-id` values for conversation isolation.
+- Bob, Continue, Devin, Hermes, Kilo Code, Letta, MiMo Code and OpenCode reopen the latest session
+  when a terminal resume cannot name one (`--continue`, `--resume`, or Letta started without
+  `--new`). Beside another conversation of the provider in the same folder and host that session
+  may be the other one's, so `TuiConversationProvider` starts a new session instead. The TUI
+  runtime does the same before it respawns a crashed agent: when the resume command would not name
+  the session and another conversation of the provider launched in that folder. Kilo Code, MiMo
+  Code and OpenCode report a native `ses…` id through their plugin and resume it with `--session`,
+  so they are guarded only until it is captured. Emdash captures no id from the others, so beside a
+  sibling they start empty on every reopen; alone they resume as before. `cn --resume` reopens the
+  latest Continue session of the host whatever its folder, so every other Continue conversation on
+  the host counts as a sibling.
 - Static plugin model catalogs supply suggestions before a conversation starts. Keep their IDs
   compatible with the provider's ACP catalog and terminal model flag. Preserve saved IDs that are
   absent from the static suggestions; only the live ACP catalog can determine whether a chat
