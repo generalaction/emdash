@@ -60,8 +60,8 @@ export class AutomationsRuntime {
     this.clock = options.clock ?? systemClock;
     const logger = options.logger ?? noopLogger;
 
-    this.deploymentStore = new AutomationDeploymentStore(options.handle);
-    this.runStore = new AutomationRunStore(options.handle);
+    this.deploymentStore = new AutomationDeploymentStore(options.handle, logger);
+    this.runStore = new AutomationRunStore(options.handle, logger);
 
     this.runEventsHost = createEventStreamHost(automationsContract.runEvents);
 
@@ -113,8 +113,8 @@ export class AutomationsRuntime {
 
   async remove(input: RemoveInput): Promise<Result<void, RemoveError>> {
     const { automationId } = input;
-    const existing = this.deploymentStore.getDeployment(automationId);
-    if (!existing) {
+    // A deployment that can no longer be read must still be removable.
+    if (!this.deploymentStore.hasDeployment(automationId)) {
       return err({
         type: 'automation-not-found',
         automationId,
@@ -143,7 +143,9 @@ export class AutomationsRuntime {
       return err({
         type: 'automation-not-found',
         automationId,
-        message: `Automation ${automationId} not found`,
+        message: this.deploymentStore.hasDeployment(automationId)
+          ? `Automation ${automationId} has damaged settings; save it again to repair it`
+          : `Automation ${automationId} not found`,
       });
     }
     if (!deployment.enabled) {

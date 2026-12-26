@@ -6,12 +6,17 @@ import {
   type AutomationDeployment,
   type AutomationId,
 } from '../../api/deployment';
-import type { AutomationRun, AutomationRunId } from '../../api/run';
+import type {
+  AutomationRun,
+  AutomationRunError,
+  AutomationRunId,
+  AutomationRunStatus,
+} from '../../api/run';
 import type { AutomationDeploymentStore } from '../persistence/deployment-store';
 import type { AutomationRunStore } from '../persistence/run-store';
 import type { AutomationRunExecutor } from '../runs/executor';
 import type { AutomationRunTransitions, OnRunChanged } from '../runs/transitions';
-import { nextRunTimes } from './cron';
+import { nextRunTimes, type AutomationRunTimes } from './cron';
 
 const DEFAULT_TICK_INTERVAL_MS = 60_000;
 const DEFAULT_MAX_CONCURRENT_RUNS = 4;
@@ -54,6 +59,8 @@ export class AutomationScheduler {
   private readonly createRunIdentity: (deployment: AutomationDeployment) => AutomationRunIdentity;
 
   private readonly workers = new Map<AutomationRunId, ActiveWorker>();
+  /** Deployments (by id and revision) already logged as having an unusable schedule. */
+  private readonly reportedSchedules = new Set<string>();
 
   private timer: TimerHandle | undefined;
   private started = false;
@@ -141,10 +148,9 @@ export class AutomationScheduler {
   }
 
   private recoverInterruptedRuns(): void {
-    const stuckRuns = this.runStore.listRunsInStatuses([
-      'provisioning_workspace',
-      'starting_session',
-    ]);
+    const inFlight: AutomationRunStatus[] = ['provisioning_workspace', 'starting_session'];
+    this.runStore.quarantineDamagedRuns(inFlight);
+    const stuckRuns = this.runStore.listRunsInStatuses(inFlight);
     const now = this.clock.now();
     for (const run of stuckRuns) this.transitions.markInterrupted(run, now);
   }
@@ -170,10 +176,12 @@ export class AutomationScheduler {
   }
 
   private reconcilePendingRuns(now: number): void {
-    for (const run of this.runStore.listRunsInStatuses(['scheduled', 'queued'])) {
+    const pending: AutomationRunStatus[] = ['scheduled', 'queued'];
+    this.runStore.quarantineDamagedRuns(pending);
+    for (const run of this.runStore.listRunsInStatuses(pending)) {
       const deployment = this.deploymentStore.getDeployment(run.automationId);
       if (!deployment) {
-        this.transitions.markSkipped(run.id, { step: 'queue', code: 'automation_deleted' }, now);
+        this.skipWithoutDeployment(run, now);
         continue;
       }
       if (!deployment.enabled) {
@@ -189,6 +197,17 @@ export class AutomationScheduler {
         this.transitions.markSkipped(run.id, { step: 'queue', code: 'redeployed' }, now);
       }
     }
+  }
+
+  private skipWithoutDeployment(run: AutomationRun, now: number): void {
+    const error: AutomationRunError = this.deploymentStore.hasDeployment(run.automationId)
+      ? {
+          step: 'queue',
+          code: 'deployment_unreadable',
+          message: 'The automation settings are damaged. Save the automation again to repair them.',
+        }
+      : { step: 'queue', code: 'automation_deleted' };
+    this.transitions.markSkipped(run.id, error, now);
   }
 
   private queueDueRuns(now: number): void {
@@ -211,8 +230,8 @@ export class AutomationScheduler {
       deployment.automationId,
       deployment.schedule
     );
-    const times = nextRunTimes(
-      deployment.schedule,
+    const times = this.runTimesFor(
+      deployment,
       Math.max(now, latestCronScheduledAt ?? Number.NEGATIVE_INFINITY)
     );
     if (!times) return null;
@@ -222,6 +241,23 @@ export class AutomationScheduler {
       scheduledAt: times.scheduledAt,
       deadlineAt: times.deadlineAt,
     });
+  }
+
+  /** A stored schedule that cron rejects leaves only its own automation unscheduled. */
+  private runTimesFor(deployment: AutomationDeployment, from: number): AutomationRunTimes | null {
+    try {
+      return nextRunTimes(deployment.schedule, from);
+    } catch (error: unknown) {
+      const key = `${deployment.automationId}@${deployment.revision}`;
+      if (!this.reportedSchedules.has(key)) {
+        this.reportedSchedules.add(key);
+        this.logger.error('Automation schedule cannot be evaluated', {
+          automationId: deployment.automationId,
+          error: errorMessage(error),
+        });
+      }
+      return null;
+    }
   }
 
   private insertRun(
@@ -267,7 +303,7 @@ export class AutomationScheduler {
 
         const deployment = this.deploymentStore.getDeployment(run.automationId);
         if (!deployment) {
-          this.transitions.markSkipped(run.id, { step: 'queue', code: 'automation_deleted' }, now);
+          this.skipWithoutDeployment(run, now);
           madeProgress = true;
           continue;
         }
