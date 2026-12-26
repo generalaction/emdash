@@ -285,7 +285,10 @@ class Harness {
   }
 
   async emitFromStale(s: Spawned, what: 'data' | 'exit'): Promise<void> {
-    const stale = this.isStale(s);
+    // A stop or eviction keeps a starting tmux client registered until it attaches or exits,
+    // and goes on when it does: that is not an older process reaching a newer session.
+    const ending = this.internals().registry.get(s.key)?.getPid() === s.proc.getPid();
+    const stale = this.isStale(s) && !ending;
     const before = stale ? this.fingerprint(s.key) : null;
     await this.clock.advanceBy(1);
     if (what === 'data') {
@@ -462,6 +465,10 @@ class Harness {
         this.gates.shift()!.settle(false);
         continue;
       }
+      // A tmux client prints once it attaches; ending its session waits for that.
+      for (const s of this.spawned) if (s.key === 'k2') s.proc.emitData('');
+      await settleAll();
+      if (this.gates.length > 0) continue;
       if (vi.getTimerCount() > 0) {
         vi.advanceTimersByTime(500);
         continue;
@@ -756,6 +763,10 @@ describe('TuiAgentsRuntime randomized interleavings', () => {
             gates.shift()!.settle(false);
             continue;
           }
+          // A tmux client prints once it attaches; ending its session waits for that.
+          for (const s of spawned) if (s.key === 'k2') s.proc.emitData('');
+          await settleAll();
+          if (gates.length > 0) continue;
           if (vi.getTimerCount() > 0) {
             vi.advanceTimersByTime(500);
             continue;

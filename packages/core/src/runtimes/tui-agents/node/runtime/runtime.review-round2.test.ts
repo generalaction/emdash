@@ -151,6 +151,7 @@ describe('PR #3496 round-2 review checks', () => {
     };
 
     await expect(runtime.startSession(input)).resolves.toEqual(ok({ outcome: 'started' }));
+    spawner.processes[0]!.emitData('attached');
     await runtime.stopSession('c1');
     await enteredStopList.promise;
 
