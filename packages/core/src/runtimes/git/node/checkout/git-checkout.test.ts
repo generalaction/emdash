@@ -249,6 +249,28 @@ describe('GitCheckout', () => {
     }
   });
 
+  it('unstages both names of a renamed file and nothing else', async () => {
+    const { repo, checkout, cleanup } = await makeCheckout();
+    try {
+      await writeFile(path.join(repo, 'old name.txt'), 'one\ntwo\nthree\n', 'utf8');
+      await writeFile(path.join(repo, 'other.txt'), 'four\nfive\nsix\n', 'utf8');
+      await execFileAsync('git', ['add', '-A'], { cwd: repo });
+      await execFileAsync('git', ['commit', '-m', 'files'], { cwd: repo });
+      await execFileAsync('git', ['mv', 'old name.txt', 'new name.txt'], { cwd: repo });
+      await execFileAsync('git', ['mv', 'other.txt', 'moved.txt'], { cwd: repo });
+
+      const result = await checkout.unstage(['new name.txt']);
+
+      expect(result.success).toBe(true);
+      const { stdout } = await execFileAsync('git', ['diff', '--cached', '--name-status'], {
+        cwd: repo,
+      });
+      expect(stdout).toBe('R100\tother.txt\tmoved.txt\n');
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('separates staged and unstaged changes', async () => {
     const { repo, checkout, cleanup } = await makeCheckout();
     try {
