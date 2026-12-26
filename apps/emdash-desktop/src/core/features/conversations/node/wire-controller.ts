@@ -139,6 +139,15 @@ export function createConversationsWireController(
     )
   );
 
+  const tuiAgentStates = forwardLiveModel(conversationsContract.tui.agentStates, (key, name) =>
+    resolveProjectRuntimeSource(
+      options,
+      key.projectId,
+      Promise.resolve(parseHostRef(key.host)),
+      (client) => client.tuiAgents.agentStates.state(undefined, name).asLiveSource()
+    )
+  );
+
   const settings = getProviderSettingsService(options.db);
   return createController(conversationsContract, {
     providerSettings: {
@@ -372,6 +381,7 @@ export function createConversationsWireController(
           client.tuiAgents.output.handle({ conversationId }).asLiveSource()
         ),
       sessions: tuiSessions,
+      agentStates: tuiAgentStates,
     },
   });
 }
