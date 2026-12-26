@@ -26,15 +26,14 @@ export const TERMINAL_PADDING_PX = 8;
 // default line height so ANSI block QR codes have no vertical seams.
 export const TERMINAL_LINE_HEIGHT = 1;
 export const TERMINAL_LETTER_SPACING = 0;
-// The theme defines no ANSI palette, so TUIs that pick ANSI black or white for
-// the "other" polarity (e.g. Claude Code question titles) vanish on our
-// backgrounds. When a cell's foreground is below this WCAG ratio against its
-// background, xterm lightens or darkens the foreground until it meets the ratio.
-// This applies to ANSI, 256-colour, 24-bit and default foregrounds, on explicit
-// backgrounds and in the selection. Backgrounds never change, dim cells only
-// need half the ratio, and Powerline and box/block glyphs (U+2500–U+259F) are
-// skipped so bars and borders still blend. Inverted default colours are not
-// corrected.
+// Each app theme defines all 16 ANSI colours calibrated to ≥ 4.5 WCAG contrast
+// against its terminal background. Keep xterm's minimumContrastRatio as a
+// fallback for 256-colour, 24-bit, and explicit-background cell combinations:
+// when a cell's foreground falls below this WCAG ratio against its background,
+// xterm lightens or darkens the foreground until it meets the ratio.
+// Backgrounds never change, dim cells only need half the ratio, and Powerline
+// and box/block glyphs (U+2500–U+259F) are skipped so bars and borders still
+// blend. Inverted default colours are not corrected.
 export const TERMINAL_MINIMUM_CONTRAST_RATIO = 4.5;
 
 /**
@@ -65,9 +64,34 @@ export type FrontendPtyConnector = {
   dropped?(data: string): void;
 };
 
+/**
+ * CSS custom properties backing xterm's 16 ANSI palette slots.
+ * Each slot reads the desktop `--xterm-*` alias first and falls back to the
+ * `@emdash/theme` `--em-terminal-*` token so any registered theme works even
+ * without per-theme desktop overrides.
+ */
+export const XTERM_ANSI_CSS_VARS = {
+  black: ['--xterm-black', '--em-terminal-black'],
+  red: ['--xterm-red', '--em-terminal-red'],
+  green: ['--xterm-green', '--em-terminal-green'],
+  yellow: ['--xterm-yellow', '--em-terminal-yellow'],
+  blue: ['--xterm-blue', '--em-terminal-blue'],
+  magenta: ['--xterm-magenta', '--em-terminal-magenta'],
+  cyan: ['--xterm-cyan', '--em-terminal-cyan'],
+  white: ['--xterm-white', '--em-terminal-white'],
+  brightBlack: ['--xterm-bright-black', '--em-terminal-bright-black'],
+  brightRed: ['--xterm-bright-red', '--em-terminal-bright-red'],
+  brightGreen: ['--xterm-bright-green', '--em-terminal-bright-green'],
+  brightYellow: ['--xterm-bright-yellow', '--em-terminal-bright-yellow'],
+  brightBlue: ['--xterm-bright-blue', '--em-terminal-bright-blue'],
+  brightMagenta: ['--xterm-bright-magenta', '--em-terminal-bright-magenta'],
+  brightCyan: ['--xterm-bright-cyan', '--em-terminal-bright-cyan'],
+  brightWhite: ['--xterm-bright-white', '--em-terminal-bright-white'],
+} as const;
+
 export function readXtermCssVars(): ITerminalOptions['theme'] {
   const color = (name: string) => cssColorToHex(cssVar(name));
-  return {
+  const theme: NonNullable<ITerminalOptions['theme']> = {
     background: color('--xterm-bg'),
     foreground: color('--xterm-fg'),
     cursor: color('--xterm-cursor'),
@@ -75,6 +99,17 @@ export function readXtermCssVars(): ITerminalOptions['theme'] {
     selectionBackground: color('--xterm-selection-bg'),
     selectionForeground: color('--xterm-selection-fg'),
   };
+
+  for (const [key, [xtermVar, themeVar]] of Object.entries(XTERM_ANSI_CSS_VARS) as Array<
+    [keyof typeof XTERM_ANSI_CSS_VARS, readonly [string, string]]
+  >) {
+    const raw = cssVar(xtermVar) || cssVar(themeVar);
+    if (raw) {
+      theme[key] = cssColorToHex(raw);
+    }
+  }
+
+  return theme;
 }
 
 function resolveOverride(override: NonNullable<ITerminalOptions['theme']>) {

@@ -62,6 +62,68 @@ export type ShadowName = 'sm' | 'md' | 'lg' | 'overlay';
 /** Canonical elevation shadow tokens generated per color theme. */
 export const SHADOW_NAMES = ['sm', 'md', 'lg', 'overlay'] as const satisfies readonly ShadowName[];
 
+/** The 16 ANSI terminal color keys matching xterm's ITheme interface. */
+export type TerminalAnsiColor =
+  | 'black'
+  | 'red'
+  | 'green'
+  | 'yellow'
+  | 'blue'
+  | 'magenta'
+  | 'cyan'
+  | 'white'
+  | 'brightBlack'
+  | 'brightRed'
+  | 'brightGreen'
+  | 'brightYellow'
+  | 'brightBlue'
+  | 'brightMagenta'
+  | 'brightCyan'
+  | 'brightWhite';
+
+/** Canonical ordered list of the 16 ANSI terminal colors (indices 0–15). */
+export const TERMINAL_ANSI_COLORS = [
+  'black',
+  'red',
+  'green',
+  'yellow',
+  'blue',
+  'magenta',
+  'cyan',
+  'white',
+  'brightBlack',
+  'brightRed',
+  'brightGreen',
+  'brightYellow',
+  'brightBlue',
+  'brightMagenta',
+  'brightCyan',
+  'brightWhite',
+] as const satisfies readonly TerminalAnsiColor[];
+
+/** Resolved 16-color ANSI palette (#rrggbb hex strings) for a theme. */
+export type TerminalAnsiPalette = Record<TerminalAnsiColor, string>;
+
+/** Kebab-case CSS token suffix for each ANSI color (used with nsName('terminal-...')). */
+export const TERMINAL_ANSI_CSS_SUFFIXES: Record<TerminalAnsiColor, string> = {
+  black: 'black',
+  red: 'red',
+  green: 'green',
+  yellow: 'yellow',
+  blue: 'blue',
+  magenta: 'magenta',
+  cyan: 'cyan',
+  white: 'white',
+  brightBlack: 'bright-black',
+  brightRed: 'bright-red',
+  brightGreen: 'bright-green',
+  brightYellow: 'bright-yellow',
+  brightBlue: 'bright-blue',
+  brightMagenta: 'bright-magenta',
+  brightCyan: 'bright-cyan',
+  brightWhite: 'bright-white',
+};
+
 /** Polarity of a theme — determines APCA target direction and L-curve orientation. */
 export type Polarity = 'light' | 'dark';
 
