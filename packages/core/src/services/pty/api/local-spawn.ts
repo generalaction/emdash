@@ -169,8 +169,21 @@ function windowsWarnings(intent: PtySpawnIntent): LocalPtySpawnWarning[] {
  * space before the operator: `set NAME=value` would keep it. Only a final caret needs one, or
  * it would escape the operator.
  */
-function cmdThen(before: string, after: string): string {
-  return `${before}${before.endsWith('^') ? ' ' : ''}|| exit& ${after}`;
+function cmdThen(before: string, operator: '&' | '|| exit&', after: string): string {
+  if (!before) return after;
+  return `${before}${before.endsWith('^') ? ' ' : ''}${operator} ${after}`;
+}
+
+/**
+ * The lines as one line, because cmd drops everything after a line break. A final caret
+ * continues its line. Comments are left out: they would swallow the lines after them.
+ */
+function joinCmdLines(lines: string): string {
+  return lines
+    .replace(/(?<!\^)\^\r?\n/gu, '')
+    .split(/\r?\n/u)
+    .filter((line) => line.trim() && !/^\s*@?(?:rem(?:\s|$)|::)/iu.test(line))
+    .reduce((before, line) => cmdThen(before, '&', line), '');
 }
 
 function combineShellSetup(
@@ -180,7 +193,7 @@ function combineShellSetup(
 ): string {
   if (!setup) return commandLine;
   if (family === 'powershell') return `${setup}\nif ($?) {\n${commandLine}\n}`;
-  if (family === 'windows-cmd') return cmdThen(setup, commandLine);
+  if (family === 'windows-cmd') return cmdThen(joinCmdLines(setup), '|| exit&', commandLine);
   return `${setup} && ${commandLine}`;
 }
 
@@ -243,7 +256,11 @@ function resolveWindowsSpawn(
       const family = intent.shellProfile?.family ?? 'windows-cmd';
       if (family === 'windows-cmd') {
         return {
-          invocation: windowsCommandLineInvocation(shell, ['/d', '/s', '/k'], intent.shellSetup),
+          invocation: windowsCommandLineInvocation(
+            shell,
+            ['/d', '/s', '/k'],
+            joinCmdLines(intent.shellSetup)
+          ),
           cwd: intent.cwd,
           warnings,
         };
@@ -289,7 +306,7 @@ function resolveWindowsSpawn(
   const { command, args } = intent.command;
   if (intent.shellSetup) {
     const family = intent.shellProfile?.family ?? 'windows-cmd';
-    if (family === 'windows-cmd') assertBalancedWindowsCmdSetup(intent.shellSetup);
+    if (family === 'windows-cmd') assertBalancedWindowsCmdSetup(joinCmdLines(intent.shellSetup));
     const planned = planExecutableLaunch({
       platform: 'win32',
       command,

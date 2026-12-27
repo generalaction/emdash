@@ -32,7 +32,7 @@ function shellProfile(shell: Shell): ResolvedPtyShellProfile {
   };
 }
 
-function resolve(shell: Shell, shellSetup: string, commandLine?: string) {
+function resolve(shell: Shell, shellSetup: string, command?: string | string[]) {
   const shared = {
     cwd: tmpdir(),
     shellSetup,
@@ -44,15 +44,22 @@ function resolve(shell: Shell, shellSetup: string, commandLine?: string) {
       Object.entries(process.env).filter((entry): entry is [string, string] => !!entry[1])
     ),
     intent:
-      commandLine === undefined
+      command === undefined
         ? { kind: 'interactive-shell', ...shared }
-        : { kind: 'run-command', ...shared, command: { kind: 'shell-line', commandLine } },
+        : {
+            kind: 'run-command',
+            ...shared,
+            command:
+              typeof command === 'string'
+                ? { kind: 'shell-line', commandLine: command }
+                : { kind: 'argv', command: command[0]!, args: command.slice(1) },
+          },
   });
 }
 
 /** The line the shell reads. */
-function line(shell: Shell, setup: string, commandLine?: string): string {
-  const { invocation } = resolve(shell, setup, commandLine);
+function line(shell: Shell, setup: string, command?: string | string[]): string {
+  const { invocation } = resolve(shell, setup, command);
   return invocation.kind === 'argv'
     ? invocation.argv.at(-1)!
     : invocation.rawArguments.replace(/^(?:\/\w )+/u, '');
@@ -103,5 +110,35 @@ describe('a cmd shell setup with alternatives', () => {
       status: 4,
       stdout: '',
     });
+  });
+});
+
+describe('a cmd shell setup of several lines', () => {
+  it.each([
+    ['line breaks', 'set FOO=a\r\nset BAR=b\n', 'set FOO=a& set BAR=b'],
+    ['blank lines', '\n  \nset FOO=a\n\nset BAR=b', 'set FOO=a& set BAR=b'],
+    ['comments', 'rem first\n@REM\n:: second\nset FOO=a\nrem last', 'set FOO=a'],
+    ['a command that starts like a comment', 'remote.cmd', 'remote.cmd'],
+    ['a continued line', 'call env.cmd ^\n  --flag', 'call env.cmd   --flag'],
+  ])('fits the one line cmd reads: %s', (_, setup, expected) => {
+    expect(line('cmd', setup, 'pnpm install')).toBe(`${expected}|| exit& pnpm install`);
+    expect(line('cmd', setup)).toBe(expected);
+  });
+
+  it.each(['rem only a comment', '\r\n'])('runs just the command after %j', (setup) => {
+    expect(line('cmd', setup, 'pnpm install')).toBe('pnpm install');
+    expect(line('cmd', setup)).toBe('');
+  });
+
+  it('counts only the quotes that reach cmd before an agent', () => {
+    expect(() => line('cmd', 'rem 5" wide\nset A="x', ['agent', 'a & b'])).toThrow('quotes');
+    expect(line('cmd', 'rem 5" wide\nset A=x', ['agent', 'a & b'])).toContain('set A=x|| exit& ');
+  });
+
+  it.runIf(runs('cmd'))('runs every line, then the command if the last one succeeds', () => {
+    const both = { status: 0, stdout: '["a","b"]' };
+    expect(run('cmd', 'set FOO=a\r\nrem note\r\nset BAR=b\r\n')).toEqual(both);
+    expect(run('cmd', 'cd nope 2>nul\nset FOO=a\nset BAR=b')).toEqual(both);
+    expect(run('cmd', 'set FOO=a\ncmd /c exit 3')).toEqual({ status: 3, stdout: '' });
   });
 });
