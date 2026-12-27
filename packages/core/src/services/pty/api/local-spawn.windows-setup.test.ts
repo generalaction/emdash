@@ -160,3 +160,26 @@ describe('a script of several lines in cmd', () => {
     expect(run('cmd', 'cmd /c exit 3', script)).toEqual({ status: 3, stdout: '' });
   });
 });
+
+describe('a Git Bash or WSL shell setup', () => {
+  const setups = [
+    'export FOO=a BAR=b;',
+    'export FOO=a BAR=b # note',
+    'export FOO=a\nexport BAR=b\n',
+  ];
+
+  it.each(['bash', 'wsl'] as const)('ends before the command in %s', (shell) => {
+    for (const setup of setups) {
+      expect(line(shell, setup, 'pnpm install')).toBe(
+        `${setup}\ncase $? in 0) ;; *) exit $? ;; esac\npnpm install`
+      );
+    }
+  });
+
+  it.runIf(runs('bash'))('runs, then the command, in Git Bash', { timeout: 30_000 }, () => {
+    for (const setup of setups) {
+      expect(run('bash', setup)).toEqual({ status: 0, stdout: '["a","b"]' });
+    }
+    expect(run('bash', '(exit 3) # note')).toEqual({ status: 3, stdout: '' });
+  });
+});

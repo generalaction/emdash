@@ -138,9 +138,9 @@ function formatArgvForShell(
 }
 
 /**
- * `line`, run once the setup succeeds. For the sh family the setup stays at the top level and
- * ends at a newline, so a setup that ends in `;` or a comment cannot swallow the line, and
- * `set -e` and aliases behave as in a script. csh and fish keep `&&`.
+ * `line`, run once the setup succeeds. For the sh family, and WSL which runs `sh`, the setup
+ * stays at the top level and ends at a newline, so a setup that ends in `;` or a comment cannot
+ * swallow the line, and `set -e` and aliases behave as in a script. csh and fish keep `&&`.
  */
 function afterShellSetup(
   setup: string,
@@ -150,7 +150,7 @@ function afterShellSetup(
 ): string {
   const family = profile?.family ?? terminalShellFamily(shell);
   const shellId = profile?.resolvedShellId ?? terminalShellBasename(shell);
-  if (family !== 'posix' || shellId === 'fish') return `${setup} && ${line}`;
+  if ((family !== 'posix' && family !== 'wsl') || shellId === 'fish') return `${setup} && ${line}`;
   return `${setup}\ncase $? in 0) ;; *) exit $? ;; esac\n${line}`;
 }
 
@@ -189,12 +189,14 @@ function joinCmdLines(lines: string): string {
 function combineShellSetup(
   setup: string | undefined,
   commandLine: string,
-  family: ResolvedPtyShellProfile['family']
+  profile: ResolvedPtyShellProfile | undefined
 ): string {
   if (!setup) return commandLine;
-  if (family === 'powershell') return `${setup}\nif ($?) {\n${commandLine}\n}`;
-  if (family === 'windows-cmd') return cmdThen(joinCmdLines(setup), '|| exit&', commandLine);
-  return `${setup} && ${commandLine}`;
+  if (profile?.family === 'powershell') return `${setup}\nif ($?) {\n${commandLine}\n}`;
+  if (!profile || profile.family === 'windows-cmd') {
+    return cmdThen(joinCmdLines(setup), '|| exit&', commandLine);
+  }
+  return afterShellSetup(setup, commandLine, profile.executable, profile);
 }
 
 function windowsShellLineSpawn({
@@ -278,7 +280,7 @@ function resolveWindowsSpawn(
         family === 'csh' ? 'csh' : 'posix'
       );
       return windowsShellLineSpawn({
-        commandLine: combineShellSetup(intent.shellSetup, `exec ${reenter}`, family),
+        commandLine: combineShellSetup(intent.shellSetup, `exec ${reenter}`, intent.shellProfile),
         cwd: intent.cwd,
         env: resolvedEnv,
         shellProfile: intent.shellProfile,
@@ -299,7 +301,7 @@ function resolveWindowsSpawn(
       commandLine: combineShellSetup(
         intent.shellSetup,
         family === 'windows-cmd' ? joinCmdLines(commandLine) : commandLine,
-        family
+        intent.shellProfile
       ),
       cwd: intent.cwd,
       env: resolvedEnv,
@@ -343,7 +345,7 @@ function resolveWindowsSpawn(
             : formatCommandLine(nativeCommand ?? batchCommand, family);
     const batchFile = family === 'windows-cmd';
     return windowsShellLineSpawn({
-      commandLine: combineShellSetup(intent.shellSetup, plannedCommandLine, family),
+      commandLine: combineShellSetup(intent.shellSetup, plannedCommandLine, intent.shellProfile),
       cwd: intent.cwd,
       env: resolvedEnv,
       shellProfile: intent.shellProfile,
