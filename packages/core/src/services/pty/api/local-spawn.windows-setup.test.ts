@@ -89,3 +89,19 @@ describe('a value set by a cmd shell setup', () => {
     expect(run('cmd', 'cd nope^')).toEqual({ status: 1, stdout: '' });
   });
 });
+
+describe('a cmd shell setup with alternatives', () => {
+  it('ends before the command', () => {
+    expect(line('cmd', 'a || b', 'pnpm install')).toBe('a || b|| exit& pnpm install');
+  });
+
+  it.runIf(runs('cmd'))('runs the command unless all of them fail', () => {
+    const succeeds = { status: 0, stdout: 'ran' };
+    expect(run('cmd', 'ver>nul || cd nope', 'echo ran')).toEqual(succeeds);
+    expect(run('cmd', 'cd nope 2>nul || ver>nul', 'echo ran')).toEqual(succeeds);
+    expect(run('cmd', 'cd nope 2>nul || cmd /c exit 4', 'echo ran')).toEqual({
+      status: 4,
+      stdout: '',
+    });
+  });
+});

@@ -165,11 +165,12 @@ function windowsWarnings(intent: PtySpawnIntent): LocalPtySpawnWarning[] {
 }
 
 /**
- * No space before the operator: `set NAME=value` would keep it. Only a final caret needs one,
- * or it would escape the operator.
+ * `|| exit&` and not `&&`, which would belong to the last part of a setup like `a || b`. No
+ * space before the operator: `set NAME=value` would keep it. Only a final caret needs one, or
+ * it would escape the operator.
  */
 function cmdThen(before: string, after: string): string {
-  return `${before}${before.endsWith('^') ? ' ' : ''}&& ${after}`;
+  return `${before}${before.endsWith('^') ? ' ' : ''}|| exit& ${after}`;
 }
 
 function combineShellSetup(
