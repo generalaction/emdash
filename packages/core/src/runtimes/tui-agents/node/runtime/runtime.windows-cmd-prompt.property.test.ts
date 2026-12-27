@@ -105,7 +105,7 @@ describe('TuiAgentsRuntime on Windows (property)', () => {
               invocation.kind === 'windows-command-line'
                 ? invocation.rawArguments
                 : batchLine(plan.agent.file, delivered, env);
-            const commands = invocation.kind === 'windows-command-line' && plan.shellSetup ? 2 : 1;
+            const commands = invocation.kind === 'windows-command-line' && plan.shellSetup ? 3 : 1;
             const launch = simulateCmdLaunch(raw, { ...env, PATH: env.Path }, { wrapper });
             expect(deliversExactly(launch, delivered, commands)).toBe(true);
             if (delivered === prompt) return;

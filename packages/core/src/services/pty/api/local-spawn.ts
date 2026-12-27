@@ -138,9 +138,9 @@ function formatArgvForShell(
 }
 
 /**
- * `line`, run once the setup succeeds. For the sh family the setup stays at the top level and
- * ends at a newline, so a setup that ends in `;` or a comment cannot swallow the line, and
- * `set -e` and aliases behave as in a script. csh and fish keep `&&`.
+ * `line`, run once the setup succeeds. For the sh family, and WSL which runs `sh`, the setup
+ * stays at the top level and ends at a newline, so a setup that ends in `;` or a comment cannot
+ * swallow the line, and `set -e` and aliases behave as in a script. csh and fish keep `&&`.
  */
 function afterShellSetup(
   setup: string,
@@ -150,7 +150,7 @@ function afterShellSetup(
 ): string {
   const family = profile?.family ?? terminalShellFamily(shell);
   const shellId = profile?.resolvedShellId ?? terminalShellBasename(shell);
-  if (family !== 'posix' || shellId === 'fish') return `${setup} && ${line}`;
+  if ((family !== 'posix' && family !== 'wsl') || shellId === 'fish') return `${setup} && ${line}`;
   return `${setup}\ncase $? in 0) ;; *) exit $? ;; esac\n${line}`;
 }
 
@@ -164,14 +164,41 @@ function windowsWarnings(intent: PtySpawnIntent): LocalPtySpawnWarning[] {
   return warnings;
 }
 
+/**
+ * `|| exit&` and not `&&`, which would belong to the last part of a setup like `a || b`. No
+ * space before the operator: `set NAME=value` would keep it.
+ */
+function cmdThen(before: string, operator: '&' | '|| exit&', after: string): string {
+  if (!before) return after;
+  return `${before}${operator} ${after}`;
+}
+
+/**
+ * The lines as one line, because cmd drops everything after a line break. A final caret that is
+ * not escaped itself continues its line; after the last line it would escape the operator, so it
+ * goes too. Comments are left out because they would swallow the lines after them, and
+ * indentation because cmd would strip the quotes of a first `"program"`.
+ */
+function joinCmdLines(lines: string): string {
+  return lines
+    .replace(/(?<!\^)((?:\^\^)*)\^(?:\r?\n|$)/gu, '$1')
+    .split(/\r?\n/u)
+    .map((line) => line.trimStart())
+    .filter((line) => line && !/^@?(?:rem(?:\s|$)|::)/iu.test(line))
+    .reduce((before, line) => cmdThen(before, '&', line), '');
+}
+
 function combineShellSetup(
   setup: string | undefined,
   commandLine: string,
-  family: ResolvedPtyShellProfile['family']
+  profile: ResolvedPtyShellProfile | undefined
 ): string {
   if (!setup) return commandLine;
-  if (family === 'powershell') return `${setup}\nif ($?) {\n${commandLine}\n}`;
-  return `${setup} && ${commandLine}`;
+  if (profile?.family === 'powershell') return `${setup}\nif ($?) {\n${commandLine}\n}`;
+  if (!profile || profile.family === 'windows-cmd') {
+    return cmdThen(joinCmdLines(setup), '|| exit&', commandLine);
+  }
+  return afterShellSetup(setup, commandLine, profile.executable, profile);
 }
 
 function windowsShellLineSpawn({
@@ -233,7 +260,11 @@ function resolveWindowsSpawn(
       const family = intent.shellProfile?.family ?? 'windows-cmd';
       if (family === 'windows-cmd') {
         return {
-          invocation: windowsCommandLineInvocation(shell, ['/d', '/s', '/k'], intent.shellSetup),
+          invocation: windowsCommandLineInvocation(
+            shell,
+            ['/d', '/s', '/k'],
+            joinCmdLines(intent.shellSetup)
+          ),
           cwd: intent.cwd,
           warnings,
         };
@@ -246,12 +277,16 @@ function resolveWindowsSpawn(
         };
       }
       const interactiveArgs = intent.shellProfile?.interactiveArgs ?? [];
-      const reenter = formatCommandLine(
-        { command: shell, args: interactiveArgs },
-        family === 'csh' ? 'csh' : 'posix'
-      );
+      // The setup already runs inside WSL, where `wsl.exe` does not exist.
+      const reenter =
+        family === 'wsl'
+          ? '"${SHELL:-/bin/sh}" -l'
+          : formatCommandLine(
+              { command: shell, args: interactiveArgs },
+              family === 'csh' ? 'csh' : 'posix'
+            );
       return windowsShellLineSpawn({
-        commandLine: combineShellSetup(intent.shellSetup, `exec ${reenter}`, family),
+        commandLine: combineShellSetup(intent.shellSetup, `exec ${reenter}`, intent.shellProfile),
         cwd: intent.cwd,
         env: resolvedEnv,
         shellProfile: intent.shellProfile,
@@ -267,8 +302,13 @@ function resolveWindowsSpawn(
 
   if (intent.command.kind === 'shell-line') {
     const family = intent.shellProfile?.family ?? 'windows-cmd';
+    const { commandLine } = intent.command;
     return windowsShellLineSpawn({
-      commandLine: combineShellSetup(intent.shellSetup, intent.command.commandLine, family),
+      commandLine: combineShellSetup(
+        intent.shellSetup,
+        family === 'windows-cmd' ? joinCmdLines(commandLine) : commandLine,
+        intent.shellProfile
+      ),
       cwd: intent.cwd,
       env: resolvedEnv,
       shellProfile: intent.shellProfile,
@@ -279,7 +319,7 @@ function resolveWindowsSpawn(
   const { command, args } = intent.command;
   if (intent.shellSetup) {
     const family = intent.shellProfile?.family ?? 'windows-cmd';
-    if (family === 'windows-cmd') assertBalancedWindowsCmdSetup(intent.shellSetup);
+    if (family === 'windows-cmd') assertBalancedWindowsCmdSetup(joinCmdLines(intent.shellSetup));
     const planned = planExecutableLaunch({
       platform: 'win32',
       command,
@@ -311,7 +351,7 @@ function resolveWindowsSpawn(
             : formatCommandLine(nativeCommand ?? batchCommand, family);
     const batchFile = family === 'windows-cmd';
     return windowsShellLineSpawn({
-      commandLine: combineShellSetup(intent.shellSetup, plannedCommandLine, family),
+      commandLine: combineShellSetup(intent.shellSetup, plannedCommandLine, intent.shellProfile),
       cwd: intent.cwd,
       env: resolvedEnv,
       shellProfile: intent.shellProfile,

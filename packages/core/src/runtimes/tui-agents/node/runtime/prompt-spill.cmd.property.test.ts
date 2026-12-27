@@ -72,7 +72,7 @@ describe('spillPromptForCmd (property)', () => {
             const launch = simulateCmdLaunch(line(route, result.prompt), ENV, {
               wrapper: route.command.endsWith('.cmd'),
             });
-            const commands = route.shellSetup ? 2 : 1;
+            const commands = route.shellSetup ? 3 : 1;
             expect({
               route: route.name,
               exact: deliversExactly(launch, result.prompt, commands),
