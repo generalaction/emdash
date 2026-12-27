@@ -294,8 +294,13 @@ function resolveWindowsSpawn(
 
   if (intent.command.kind === 'shell-line') {
     const family = intent.shellProfile?.family ?? 'windows-cmd';
+    const { commandLine } = intent.command;
     return windowsShellLineSpawn({
-      commandLine: combineShellSetup(intent.shellSetup, intent.command.commandLine, family),
+      commandLine: combineShellSetup(
+        intent.shellSetup,
+        family === 'windows-cmd' ? joinCmdLines(commandLine) : commandLine,
+        family
+      ),
       cwd: intent.cwd,
       env: resolvedEnv,
       shellProfile: intent.shellProfile,

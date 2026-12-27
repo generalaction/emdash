@@ -142,3 +142,21 @@ describe('a cmd shell setup of several lines', () => {
     expect(run('cmd', 'set FOO=a\ncmd /c exit 3')).toEqual({ status: 3, stdout: '' });
   });
 });
+
+describe('a script of several lines in cmd', () => {
+  it('fits the one line cmd reads', () => {
+    expect(line('cmd', '', 'npm install\ncopy a b\n')).toBe('npm install& copy a b');
+    expect(line('cmd', 'set FOO=a', 'npm install\ncopy a b')).toBe(
+      'set FOO=a|| exit& npm install& copy a b'
+    );
+  });
+
+  it.runIf(runs('cmd'))('runs every line and ends like the last one', () => {
+    const script = 'echo one\r\ncd nope 2>nul\r\necho two\r\ncmd /c exit 5\r\n';
+    for (const setup of ['', 'set FOO=a']) {
+      const { status, stdout } = run('cmd', setup, script);
+      expect([status, stdout.split('\r\n')]).toEqual([5, ['one', 'two']]);
+    }
+    expect(run('cmd', 'cmd /c exit 3', script)).toEqual({ status: 3, stdout: '' });
+  });
+});
