@@ -166,22 +166,21 @@ function windowsWarnings(intent: PtySpawnIntent): LocalPtySpawnWarning[] {
 
 /**
  * `|| exit&` and not `&&`, which would belong to the last part of a setup like `a || b`. No
- * space before the operator: `set NAME=value` would keep it. Only a final caret needs one, or
- * it would escape the operator.
+ * space before the operator: `set NAME=value` would keep it.
  */
 function cmdThen(before: string, operator: '&' | '|| exit&', after: string): string {
   if (!before) return after;
-  return `${before}${before.endsWith('^') ? ' ' : ''}${operator} ${after}`;
+  return `${before}${operator} ${after}`;
 }
 
 /**
- * The lines as one line, because cmd drops everything after a line break. A final caret
- * continues its line, unless another caret escapes it. Comments are left out: they would swallow
- * the lines after them.
+ * The lines as one line, because cmd drops everything after a line break. A final caret that is
+ * not escaped itself continues its line; after the last line it would escape the operator, so it
+ * goes too. Comments are left out: they would swallow the lines after them.
  */
 function joinCmdLines(lines: string): string {
   return lines
-    .replace(/(?<!\^)((?:\^\^)*)\^\r?\n/gu, '$1')
+    .replace(/(?<!\^)((?:\^\^)*)\^(?:\r?\n|$)/gu, '$1')
     .split(/\r?\n/u)
     .filter((line) => line.trim() && !/^\s*@?(?:rem(?:\s|$)|::)/iu.test(line))
     .reduce((before, line) => cmdThen(before, '&', line), '');
