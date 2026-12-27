@@ -10,7 +10,8 @@ const deactivateParticipants = vi.hoisted(() => vi.fn());
 const hostDeactivate = vi.hoisted(() => vi.fn(async () => ({ success: true as const })));
 
 const dependencies = {
-  db: {} as never,
+  // A task without conversations or terminals: there are no sessions to end by identity.
+  db: { select: () => ({ from: () => ({ where: async () => [] }) }) } as never,
   deactivateWorkspaceParticipants: deactivateParticipants,
   workspaceIdentity: {
     resolve: vi.fn(async () => ({

@@ -1,5 +1,6 @@
 import { hostRefFromParts } from '@emdash/core/primitives/host/api';
 import {
+  conversationTmuxSessionIdentity,
   executeConversationRemoval,
   tombstoneConversationForRemoval,
   type ConversationRemovalBroker,
@@ -19,10 +20,15 @@ import { reconcileSweepTriggers } from '@core/services/reconcile-sweep/node/reco
 export async function removeConversationOrTombstone(
   db: AppDb,
   runtimes: ConversationRemovalBroker,
-  row: Pick<ConversationRow, 'id' | 'location' | 'sshConnectionId'>
+  row: Pick<ConversationRow, 'id' | 'projectId' | 'taskId' | 'location' | 'sshConnectionId'>
 ): Promise<'removed' | 'tombstoned'> {
   const host = hostRefFromParts(row.location, row.sshConnectionId);
-  const outcome = await executeConversationRemoval(runtimes, host, row.id);
+  const outcome = await executeConversationRemoval(
+    runtimes,
+    host,
+    row.id,
+    conversationTmuxSessionIdentity(row)
+  );
   if (typeof outcome !== 'string') {
     throw new Error(
       `Failed to delete conversation ${row.id} on its host: ${outcome.failed.message}`

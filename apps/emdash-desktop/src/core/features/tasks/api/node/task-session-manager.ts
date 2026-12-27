@@ -1,4 +1,6 @@
+import { sshConnectionIdOf } from '@emdash/core/primitives/host/api';
 import type { HostFileRef } from '@emdash/core/primitives/path/api';
+import { terminalSessionIdentity } from '@emdash/core/runtimes/terminals/api';
 import {
   runtimeResolveErrorAsError,
   type RuntimeBroker,
@@ -18,12 +20,14 @@ import {
   waitWithSignal,
   type Clock,
 } from '@emdash/shared/scheduling';
+import { WireError } from '@emdash/wire/rpc';
 import type {
   ProvisionResult,
   TaskProvider,
 } from '@core/features/projects/api/node/project-provider';
-import { getTaskSessionLeafIds } from '@core/features/tasks/node/session-targets';
+import { getTaskSessionLeaves } from '@core/features/tasks/node/session-targets';
 import type { WorkspaceIdentity } from '@core/features/workspaces/api/node/workspace-identity-service';
+import { hostFileRefFromNativePath } from '@core/primitives/desktop-runtime/api';
 import { HookCore, type Hookable } from '@core/primitives/hooks/api/hookable';
 import { makePtySessionId } from '@core/primitives/pty/api';
 import type { AppDb } from '@core/services/app-db/node/db';
@@ -92,34 +96,77 @@ export async function executeTeardown(task: TaskProvider, mode: TaskTeardownMode
   }
 }
 
-async function cleanupDetachedSessions(
+/**
+ * Ends the sessions of one task on the host its workspace is on, and nothing else: every session
+ * is named by a conversation or terminal of the task.
+ *
+ * The runtimes end what they have started in this run. After a restart a task's tmux sessions
+ * are still running while the runtime knows none of them, so they are also ended by the identity
+ * stored on them: `<project>:<task>:<leaf>` for a TUI agent and an older terminal, and the
+ * workspace-qualified `terminalSessionIdentity` for a terminal.
+ *
+ * `stopAgents` also stops the task's TUI agents, for a task that has no provider to do it.
+ */
+async function endTaskSessions(
   runtimes: RuntimeBroker,
   db: AppDb,
-  projectId: string,
   taskId: string,
-  runtimeWorkspace?: HostFileRef
+  workspace: HostFileRef,
+  options: { stopAgents: boolean }
 ): Promise<void> {
-  const host = runtimeWorkspace?.host;
-  if (!host) return;
-  const runtime = await runtimes.client(host);
+  const leaves = await getTaskSessionLeaves(db, taskId);
+  if (leaves.conversations.length === 0 && leaves.terminals.length === 0) return;
+  const runtime = await runtimes.client(workspace.host);
   if (!runtime.success) {
-    log.warn('cleanupDetachedSessions: could not resolve runtime', {
-      projectId,
+    log.warn('TaskManager: could not resolve the runtime to end the sessions of a task', {
       taskId,
       error: runtimeResolveErrorAsError(runtime.error).message,
     });
     return;
   }
-  const { conversationIds, terminalIds } = await getTaskSessionLeafIds(db, projectId, taskId);
-  const sessionIdentities = [...conversationIds, ...terminalIds].map((leafId) =>
-    makePtySessionId(projectId, taskId, leafId)
-  );
-  if (sessionIdentities.length > 0) {
-    await runtime.data.terminals.killTmuxSessions({
-      sessionIdentities,
-      workspaceLabel: runtimeWorkspace.path.segments.at(-1) ?? 'workspace',
-    });
+  const { terminals, tuiAgents } = runtime.data;
+  // A runtime that does not answer is not asked again: each further call would fail too, or
+  // wait out its own deadline.
+  const answered = async (kind: string, id: string, end: () => Promise<unknown>) => {
+    try {
+      await end();
+      return true;
+    } catch (error) {
+      log.warn(`TaskManager: could not end ${kind}`, { taskId, id, error: String(error) });
+      return !isUnanswered(error);
+    }
+  };
+
+  if (options.stopAgents) {
+    for (const { id } of leaves.conversations.filter((conversation) => conversation.tui)) {
+      const stop = () => tuiAgents.stop({ conversationId: id });
+      // The terminals runtime is still asked: on this computer it is a worker of its own.
+      if (!(await answered('TUI agent', id, stop))) break;
+    }
   }
+
+  const sessionIdentities = leaves.conversations.map((conversation) =>
+    makePtySessionId(conversation.projectId, taskId, conversation.id)
+  );
+  for (const terminal of leaves.terminals) {
+    const key = { workspace, id: makePtySessionId(terminal.projectId, taskId, terminal.id) };
+    sessionIdentities.push(key.id, terminalSessionIdentity(key));
+    // A terminal the runtime has started, or is starting, ends through it: a kill waits for a
+    // starting tmux client, whose session would otherwise appear after the kill below.
+    if (!(await answered('terminal', terminal.id, () => terminals.kill({ key })))) return;
+  }
+  await terminals.killTmuxSessions({
+    sessionIdentities,
+    workspaceLabel: workspace.path.segments.at(-1) ?? 'workspace',
+  });
+}
+
+function isUnanswered(error: unknown): boolean {
+  return error instanceof WireError && (error.code === 'DISCONNECTED' || error.code === 'TIMEOUT');
+}
+
+function workspaceRef(identity: WorkspaceIdentity): HostFileRef {
+  return hostFileRefFromNativePath(identity.path, sshConnectionIdOf(identity.host));
 }
 
 export class TaskSessionManager {
@@ -198,7 +245,7 @@ export class TaskSessionManager {
     const stop = async (): Promise<Result<void, TeardownTaskError>> => {
       try {
         if (!this._lifecycle.has(taskId) && targetWorkspaceId && mode !== 'detach') {
-          await this.deactivateWorkspaceIfUnused(taskId, targetWorkspaceId);
+          await this.stopUnmountedTask(taskId, targetWorkspaceId);
           return ok();
         }
         return await this._lifecycle.stop(taskId, mode);
@@ -245,12 +292,22 @@ export class TaskSessionManager {
     { taskProvider, persistData, projectId, runtimeWorkspace }: RuntimeStoredTask,
     mode: TaskTeardownMode
   ): Promise<Result<void, TeardownTaskError>> {
+    let sessionsEnded = false;
     try {
       await executeTeardown(taskProvider, mode);
       this.removeTaskFromProjectIndex(projectId, taskId);
-      if (!this.hasOtherTaskForWorkspace(taskId, persistData.workspaceId)) {
-        const identity = await this.dependencies.workspaceIdentity.resolve(persistData.workspaceId);
-        if (identity) {
+      const shared = this.hasOtherTaskForWorkspace(taskId, persistData.workspaceId);
+      // Detach keeps the sessions, and a shared workspace stays active for the other task.
+      if (mode === 'detach' && shared) return ok();
+      const identity = await this.dependencies.workspaceIdentity.resolve(persistData.workspaceId);
+      if (identity) {
+        // The host only ends the sessions it tracks, and only when no other task uses the
+        // workspace; the task's own sessions end either way.
+        if (mode !== 'detach') {
+          await this.endSessions(taskId, workspaceRef(identity));
+          sessionsEnded = true;
+        }
+        if (!shared) {
           await this.dependencies.deactivateWorkspaceParticipants(identity);
           // Terminate/archive deactivate on the host (kill sessions + teardown
           // script); detach leaves the workspace active for a later remount.
@@ -260,18 +317,10 @@ export class TaskSessionManager {
       return ok();
     } catch (e) {
       log.error('TaskManager: failed to teardown task', { taskId, error: String(e) });
-      await cleanupDetachedSessions(
-        this.dependencies.runtimes,
-        this.dependencies.db,
-        projectId,
-        taskId,
-        runtimeWorkspace
-      ).catch((cleanupError) => {
-        log.warn('TaskManager: fallback cleanup failed', {
-          taskId,
-          error: String(cleanupError),
-        });
-      });
+      // A detach that failed still keeps the sessions it was asked to keep.
+      if (mode !== 'detach' && !sessionsEnded && runtimeWorkspace) {
+        await this.endSessions(taskId, runtimeWorkspace);
+      }
       return {
         success: false as const,
         error:
@@ -307,12 +356,33 @@ export class TaskSessionManager {
     }
   }
 
-  private async deactivateWorkspaceIfUnused(taskId: string, workspaceId: string): Promise<void> {
-    if (this.hasOtherTaskForWorkspace(taskId, workspaceId)) return;
+  /**
+   * Archive or terminate of a task that is not mounted in this run, which is every task after a
+   * restart until it is opened: its sessions can still be running in tmux, and no provider
+   * exists to end them.
+   */
+  private async stopUnmountedTask(taskId: string, workspaceId: string): Promise<void> {
     const identity = await this.dependencies.workspaceIdentity.resolve(workspaceId);
     if (!identity) return;
+    await this.endSessions(taskId, workspaceRef(identity), { stopAgents: true });
+    if (this.hasOtherTaskForWorkspace(taskId, workspaceId)) return;
     await this.dependencies.deactivateWorkspaceParticipants(identity);
     await this.deactivateOnHost(identity);
+  }
+
+  /** Best effort: an unreachable host or a session that does not end never fails a teardown. */
+  private async endSessions(
+    taskId: string,
+    workspace: HostFileRef,
+    options: { stopAgents: boolean } = { stopAgents: false }
+  ): Promise<void> {
+    const { runtimes, db } = this.dependencies;
+    await endTaskSessions(runtimes, db, taskId, workspace, options).catch((error: unknown) => {
+      log.warn('TaskManager: could not end every session of the task', {
+        taskId,
+        error: String(error),
+      });
+    });
   }
 
   private hasOtherTaskForWorkspace(taskId: string, workspaceId: string): boolean {

@@ -4,6 +4,7 @@ import { openFixture } from '@tooling/utils/db';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { createConversationRegistry } from '@core/features/conversations/api/node/registry';
 import {
+  conversationTmuxSessionIdentity,
   executeConversationRemoval,
   tombstoneConversationForRemoval,
   type ConversationRemovalBroker,
@@ -85,10 +86,13 @@ describe('executeConversationRemoval', () => {
     (input: { conversationId: string }) => Promise<Result<void, { type: string; message?: string }>>
   >;
 
+  type TmuxKillMock = Mock<(input: { sessionIdentities: string[] }) => Promise<unknown>>;
+
   function fakeBroker(overrides: {
     reachable?: boolean;
     terminateAcp?: SessionKillMock;
     deleteTui?: SessionKillMock;
+    killTmux?: TmuxKillMock;
     deleteRecord?: IndexDeleteMock;
   }) {
     const calls: string[] = [];
@@ -104,6 +108,12 @@ describe('executeConversationRemoval', () => {
         calls.push('tuiAgents.delete');
         return ok(undefined);
       });
+    const killTmux: TmuxKillMock =
+      overrides.killTmux ??
+      vi.fn(async () => {
+        calls.push('terminals.killTmuxSessions');
+        return ok(undefined);
+      });
     const deleteRecord: IndexDeleteMock =
       overrides.deleteRecord ??
       vi.fn(async () => {
@@ -116,11 +126,12 @@ describe('executeConversationRemoval', () => {
           ? ok({
               acp: { terminate: terminateAcp },
               tuiAgents: { delete: deleteTui },
+              terminals: { killTmuxSessions: killTmux },
               conversations: { delete: deleteRecord },
             })
           : err({ type: 'ssh-connection-failed', message: 'down' }),
     };
-    return { broker, calls, terminateAcp, deleteTui, deleteRecord };
+    return { broker, calls, terminateAcp, deleteTui, killTmux, deleteRecord };
   }
 
   it('kills both session surfaces before deleting the index record', async () => {
@@ -137,6 +148,44 @@ describe('executeConversationRemoval', () => {
     expect(host.deleteRecord).toHaveBeenCalledWith({ conversationId: 'conv-1' });
   });
 
+  it('ends the tmux session of an agent the runtime does not know, by its identity', async () => {
+    // After a restart the TUI runtime only knows the agents it resumed; `tuiAgents.delete`
+    // ends nothing of any other, whose tmux session is still running.
+    const host = fakeBroker({});
+    const identity = conversationTmuxSessionIdentity({
+      id: 'conv-1',
+      projectId: 'project-1',
+      taskId: 'task-1',
+    });
+
+    const outcome = await executeConversationRemoval(
+      host.broker,
+      LOCAL_HOST_REF,
+      'conv-1',
+      identity
+    );
+
+    expect(outcome).toBe('ok');
+    expect(host.calls).toEqual([
+      'acp.terminate',
+      'tuiAgents.delete',
+      'terminals.killTmuxSessions',
+      'conversations.delete',
+    ]);
+    expect(host.killTmux).toHaveBeenCalledExactlyOnceWith({
+      sessionIdentities: ['project-1:task-1:conv-1'],
+    });
+  });
+
+  it('has no tmux identity for a conversation that belongs to no task', () => {
+    expect(
+      conversationTmuxSessionIdentity({ id: 'conv-1', projectId: 'project-1', taskId: null })
+    ).toBeUndefined();
+    expect(
+      conversationTmuxSessionIdentity({ id: 'conv-1', projectId: null, taskId: 'task-1' })
+    ).toBeUndefined();
+  });
+
   it('deletes the record even when session kills fail', async () => {
     const host = fakeBroker({
       terminateAcp: vi.fn(async () => {
@@ -145,9 +194,17 @@ describe('executeConversationRemoval', () => {
       deleteTui: vi.fn(async () => {
         throw new Error('tui runtime crashed');
       }),
+      killTmux: vi.fn(async () => {
+        throw new Error('terminals runtime crashed');
+      }),
     });
 
-    const outcome = await executeConversationRemoval(host.broker, LOCAL_HOST_REF, 'conv-1');
+    const outcome = await executeConversationRemoval(
+      host.broker,
+      LOCAL_HOST_REF,
+      'conv-1',
+      'project-1:task-1:conv-1'
+    );
 
     expect(outcome).toBe('ok');
     expect(host.deleteRecord).toHaveBeenCalledWith({ conversationId: 'conv-1' });

@@ -281,6 +281,7 @@ describe('desktop conversation mirror', () => {
               ? ok({
                   acp: { terminate: async () => {} },
                   tuiAgents: { delete: async () => {} },
+                  terminals: { killTmuxSessions: async () => {} },
                   conversations: { delete: removeHostRecord },
                 })
               : err({ type: 'host-unreachable', message: 'disconnected' }),

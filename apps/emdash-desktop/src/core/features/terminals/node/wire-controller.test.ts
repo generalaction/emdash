@@ -1,4 +1,5 @@
-import { hostRef, LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
+import { hostRef, LOCAL_HOST_REF, sshConnectionIdOf } from '@emdash/core/primitives/host/api';
+import { terminalSessionIdentity } from '@emdash/core/runtimes/terminals/api';
 import { err, ok } from '@emdash/shared';
 import type { WireFile, LiveSource } from '@emdash/wire/rpc';
 import { encodeTopic } from '@emdash/wire/rpc';
@@ -300,6 +301,77 @@ describe('createTerminalsWireController', () => {
     ).rejects.toThrow('Connection lost');
     expect(start).toHaveBeenCalledOnce();
     expect(rows).toEqual([]);
+  });
+
+  describe('delete', () => {
+    const terminal = { projectId: identity.projectId, taskId: 'task-1', terminalId: 'terminal-1' };
+    const sessionId = 'project-1:task-1:terminal-1';
+
+    function deleting(
+      host: typeof identity.host | ReturnType<typeof hostRef>,
+      kill: () => Promise<unknown>
+    ) {
+      const deleted = vi.fn(async () => undefined);
+      const db = {
+        select: () => selecting({ workspaceId: identity.workspaceId }),
+        delete: () => ({ where: deleted }),
+      };
+      const killTmuxSessions = vi.fn(async () => ok(undefined));
+      const client = vi.fn(async () => ok({ terminals: { kill, killTmuxSessions } }));
+      const controller = createTerminalsWireController({
+        ...controllerDeps,
+        db: db as never,
+        runtimes: { client } as unknown as TerminalsRuntimeBroker,
+        workspaceIdentity: { resolve: vi.fn(async () => ({ ...identity, host })) },
+      });
+      const key = {
+        workspace: hostFileRefFromNativePath(identity.path, sshConnectionIdOf(host)),
+        id: sessionId,
+      };
+      return { controller, client, deleted, killTmuxSessions, key };
+    }
+
+    it.each([LOCAL_HOST_REF, hostRef('remote', 'remote-1')])(
+      'ends the tmux session of a terminal the runtime has not started on a $type host',
+      async (host) => {
+        // After a restart the runtime knows no terminal until its tab is opened, while the
+        // terminal's tmux session is still running.
+        const kill = vi.fn(async () => err({ type: 'not-found', message: 'not running' }));
+        const { controller, client, deleted, killTmuxSessions, key } = deleting(host, kill);
+
+        await expect(controller.call('delete', terminal)).resolves.toEqual(ok(undefined));
+
+        expect(deleted).toHaveBeenCalledOnce();
+        expect(client).toHaveBeenCalledWith(host);
+        expect(kill).toHaveBeenCalledExactlyOnceWith({ key });
+        expect(killTmuxSessions).toHaveBeenCalledExactlyOnceWith({
+          sessionIdentities: [terminalSessionIdentity(key), sessionId],
+          workspaceLabel: 'worktree',
+        });
+      }
+    );
+
+    it('ends a terminal the runtime has started through the runtime alone', async () => {
+      const kill = vi.fn(async () => ok(undefined));
+      const { controller, killTmuxSessions, key } = deleting(LOCAL_HOST_REF, kill);
+
+      await expect(controller.call('delete', terminal)).resolves.toEqual(ok(undefined));
+
+      expect(kill).toHaveBeenCalledExactlyOnceWith({ key });
+      expect(killTmuxSessions).not.toHaveBeenCalled();
+    });
+
+    it('deletes the terminal when its host cannot be reached', async () => {
+      const kill = vi.fn(async () => {
+        throw new Error('Connection lost');
+      });
+      const { controller, deleted, killTmuxSessions } = deleting(LOCAL_HOST_REF, kill);
+
+      await expect(controller.call('delete', terminal)).resolves.toEqual(ok(undefined));
+
+      expect(deleted).toHaveBeenCalledOnce();
+      expect(killTmuxSessions).not.toHaveBeenCalled();
+    });
   });
 
   it('resolves the output source for the workspace host', async () => {
