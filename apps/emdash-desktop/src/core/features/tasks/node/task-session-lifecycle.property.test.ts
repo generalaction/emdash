@@ -64,7 +64,9 @@ class Real {
       },
     };
     this.manager = new TaskSessionManager({
-      db: {} as never,
+      // No task but the mounted ones: tasks that were not opened are covered by
+      // task-session-shared-workspace.property.db.test.ts.
+      db: { select: () => ({ from: () => ({ where: async () => [] }) }) } as never,
       deactivateWorkspaceParticipants: async () => undefined,
       workspaceIdentity: {
         resolve: async (workspaceId: string) => ({
