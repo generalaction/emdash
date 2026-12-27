@@ -85,12 +85,12 @@ export function buildTmuxShellLine(
     'while IFS= read -r EMDASH_TMUX_ENV_LINE; do eval "$EMDASH_TMUX_ENV_LINE"; done <&3 2>/dev/null; ' +
     'exec 3<&-; [ "${EMDASH_TMUX_ENV_END-}" = 1 ] || exit 1; ' +
     'unset EMDASH_TMUX_ENV_NL EMDASH_TMUX_ENV_LINE EMDASH_TMUX_ENV_END; ' +
-    `[ -z "$2" ] || cd -- "$2" || exit 1; ` +
+    `[ -z "$1" ] || cd -- "$1" || exit 1; ` +
     `exec ${formatCommandLine(command, 'posix')}`;
   const paneCommand = [
     'exec 3<"$1" && exec /usr/bin/env -i',
     ...terminalEnv,
-    `/bin/sh -c ${quoteArg(restoreEnv, 'posix')}`,
+    `/bin/sh -c ${quoteArg(restoreEnv, 'posix')} sh "$2"`,
   ].join(' ');
   const readTransfer =
     `EMDASH_TMUX_ENV=${chunkKeys.map((key) => `\${${key}}`).join('')}; ` +
