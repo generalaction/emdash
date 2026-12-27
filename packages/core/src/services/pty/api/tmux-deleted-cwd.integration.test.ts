@@ -76,18 +76,21 @@ describe.skipIf(!hasTmux)('tmux worktree cwd lifetime', () => {
       const requested = join(fixture.root, 'requested worktree');
       await mkdir(deleted);
       await mkdir(requested);
-      await fixture.tmux([
-        '-f',
-        '/dev/null',
-        'new-session',
-        '-d',
-        '-s',
-        'old',
-        '-c',
-        deleted,
-        'sleep',
-        '60',
-      ]);
+      await fixture.tmux(
+        [
+          '-f',
+          '/dev/null',
+          'new-session',
+          '-d',
+          '-s',
+          'old',
+          '-c',
+          deleted,
+          'sleep',
+          '60',
+        ],
+        deleted
+      );
       await rm(deleted, { recursive: true, force: true });
 
       const output = join(requested, 'recovered-output.txt');
@@ -134,7 +137,7 @@ async function createFixture() {
     TMUX_TMPDIR: socketDir,
     LANG: 'C.UTF-8',
   };
-  const tmux = (args: string[]) => exec('tmux', args, { env, timeout: 5_000 });
+    const tmux = (args: string[], cwd?: string) => exec('tmux', args, { cwd, env, timeout: 5_000 });
   return {
     root,
     tmux,
