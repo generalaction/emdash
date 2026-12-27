@@ -17,7 +17,7 @@ describe.skipIf(!hasTmux)('tmux worktree cwd lifetime', () => {
       await mkdir(first);
       await mkdir(second);
 
-      await fixture.launch('first', first, 'sleep', ['60']);
+      await fixture.launch('first', first, first, 'sleep', ['60']);
       const serverCwd = await fixture.serverCwd();
       if (process.platform === 'linux') expect(serverCwd).toBe('/');
       expect(serverCwd).not.toBe(first);
@@ -28,7 +28,7 @@ describe.skipIf(!hasTmux)('tmux worktree cwd lifetime', () => {
 
       const output = join(second, 'emdash-output.txt');
       const stderr = join(second, 'emdash-stderr.txt');
-      await fixture.launch('second', second, '/bin/sh', [
+      await fixture.launch('second', second, second, '/bin/sh', [
         '-c',
         `pwd > ${quoteForShell(output)} 2> ${quoteForShell(stderr)}; sleep 60`,
       ]);
@@ -38,6 +38,8 @@ describe.skipIf(!hasTmux)('tmux worktree cwd lifetime', () => {
 
       const splitOutput = join(second, 'split-output.txt');
       const windowOutput = join(second, 'window-output.txt');
+      const defaultSplitOutput = join(second, 'default-split-output.txt');
+      const defaultWindowOutput = join(second, 'default-window-output.txt');
       await fixture.tmux([
         'split-window',
         '-d',
@@ -60,10 +62,32 @@ describe.skipIf(!hasTmux)('tmux worktree cwd lifetime', () => {
         '-c',
         `pwd > ${quoteForShell(windowOutput)} 2>&1; sleep 60`,
       ]);
+      await fixture.tmux([
+        'split-window',
+        '-d',
+        '-t',
+        '=keeper:0',
+        '/bin/sh',
+        '-c',
+        `pwd > ${quoteForShell(defaultSplitOutput)} 2>&1; sleep 60`,
+      ]);
+      await fixture.tmux([
+        'new-window',
+        '-d',
+        '-t',
+        '=keeper:',
+        '/bin/sh',
+        '-c',
+        `pwd > ${quoteForShell(defaultWindowOutput)} 2>&1; sleep 60`,
+      ]);
       await waitForFile(splitOutput);
       await waitForFile(windowOutput);
+      await waitForFile(defaultSplitOutput);
+      await waitForFile(defaultWindowOutput);
       expect((await readFile(splitOutput, 'utf8')).trim()).toBe(second);
       expect((await readFile(windowOutput, 'utf8')).trim()).toBe(second);
+      expect((await readFile(defaultSplitOutput, 'utf8')).trim()).toBe(second);
+      expect((await readFile(defaultWindowOutput, 'utf8')).trim()).toBe(second);
     } finally {
       await fixture.dispose();
     }
@@ -84,13 +108,42 @@ describe.skipIf(!hasTmux)('tmux worktree cwd lifetime', () => {
 
       const output = join(requested, 'recovered-output.txt');
       const stderr = join(requested, 'recovered-stderr.txt');
-      await fixture.launch('recovered', requested, '/bin/sh', [
+      await fixture.launch('recovered', requested, requested, '/bin/sh', [
         '-c',
         `pwd > ${quoteForShell(output)} 2> ${quoteForShell(stderr)}; sleep 60`,
       ]);
       await waitForFile(output);
       expect((await readFile(output, 'utf8')).trim()).toBe(requested);
       expect(await readFile(stderr, 'utf8')).toBe('');
+    } finally {
+      await fixture.dispose();
+    }
+  }, 20_000);
+
+  it('preserves omitted and relative cwd values while keeping the server at a stable cwd', async () => {
+    const fixture = await createFixture();
+    try {
+      const caller = join(fixture.root, 'caller directory');
+      const relative = join(caller, 'relative directory');
+      await mkdir(relative, { recursive: true });
+
+      const omittedOutput = join(caller, 'omitted-output.txt');
+      await fixture.launch('omitted', undefined, caller, '/bin/sh', [
+        '-c',
+        `pwd > ${quoteForShell(omittedOutput)}; env | grep '^EMDASH_TMUX_' > ${quoteForShell(`${caller}/omitted-env.txt`)} || true; sleep 60`,
+      ]);
+      await waitForFile(omittedOutput);
+      expect((await readFile(omittedOutput, 'utf8')).trim()).toBe(caller);
+      expect(await fixture.serverCwd()).toBe('/');
+      expect(await readFile(join(caller, 'omitted-env.txt'), 'utf8')).toBe('');
+
+      const relativeOutput = join(relative, 'relative-output.txt');
+      await fixture.launch('relative', 'relative directory', caller, '/bin/sh', [
+        '-c',
+        `pwd > ${quoteForShell(relativeOutput)}; sleep 60`,
+      ]);
+      await waitForFile(relativeOutput);
+      expect((await readFile(relativeOutput, 'utf8')).trim()).toBe(relative);
     } finally {
       await fixture.dispose();
     }
@@ -130,10 +183,16 @@ async function createFixture() {
   return {
     root,
     tmux,
-    async launch(name: string, cwd: string, command: string, args: string[]) {
+    async launch(
+      name: string,
+      cwd: string | undefined,
+      processCwd: string,
+      command: string,
+      args: string[]
+    ) {
       const launch = buildTmuxShellLine(name, { command, args }, env, undefined, cwd);
       await exec('/bin/sh', ['-c', launch.shellLine], {
-        cwd,
+        cwd: processCwd,
         env: launch.env,
         timeout: 5_000,
       }).catch((error: unknown) => {
