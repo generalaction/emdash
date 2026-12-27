@@ -53,11 +53,13 @@ export function buildTmuxShellLine(
   sessionName: string,
   command: Pick<Command, 'command' | 'args'>,
   env: Record<string, string>,
-  identity?: string
+  identity?: string,
+  cwd?: string
 ): TmuxLaunch {
   const exactTarget = quoteArg(`=${sessionName}`, 'posix');
   const exactOptionTarget = quoteArg(`=${sessionName}:`, 'posix');
   const quotedName = quoteArg(sessionName, 'posix');
+  const quotedCwd = cwd === undefined ? null : quoteArg(cwd, 'posix');
   const taskEnv = Object.entries(env).filter(([key]) => !key.startsWith(TMUX_TRANSFER_PREFIX));
   const transfer = chunkTmuxTransfer(
     taskEnv
@@ -94,7 +96,7 @@ export function buildTmuxShellLine(
     'case ${TMPDIR-} in /*) EMDASH_TMUX_ENV_DIR=$TMPDIR ;; *) EMDASH_TMUX_ENV_DIR=/tmp ;; esac; ' +
     'EMDASH_TMUX_ENV_DIR=$(mktemp -d "$EMDASH_TMUX_ENV_DIR/emdash-tmux.XXXXXXXX") && ' +
     'mkfifo -m 600 "$EMDASH_TMUX_ENV_DIR/env" && ' +
-    `tmux -u new-session -d -s ${quotedName} /bin/sh -c ${quoteArg(paneCommand, 'posix')} sh "$EMDASH_TMUX_ENV_DIR/env" && ` +
+    `tmux -u new-session -d -s ${quotedName}${quotedCwd === null ? '' : ` -c ${quotedCwd}`} /bin/sh -c ${quoteArg(paneCommand, 'posix')} sh "$EMDASH_TMUX_ENV_DIR/env" && ` +
     `printf '%s' "$EMDASH_TMUX_ENV" >"$EMDASH_TMUX_ENV_DIR/env"`;
   const setIdentity = identity
     ? `tmux set-option -t ${exactOptionTarget} ${TMUX_IDENTITY_OPTION} ${quoteArg(encodeTmuxIdentity(identity), 'posix')} 2>/dev/null || true`
@@ -108,7 +110,7 @@ export function buildTmuxShellLine(
     .join(' && ');
   const attach = `tmux -u attach-session -t ${exactTarget}`;
   return {
-    shellLine: `/bin/sh -c ${quoteArg(`${readTransfer}; ${ensureSession} && ${configure} && ${attach}`, 'posix')}`,
+    shellLine: `/bin/sh -c ${quoteArg(`cd / && ${readTransfer}; ${ensureSession} && ${configure} && ${attach}`, 'posix')}`,
     env: Object.fromEntries([...taskEnv, ...transfer]),
   };
 }
