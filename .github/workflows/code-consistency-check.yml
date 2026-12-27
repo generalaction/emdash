@@ -84,6 +84,16 @@ jobs:
       - name: Run affected ${{ matrix.name }}
         run: pnpm nx affected -t ${{ matrix.target }}
 
+  mermaid:
+    name: mermaid
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Parses every Mermaid block with Mermaid's own parser, so a diagram that
+      # will not render fails the check. Adds nothing to package.json or the lockfile.
+      - name: Check Mermaid diagrams parse
+        uses: jasonworden/mermaid-lint-action@7a0f981f42a8575e90ed64c8175056f4ac0ca090 # v1.6.0
+
   packaged-language-servers:
     runs-on: ubuntu-22.04
     steps:
