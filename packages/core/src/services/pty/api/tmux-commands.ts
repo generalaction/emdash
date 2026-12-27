@@ -8,6 +8,13 @@ import { decodeTmuxIdentity, encodeTmuxIdentity, TMUX_IDENTITY_OPTION } from './
 
 const TMUX_HISTORY_LIMIT = 100_000;
 const TMUX_LIST_FORMAT = `#{session_name}\t#{session_activity}\t#{${TMUX_IDENTITY_OPTION}}`;
+/**
+ * Makes tmux print UTF-8 whatever the locale. Without it, a tmux client whose locale is not
+ * UTF-8 (`LANG=C` or no locale at all, as on many SSH hosts and containers) replaces every
+ * tab and every non-ASCII character it prints with `_`. tmux rewrites only what it prints,
+ * never its arguments, so a command needs the flag only when its output is read.
+ */
+const TMUX_UTF8_FLAG = '-u';
 const TMUX_ENV_KEYS = new Set([
   'TERM',
   'COLORTERM',
@@ -133,14 +140,18 @@ export class TmuxCommandTimeoutError extends Error {
   }
 }
 
-async function execTmuxBounded(ctx: IExecutionContext, args: string[]) {
+async function execTmuxBounded(
+  ctx: IExecutionContext,
+  args: string[],
+  globalFlags: readonly string[] = []
+) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timedOut = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new TmuxCommandTimeoutError(args)), TMUX_COMMAND_TIMEOUT_MS);
   });
   try {
     return await Promise.race([
-      ctx.exec('tmux', args, { timeout: TMUX_COMMAND_TIMEOUT_MS }),
+      ctx.exec('tmux', [...globalFlags, ...args], { timeout: TMUX_COMMAND_TIMEOUT_MS }),
       timedOut,
     ]);
   } finally {
@@ -152,7 +163,12 @@ export async function listTmuxSessions(
   ctx: IExecutionContext
 ): Promise<TmuxSessionInventoryEntry[]> {
   try {
-    const result = await execTmuxBounded(ctx, ['list-sessions', '-F', TMUX_LIST_FORMAT]);
+    // The tab-separated format and Unicode session names must reach the parser unchanged.
+    const result = await execTmuxBounded(
+      ctx,
+      ['list-sessions', '-F', TMUX_LIST_FORMAT],
+      [TMUX_UTF8_FLAG]
+    );
     return parseTmuxSessionInventory(result.stdout);
   } catch (error) {
     if (isExpectedTmuxListFailure(error)) return [];

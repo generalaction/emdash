@@ -1065,7 +1065,7 @@ describe('TerminalsRuntime', () => {
     expect(invocation.argv[1]).toContain('@emdash_identity');
     expect(exec.exec).toHaveBeenCalledWith(
       'tmux',
-      ['list-sessions', '-F', '#{session_name}\t#{session_activity}\t#{@emdash_identity}'],
+      ['-u', 'list-sessions', '-F', '#{session_name}\t#{session_activity}\t#{@emdash_identity}'],
       { timeout: TMUX_COMMAND_TIMEOUT_MS }
     );
     await scope.dispose();
@@ -1214,7 +1214,7 @@ function fakeTmuxServer() {
   let lists = 0;
   const exec = fakeExec();
   exec.exec.mockImplementation(async (_command: string, args: string[]) => {
-    if (args[0] === 'list-sessions') {
+    if (args.includes('list-sessions')) {
       lists += 1;
       return { stdout: [...sessions].map((name) => `${name}\t42\t\n`).join(''), stderr: '' };
     }

@@ -312,7 +312,7 @@ describe('listTmuxSessionActivity', () => {
 
     expect(exec).toHaveBeenCalledWith(
       'tmux',
-      ['list-sessions', '-F', '#{session_name}\t#{session_activity}\t#{@emdash_identity}'],
+      ['-u', 'list-sessions', '-F', '#{session_name}\t#{session_activity}\t#{@emdash_identity}'],
       { timeout: TMUX_COMMAND_TIMEOUT_MS }
     );
     expect(activity).toEqual(new Map([['name', 42_000]]));

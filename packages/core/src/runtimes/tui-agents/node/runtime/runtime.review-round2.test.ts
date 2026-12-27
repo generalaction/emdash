@@ -116,7 +116,7 @@ describe('PR #3496 round-2 review checks', () => {
       env: async () => ({ PATH: '/bin', SHELL: '/bin/bash' }),
       exec: {
         exec: async (_cmd, args) => {
-          if (args?.[0] === 'list-sessions') {
+          if (args?.includes('list-sessions')) {
             listCalls += 1;
             if (listCalls === 2) {
               // stopSession's fire-and-forget killTmuxForConfig
