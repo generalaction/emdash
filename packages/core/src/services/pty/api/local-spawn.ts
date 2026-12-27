@@ -164,6 +164,14 @@ function windowsWarnings(intent: PtySpawnIntent): LocalPtySpawnWarning[] {
   return warnings;
 }
 
+/**
+ * No space before the operator: `set NAME=value` would keep it. Only a final caret needs one,
+ * or it would escape the operator.
+ */
+function cmdThen(before: string, after: string): string {
+  return `${before}${before.endsWith('^') ? ' ' : ''}&& ${after}`;
+}
+
 function combineShellSetup(
   setup: string | undefined,
   commandLine: string,
@@ -171,6 +179,7 @@ function combineShellSetup(
 ): string {
   if (!setup) return commandLine;
   if (family === 'powershell') return `${setup}\nif ($?) {\n${commandLine}\n}`;
+  if (family === 'windows-cmd') return cmdThen(setup, commandLine);
   return `${setup} && ${commandLine}`;
 }
 

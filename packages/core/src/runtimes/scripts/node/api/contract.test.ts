@@ -580,7 +580,7 @@ describe('scripts runtime contract', () => {
         invocation: {
           kind: 'windows-command-line',
           executable: 'C:\\Windows\\System32\\cmd.exe',
-          rawArguments: '/d /s /c set READY=1 && pnpm install',
+          rawArguments: '/d /s /c set READY=1&& pnpm install',
         },
       });
     } finally {

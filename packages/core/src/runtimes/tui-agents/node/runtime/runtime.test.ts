@@ -861,7 +861,7 @@ describe('TuiAgentsRuntime', () => {
       invocation: {
         kind: 'windows-command-line',
         executable: 'C:\\Windows\\System32\\cmd.exe',
-        rawArguments: expect.stringContaining('/e:ON /v:OFF /d /c set READY=1 &&'),
+        rawArguments: expect.stringContaining('/e:ON /v:OFF /d /c set READY=1&&'),
       },
     });
     const windowsInvocation = spawner.specs[0]!.invocation;
