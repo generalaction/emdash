@@ -73,7 +73,13 @@ function makeReal(host: HostRef): Real {
     automationRunId: null,
   };
   const db = {
-    select: () => ({ from: () => ({ where: () => ({ limit: async () => [row] }) }) }),
+    // The session manager awaits its queries without a limit: the task has no conversation or
+    // terminal, and no other task shares its workspace.
+    select: () => ({
+      from: () => ({
+        where: () => Object.assign(Promise.resolve([]), { limit: async () => [row] }),
+      }),
+    }),
     update: () => ({ set: () => ({ where: async () => undefined }) }),
   };
   const client = {
