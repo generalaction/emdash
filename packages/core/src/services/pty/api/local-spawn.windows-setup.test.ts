@@ -120,6 +120,7 @@ describe('a cmd shell setup of several lines', () => {
     ['comments', 'rem first\n@REM\n:: second\nset FOO=a\nrem last', 'set FOO=a'],
     ['a command that starts like a comment', 'remote.cmd', 'remote.cmd'],
     ['a continued line', 'call env.cmd ^\n  --flag', 'call env.cmd   --flag'],
+    ['a continued line after an escaped caret', 'set FOO=a^^^\nb', 'set FOO=a^^b'],
   ])('fits the one line cmd reads: %s', (_, setup, expected) => {
     expect(line('cmd', setup, 'pnpm install')).toBe(`${expected}|| exit& pnpm install`);
     expect(line('cmd', setup)).toBe(expected);
@@ -140,6 +141,11 @@ describe('a cmd shell setup of several lines', () => {
     expect(run('cmd', 'set FOO=a\r\nrem note\r\nset BAR=b\r\n')).toEqual(both);
     expect(run('cmd', 'cd nope 2>nul\nset FOO=a\nset BAR=b')).toEqual(both);
     expect(run('cmd', 'set FOO=a\ncmd /c exit 3')).toEqual({ status: 3, stdout: '' });
+  });
+
+  it.runIf(runs('cmd'))('continues a line only after an odd number of carets', () => {
+    expect(run('cmd', 'set FOO=a^^^\nb\nset BAR=1')).toEqual({ status: 0, stdout: '["a^b","1"]' });
+    expect(run('cmd', 'set BAR=1', 'echo a^^^\nb')).toEqual({ status: 0, stdout: 'a^b' });
   });
 });
 

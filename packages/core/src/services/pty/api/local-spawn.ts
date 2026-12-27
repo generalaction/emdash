@@ -176,11 +176,12 @@ function cmdThen(before: string, operator: '&' | '|| exit&', after: string): str
 
 /**
  * The lines as one line, because cmd drops everything after a line break. A final caret
- * continues its line. Comments are left out: they would swallow the lines after them.
+ * continues its line, unless another caret escapes it. Comments are left out: they would swallow
+ * the lines after them.
  */
 function joinCmdLines(lines: string): string {
   return lines
-    .replace(/(?<!\^)\^\r?\n/gu, '')
+    .replace(/(?<!\^)((?:\^\^)*)\^\r?\n/gu, '$1')
     .split(/\r?\n/u)
     .filter((line) => line.trim() && !/^\s*@?(?:rem(?:\s|$)|::)/iu.test(line))
     .reduce((before, line) => cmdThen(before, '&', line), '');
