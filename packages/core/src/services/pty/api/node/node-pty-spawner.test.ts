@@ -151,6 +151,17 @@ describe('NodePtySpawner', () => {
     expect(stderr).not.toHaveBeenCalled();
   });
 
+  it('closes the console of programs that refuse taskkill before forcing them', async () => {
+    const { spawned, proc, taskkill } = await spawnWindows(4321);
+    taskkill.mockRejectedValueOnce(new Error('could not be terminated'));
+    proc.kill.mockImplementation(() => proc.emit('exit', 0));
+
+    spawned.kill();
+
+    await vi.waitFor(() => expect(proc.kill).toHaveBeenCalledOnce());
+    expect(taskkill).toHaveBeenCalledExactlyOnceWith(['/PID', '4321', '/T']);
+  });
+
   it('guards the installed node-pty contracts for a late Windows worker and early close', () => {
     // On upgrade, recheck how a silent child's PID becomes available and update the
     // adapter's early-close listener before updating this test. No native Windows host needed.

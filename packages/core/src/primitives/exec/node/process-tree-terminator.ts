@@ -21,6 +21,11 @@ export type ProcessTreeTerminatorOptions = {
   /** Whether the PID is also the process-group ID on POSIX. */
   processGroup?: boolean;
   graceMs?: number;
+  /**
+   * On Windows, force a tree that refuses to end. Not for a PTY, which closes the console of its
+   * programs itself.
+   */
+  forceRefused?: boolean;
   logger?: Logger;
   taskkill?: TaskkillRunner;
 };
@@ -36,6 +41,7 @@ export class ProcessTreeTerminator {
   private readonly platform: NodeJS.Platform;
   private readonly processGroup: boolean;
   private readonly graceMs: number;
+  private readonly forceRefused: boolean;
   private readonly logger: Logger;
   private readonly taskkill: TaskkillRunner;
   private termination: Promise<void> | undefined;
@@ -47,6 +53,7 @@ export class ProcessTreeTerminator {
     this.platform = options.platform ?? process.platform;
     this.processGroup = options.processGroup ?? false;
     this.graceMs = options.graceMs ?? DEFAULT_GRACE_MS;
+    this.forceRefused = options.forceRefused ?? false;
     this.logger = options.logger ?? noopLogger;
     this.taskkill = options.taskkill ?? runTaskkill;
   }
@@ -79,7 +86,12 @@ export class ProcessTreeTerminator {
 
   private async terminateWindows(pid: number, signal: NodeJS.Signals): Promise<void> {
     const force = signal === 'SIGKILL';
-    await this.invokeTaskkill(pid, force);
+    const ended = await this.invokeTaskkill(pid, force);
+    // Console programs refuse a taskkill without /F. Force the tree while its root is alive:
+    // once the root is gone, taskkill cannot find the descendants.
+    if (this.forceRefused && !ended && !force && !this.target.isExited()) {
+      await this.invokeTaskkill(pid, true);
+    }
     this.killTarget(signal);
     if (force || (await this.waitForExit(pid, this.graceMs))) return;
 
@@ -91,16 +103,18 @@ export class ProcessTreeTerminator {
     await this.waitForExit(pid, this.graceMs);
   }
 
-  private async invokeTaskkill(pid: number, force: boolean): Promise<void> {
+  private async invokeTaskkill(pid: number, force: boolean): Promise<boolean> {
     const args = ['/PID', String(pid), '/T', ...(force ? ['/F'] : [])];
     try {
       await this.taskkill(args);
+      return true;
     } catch (error) {
       this.logger.debug('process-tree: taskkill failed', {
         pid,
         force,
         error: String(error),
       });
+      return false;
     }
   }
 
@@ -164,7 +178,7 @@ export function createChildProcessTreeTerminator(
         child.kill(signal);
       },
     },
-    options
+    { forceRefused: true, ...options }
   );
 }
 
