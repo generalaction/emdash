@@ -94,6 +94,16 @@ type Model = {
   live: Set<TaskId>;
 };
 
+function emptyModel(): Model {
+  return {
+    created: new Set(),
+    rows: new Map(),
+    mounted: new Set(),
+    ended: new Set(),
+    live: new Set(),
+  };
+}
+
 class Real {
   readonly host = new Host();
   manager: TaskSessionManager;
@@ -385,13 +395,7 @@ describe('task sessions on a shared workspace (property)', () => {
         fc.asyncProperty(commandsArb, async (commands) => {
           await fc.asyncModelRun(
             () => ({
-              model: {
-                created: new Set(),
-                rows: new Map(),
-                mounted: new Set(),
-                ended: new Set(),
-                live: new Set(),
-              },
+              model: emptyModel(),
               real: new Real(fixture),
             }),
             commands
