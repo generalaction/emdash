@@ -3,7 +3,8 @@
  * deletions, project closes (with tmux on or off) and app restarts over tasks that share
  * workspaces, on a host that keeps every session running across restarts and ends all sessions
  * of a workspace when it is asked to deactivate it,
- *  - archive and terminate end the sessions of their task;
+ *  - archive and terminate end the sessions of their task, the ACP one too, which is not a tmux
+ *    session and which only the host or a call naming its conversation ends;
  *  - no command ends a session of another task;
  *  - detach, and a project close with tmux enabled, end no session and deactivate nothing;
  *  - a workspace is deactivated on the host exactly when a task on it is archived or terminated
@@ -40,17 +41,28 @@ type TaskId = (typeof TASKS)[number];
 type WorkspaceId = (typeof WORKSPACES)[number];
 
 const conversationOf = (taskId: TaskId) => `c-${taskId}`;
+const acpConversationOf = (taskId: TaskId) => `a-${taskId}`;
 const sessionOf = (taskId: TaskId) => makePtySessionId(PROJECT, taskId, conversationOf(taskId));
 
 /** A host whose sessions outlive the app, as tmux sessions and a workspace server do. */
 class Host {
-  /** The tasks with a running session, and the workspace it runs in. */
+  /** The tasks with a running TUI agent in a tmux session, and the workspace it runs in. */
   readonly live = new Map<TaskId, WorkspaceId>();
+  /** The tasks with a running ACP session, and the workspace it runs in. */
+  readonly liveAcp = new Map<TaskId, WorkspaceId>();
   readonly deactivated: string[] = [];
 
   private readonly done = { success: true as const, data: undefined };
 
   readonly client = {
+    acp: {
+      terminate: async ({ conversationId }: { conversationId: string }) => {
+        for (const taskId of TASKS) {
+          if (acpConversationOf(taskId) === conversationId) this.liveAcp.delete(taskId);
+        }
+        return this.done;
+      },
+    },
     terminals: {
       kill: async () => this.done,
       killTmuxSessions: async ({ sessionIdentities }: { sessionIdentities: string[] }) => {
@@ -72,8 +84,10 @@ class Host {
       // The registry ends every session under the workspace path, whichever task started it.
       deactivateWorkspace: async ({ workspaceId }: { workspaceId: string }) => {
         this.deactivated.push(workspaceId);
-        for (const [taskId, workspace] of this.live) {
-          if (workspace === workspaceId) this.live.delete(taskId);
+        for (const sessions of [this.live, this.liveAcp]) {
+          for (const [taskId, workspace] of sessions) {
+            if (workspace === workspaceId) sessions.delete(taskId);
+          }
         }
         return this.done;
       },
@@ -90,7 +104,7 @@ type Model = {
   mounted: Set<TaskId>;
   /** Archived or terminated in this run of the app and not opened since. */
   ended: Set<TaskId>;
-  /** The tasks with a running session on the host. */
+  /** The tasks whose sessions, a TUI agent and an ACP one, are running on the host. */
   live: Set<TaskId>;
 };
 
@@ -130,6 +144,7 @@ class Real {
     } as unknown as TaskSessionManagerDependencies);
   }
 
+  /** As the task's provider does, it stops the TUI agents only. */
   provider(taskId: TaskId): TaskProvider {
     return {
       taskId,
@@ -182,6 +197,7 @@ function expectStopped(
 /** Every session the model expects is running, and no other: none was ended by another task. */
 function expectSessions(model: Model, real: Real): void {
   expect([...real.host.live.keys()].sort()).toEqual([...model.live].sort());
+  expect([...real.host.liveAcp.keys()].sort()).toEqual([...model.live].sort());
   for (const taskId of TASKS) {
     expect(real.manager.getWorkspaceId(taskId)).toBe(
       model.mounted.has(taskId) ? model.rows.get(taskId)?.workspace : undefined
@@ -210,6 +226,12 @@ class Create implements fc.AsyncCommand<Model, Real> {
            VALUES (?, 'c', '${PROJECT}', ?, 'pty')`
       )
       .run(conversationOf(this.taskId), this.taskId);
+    real.fixture.sqlite
+      .prepare(
+        `INSERT INTO conversations (id, title, project_id, task_id, type)
+           VALUES (?, 'c', '${PROJECT}', ?, 'acp')`
+      )
+      .run(acpConversationOf(this.taskId), this.taskId);
     model.created.add(this.taskId);
     model.rows.set(this.taskId, { workspace: this.workspace, archived: false });
     expectSessions(model, real);
@@ -219,7 +241,7 @@ class Create implements fc.AsyncCommand<Model, Real> {
   }
 }
 
-/** The task is opened: it is mounted, and its agent runs in a session on the host. */
+/** The task is opened: it is mounted, and its agents run in sessions on the host. */
 class Open implements fc.AsyncCommand<Model, Real> {
   constructor(readonly taskId: TaskId) {}
   check(model: Readonly<Model>): boolean {
@@ -229,6 +251,7 @@ class Open implements fc.AsyncCommand<Model, Real> {
   async run(model: Model, real: Real): Promise<void> {
     const { workspace } = model.rows.get(this.taskId)!;
     real.host.live.set(this.taskId, workspace);
+    real.host.liveAcp.set(this.taskId, workspace);
     await real.manager.registerTask(
       this.taskId,
       { taskProvider: real.provider(this.taskId), persistData: { workspaceId: workspace } },
@@ -338,9 +361,8 @@ class Delete implements fc.AsyncCommand<Model, Real> {
   }
   async run(model: Model, real: Real): Promise<void> {
     real.host.live.delete(this.taskId);
-    real.fixture.sqlite
-      .prepare('DELETE FROM conversations WHERE id = ?')
-      .run(conversationOf(this.taskId));
+    real.host.liveAcp.delete(this.taskId);
+    real.fixture.sqlite.prepare('DELETE FROM conversations WHERE task_id = ?').run(this.taskId);
     real.fixture.sqlite.prepare('DELETE FROM tasks WHERE id = ?').run(this.taskId);
     model.rows.delete(this.taskId);
     model.live.delete(this.taskId);

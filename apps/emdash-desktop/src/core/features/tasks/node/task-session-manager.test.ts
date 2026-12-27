@@ -5,15 +5,22 @@ import {
   executeTeardown,
   TaskSessionManager,
 } from '@core/features/tasks/api/node/task-session-manager';
+import { tasks } from '@core/services/app-db/node/schema';
 
 const deactivateParticipants = vi.hoisted(() => vi.fn());
 const hostDeactivate = vi.hoisted(() => vi.fn(async () => ({ success: true as const })));
-/** The rows every query answers with: the other tasks on the workspace that are still active. */
+/** What a query of the tasks answers with: the other active tasks on the workspace. */
 const otherActiveTasks = vi.hoisted(() => ({ rows: [] as { id: string }[] }));
 
 const dependencies = {
   // A task without conversations or terminals: there are no sessions to end by identity.
-  db: { select: () => ({ from: () => ({ where: async () => otherActiveTasks.rows }) }) } as never,
+  db: {
+    select: () => ({
+      from: (table: unknown) => ({
+        where: async () => (table === tasks ? otherActiveTasks.rows : []),
+      }),
+    }),
+  } as never,
   deactivateWorkspaceParticipants: deactivateParticipants,
   workspaceIdentity: {
     resolve: vi.fn(async () => ({

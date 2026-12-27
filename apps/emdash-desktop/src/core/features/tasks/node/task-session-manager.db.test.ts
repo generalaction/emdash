@@ -5,7 +5,8 @@
  *
  * The host's `deactivateWorkspace` ends every session under the workspace path, so it is asked
  * for only when no other task on the workspace can still have one: a task that is neither
- * archived nor deleted counts, whether this run has opened it or not.
+ * archived nor deleted counts, whether this run has opened it or not. The ACP sessions of the
+ * task are not tmux sessions: they end by conversation, also while the workspace stays active.
  */
 import { hostRef, LOCAL_HOST_REF, sshConnectionIdOf } from '@emdash/core/primitives/host/api';
 import { terminalSessionIdentity } from '@emdash/core/runtimes/terminals/api';
@@ -68,7 +69,7 @@ describe.each(hosts)('TaskSessionManager ends the tmux sessions of a task on %s'
         ('term-1', 'p', 't1', 't'), ('term-2', 'p', 't2', 't');
       INSERT INTO conversations (id, title, project_id, task_id, type) VALUES
         ('tui-1', 'c', 'p', 't1', 'pty'), ('acp-1', 'c', 'p', 't1', 'acp'),
-        ('tui-2', 'c', 'p', 't2', 'pty');
+        ('tui-2', 'c', 'p', 't2', 'pty'), ('acp-2', 'c', 'p', 't2', 'acp');
     `);
   });
   afterEach(() => fixture.close());
@@ -79,10 +80,12 @@ describe.each(hosts)('TaskSessionManager ends the tmux sessions of a task on %s'
     const kill = vi.fn(async (_input: unknown): Promise<unknown> => notFound);
     const killTmuxSessions = vi.fn(async (_input: unknown): Promise<unknown> => done);
     const stop = vi.fn(async (_input: unknown): Promise<unknown> => done);
+    const terminate = vi.fn(async (_input: unknown): Promise<unknown> => done);
     const deactivateWorkspace = vi.fn(async () => done);
     const client = vi.fn(async (_host: unknown): Promise<unknown> => ({
       success: true,
       data: {
+        acp: { terminate },
         terminals: { kill, killTmuxSessions },
         tuiAgents: { stop },
         workspaceRegistry: { deactivateWorkspace },
@@ -122,6 +125,7 @@ describe.each(hosts)('TaskSessionManager ends the tmux sessions of a task on %s'
       kill,
       killTmuxSessions,
       stop,
+      terminate,
       deactivateWorkspace,
       deactivateParticipants,
     };
@@ -131,6 +135,7 @@ describe.each(hosts)('TaskSessionManager ends the tmux sessions of a task on %s'
   const onlyTaskTwo = [
     {
       sessionIdentities: [
+        makePtySessionId('p', 't2', 'acp-2'),
         makePtySessionId('p', 't2', 'term-2'),
         makePtySessionId('p', 't2', 'tui-2'),
         terminalSessionIdentity(terminalKey('t2', 'term-2')),
@@ -162,10 +167,11 @@ describe.each(hosts)('TaskSessionManager ends the tmux sessions of a task on %s'
 
   describe.each(['archive', 'terminate'] as const)('%s after a restart', (mode) => {
     it('keeps the workspace active for another task that was not opened either', async () => {
-      const { manager, kill, killTmuxSessions, stop, deactivateWorkspace } = harness();
+      const { manager, kill, killTmuxSessions, stop, terminate, deactivateWorkspace } = harness();
 
       expect(await manager.teardownTask('t1', mode, 'ws')).toMatchObject({ success: true });
 
+      expect(terminate.mock.calls).toEqual([[{ conversationId: 'acp-1' }]]);
       expect(stop.mock.calls).toEqual([[{ conversationId: 'tui-1' }]]);
       expect(kill.mock.calls).toEqual([[{ key: terminalKey('t1', 'term-1') }]]);
       expect(tmuxKills(killTmuxSessions)).toEqual(onlyTaskOne);
@@ -173,13 +179,16 @@ describe.each(hosts)('TaskSessionManager ends the tmux sessions of a task on %s'
     });
 
     it('keeps the workspace active for another task that was not opened, when this one was', async () => {
-      const { manager, mount, kill, killTmuxSessions, stop, deactivateWorkspace } = harness();
+      const { manager, mount, kill, killTmuxSessions, stop, terminate, deactivateWorkspace } =
+        harness();
       const destroyAll = await mount('t1');
 
       expect(await manager.teardownTask('t1', mode)).toMatchObject({ success: true });
 
+      // The provider stops the TUI agents of the task; nothing but the manager ends its ACP ones.
       expect(destroyAll).toHaveBeenCalledOnce();
       expect(stop).not.toHaveBeenCalled();
+      expect(terminate.mock.calls).toEqual([[{ conversationId: 'acp-1' }]]);
       expect(kill.mock.calls).toEqual([[{ key: terminalKey('t1', 'term-1') }]]);
       expect(tmuxKills(killTmuxSessions)).toEqual(onlyTaskOne);
       expect(deactivateWorkspace).not.toHaveBeenCalled();
@@ -214,16 +223,19 @@ describe.each(hosts)('TaskSessionManager ends the tmux sessions of a task on %s'
   });
 
   it('deactivates the workspace on the host once, when its last task is archived', async () => {
-    const { manager, mount, killTmuxSessions, deactivateWorkspace } = harness();
+    const { manager, mount, killTmuxSessions, terminate, deactivateWorkspace } = harness();
     await mount('t1');
 
     await archiveTask(fixture.db, manager, 'p', 't1', telemetry);
     expect(tmuxKills(killTmuxSessions)).toEqual(onlyTaskOne);
+    expect(terminate.mock.calls).toEqual([[{ conversationId: 'acp-1' }]]);
     expect(deactivateWorkspace).not.toHaveBeenCalled();
 
     killTmuxSessions.mockClear();
+    terminate.mockClear();
     await archiveTask(fixture.db, manager, 'p', 't2', telemetry);
     expect(tmuxKills(killTmuxSessions)).toEqual(onlyTaskTwo);
+    expect(terminate.mock.calls).toEqual([[{ conversationId: 'acp-2' }]]);
     expect(deactivateWorkspace).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'ws' });
   });
 
@@ -267,13 +279,15 @@ describe.each(hosts)('TaskSessionManager ends the tmux sessions of a task on %s'
   });
 
   it('keeps the sessions of every task on detach, also of one that was not opened', async () => {
-    const { manager, mount, client, kill, killTmuxSessions, stop, deactivateWorkspace } = harness();
+    const { manager, mount, client, kill, killTmuxSessions, stop, terminate, deactivateWorkspace } =
+      harness();
     await mount('t1');
 
     expect(await manager.teardownTask('t1', 'detach')).toMatchObject({ success: true });
     expect(await manager.teardownTask('t2', 'detach', 'ws')).toMatchObject({ success: true });
 
     expect(client).not.toHaveBeenCalled();
+    expect(terminate).not.toHaveBeenCalled();
     expect(stop).not.toHaveBeenCalled();
     expect(kill).not.toHaveBeenCalled();
     expect(killTmuxSessions).not.toHaveBeenCalled();
@@ -281,11 +295,13 @@ describe.each(hosts)('TaskSessionManager ends the tmux sessions of a task on %s'
   });
 
   it('ends them, and nothing of the other task, when the workspace stays in use', async () => {
-    const { manager, mount, kill, killTmuxSessions, stop, deactivateWorkspace } = harness();
+    const { manager, mount, kill, killTmuxSessions, stop, terminate, deactivateWorkspace } =
+      harness();
     const destroyOther = await mount('t2');
 
     expect(await manager.teardownTask('t1', 'archive', 'ws')).toMatchObject({ success: true });
 
+    expect(terminate.mock.calls).toEqual([[{ conversationId: 'acp-1' }]]);
     expect(stop.mock.calls).toEqual([[{ conversationId: 'tui-1' }]]);
     expect(kill.mock.calls).toEqual([[{ key: terminalKey('t1', 'term-1') }]]);
     expect(tmuxKills(killTmuxSessions)).toEqual(onlyTaskOne);
@@ -359,5 +375,21 @@ describe.each(hosts)('TaskSessionManager ends the tmux sessions of a task on %s'
 
     expect(kill).toHaveBeenCalledOnce();
     expect(killTmuxSessions).not.toHaveBeenCalled();
+  });
+
+  it('ends the other sessions of a task whose ACP runtime stops answering', async () => {
+    const { manager, kill, killTmuxSessions, stop, terminate } = harness();
+    fixture.sqlite.exec(
+      `INSERT INTO conversations (id, title, project_id, task_id, type)
+         VALUES ('acp-1b', 'c', 'p', 't1', 'acp')`
+    );
+    terminate.mockRejectedValue(new WireError('TIMEOUT', 'no answer'));
+
+    expect(await manager.teardownTask('t1', 'archive', 'ws')).toMatchObject({ success: true });
+
+    expect(terminate).toHaveBeenCalledOnce();
+    expect(stop.mock.calls).toEqual([[{ conversationId: 'tui-1' }]]);
+    expect(kill.mock.calls).toEqual([[{ key: terminalKey('t1', 'term-1') }]]);
+    expect(killTmuxSessions).toHaveBeenCalledOnce();
   });
 });

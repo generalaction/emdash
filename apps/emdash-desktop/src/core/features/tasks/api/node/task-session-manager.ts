@@ -107,6 +107,9 @@ export async function executeTeardown(task: TaskProvider, mode: TaskTeardownMode
  * stored on them: `<project>:<task>:<leaf>` for a TUI agent and an older terminal, and the
  * workspace-qualified `terminalSessionIdentity` for a terminal.
  *
+ * ACP sessions are not tmux sessions and no provider ends them: they are terminated by
+ * conversation. A workspace server keeps them running while the app is closed.
+ *
  * `stopAgents` also stops the task's TUI agents, for a task that has no provider to do it.
  */
 async function endTaskSessions(
@@ -126,7 +129,7 @@ async function endTaskSessions(
     });
     return;
   }
-  const { terminals, tuiAgents } = runtime.data;
+  const { acp, terminals, tuiAgents } = runtime.data;
   // A runtime that does not answer is not asked again: each further call would fail too, or
   // wait out its own deadline.
   const answered = async (kind: string, id: string, end: () => Promise<unknown>) => {
@@ -139,10 +142,15 @@ async function endTaskSessions(
     }
   };
 
+  // The other runtimes are still asked when one does not answer: on this computer each is a
+  // worker of its own.
+  for (const { id } of leaves.conversations.filter((conversation) => !conversation.tui)) {
+    const terminate = () => acp.terminate({ conversationId: id });
+    if (!(await answered('ACP session', id, terminate))) break;
+  }
   if (options.stopAgents) {
     for (const { id } of leaves.conversations.filter((conversation) => conversation.tui)) {
       const stop = () => tuiAgents.stop({ conversationId: id });
-      // The terminals runtime is still asked: on this computer it is a worker of its own.
       if (!(await answered('TUI agent', id, stop))) break;
     }
   }
@@ -308,7 +316,7 @@ export class TaskSessionManager {
       if (mode === 'detach' && mounted) return ok();
       const identity = await this.dependencies.workspaceIdentity.resolve(workspaceId);
       if (identity) {
-        // The host only ends the sessions it tracks, and only when no other task uses the
+        // The host ends the sessions under the workspace path only when no other task uses the
         // workspace; the task's own sessions end either way.
         if (mode !== 'detach') {
           await this.endSessions(taskId, workspaceRef(identity));
