@@ -450,7 +450,7 @@ sequenceDiagram
   Store->>Store: activeTurn item.text += chunk (path-set)
   Store-->>Row: reactive: item.text changed
   Row->>Def: measure(item, ctx)  (activeTurn → bypass nodeMemo)
-  Def->>Def: parseBlocks(id, text) (cached; reuses old Block refs)
+  Def->>Def: parseBlocks(id, text) (cached#59; reuses old Block refs)
   Def->>Pretext: prepareRichInline(last block only)
   Note over Def,Pretext: earlier blocks hit blockMemo (WeakMap by Block identity)
   Pretext-->>Def: line geometry
@@ -496,7 +496,7 @@ sequenceDiagram
   Root->>For: visibleIndexes memo updates
   For->>Row: mount entering rows / unmount leaving rows
   Row->>Row: measure on first appearance
-  Row->>Virt: setSize (estimate → exact); settle scroll
+  Row->>Virt: setSize (estimate → exact)#59; settle scroll
 ```
 
 Key details:
@@ -539,7 +539,7 @@ flowchart TD
   end
 
   Measure["measure path"] -->|ctx.caches| PerInstance
-  Render["render leaves (Code, Diff)"] -->|useCaches()| PerInstance
+  Render["render leaves (Code, Diff)"] -->|"useCaches()"| PerInstance
   Row --> NM
   BlockStack["layoutBlockStack"] --> BM
   PerInstance -.token engine.-> Engine
