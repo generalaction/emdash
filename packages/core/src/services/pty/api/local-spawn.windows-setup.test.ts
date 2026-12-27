@@ -183,3 +183,12 @@ describe('a Git Bash or WSL shell setup', () => {
     expect(run('bash', '(exit 3) # note')).toEqual({ status: 3, stdout: '' });
   });
 });
+describe('a terminal after a shell setup', () => {
+  it('enters the Linux shell of the user in WSL, not wsl.exe', () => {
+    expect(line('wsl', 'export FOO=a')).toMatch(/\nexec "\$\{SHELL:-\/bin\/sh\}" -l$/u);
+  });
+
+  it('enters Git Bash again in Git Bash', () => {
+    expect(line('bash', 'export FOO=a')).toContain(`\nexec '${EXECUTABLES.bash}' -il`);
+  });
+});

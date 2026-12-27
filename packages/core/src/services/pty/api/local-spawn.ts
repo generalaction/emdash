@@ -275,10 +275,14 @@ function resolveWindowsSpawn(
         };
       }
       const interactiveArgs = intent.shellProfile?.interactiveArgs ?? [];
-      const reenter = formatCommandLine(
-        { command: shell, args: interactiveArgs },
-        family === 'csh' ? 'csh' : 'posix'
-      );
+      // The setup already runs inside WSL, where `wsl.exe` does not exist.
+      const reenter =
+        family === 'wsl'
+          ? '"${SHELL:-/bin/sh}" -l'
+          : formatCommandLine(
+              { command: shell, args: interactiveArgs },
+              family === 'csh' ? 'csh' : 'posix'
+            );
       return windowsShellLineSpawn({
         commandLine: combineShellSetup(intent.shellSetup, `exec ${reenter}`, intent.shellProfile),
         cwd: intent.cwd,
