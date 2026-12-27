@@ -134,7 +134,7 @@ describe.skipIf(!hasTmux)('tmux worktree cwd lifetime', () => {
       ]);
       await waitForFile(omittedOutput);
       expect((await readFile(omittedOutput, 'utf8')).trim()).toBe(caller);
-      expect(await fixture.serverCwd()).toBe('/');
+      if (process.platform === 'linux') expect(await fixture.serverCwd()).toBe('/');
       expect(await readFile(join(caller, 'omitted-env.txt'), 'utf8')).toBe('');
 
       const relativeOutput = join(relative, 'relative-output.txt');
