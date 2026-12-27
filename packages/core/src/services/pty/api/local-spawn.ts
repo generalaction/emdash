@@ -176,13 +176,15 @@ function cmdThen(before: string, operator: '&' | '|| exit&', after: string): str
 /**
  * The lines as one line, because cmd drops everything after a line break. A final caret that is
  * not escaped itself continues its line; after the last line it would escape the operator, so it
- * goes too. Comments are left out: they would swallow the lines after them.
+ * goes too. Comments are left out because they would swallow the lines after them, and
+ * indentation because cmd would strip the quotes of a first `"program"`.
  */
 function joinCmdLines(lines: string): string {
   return lines
     .replace(/(?<!\^)((?:\^\^)*)\^(?:\r?\n|$)/gu, '$1')
     .split(/\r?\n/u)
-    .filter((line) => line.trim() && !/^\s*@?(?:rem(?:\s|$)|::)/iu.test(line))
+    .map((line) => line.trimStart())
+    .filter((line) => line && !/^@?(?:rem(?:\s|$)|::)/iu.test(line))
     .reduce((before, line) => cmdThen(before, '&', line), '');
 }
 

@@ -68,7 +68,7 @@ function line(shell: Shell, setup: string, command?: string | string[]): string 
 const REPORT = 'node -p JSON.stringify([process.env.FOO,process.env.BAR])';
 
 /** What the script prints after the setup, and the exit code. By default it reports FOO and BAR. */
-function run(shell: Shell, setup: string, script?: string) {
+function run(shell: Shell, setup: string, script?: string | string[]) {
   const report = shell === 'cmd' ? REPORT : REPORT.replace(/JSON.*/u, "'$&'");
   const { invocation, cwd, env } = resolve(shell, setup, script ?? report);
   const verbatim = invocation.kind === 'windows-command-line';
@@ -123,6 +123,7 @@ describe('a cmd shell setup of several lines', () => {
     ['a continued line', 'call env.cmd ^\n  --flag', 'call env.cmd   --flag'],
     ['a continued line after an escaped caret', 'set FOO=a^^^\nb', 'set FOO=a^^b'],
     ['a line that ends in an escaped caret', 'set FOO=a^^\nset BAR=b', 'set FOO=a^^& set BAR=b'],
+    ['indented lines', '  set FOO=a\n\tset BAR=b', 'set FOO=a& set BAR=b'],
   ])('fits the one line cmd reads: %s', (_, setup, expected) => {
     expect(line('cmd', setup, 'pnpm install')).toBe(`${expected}|| exit& pnpm install`);
     expect(line('cmd', setup)).toBe(expected);
@@ -153,6 +154,15 @@ describe('a cmd shell setup of several lines', () => {
   it.runIf(runs('cmd'))('keeps a space out of a value that ends in an escaped caret', () => {
     expect(run('cmd', 'set FOO=a^^\nset BAR=b')).toEqual({ status: 0, stdout: '["a^","b"]' });
     expect(run('cmd', 'set BAR=b\nset FOO=a^^')).toEqual({ status: 0, stdout: '["a^","b"]' });
+  });
+
+  it.runIf(runs('cmd'))('runs an indented program in quotes first', () => {
+    const program = `  "${process.execPath}" -e "console.log('first')"`;
+    const both = { status: 0, stdout: 'first\nran' };
+    expect(run('cmd', `rem note\n${program}`, 'echo ran')).toEqual(both);
+    expect(run('cmd', '', `${program}\necho ran`)).toEqual(both);
+    const agent = [process.execPath, '-p', "'ran'"];
+    expect(run('cmd', `rem note\n${program}`, agent)).toEqual(both);
   });
 });
 
