@@ -19,6 +19,7 @@ import fc from 'fast-check';
 import { parse as parseTOML, stringify as stringifyTOML } from 'smol-toml';
 import { describe, expect, it } from 'vitest';
 import { pluginRegistry } from '../registry';
+import { withDecodedHookScripts } from '../testing/decode-hook-text';
 
 function memoryFs(initial: Map<string, string>) {
   const store = new Map(initial);
@@ -86,7 +87,7 @@ async function installedFiles(id: string): Promise<Map<string, string>> {
 
 const holdsHook = (value: unknown): boolean =>
   typeof value === 'string'
-    ? value.includes(EMDASH_MARKER)
+    ? withDecodedHookScripts(value).includes(EMDASH_MARKER)
     : !!value && typeof value === 'object' && Object.values(value).some(holdsHook);
 
 /**
@@ -99,7 +100,7 @@ function asUserHooks(
   marker?: string,
   inList = false
 ): unknown {
-  if (typeof value === 'string') return value.includes(EMDASH_MARKER) ? commands() : value;
+  if (typeof value === 'string') return holdsHook(value) ? commands() : value;
   if (Array.isArray(value)) return value.map((item) => asUserHooks(item, commands, marker, true));
   if (value && typeof value === 'object') {
     const entries = Object.entries(value).map(([key, item]) => [

@@ -1,4 +1,5 @@
 import { promises as fs } from 'node:fs';
+import path from 'node:path';
 import { noopLogger } from '@emdash/shared/logger';
 import { deferred } from '@emdash/shared/testing';
 import { remote, snapshot } from '@emdash/wire/state';
@@ -9,7 +10,7 @@ import { ScriptsRuntime } from '#runtimes/scripts/node/runtime';
 import { FakePtySpawner } from '#services/pty/testing';
 import { createScriptsController } from './controller';
 
-const WORKSPACE = '/work/trees/task-1';
+const WORKSPACE = path.resolve('/work/trees/task-1');
 const FACTS = { workspaceId: 'ws-1', repositoryPath: '/repos/app', branch: 'feature-x' };
 describe('scripts runtime contract', () => {
   let spawner: FakePtySpawner;
@@ -491,9 +492,15 @@ describe('scripts runtime contract', () => {
   });
 
   it('stop and wait on a workspace with no runs return not-found', async () => {
-    const stopped = await wire.client.stop({ workspacePath: '/nowhere', script: 'run' });
+    const stopped = await wire.client.stop({
+      workspacePath: path.resolve('/nowhere'),
+      script: 'run',
+    });
     expect(!stopped.success && stopped.error.type).toBe('not-found');
-    const waited = await wire.client.wait({ workspacePath: '/nowhere', script: 'run' });
+    const waited = await wire.client.wait({
+      workspacePath: path.resolve('/nowhere'),
+      script: 'run',
+    });
     expect(!waited.success && waited.error.type).toBe('not-found');
   });
 

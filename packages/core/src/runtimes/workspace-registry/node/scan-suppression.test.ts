@@ -62,7 +62,7 @@ describe('background steps suppress their own scans', () => {
   afterEach(async () => {
     runtime.dispose();
     handle.close();
-    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
   it('copy mutes the worktree, push and fetch mute the repository; each settles deliberately', async () => {

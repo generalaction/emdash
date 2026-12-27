@@ -56,7 +56,7 @@ describe('workspace registry scan publish batching', () => {
   afterEach(async () => {
     runtime?.dispose();
     handle.close();
-    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
   it('coalesces a repository scan across adoptions, observations, config changes, and vanishes into one publish', async () => {

@@ -7,8 +7,9 @@ import {
 import { parseGitFilePath } from '#runtimes/git/api';
 import type { CheckoutIdentity } from '#runtimes/git/node/allocation/identity';
 
+/** Accepts fixtures such as `/repo` on Windows too, where they get the current drive. */
 export function hostPath(input: string): HostAbsolutePath {
-  const parsed = parseAbsolute(input, {
+  const parsed = parseAbsolute(path.resolve(input), {
     profile: {
       style: path.sep === '\\' ? 'win32' : 'posix',
       unicodeNormalization: 'preserve',

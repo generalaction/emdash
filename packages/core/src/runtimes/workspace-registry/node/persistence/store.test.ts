@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { POSIX_PATH_PROFILE, WIN32_PATH_PROFILE } from '#primitives/path/api';
 import { WorkspaceRecordStore, type DurableWorkspaceRecord } from './record-store';
@@ -8,7 +9,7 @@ function repositoryRecord(): DurableWorkspaceRecord {
   return {
     id: 'repo-1',
     kind: 'repository',
-    path: '/tmp/repo-1',
+    path: path.resolve('/tmp/repo-1'),
     parentId: null,
     origin: 'registered',
     gitAdminName: null,

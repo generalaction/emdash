@@ -252,7 +252,7 @@ describe('executeCreateWorktree stale registrations', () => {
   it('matches a stale registration reached through a symlinked worktree root', async () => {
     // Git records real paths; the missing target must still resolve the symlink.
     const linkedRoot = path.join(root, 'linked');
-    await fs.symlink(root, linkedRoot, 'dir');
+    await fs.symlink(root, linkedRoot, 'junction');
     const worktreePath = path.join(linkedRoot, 'wt');
     await addDeletedWorktree(worktreePath, '--detach');
 

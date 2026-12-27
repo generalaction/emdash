@@ -62,7 +62,7 @@ describe('workspace registry ref-follow pass', () => {
   afterEach(async () => {
     runtime.dispose();
     handle.close();
-    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
   /** A worktree materialized from the PR-style ref, with the durable follow flag. */

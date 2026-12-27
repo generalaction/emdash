@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { createConcurrencyLimiter, createScope } from '@emdash/shared/concurrency';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_SEARCH_EXCLUDE, ExclusionPolicy } from '#primitives/exclusion-policy/api';
@@ -20,11 +21,13 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
+const WORKSPACE = path.resolve('/workspace');
+
 describe('searchRootPaths', () => {
   it('maps expected scan and store failures while throwing invariant failures', async () => {
-    const root = hostAbsolutePathFromNative('/workspace');
+    const root = hostAbsolutePathFromNative(WORKSPACE);
     const missing = Object.assign(new Error('gone'), { code: 'ENOENT' });
-    const failedScan = createRoot('/workspace', { scanner: new FailingScanner(missing) });
+    const failedScan = createRoot(WORKSPACE, { scanner: new FailingScanner(missing) });
     await vi.waitFor(() => {
       expect(searchRootPaths(failedScan.root, pathInput(root), failedScan.store)).toMatchObject({
         success: false,
@@ -36,7 +39,7 @@ describe('searchRootPaths', () => {
     const busyStore = new FakePathIndexStore(() => {
       throw busy;
     });
-    const busyRoot = createRoot('/workspace', { store: busyStore }).root;
+    const busyRoot = createRoot(WORKSPACE, { store: busyStore }).root;
     await waitForPublished(busyStore);
     expect(searchRootPaths(busyRoot, pathInput(root), busyStore)).toMatchObject({
       success: false,
@@ -47,7 +50,7 @@ describe('searchRootPaths', () => {
     const brokenStore = new FakePathIndexStore(() => {
       throw invariant;
     });
-    const brokenRoot = createRoot('/workspace', { store: brokenStore }).root;
+    const brokenRoot = createRoot(WORKSPACE, { store: brokenStore }).root;
     await waitForPublished(brokenStore);
     expect(() => searchRootPaths(brokenRoot, pathInput(root), brokenStore)).toThrow(invariant);
   });

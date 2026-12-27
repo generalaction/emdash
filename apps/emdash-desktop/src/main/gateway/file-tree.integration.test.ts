@@ -15,6 +15,7 @@ import { createFilesController, FilesRuntime } from '@emdash/core/runtimes/files
 import type { IWatchService, WatchEvent, WatchOptions } from '@emdash/core/services/fs-watch/api';
 import type { HostRuntimesClient } from '@emdash/core/services/runtime-broker/api';
 import { ok } from '@emdash/shared';
+import { normalizeFileTreePath } from '@emdash/ui/react/components';
 import { createTestWire } from '@emdash/wire/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FilesStore } from '@core/features/editor/browser/task-editor/stores/files-store';
@@ -39,7 +40,8 @@ describe.each([undefined, 'test-remote'])('file tree end to end (host=%s)', (ssh
   async function setup(options: { nativeWatcher?: boolean; missingRoot?: boolean } = {}) {
     const parent = await realpath(await mkdtemp(path.join(tmpdir(), 'emdash-tree-e2e-')));
     cleanups.push(() => rm(parent, { recursive: true, force: true }));
-    const root = path.join(parent, 'workspace');
+    // The store keeps tree paths with forward slashes, also on Windows.
+    const root = normalizeFileTreePath(path.join(parent, 'workspace'));
     const createRoot = async () => {
       await mkdir(path.join(root, 'src/deep'), { recursive: true });
       await mkdir(path.join(root, 'dest'));
@@ -70,7 +72,7 @@ describe.each([undefined, 'test-remote'])('file tree end to end (host=%s)', (ssh
     if (!options.missingRoot) {
       await vi.waitFor(() => expect(store.loadedPaths.has(root)).toBe(true));
     }
-    const at = (relative: string) => path.join(root, relative);
+    const at = (relative: string) => `${root}/${relative}`;
     // Opening folders is how the view creates demand, as EditorViewStore does.
     const expanded = new Set<string>();
     const settled = (folders: readonly string[]) =>
@@ -306,8 +308,8 @@ describe.each([undefined, 'test-remote'])('file tree end to end (host=%s)', (ssh
 
   it('traverses directory symlinks, reports broken links, and deletes only a link', async () => {
     const { store, at, reveal } = await setup();
-    await symlink('src', at('linked'), 'dir');
-    await symlink('missing', at('broken'), 'file');
+    await symlink(at('src'), at('linked'), 'junction');
+    await symlink(at('missing'), at('broken'), 'junction');
     await expect(store.refresh()).resolves.toEqual(ok(undefined));
     await expect(reveal(at('linked/deep/file.ts'))).resolves.toMatchObject({ success: true });
     expect(store.nodes.get(at('linked'))?.symlink?.targetType).toBe('directory');

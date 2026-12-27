@@ -509,7 +509,11 @@ describe('agent links', () => {
     const { real } = await makeHome(false, false);
     try {
       await mkdir(path.join(real.home, '.agents/skills'), { recursive: true });
-      await symlink(path.join(real.realStore, 'gone'), path.join(real.home, '.agents/skills/gone'));
+      await symlink(
+        path.join(real.realStore, 'gone'),
+        path.join(real.home, '.agents/skills/gone'),
+        'junction'
+      );
       const fs = createLocalPluginFs(real.home);
       let listings = 0;
       const deps = {

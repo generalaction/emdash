@@ -180,7 +180,7 @@ describe('UntrackedStatsCache', () => {
     expect(cache.size).toBe(1);
 
     await unlink(file);
-    await symlink(path.join(outside, 'nowhere'), file);
+    await symlink(path.join(outside, 'nowhere'), file, 'junction');
     const stats = await cache.compute(root, [p('a.md')]);
 
     expect(stats.get(p('a.md'))).toEqual({ lines: null, binary: false });

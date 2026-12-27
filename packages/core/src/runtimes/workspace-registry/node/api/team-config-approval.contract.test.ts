@@ -6,7 +6,7 @@ import { remote, snapshot } from '@emdash/wire/state';
 import { createTestWire, type TestWire } from '@emdash/wire/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LOCAL_HOST_REF } from '#primitives/host/api';
-import { hostFileRef, parseAbsolute } from '#primitives/path/api';
+import { hostFileRef, parseNativeAbsolute } from '#primitives/path/api';
 import type { TempStoreHandle } from '#primitives/sqlite-store/api';
 // oxlint-disable-next-line emdash/core-module-boundaries -- proves unattended automation runs go through the same gate
 import { createSessionPortFromDependencies } from '#runtimes/automations/node/ports/session-start';
@@ -28,7 +28,13 @@ import { WorkspaceRegistryRuntime } from '#runtimes/workspace-registry/node/runt
 import { WorkspaceScanScheduler } from '#runtimes/workspace-registry/node/scan/scheduler';
 import { approveCurrentTeamConfig } from '#runtimes/workspace-registry/node/team-config-test-support';
 import { LocalAttachmentStore } from '#services/attachments/node/local-attachment-store';
-import { eventually, git, TEST_USER_ENV } from '../registry-test-support';
+import {
+  eventually,
+  exportCommand,
+  git,
+  readScriptOutput,
+  TEST_USER_ENV,
+} from '../registry-test-support';
 import { createWorkspaceRegistryController } from './controller';
 
 // Team commands run only after the commands in the project root's `.emdash.json` were approved
@@ -48,7 +54,7 @@ describe('team config approval', () => {
       attachments: new LocalAttachmentStore(path.join(root, 'attachments')),
       handle,
       scripts: scriptsWire.client,
-      getHostSettings: async () => ({ shellSetup: 'export FROM=host' }),
+      getHostSettings: async () => ({ shellSetup: exportCommand('FROM', 'host') }),
     });
     wire = createTestWire(workspaceRegistryContract, createWorkspaceRegistryController(runtime));
   }
@@ -78,10 +84,10 @@ describe('team config approval', () => {
 
   /** A config whose every command records that it ran. */
   function markingConfig(suffix = '') {
-    const mark = (name: string) => `echo "$FROM" >> '${markers}/${name}${suffix}'`;
+    const mark = (name: string) => `node -p process.env.FROM >> "${markers}/${name}${suffix}"`;
     return {
       preservePatterns: ['.env.sample'],
-      shellSetup: `${mark('shell')}; export FROM=team`,
+      shellSetup: `${mark('shell')} && ${exportCommand('FROM', 'team')}`,
       scripts: {
         prepare: mark('prepare'),
         setup: mark('setup'),
@@ -184,7 +190,7 @@ describe('team config approval', () => {
 
     // The Host default takes the place of the team value; it never falls through.
     expect((await config('wt')).resolved.shellSetup).toEqual({
-      value: 'export FROM=host',
+      value: exportCommand('FROM', 'host'),
       from: 'host-default',
     });
 
@@ -214,7 +220,7 @@ describe('team config approval', () => {
       });
       await wire.client.deactivateWorkspace({ workspaceId: 'root' });
       expect(await ran()).toEqual(['prepare', 'run', 'setup', 'shell', 'teardown']);
-      await expect(fs.readFile(path.join(markers, 'prepare'), 'utf8')).resolves.toBe('team\n');
+      await expect(readScriptOutput(path.join(markers, 'prepare'))).resolves.toBe('team\n');
     }
   );
 
@@ -222,16 +228,16 @@ describe('team config approval', () => {
     await makeProject(markingConfig());
     await wire.client.patchPersonalProjectConfig({
       workspaceId: 'root',
-      patch: { scripts: { prepare: `echo "$FROM" > '${markers}/mine'` } },
+      patch: { scripts: { prepare: `node -p process.env.FROM > "${markers}/mine"` } },
     });
     await wire.client.activateWorkspace({ workspaceId: 'root' });
     expect(await ran()).toEqual(['mine']);
-    await expect(fs.readFile(path.join(markers, 'mine'), 'utf8')).resolves.toBe('host\n');
+    await expect(readScriptOutput(path.join(markers, 'mine'))).resolves.toBe('host\n');
   });
 
   it('does not run commands for an unattended automation until approval', async () => {
     const dir = await makeProject(markingConfig());
-    const cwd = parseAbsolute(dir);
+    const cwd = parseNativeAbsolute(dir);
     if (!cwd.success) throw new Error('unexpected path');
     const startSession = vi.fn(async () => ok({ sessionId: 'session' }));
     const port = createSessionPortFromDependencies({

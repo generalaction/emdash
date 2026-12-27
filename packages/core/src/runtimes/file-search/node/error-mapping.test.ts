@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   toExpectedContentScopeError,
@@ -8,7 +9,7 @@ import {
 import { hostAbsolutePathFromNative } from './native-paths';
 
 describe('file-search error mapping', () => {
-  const root = hostAbsolutePathFromNative('/workspace');
+  const root = hostAbsolutePathFromNative(path.resolve('/workspace'));
 
   it('classifies storage failures from SQLite only', () => {
     expect(

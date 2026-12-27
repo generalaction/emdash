@@ -63,7 +63,7 @@ describe('workspace registry updateWorktree', () => {
     wire.dispose();
     runtime.dispose();
     handle.close();
-    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
   /** A plain worktree with NO gitSetup on the record — the pre-model shape. */

@@ -112,7 +112,7 @@ describe('workspace registry: artifact copy during removal', () => {
     wire.dispose();
     runtime.dispose();
     handle.close();
-    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
   /** Opens the gate once the verb has settled or is waiting for the copy to stop. */

@@ -23,7 +23,14 @@ import {
 import { WorkspaceRegistryRuntime } from '#runtimes/workspace-registry/node/runtime';
 import { approveCurrentTeamConfig } from '#runtimes/workspace-registry/node/team-config-test-support';
 import { LocalAttachmentStore } from '#services/attachments/node/local-attachment-store';
-import { eventually, git, makeRepo, readRecords, TEST_USER_ENV } from '../registry-test-support';
+import {
+  eventually,
+  git,
+  makeRepo,
+  readRecords,
+  readScriptOutput,
+  TEST_USER_ENV,
+} from '../registry-test-support';
 import { createWorkspaceRegistryController } from './controller';
 
 // Contract-seam tests for the `.emdash.json` config live model (spec:
@@ -67,7 +74,7 @@ describe('workspace registry config live model', () => {
     scriptsWire.dispose();
     scriptsRuntime.dispose();
     handle.close();
-    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
   async function writeConfig(dir: string, config: unknown): Promise<void> {
@@ -160,9 +167,7 @@ describe('workspace registry config live model', () => {
     expect((await wire.client.refresh({ workspaceId: 'ws-plain' })).success).toBe(true);
     await approveCurrentTeamConfig(wire.client, 'ws-plain');
     expect((await wire.client.activateWorkspace({ workspaceId: 'ws-plain' })).success).toBe(true);
-    await expect(fs.readFile(path.join(workspacePath, 'which-config'), 'utf8')).resolves.toBe(
-      'ran\n'
-    );
+    await expect(readScriptOutput(path.join(workspacePath, 'which-config'))).resolves.toBe('ran\n');
   });
 
   it('refreshes a known config write before personal fields clear and activation', async () => {
@@ -210,9 +215,9 @@ describe('workspace registry config live model', () => {
 
     expect((await wire.client.activateWorkspace({ workspaceId: 'ws-shared' })).success).toBe(true);
     await eventually(async () => {
-      await expect(
-        fs.readFile(path.join(workspacePath, 'activation-command'), 'utf8')
-      ).resolves.toBe('B\n');
+      await expect(readScriptOutput(path.join(workspacePath, 'activation-command'))).resolves.toBe(
+        'B\n'
+      );
     });
     await configs.dispose();
   });
@@ -244,7 +249,7 @@ describe('workspace registry config live model', () => {
       true
     );
     expect((await wire.client.activateWorkspace({ workspaceId: 'ws-repo' })).success).toBe(true);
-    await expect(fs.readFile(path.join(root, 'which'), 'utf8')).resolves.toBe('repo\nrepo\n');
+    await expect(readScriptOutput(path.join(root, 'which'))).resolves.toBe('repo\nrepo\n');
   });
 
   it('honors explicit same-repository PR trust and isolates legacy PR records', async () => {
@@ -301,7 +306,7 @@ describe('workspace registry config live model', () => {
     for (const workspaceId of ['ws-same-repo-pr', 'ws-fork-pr', 'ws-legacy-pr']) {
       expect((await wire.client.activateWorkspace({ workspaceId })).success).toBe(true);
     }
-    await expect(fs.readFile(markerPath, 'utf8')).resolves.toBe('root\n');
+    await expect(readScriptOutput(markerPath)).resolves.toBe('root\n');
   });
 
   it('an unparseable config degrades to the empty default plus a notice; activation proceeds', async () => {

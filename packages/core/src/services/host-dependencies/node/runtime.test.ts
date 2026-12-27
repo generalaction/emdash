@@ -2,7 +2,7 @@ import { noopLogger } from '@emdash/shared/logger';
 import { deferred } from '@emdash/shared/testing';
 import type { LiveSource } from '@emdash/wire/rpc';
 import { flushStateTurn } from '@emdash/wire/state';
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { IExecutionContext } from '#primitives/exec/api';
 import type {
   HostDependencyDefinition,
@@ -67,6 +67,12 @@ const neverElevateDefinition: HostDependencyDefinition = {
   },
   status: 'active',
 };
+
+// The fake execution context below answers as a POSIX host, so Windows runs these as one.
+if (process.platform === 'win32') {
+  beforeAll(() => void vi.spyOn(process, 'platform', 'get').mockReturnValue('linux'));
+  afterAll(() => void vi.restoreAllMocks());
+}
 
 describe('HostDependenciesRuntime.runSelfUpdateCommand', () => {
   it('streams the selected provider path and structured update argv', async () => {

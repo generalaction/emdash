@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { ok } from '@emdash/shared';
 import { createLiveJobReplicaCache } from '@emdash/wire/live';
 import { cell, expose } from '@emdash/wire/state';
@@ -47,7 +48,7 @@ describe('createFileSearchController', () => {
       },
     };
     const wire = createTestWire(fileSearchContract, createFileSearchController(runtime));
-    const root = hostAbsolutePathFromNative('/workspace');
+    const root = hostAbsolutePathFromNative(path.resolve('/workspace'));
 
     try {
       await expect(

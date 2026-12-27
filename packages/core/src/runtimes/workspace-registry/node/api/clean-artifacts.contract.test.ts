@@ -48,7 +48,7 @@ describe('workspace registry cleanArtifacts', () => {
     wire.dispose();
     runtime.dispose();
     handle.close();
-    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
   /** A registered repository whose `.gitignore` covers the usual artifact kinds. */
@@ -130,7 +130,7 @@ describe('workspace registry cleanArtifacts', () => {
     // An artifact symlinked outside the workspace goes as a link; its target stays.
     const outside = path.join(root, 'outside');
     await write(path.join(outside, 'keep.txt'), 'outside\n');
-    await fs.symlink(outside, path.join(worktree, 'node_modules/linked'));
+    await fs.symlink(outside, path.join(worktree, 'node_modules/linked'), 'junction');
     const statusBefore = git(worktree, 'status', '--porcelain=v1', '--untracked-files=all');
 
     const before = await measure('wt-feature');
