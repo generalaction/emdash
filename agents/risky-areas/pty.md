@@ -84,3 +84,12 @@
   so proxies and the user's curlrc cannot reroute them and the nonce never enters argv; pass
   `windows` when the command runs under Git for Windows' sh, whose native curl cannot read the
   POSIX form's `/dev/fd/3` config
+- Emdash tmux launchers start their client from a stable directory and pass the task cwd with
+  `new-session -c`. tmux keeps the cwd of the first client on its shared server, so starting
+  that client in a disposable worktree leaves the server with a deleted cwd after the worktree
+  is removed. The pane's `-c` directory is independent of the server cwd, but older tmux
+  versions can still fork a new pane with the server's deleted cwd. The launcher therefore
+  drains and closes the environment FIFO before changing to the requested directory inside
+  the pane. It resolves omitted and relative cwd values before changing the launcher to `/`.
+  The launcher still restores the task environment after unsetting `PWD`, which lets the shell
+  derive `PWD` from the pane directory without exposing helper variables.

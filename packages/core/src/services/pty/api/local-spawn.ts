@@ -450,7 +450,8 @@ export function resolveLocalPtySpawn({
     intent.tmux.name,
     { command: invocation.executable, args: [...invocation.argv] },
     env,
-    intent.tmux.identity
+    intent.tmux.identity,
+    intent.cwd
   );
   return {
     ...fitsLinuxArguments(
