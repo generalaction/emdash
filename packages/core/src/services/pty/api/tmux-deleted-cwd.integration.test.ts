@@ -50,7 +50,7 @@ describe.skipIf(!hasTmux)('tmux worktree cwd lifetime', () => {
         '/bin/sh',
         '-c',
         `pwd > ${quoteForShell(splitOutput)} 2>&1; sleep 60`,
-      ]);
+      ], second);
       await fixture.tmux([
         'new-window',
         '-d',
@@ -61,7 +61,7 @@ describe.skipIf(!hasTmux)('tmux worktree cwd lifetime', () => {
         '/bin/sh',
         '-c',
         `pwd > ${quoteForShell(windowOutput)} 2>&1; sleep 60`,
-      ]);
+      ], second);
       await fixture.tmux([
         'split-window',
         '-d',
@@ -70,7 +70,7 @@ describe.skipIf(!hasTmux)('tmux worktree cwd lifetime', () => {
         '/bin/sh',
         '-c',
         `pwd > ${quoteForShell(defaultSplitOutput)} 2>&1; sleep 60`,
-      ]);
+      ], second);
       await fixture.tmux([
         'new-window',
         '-d',
@@ -79,7 +79,7 @@ describe.skipIf(!hasTmux)('tmux worktree cwd lifetime', () => {
         '/bin/sh',
         '-c',
         `pwd > ${quoteForShell(defaultWindowOutput)} 2>&1; sleep 60`,
-      ]);
+      ], second);
       await waitForFile(splitOutput);
       await waitForFile(windowOutput);
       await waitForFile(defaultSplitOutput);
