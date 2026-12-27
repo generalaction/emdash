@@ -58,6 +58,14 @@
   `delete` by key end nothing of it. Every path that ends a session for good (delete a terminal,
   a conversation, a task or a project; archive a task) also ends its tmux session by identity,
   naming only the leaves it removes. Detach ends no session, also when it fails.
+- the host's `deactivateWorkspace` ends every session under the workspace path, whichever task
+  started it, and several tasks can share a workspace. `TaskSessionManager` asks for it only
+  when no other task can still have a session there: none mounted, and none in the database
+  that is neither archived nor deleted, except those whose sessions this run has ended and
+  that were not opened again. A task that was not opened since the restart, or was detached,
+  is not mounted and its sessions are running. So archive and terminate end every session of
+  their own task themselves, ACP sessions included (`acp.terminate` by conversation): nothing
+  else ends them while the workspace stays active.
 - read tmux output only from a client started with `-u` (`listTmuxSessions`). In a locale that
   is not UTF-8 (`LANG=C` or none, usual over SSH and in containers) tmux replaces every tab and
   non-ASCII character it prints with `_`, so the session list loses its delimiters and its

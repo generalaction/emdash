@@ -21,6 +21,7 @@ import {
   type Clock,
 } from '@emdash/shared/scheduling';
 import { WireError } from '@emdash/wire/rpc';
+import { and, eq, isNull, ne } from 'drizzle-orm';
 import type {
   ProvisionResult,
   TaskProvider,
@@ -31,6 +32,7 @@ import { hostFileRefFromNativePath } from '@core/primitives/desktop-runtime/api'
 import { HookCore, type Hookable } from '@core/primitives/hooks/api/hookable';
 import { makePtySessionId } from '@core/primitives/pty/api';
 import type { AppDb } from '@core/services/app-db/node/db';
+import { tasks } from '@core/services/app-db/node/schema';
 
 const TASK_TIMEOUT_MS = 600_000;
 
@@ -105,6 +107,9 @@ export async function executeTeardown(task: TaskProvider, mode: TaskTeardownMode
  * stored on them: `<project>:<task>:<leaf>` for a TUI agent and an older terminal, and the
  * workspace-qualified `terminalSessionIdentity` for a terminal.
  *
+ * ACP sessions are not tmux sessions and no provider ends them: they are terminated by
+ * conversation. A workspace server keeps them running while the app is closed.
+ *
  * `stopAgents` also stops the task's TUI agents, for a task that has no provider to do it.
  */
 async function endTaskSessions(
@@ -124,7 +129,7 @@ async function endTaskSessions(
     });
     return;
   }
-  const { terminals, tuiAgents } = runtime.data;
+  const { acp, terminals, tuiAgents } = runtime.data;
   // A runtime that does not answer is not asked again: each further call would fail too, or
   // wait out its own deadline.
   const answered = async (kind: string, id: string, end: () => Promise<unknown>) => {
@@ -137,10 +142,15 @@ async function endTaskSessions(
     }
   };
 
+  // The other runtimes are still asked when one does not answer: on this computer each is a
+  // worker of its own.
+  for (const { id } of leaves.conversations.filter((conversation) => !conversation.tui)) {
+    const terminate = () => acp.terminate({ conversationId: id });
+    if (!(await answered('ACP session', id, terminate))) break;
+  }
   if (options.stopAgents) {
     for (const { id } of leaves.conversations.filter((conversation) => conversation.tui)) {
       const stop = () => tuiAgents.stop({ conversationId: id });
-      // The terminals runtime is still asked: on this computer it is a worker of its own.
       if (!(await answered('TUI agent', id, stop))) break;
     }
   }
@@ -188,6 +198,8 @@ export class TaskSessionManager {
     onObserverError: ({ error }) => log.error('TaskManager: lifecycle observer error', { error }),
   });
   private readonly _tasksByProject = new Map<string, Set<string>>();
+  /** Tasks whose sessions this run has ended, and that it has not mounted again since. */
+  private readonly _endedTasks = new Set<string>();
   private readonly _workspaceLifecycle = new KeyedMutex();
 
   readonly hooks: Hookable<TaskManagerHooks> = this._hooks;
@@ -225,6 +237,7 @@ export class TaskSessionManager {
     };
 
     await this._lifecycle.register(taskId, stored);
+    this._endedTasks.delete(taskId);
 
     const byProject = this._tasksByProject.get(projectId) ?? new Set<string>();
     byProject.add(taskId);
@@ -294,24 +307,28 @@ export class TaskSessionManager {
   ): Promise<Result<void, TeardownTaskError>> {
     let sessionsEnded = false;
     try {
+      if (mode !== 'detach') this._endedTasks.add(taskId);
       await executeTeardown(taskProvider, mode);
       this.removeTaskFromProjectIndex(projectId, taskId);
-      const shared = this.hasOtherTaskForWorkspace(taskId, persistData.workspaceId);
+      const { workspaceId } = persistData;
+      const mounted = this.hasOtherMountedTask(taskId, workspaceId);
       // Detach keeps the sessions, and a shared workspace stays active for the other task.
-      if (mode === 'detach' && shared) return ok();
-      const identity = await this.dependencies.workspaceIdentity.resolve(persistData.workspaceId);
+      if (mode === 'detach' && mounted) return ok();
+      const identity = await this.dependencies.workspaceIdentity.resolve(workspaceId);
       if (identity) {
-        // The host only ends the sessions it tracks, and only when no other task uses the
+        // The host ends the sessions under the workspace path only when no other task uses the
         // workspace; the task's own sessions end either way.
         if (mode !== 'detach') {
           await this.endSessions(taskId, workspaceRef(identity));
           sessionsEnded = true;
         }
-        if (!shared) {
+        if (!mounted) {
           await this.dependencies.deactivateWorkspaceParticipants(identity);
           // Terminate/archive deactivate on the host (kill sessions + teardown
           // script); detach leaves the workspace active for a later remount.
-          if (mode !== 'detach') await this.deactivateOnHost(identity);
+          if (mode !== 'detach' && !(await this.hasOtherTaskWithSessions(taskId, workspaceId))) {
+            await this.deactivateOnHost(identity);
+          }
         }
       }
       return ok();
@@ -335,6 +352,10 @@ export class TaskSessionManager {
    * Best-effort host-side deactivation (registry verb: kill sessions + teardown
    * script). An unreachable host or an unregistered workspace only warns — desktop
    * archive can still complete, including when this task was never mounted.
+   *
+   * The host ends every session under the workspace path, whichever task it belongs to: callers
+   * first make sure no other task can have one (`hasOtherMountedTask`,
+   * `hasOtherTaskWithSessions`).
    */
   private async deactivateOnHost(identity: WorkspaceIdentity): Promise<void> {
     const client = await this.dependencies.runtimes.client(identity.host);
@@ -364,9 +385,11 @@ export class TaskSessionManager {
   private async stopUnmountedTask(taskId: string, workspaceId: string): Promise<void> {
     const identity = await this.dependencies.workspaceIdentity.resolve(workspaceId);
     if (!identity) return;
+    this._endedTasks.add(taskId);
     await this.endSessions(taskId, workspaceRef(identity), { stopAgents: true });
-    if (this.hasOtherTaskForWorkspace(taskId, workspaceId)) return;
+    if (this.hasOtherMountedTask(taskId, workspaceId)) return;
     await this.dependencies.deactivateWorkspaceParticipants(identity);
+    if (await this.hasOtherTaskWithSessions(taskId, workspaceId)) return;
     await this.deactivateOnHost(identity);
   }
 
@@ -385,7 +408,29 @@ export class TaskSessionManager {
     });
   }
 
-  private hasOtherTaskForWorkspace(taskId: string, workspaceId: string): boolean {
+  /**
+   * Whether a task that is not mounted can still have sessions on the workspace. After a restart
+   * no task is mounted until it is opened, and a detached task is not mounted either, while the
+   * sessions of both keep running on the host: every other task on the workspace that is neither
+   * archived nor deleted counts, except the ones whose sessions this run has ended.
+   */
+  private async hasOtherTaskWithSessions(taskId: string, workspaceId: string): Promise<boolean> {
+    const active = await this.dependencies.db
+      .select({ id: tasks.id })
+      .from(tasks)
+      .where(
+        and(
+          eq(tasks.workspaceId, workspaceId),
+          ne(tasks.id, taskId),
+          isNull(tasks.archivedAt),
+          isNull(tasks.deletedAt)
+        )
+      );
+    return active.some((task) => !this._endedTasks.has(task.id));
+  }
+
+  /** Whether another task mounted in this run uses the workspace. */
+  private hasOtherMountedTask(taskId: string, workspaceId: string): boolean {
     for (const taskIds of this._tasksByProject.values()) {
       for (const candidateId of taskIds) {
         if (candidateId === taskId) continue;

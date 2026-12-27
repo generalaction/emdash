@@ -5,13 +5,22 @@ import {
   executeTeardown,
   TaskSessionManager,
 } from '@core/features/tasks/api/node/task-session-manager';
+import { tasks } from '@core/services/app-db/node/schema';
 
 const deactivateParticipants = vi.hoisted(() => vi.fn());
 const hostDeactivate = vi.hoisted(() => vi.fn(async () => ({ success: true as const })));
+/** What a query of the tasks answers with: the other active tasks on the workspace. */
+const otherActiveTasks = vi.hoisted(() => ({ rows: [] as { id: string }[] }));
 
 const dependencies = {
   // A task without conversations or terminals: there are no sessions to end by identity.
-  db: { select: () => ({ from: () => ({ where: async () => [] }) }) } as never,
+  db: {
+    select: () => ({
+      from: (table: unknown) => ({
+        where: async () => (table === tasks ? otherActiveTasks.rows : []),
+      }),
+    }),
+  } as never,
   deactivateWorkspaceParticipants: deactivateParticipants,
   workspaceIdentity: {
     resolve: vi.fn(async () => ({
@@ -38,6 +47,7 @@ function makeTask(taskId = 'task-1') {
 describe('executeTeardown', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    otherActiveTasks.rows = [];
   });
 
   it('detaches sessions without submitting a workspace lifecycle operation', async () => {
@@ -150,6 +160,40 @@ describe('executeTeardown', () => {
     );
     await manager.teardownTask('task-1', 'archive', 'workspace-1');
     expect(hostDeactivate).not.toHaveBeenCalled();
+  });
+
+  it.each(['archive', 'terminate'] as const)(
+    'does not deactivate a shared workspace on %s while another task that is not mounted is active',
+    async (mode) => {
+      otherActiveTasks.rows = [{ id: 'task-2' }];
+      const manager = new TaskSessionManager(dependencies);
+      const { task, conversations } = makeTask();
+      await manager.registerTask(
+        task.taskId,
+        { taskProvider: task, persistData: { workspaceId: 'workspace-1' } },
+        'project-1'
+      );
+
+      expect(await manager.teardownTask('task-1', mode)).toMatchObject({ success: true });
+      expect(await manager.teardownTask('task-3', mode, 'workspace-1')).toMatchObject({
+        success: true,
+      });
+
+      expect(conversations.destroyAll).toHaveBeenCalledOnce();
+      expect(hostDeactivate).not.toHaveBeenCalled();
+    }
+  );
+
+  it('deactivates a shared workspace once the other task has been terminated too', async () => {
+    const manager = new TaskSessionManager(dependencies);
+
+    otherActiveTasks.rows = [{ id: 'task-2' }];
+    await manager.teardownTask('task-1', 'terminate', 'workspace-1');
+    expect(hostDeactivate).not.toHaveBeenCalled();
+
+    otherActiveTasks.rows = [{ id: 'task-1' }];
+    await manager.teardownTask('task-2', 'terminate', 'workspace-1');
+    expect(hostDeactivate).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'workspace-1' });
   });
 
   it('completes archive when the host cannot be reached', async () => {
