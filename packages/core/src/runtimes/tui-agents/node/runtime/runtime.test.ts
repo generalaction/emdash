@@ -108,7 +108,7 @@ function gatedTmuxListSessions() {
   const release = deferred<void>();
   let armed = false;
   const exec = vi.fn(async (_command: string, args?: string[]) => {
-    if (args?.[0] === 'list-sessions' && armed) {
+    if (args?.includes('list-sessions') && armed) {
       armed = false;
       entered.resolve();
       await release.promise;
@@ -154,7 +154,7 @@ function fakeTmuxServer() {
   const killed: string[] = [];
   let lists = 0;
   const exec = vi.fn(async (_command: string, args?: string[]) => {
-    if (args?.[0] === 'list-sessions') {
+    if (args?.includes('list-sessions')) {
       lists += 1;
       return { stdout: [...sessions].map((name) => `${name}\t42\t\n`).join(''), stderr: '' };
     }
@@ -841,7 +841,7 @@ describe('TuiAgentsRuntime', () => {
     expect(invocation.argv[1]).toContain('@emdash_identity');
     expect(exec.exec).toHaveBeenCalledWith(
       'tmux',
-      ['list-sessions', '-F', '#{session_name}\t#{session_activity}\t#{@emdash_identity}'],
+      ['-u', 'list-sessions', '-F', '#{session_name}\t#{session_activity}\t#{@emdash_identity}'],
       { timeout: TMUX_COMMAND_TIMEOUT_MS }
     );
   });
@@ -1046,7 +1046,7 @@ describe('TuiAgentsRuntime', () => {
 
     expect(exec).toHaveBeenCalledWith(
       'tmux',
-      ['list-sessions', '-F', '#{session_name}\t#{session_activity}\t#{@emdash_identity}'],
+      ['-u', 'list-sessions', '-F', '#{session_name}\t#{session_activity}\t#{@emdash_identity}'],
       { timeout: TMUX_COMMAND_TIMEOUT_MS }
     );
     expect(spawner.processes[0]!.killCount).toBe(0);
@@ -2161,7 +2161,7 @@ describe('TuiAgentsRuntime launches racing an eviction', () => {
     const { runtime, spawner } = createRuntime({
       exec: {
         exec: vi.fn((_cmd: string, args?: string[]) =>
-          hang && args?.[0] === 'list-sessions'
+          hang && args?.includes('list-sessions')
             ? new Promise<never>(() => undefined)
             : Promise.resolve({ stdout: '', stderr: '' })
         ),

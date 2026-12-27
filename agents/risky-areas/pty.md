@@ -58,6 +58,12 @@
   `delete` by key end nothing of it. Every path that ends a session for good (delete a terminal,
   a conversation, a task or a project; archive a task) also ends its tmux session by identity,
   naming only the leaves it removes. Detach ends no session, also when it fails.
+- read tmux output only from a client started with `-u` (`listTmuxSessions`). In a locale that
+  is not UTF-8 (`LANG=C` or none, usual over SSH and in containers) tmux replaces every tab and
+  non-ASCII character it prints with `_`, so the session list loses its delimiters and its
+  Unicode session names, and no session is found by identity. tmux rewrites only what it
+  prints: commands that only take a target (`has-session`, `kill-session`, `set-option`,
+  `rename-session`) reach Unicode session names without the flag.
 - confirm renderer event flow if hook/plugin payload or agent status behavior changes
 - a Git credential channel handed in with a start request belongs to the session runtime from
   the moment the request arrives, queued or not: hold it for the session that spawns with it,
