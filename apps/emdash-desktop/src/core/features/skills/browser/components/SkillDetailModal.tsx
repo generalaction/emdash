@@ -22,7 +22,7 @@ const sourceMeta = {
 export interface SkillDetailModalProps {
   skill: CatalogSkill;
   onInstall: (skillId: string) => Promise<boolean>;
-  onUninstall: (skillId: string) => Promise<boolean>;
+  onUninstall: (skill: CatalogSkill) => Promise<boolean>;
   onOpenTerminal?: (skillPath: string) => void;
 }
 
@@ -34,7 +34,7 @@ export const SkillDetailModal: React.FC<SkillDetailModalProps> = ({
 }) => {
   const { dismiss } = useModalController('skillDetailModal');
   const [isProcessing, setIsProcessing] = useState(false);
-  const { data: detailedSkill = skill, isFetching: isLoading } = useQuery({
+  const { data: catalogSkill = skill, isFetching: isLoading } = useQuery({
     queryKey: ['skills', 'detail', skill.id],
     queryFn: async () => {
       const client = await getCatalogClient();
@@ -43,7 +43,10 @@ export const SkillDetailModal: React.FC<SkillDetailModalProps> = ({
       throw new Error(result.error.message);
     },
     placeholderData: skill,
+    enabled: !skill.installed,
   });
+  // The catalog entry knows nothing about the installation, so an installed skill is shown as listed.
+  const detailedSkill = skill.installed ? skill : catalogSkill;
 
   useCloseGuard(isProcessing);
 
@@ -60,12 +63,12 @@ export const SkillDetailModal: React.FC<SkillDetailModalProps> = ({
   const handleUninstall = useCallback(async () => {
     setIsProcessing(true);
     try {
-      const success = await onUninstall(detailedSkill.id);
+      const success = await onUninstall(skill);
       if (success) dismiss();
     } finally {
       setIsProcessing(false);
     }
-  }, [detailedSkill.id, dismiss, onUninstall]);
+  }, [skill, dismiss, onUninstall]);
 
   const handleOpen = useCallback(() => {
     if (detailedSkill.localPath && onOpenTerminal) {

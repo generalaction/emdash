@@ -6,11 +6,8 @@ import { SkillCard } from '@core/features/skills/browser/components/SkillCard';
 import type { UseSkillsResult } from '@core/features/skills/browser/components/useSkills';
 import { useOpenModal } from '@core/manifests/browser/modal-api';
 
-export function uninstallConfirmationDescription(
-  displayName: string,
-  skill: CatalogSkill | undefined
-): string {
-  const linked = skill?.agentLinks?.linked;
+export function uninstallConfirmationDescription(displayName: string, skill: CatalogSkill): string {
+  const linked = skill.agentLinks?.linked;
   const links = linked?.length
     ? ` and remove Emdash-created links in ${linked.join(' and ')}`
     : ' and remove any links Emdash created for it';
@@ -26,16 +23,14 @@ export const SkillsList: React.FC<SkillsListProps> = ({ skills, onOpenTerminal }
   const openConfirm = useOpenModal('confirmActionModal');
   const openSkillDetail = useOpenModal('skillDetailModal');
 
-  const handleUninstallRequest = async (skillId: string): Promise<boolean> => {
-    const skill = skills.catalog?.skills.find((candidate) => candidate.id === skillId);
-    const displayName = skill?.displayName ?? skillId;
+  const handleUninstallRequest = async (skill: CatalogSkill): Promise<boolean> => {
     const outcome = await openConfirm({
       title: 'Uninstall skill?',
-      description: uninstallConfirmationDescription(displayName, skill),
+      description: uninstallConfirmationDescription(skill.displayName, skill),
       confirmLabel: 'Uninstall',
     });
     if (!outcome.success) return false;
-    return skills.uninstall(skillId);
+    return skills.uninstall(skill);
   };
 
   const handleOpenDetail = (skill: CatalogSkill) => {
@@ -49,7 +44,7 @@ export const SkillsList: React.FC<SkillsListProps> = ({ skills, onOpenTerminal }
 
   const renderCard = (skill: CatalogSkill) => (
     <SkillCard
-      key={skill.id}
+      key={skill.installId ?? skill.id}
       skill={skill}
       onInstall={skills.install}
       onUninstall={handleUninstallRequest}

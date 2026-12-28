@@ -4,6 +4,7 @@ import {
   mergeSkillsInstalledState,
   normalizeSkillShPath,
   normalizeSkillShSkillId,
+  resolveSkillUninstallFolder,
 } from './merge-installed';
 import type { CatalogIndex, CatalogSkill } from './types';
 
@@ -58,7 +59,107 @@ describe('mergeSkillsInstalledState', () => {
 
     expect(merged.skills.map((entry) => entry.id)).toEqual(['catalog-skill', 'local-skill']);
   });
+
+  it('keeps the folder and agent links of a Skills.sh install that shares a catalog id', () => {
+    const agentLinks = { linked: ['~/.agents/skills'], skipped: [], failed: [] };
+    const local = { ...skillShInstall('acme', 'a0771ab7'), agentLinks };
+    const merged = mergeSkillsInstalledState(catalog([skill({ id: 'linear' })]), [local]);
+
+    expect(merged.skills).toHaveLength(1);
+    expect(merged.skills[0]).toMatchObject({
+      id: 'linear',
+      installed: true,
+      installId: local.installId,
+      localPath: local.localPath,
+      agentLinks,
+    });
+  });
+
+  it.each(['bare folder first', 'bare folder last'])(
+    'lists every folder that shares a catalog id once, %s',
+    (order) => {
+      const hashed = [skillShInstall('acme', 'a0771ab7'), skillShInstall('other', 'b1882bc8')];
+      const installed =
+        order === 'bare folder first' ? [bareInstall(), ...hashed] : [...hashed, bareInstall()];
+      const merged = mergeSkillsInstalledState(catalog([skill({ id: 'linear' })]), installed);
+
+      // The catalog entry comes first and belongs to the folder it installs into.
+      expect(merged.skills.map((entry) => [entry.installId, entry.localPath])).toEqual(
+        [bareInstall(), ...hashed].map((entry) => [entry.installId, entry.localPath])
+      );
+      expect(merged.skills.every((entry) => entry.installed)).toBe(true);
+    }
+  );
+
+  it('gives a Skills.sh install to its own catalog entry before one that only shares its id', () => {
+    const local = skillShInstall('acme', 'a0771ab7');
+    const merged = mergeSkillsInstalledState(
+      catalog([skill({ id: 'linear' }), { ...local, id: 'skillssh:acme/tools/linear' }]),
+      [local]
+    );
+
+    expect(merged.skills.map((entry) => [entry.id, entry.installed])).toEqual([
+      ['linear', false],
+      ['skillssh:acme/tools/linear', true],
+    ]);
+  });
+
+  it('names the folder of an install that was listed without an installId', () => {
+    const local = skill({
+      id: 'notes',
+      installed: true,
+      localPath: '/home/ada/.agentskills/notes',
+    });
+    const merged = mergeSkillsInstalledState(catalog([]), [local]);
+
+    expect(merged.skills[0]?.installId).toBe('notes');
+  });
 });
+
+describe('resolveSkillUninstallFolder', () => {
+  const bare = bareInstall();
+  const hashed = skillShInstall('acme', 'a0771ab7');
+
+  it('names the folder of the chosen installation, whichever others share its id', () => {
+    expect(resolveSkillUninstallFolder(bare, [hashed, bare])).toBe('linear');
+    expect(resolveSkillUninstallFolder(hashed, [hashed, bare])).toBe(hashed.installId);
+  });
+
+  it.each([
+    ['is gone', bare, []],
+    ['is gone and another install has its id', bare, [hashed]],
+    ['moved', bare, [{ ...bare, localPath: '/elsewhere/.agentskills/linear' }]],
+    ['is listed twice', bare, [bare, { ...bare }]],
+    ['has no known folder', { ...bare, installId: undefined }, [bare]],
+  ])('refuses an installation that %s', (_, target, installed) => {
+    expect(resolveSkillUninstallFolder(target, installed)).toBeNull();
+  });
+});
+
+function bareInstall(): CatalogSkill {
+  return skill({
+    id: 'linear',
+    installId: 'linear',
+    source: 'local',
+    installed: true,
+    localPath: '/home/ada/.agentskills/linear',
+  });
+}
+
+/** A Skills.sh install as the skills runtime lists it: its id is the bare catalog skill id. */
+function skillShInstall(owner: string, hash: string): CatalogSkill {
+  const installId = `skillssh-${owner}-tools-linear-${hash}`;
+  return skill({
+    id: 'linear',
+    installId,
+    source: 'skillssh',
+    sourceRef: `${owner}/tools`,
+    catalogSkillId: 'linear',
+    skillShPath: 'linear',
+    installed: true,
+    localPath: `/home/ada/.agentskills/${installId}`,
+  });
+}
 
 function catalog(skills: CatalogSkill[]): CatalogIndex {
   return { version: 1, lastUpdated: '2026-01-01T00:00:00.000Z', skills };

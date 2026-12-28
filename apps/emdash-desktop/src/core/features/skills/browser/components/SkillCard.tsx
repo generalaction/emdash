@@ -8,7 +8,7 @@ import { SkillIconRenderer } from './SkillIconRenderer';
 interface SkillCardProps {
   skill: CatalogSkill;
   onInstall: (skillId: string) => void;
-  onUninstall: (skillId: string) => void;
+  onUninstall: (skill: CatalogSkill) => void;
   onClick: () => void;
 }
 
@@ -43,7 +43,7 @@ export const SkillCard: React.FC<SkillCardProps> = ({ skill, onInstall, onUninst
                 onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
                   e.stopPropagation();
                   if (skill.installed) {
-                    onUninstall(skill.id);
+                    onUninstall(skill);
                   } else {
                     onInstall(skill.id);
                   }

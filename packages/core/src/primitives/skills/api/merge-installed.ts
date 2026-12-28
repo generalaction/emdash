@@ -2,11 +2,16 @@ import { isOneOf, trimEndWhile, trimWhile } from '@emdash/shared/util';
 import type { CatalogIndex, CatalogSkill } from './types';
 import { isValidSkillName } from './validation';
 
+/** The folder a listed skill is installed in. Unlike `id`, no two installed skills share it. */
+export function getInstalledSkillFolder(skill: Pick<CatalogSkill, 'id' | 'installId'>): string {
+  return skill.installId ?? skill.id;
+}
+
+/** Marks catalog skills as installed. Every installed folder yields exactly one installed entry. */
 export function mergeSkillsInstalledState(
   catalog: CatalogIndex,
   installed: readonly CatalogSkill[]
 ): CatalogIndex {
-  const installedMap = new Map(installed.map((skill) => [skill.id, skill]));
   const seen = new Set<string>();
   const dedupedSkills = catalog.skills.filter((skill) => {
     if (seen.has(skill.id)) return false;
@@ -14,13 +19,31 @@ export function mergeSkillsInstalledState(
     return true;
   });
 
-  const mergedSkills: CatalogSkill[] = dedupedSkills.map((skill) => {
-    const installNames = getSkillInstallNameCandidates(skill);
-    const installName = installNames[0] ?? skill.id;
-    const local =
-      installedMap.get(skill.id) ??
-      installNames.map((name) => installedMap.get(name)).find(Boolean);
+  const unmatched = new Map(installed.map((local) => [getInstalledSkillFolder(local), local]));
+  const matches = new Map<string, CatalogSkill>();
+  const match = (skill: CatalogSkill, local: CatalogSkill | undefined) => {
+    if (!local) return;
+    matches.set(skill.id, local);
+    unmatched.delete(getInstalledSkillFolder(local));
+  };
+
+  // The folder a catalog skill installs into identifies it. A Skills.sh install can share the id of
+  // an unrelated folder, so ids are compared only for what no folder name matched.
+  for (const skill of dedupedSkills) {
+    const folder = getSkillInstallNameCandidates(skill).find((name) => unmatched.has(name));
+    if (folder !== undefined) match(skill, unmatched.get(folder));
+  }
+  const unmatchedById = new Map(
+    [...unmatched.values()].reverse().map((local) => [local.id, local])
+  );
+  for (const skill of dedupedSkills) {
+    if (!matches.has(skill.id)) match(skill, unmatchedById.get(skill.id));
+  }
+
+  const mergedSkills = dedupedSkills.map((skill): CatalogSkill => {
+    const local = matches.get(skill.id);
     if (!local) {
+      const installName = getSkillInstallNameCandidates(skill)[0] ?? skill.id;
       return {
         ...skill,
         installId: installName !== skill.id ? installName : skill.installId,
@@ -28,24 +51,43 @@ export function mergeSkillsInstalledState(
       };
     }
 
-    installedMap.delete(local.id);
     return {
       ...skill,
-      installId: installName !== skill.id ? installName : skill.installId,
+      installId: getInstalledSkillFolder(local),
       displayName: local.displayName || skill.displayName,
       description: local.description || skill.description,
       frontmatter: { ...skill.frontmatter, ...local.frontmatter },
       installed: true,
       localPath: local.localPath,
       skillMdContent: local.skillMdContent,
+      agentLinks: local.agentLinks,
     };
   });
 
-  for (const local of installedMap.values()) {
-    mergedSkills.push(local);
+  for (const local of unmatched.values()) {
+    mergedSkills.push({ ...local, installId: getInstalledSkillFolder(local) });
   }
 
   return { ...catalog, skills: mergedSkills };
+}
+
+/** What identifies the installation a user chose to uninstall. */
+export type SkillUninstallTarget = Pick<CatalogSkill, 'installId' | 'localPath'>;
+
+/**
+ * The folder to remove for `target`, or null unless exactly one installed skill still is that
+ * installation. The catalog id is never used: another installation can share it.
+ */
+export function resolveSkillUninstallFolder(
+  target: SkillUninstallTarget,
+  installed: readonly CatalogSkill[]
+): string | null {
+  const [local, ...others] = installed.filter(
+    (candidate) =>
+      getInstalledSkillFolder(candidate) === target.installId &&
+      (target.localPath === undefined || candidate.localPath === target.localPath)
+  );
+  return local && others.length === 0 ? getInstalledSkillFolder(local) : null;
 }
 
 export function getSkillInstallNameCandidates(skill: CatalogSkill): string[] {
