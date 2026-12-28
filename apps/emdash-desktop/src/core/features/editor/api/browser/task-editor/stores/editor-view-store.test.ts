@@ -7,7 +7,8 @@ import type { TaskEditorTreeState } from '@core/features/tasks/contributions/mem
 import { hostFileRefFromNativePath } from '@core/primitives/desktop-runtime/api';
 import type { MementoHandle } from '@core/primitives/mementos/browser';
 import { handle } from '@core/primitives/mementos/browser/testing';
-import type { PaneLayoutStore } from '@core/primitives/workbench-shell/browser/tabs/pane-layout-store';
+import { createTabRegistry } from '@core/primitives/workbench-shell/browser/tabs/core/tab-provider-registry';
+import { PaneLayoutStore } from '@core/primitives/workbench-shell/browser/tabs/pane-layout-store';
 import { dismissWhenFileCloses, EditorViewStore } from './editor-view-store';
 
 const toastError = vi.hoisted(() => vi.fn());
@@ -16,8 +17,9 @@ vi.mock('@emdash/ui/react/primitives', () => ({ toast: { error: toastError, info
 const save = vi.hoisted(() => vi.fn());
 const reloadFromDisk = vi.hoisted(() => vi.fn());
 const rekey = vi.hoisted(() => vi.fn());
+const discardDeleted = vi.hoisted(() => vi.fn());
 vi.mock('@core/features/editor/api/browser/open-file-store/open-file-store', () => ({
-  openFileStore: { save, reloadFromDisk, rekey },
+  openFileStore: { save, reloadFromDisk, rekey, discardDeleted },
 }));
 
 const isTreeExcluded = (path: string) => path.split('/').includes('dist');
@@ -217,6 +219,93 @@ describe('EditorViewStore renames', () => {
       'Unsaved changes to a.ts are still in its old tab',
       expect.anything()
     );
+  });
+});
+
+describe('EditorViewStore deletes', () => {
+  function setup(paths: string[]) {
+    const onBeforeClose = vi.fn(() => false);
+    const registry = createTabRegistry([
+      {
+        kind: 'file',
+        resourceKey: (state: { path: string }) => state.path,
+        initialize: ({ state }: { state: { path: string } }) => ({
+          path: state.path,
+          ref: hostFileRefFromNativePath(state.path),
+          dispose: vi.fn(),
+        }),
+        onBeforeClose,
+        dispose() {},
+        TabBarItem: () => null,
+        TabBarItemDragPreview: () => null,
+        TabContent: () => null,
+      },
+    ]);
+    const layout = new PaneLayoutStore(registry, { viewId: 'test-view' });
+    for (const path of paths) layout.open('file', { path });
+    const store = new EditorViewStore(
+      layout as unknown as PaneLayoutStore,
+      'project-1',
+      'workspace-1',
+      mementoHandle({ version: '1', expandedPaths: [] })
+    );
+    return { layout, store, onBeforeClose };
+  }
+
+  const folder = (path: string) => ({
+    ref: hostFileRefFromNativePath(path),
+    includeDescendants: true,
+  });
+
+  it('closes the tabs below a deleted folder in every pane without asking', async () => {
+    const { layout, store, onBeforeClose } = setup([
+      '/repo/dir2/a.ts',
+      '/repo/dir/sub/b.ts',
+      '/repo/dir/a.ts',
+    ]);
+    // The left pane is emptied by the delete and leaves the layout while tabs are closing.
+    const right = layout.groups[0].paneId;
+    const left = layout.insertPane(right, 'left')!;
+    const tab = layout.groups[1].pane.resolvedTabs.at(-1)!;
+    layout.moveTab(tab.tabId, right, left);
+    expect(store.openFilePaths).toEqual([
+      '/repo/dir/a.ts',
+      '/repo/dir2/a.ts',
+      '/repo/dir/sub/b.ts',
+    ]);
+
+    await store.discardDeleted(folder('/repo/dir'));
+
+    expect(discardDeleted).toHaveBeenLastCalledWith(folder('/repo/dir'));
+    expect(store.openFilePaths).toEqual(['/repo/dir2/a.ts']);
+    expect(onBeforeClose).not.toHaveBeenCalled();
+    layout.dispose();
+  });
+
+  it('drops queued conflicts of deleted files and keeps the others', async () => {
+    const { layout, store } = setup([]);
+    store.pendingConflictPaths = ['/repo/dir/a.ts', '/repo/dir2/a.ts'];
+    await store.discardDeleted(folder('/repo/dir'));
+    expect(store.pendingConflictPaths).toEqual(['/repo/dir2/a.ts']);
+    layout.dispose();
+  });
+
+  it('waits for a rename that is still moving unsaved text to the deleted path', async () => {
+    discardDeleted.mockClear();
+    const { layout, store } = setup(['/repo/old/a.ts']);
+    const moving = deferred<undefined>();
+    rekey.mockReturnValueOnce(moving.promise);
+    const renaming = store.retargetOpenFiles('/repo/old', '/repo/new');
+    const deleting = store.discardDeleted(folder('/repo/new'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(discardDeleted).not.toHaveBeenCalled();
+
+    moving.resolve(undefined);
+    await Promise.all([renaming, deleting]);
+
+    expect(discardDeleted).toHaveBeenCalledOnce();
+    expect(store.openFilePaths).toEqual([]);
+    layout.dispose();
   });
 });
 

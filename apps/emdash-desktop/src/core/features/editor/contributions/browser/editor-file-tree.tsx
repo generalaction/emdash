@@ -443,26 +443,6 @@ export const EditorFileTree = observer(function EditorFileTree() {
     toast(moved === 1 ? 'Item moved' : `${moved} items moved`);
   };
 
-  const closeDeletedFileTabs = (nodes: readonly FileTreeNode[]) => {
-    for (const { pane } of taskView.paneLayout.groups) {
-      for (const tab of pane.resolvedTabs) {
-        if (tab.kind !== 'file') continue;
-        const resource = tab.resource as FileTabResource;
-        if (
-          nodes.some((node) =>
-            isPathWithin(
-              resource.path,
-              node.path,
-              node.type === 'directory' || isExpandableFileTreeNode(node)
-            )
-          )
-        ) {
-          void pane.closeTab(tab.tabId);
-        }
-      }
-    }
-  };
-
   const confirmDelete = (nodes: readonly FileTreeNode[]) => {
     void (async () => {
       if (!files) return;
@@ -496,8 +476,12 @@ export const EditorFileTree = observer(function EditorFileTree() {
           toast.error('Delete failed', { description: resultErrorMessage(result.error) });
           return;
         }
+        // Per item, so the ones already deleted are cleaned up when a later one fails.
+        await editorView.discardDeleted({
+          ref: hostFileRefFromNativePath(node.path, workspace.sshConnectionId),
+          includeDescendants: node.type === 'directory' || isExpandableFileTreeNode(node),
+        });
       }
-      closeDeletedFileTabs(targets);
       setSelectedPaths(new Set());
       setSelectionAnchorPath(null);
       toast(
@@ -1197,12 +1181,6 @@ function fileTreeGitStatusColor(status: GitChangeStatus): string {
     case 'renamed':
       return 'var(--em-foreground-diff-modified)';
   }
-}
-
-function isPathWithin(path: string, deletedPath: string, closesDescendants: boolean) {
-  return closesDescendants
-    ? path === deletedPath || path.startsWith(`${deletedPath}/`)
-    : path === deletedPath;
 }
 
 function basenameFromPath(path: string): string {

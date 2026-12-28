@@ -22,6 +22,7 @@ import {
 } from '@core/features/files/api/browser/too-large';
 import type { GitRef } from '@core/primitives/git/api';
 import { log } from '@core/primitives/logging/browser/logger';
+import { isDeletedWith, type DeletedTarget } from './deleted-target';
 import { facetSlotKey, type Facet, type FacetHandle, type FacetHandleBinder } from './facet-handle';
 
 /**
@@ -154,6 +155,8 @@ class OpenFileEntryImpl implements OpenFileEntry {
   pendingBufferBaseEtag: string | undefined;
   /** Bumped on every user edit, save and discard; a late backup lookup checks it. */
   changeSeq = 0;
+  /** Bumped when the file is deleted in Emdash; a save or backup write in flight checks it. */
+  discardSeq = 0;
   /** A failed backup lookup's retry; `backupLookupSeq` is `changeSeq` when it first ran. */
   backupLookupSeq = 0;
   backupLookupRetry: TimerHandle | null = null;
@@ -328,6 +331,43 @@ export class OpenFileStore {
   }
 
   /**
+   * Discards everything unsaved for a file or folder the user deleted in Emdash: edits, conflicts,
+   * text carried across a rename and crash-recovery backups. Unlike {@link reloadFromDisk} it does
+   * not need the buffer or the disk text to be loaded. A file deleted outside Emdash keeps its
+   * edits and never comes through here.
+   */
+  discardDeleted(target: DeletedTarget): void {
+    for (const entry of [...this.entries.values()]) {
+      const decoded = decodeResourceUri(entry.uri);
+      if (decoded.success && isDeletedWith(target, decoded.data)) this.discardEntry(entry);
+    }
+    // A backup from an earlier run may exist without the file being open.
+    this.clearBackup(encodeResourceUri(target.ref));
+  }
+
+  private discardEntry(entry: OpenFileEntryImpl): void {
+    entry.changeSeq += 1;
+    entry.discardSeq += 1;
+    entry.pendingBufferSeed = undefined;
+    entry.pendingBufferBaseEtag = undefined;
+    entry.backupLookupRetry?.dispose();
+    entry.backupLookupRetry = null;
+    const handle = entry.slots.get(BUFFER_SLOT)?.handle;
+    if (handle && entry.lastDiskText !== undefined) {
+      this.silentSet(entry, handle, entry.lastDiskText);
+      entry.baseEtag = entry.lastDiskEtag;
+    }
+    runInAction(() => {
+      // A write in flight no longer decides what the buffer is compared with.
+      entry.saving = false;
+    });
+    this.setDirty(entry, false, { force: true });
+    for (const slotKey of [BUFFER_SLOT, DISK_SLOT]) {
+      if (entry.slots.get(slotKey)?.interest === 0) this.teardownSlot(entry, slotKey);
+    }
+  }
+
+  /**
    * Writes the buffer through the content model's etag-preconditioned write
    * mutation. A stale etag classifies as a conflict: the entry flags
    * `conflicted` and the caller resolves via `{ overwrite: true }` or
@@ -387,6 +427,9 @@ export class OpenFileStore {
     if (!precondition) return err({ type: 'no-etag' as const });
 
     impl.changeSeq += 1;
+    const { discardSeq } = impl;
+    // Deleted during the write: nothing is left to save, and the result must not mark it unsaved.
+    const discarded = () => impl.discardSeq !== discardSeq;
     runInAction(() => {
       impl.saving = true;
     });
@@ -397,6 +440,7 @@ export class OpenFileStore {
           if (isTooLargeToTransfer(error)) return null;
           throw error;
         });
+      if (discarded()) return ok(undefined);
       if (!invocation) return err({ type: 'too-large' as const, message: TOO_LARGE_TO_TRANSFER });
       if (!invocation.result.success) {
         const failure = invocation.result.error;
@@ -412,6 +456,7 @@ export class OpenFileStore {
         return err({ type: 'write-failed' as const, message: JSON.stringify(failure) });
       }
       await invocation.settled;
+      if (discarded()) return ok(undefined);
 
       const latest = binding.member ? snapshot(binding.member.states.content).value : undefined;
       if (latest?.kind === 'text') {
@@ -1072,15 +1117,31 @@ export class OpenFileStore {
     // Before its buffer exists (just renamed), the entry's text is the carried seed.
     const text = entry.slots.get(BUFFER_SLOT)?.handle?.getText() ?? entry.pendingBufferSeed;
     if (text === undefined || !entry.dirty) return true;
-    const uri = entry.uri;
+    const { uri, discardSeq } = entry;
     try {
       const client = await getEditorClient();
+      if (entry.discardSeq !== discardSeq) return true;
       await writeBackupRow(client, uri, text, entry.baseEtag ?? entry.pendingBufferBaseEtag);
+      // Deleted during the write, which may have landed after the discard cleared the backup.
+      if (entry.discardSeq !== discardSeq) this.dropLateBackup(entry.key, uri);
       return true;
     } catch {
       if (entry.dirty && entry.uri === uri && !entry.autosaveTimer) this.scheduleBackup(entry);
       return false;
     }
+  }
+
+  /** Removes a backup written for a deleted file, unless a new file there has unsaved edits. */
+  private dropLateBackup(key: ResourceKey, uri: ResourceUri): void {
+    const current = this.entries.get(key);
+    if (current?.dirty) this.scheduleBackup(current);
+    else this.clearBackup(uri);
+  }
+
+  private clearBackup(uri: ResourceUri): void {
+    void getEditorClient()
+      .then((client) => client.clearBuffer({ uri }))
+      .catch(() => undefined);
   }
 
   /**
@@ -1099,10 +1160,7 @@ export class OpenFileStore {
     if (dirty || (!wasDirty && !options.force)) return;
     entry.autosaveTimer?.dispose();
     entry.autosaveTimer = null;
-    const uri = entry.uri;
-    void getEditorClient()
-      .then((client) => client.clearBuffer({ uri }))
-      .catch(() => undefined);
+    this.clearBackup(entry.uri);
   }
 
   /**
@@ -1207,9 +1265,11 @@ export class OpenFileStore {
     // Dirty buffers never evict; eviction is re-evaluated on save/discard.
     if (slotKey === BUFFER_SLOT && entry.dirty) return;
     // Failed loads are never cached: error and orphaned state drops on last
-    // release instead of lingering.
+    // release instead of lingering. Neither is a file deleted in Emdash: its watch
+    // can miss a new file at the same path, which must load afresh.
     const facetStatus = slot.facet.kind === 'git' ? entry.gitStatuses.get(slotKey) : entry.status;
-    if (facetStatus?.kind === 'error' || facetStatus?.kind === 'orphaned') {
+    const deleted = slot.facet.kind !== 'git' && entry.discardSeq > 0;
+    if (deleted || facetStatus?.kind === 'error' || facetStatus?.kind === 'orphaned') {
       this.teardownSlot(entry, slotKey);
       return;
     }

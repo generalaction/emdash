@@ -9,6 +9,10 @@ import { normalizeFileTreePath } from '@emdash/ui/react/components';
 import { toast } from '@emdash/ui/react/primitives';
 import { action, computed, makeObservable, observable, reaction, runInAction } from 'mobx';
 import {
+  isDeletedWith,
+  type DeletedTarget,
+} from '@core/features/editor/api/browser/open-file-store/deleted-target';
+import {
   openFileStore,
   type OpenFileEntry,
 } from '@core/features/editor/api/browser/open-file-store/open-file-store';
@@ -68,6 +72,8 @@ export class EditorViewStore {
   private activeRevealFileRequestId = 0;
   private activeRevealRun: Run<Result<string[], TreeMutationError>> | null = null;
   private disposeFilesExpansion: (() => void) | null = null;
+  /** Settles, never rejecting, once every rename so far has moved its open files. */
+  private retargeting: Promise<unknown> = Promise.resolve();
 
   constructor(
     paneLayout: PaneLayoutStore,
@@ -236,7 +242,13 @@ export class EditorViewStore {
    * the re-keyed entry. Tabs of a file whose unsaved text could not move stay
    * at the old path, where that text still is.
    */
-  async retargetOpenFiles(oldPath: string, newPath: string): Promise<void> {
+  retargetOpenFiles(oldPath: string, newPath: string): Promise<void> {
+    const run = this.moveOpenFiles(oldPath, newPath);
+    this.retargeting = Promise.allSettled([this.retargeting, run]);
+    return run;
+  }
+
+  private async moveOpenFiles(oldPath: string, newPath: string): Promise<void> {
     const normalizedOld = normalizeTreePath(oldPath);
     const normalizedNew = normalizeTreePath(newPath);
     const retargets: Array<() => void> = [];
@@ -272,6 +284,30 @@ export class EditorViewStore {
 
     for (const retarget of retargets) retarget();
     this.retargetExpandedPaths(normalizedOld, normalizedNew);
+  }
+
+  /**
+   * Follows a delete made in the file tree: discards what was unsaved at the deleted path and
+   * closes its tabs in every pane without asking. A rename still moving its open files is
+   * waited for, so their text cannot arrive at the deleted path afterwards.
+   */
+  async discardDeleted(target: DeletedTarget): Promise<void> {
+    await this.retargeting;
+    openFileStore.discardDeleted(target);
+    // A copy, because a split pane whose last tab closes leaves `groups` during the loop.
+    for (const { pane } of [...this.paneLayout.groups]) {
+      for (const tab of pane.resolvedTabs) {
+        if (tab.kind !== 'file') continue;
+        const { ref } = tab.resource as FileTabResource;
+        if (ref && isDeletedWith(target, ref)) pane.closeTab(tab.tabId);
+      }
+    }
+    // A conflict still queued here would ask about a new file created at the same path.
+    runInAction(() => {
+      this.pendingConflictPaths = this.pendingConflictPaths.filter(
+        (path) => !isDeletedWith(target, hostFileRef(target.ref.host, hostPathFromNative(path)))
+      );
+    });
   }
 
   async saveFile(filePath: string): Promise<void> {
