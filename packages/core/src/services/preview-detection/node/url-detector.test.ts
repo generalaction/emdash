@@ -107,6 +107,50 @@ describe('wireTerminalUrlDetector', () => {
     ]);
   });
 
+  it.each([
+    'http://localhost.example.com:3000/',
+    'http://localhost-proxy:3000/',
+    'http://127.0.0.10:3000/',
+    'http://[::1]x:3000/',
+    'http://localhost:123456/',
+    'http://localhost@example.com/',
+  ])('does not report a loopback server for a URL that only starts like one: %s', (url) => {
+    const pty = fakePty();
+    const detected: DetectedPreviewUrl[] = [];
+
+    wireTerminalUrlDetector({
+      pty,
+      probeLocalPorts: false,
+      onDetected: (server) => {
+        detected.push(server);
+      },
+    });
+
+    pty.emitData(`listening on ${url}\n`);
+
+    expect(detected).toEqual([]);
+  });
+
+  it('reports single-digit ports and URLs ending in punctuation', () => {
+    const pty = fakePty();
+    const detected: DetectedPreviewUrl[] = [];
+
+    wireTerminalUrlDetector({
+      pty,
+      probeLocalPorts: false,
+      onDetected: (server) => {
+        detected.push(server);
+      },
+    });
+
+    pty.emitData('ready at http://localhost:8/ and http://localhost:3000.\n');
+
+    expect(detected).toEqual([
+      { protocol: 'http:', host: 'localhost', port: 8, urlPath: '/' },
+      { protocol: 'http:', host: 'localhost', port: 3000, urlPath: '/' },
+    ]);
+  });
+
   it('probes IPv6 loopback without URL brackets', async () => {
     const pty = fakePty();
     const probes: Array<{ host: string; port: number }> = [];
