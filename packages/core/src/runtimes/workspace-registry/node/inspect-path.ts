@@ -163,6 +163,28 @@ function nonInteractiveEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   };
 }
 
+/**
+ * Whether a directory holds a Git directory: a bare repository, or a folder whose `.git` is
+ * bare. {@link inspectWorkspacePath} calls both plain directories because they have no work
+ * tree, yet worktrees can belong to them.
+ */
+export async function ownsGitDirectory(target: string): Promise<boolean> {
+  return (await isGitDirectory(target)) || (await isGitDirectory(path.join(target, '.git')));
+}
+
+/** The layout Git itself requires of a Git directory. */
+async function isGitDirectory(target: string): Promise<boolean> {
+  const hasHead = await fs.lstat(path.join(target, 'HEAD')).then(
+    () => true,
+    () => false
+  );
+  return (
+    hasHead &&
+    (await isDirectory(path.join(target, 'objects'))) &&
+    (await isDirectory(path.join(target, 'refs')))
+  );
+}
+
 export async function realpathSafe(target: string): Promise<string> {
   try {
     return await fs.realpath(target);

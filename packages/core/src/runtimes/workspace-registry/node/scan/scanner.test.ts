@@ -220,6 +220,36 @@ describe('RegistryScanner', () => {
     expect(log.events).toEqual([`config:${worktree.id}`, `observation:${worktree.id}`]);
   });
 
+  it('does not sweep an enclosing repository when a repository request finds a directory', async () => {
+    await git(root, 'init', '--initial-branch=main');
+    // Its .git was removed after the scan was requested; `root` now encloses it.
+    const directory = await standaloneRecord('former-repository');
+    directory.kind = 'directory';
+    await git(root, 'config', 'user.email', 'test@example.com');
+    await git(root, 'config', 'user.name', 'Test');
+    await git(root, 'commit', '--allow-empty', '-m', 'init');
+    await git(root, 'worktree', 'add', path.join(root, 'enclosing-worktree'));
+    const { landing, log } = fakeLanding([directory]);
+    const adopted: string[] = [];
+    const scanner = new RegistryScanner(
+      {
+        ...landing,
+        adoption: async (entry) => {
+          adopted.push(entry.path);
+          return true;
+        },
+      },
+      { git: createRegistryGitContext() }
+    );
+
+    await scanner.executeScanRequest({ kind: 'repository', id: directory.id });
+
+    expect(adopted).toEqual([]);
+    expect(log.observationPatches.get(directory.id)).toEqual([
+      { observedStatus: 'present', git: null },
+    ]);
+  });
+
   it('a content request observes only that worktree — no sibling or repository sweep', async () => {
     const repository = await standaloneRecord('repo-content');
     repository.kind = 'repository';

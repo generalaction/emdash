@@ -115,7 +115,8 @@ export class RegistryScanner {
       const record = this.landing.get(request.id);
       if (!record) return;
       if (request.kind === 'repository') {
-        await this.scanRepositoryGroup(record);
+        // By its current kind: the record may have stopped being a repository since the request.
+        await this.scanRecordPass(record);
         return;
       }
       if (request.mode === 'refs') {
