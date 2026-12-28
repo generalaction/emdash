@@ -4,8 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
 import { gitContract } from '@emdash/core/runtimes/git/api';
+// oxlint-disable-next-line emdash/core-module-boundaries -- initializes a real folder through real Git and registry runtimes over test Wire connections, as a host serves them
 import { createGitController, GitRuntime } from '@emdash/core/runtimes/git/node';
 import { workspaceRegistryContract } from '@emdash/core/runtimes/workspace-registry/api';
+// oxlint-disable-next-line emdash/core-module-boundaries -- see above
 import {
   createWorkspaceRegistryController,
   workspaceRegistryStore,
