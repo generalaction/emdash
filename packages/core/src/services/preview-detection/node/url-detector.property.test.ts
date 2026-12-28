@@ -22,6 +22,11 @@ import {
  *   `http://localhost:30` as port 30 next to port 3000, or `http://localhost` as port 80.
  * - a URL waiting at the end of one read for whitespace was lost when the next read carried more
  *   output than the detector's buffer holds, since the buffer was trimmed before it was scanned.
+ *
+ * Conversely, a URL whose authority only starts like a loopback one, such as
+ * `http://localhost.example.com`, `http://localhost:80@example.com` or `http://localhost:3000abc`,
+ * is never reported, however it is split, and does not hide a loopback URL printed after it. For
+ * any authority, a report agrees with the host and port that `new URL` reads from the whole URL.
  */
 
 const word = fc.stringMatching(/^[A-Za-z0-9_~-]{1,6}$/);
@@ -47,6 +52,35 @@ const url = fc.record({
     { nil: '' }
   ),
 });
+const foreignAuthority = fc
+  .tuple(
+    host,
+    fc.option(
+      fc.integer({ min: 0, max: 65535 }).map((port) => `:${port}`),
+      { nil: '' }
+    ),
+    fc.oneof(
+      word.map((w) => `.${w}.example`),
+      word.map((w) => `-${w}.example:3000`),
+      word.map((w) => `_${w}x`),
+      word.map((w) => `x${w}`),
+      word.map((w) => `%2e${w}`),
+      word.map((w) => `@${w}.example`),
+      word.map((w) => `:${w}@${w}.example:3000`)
+    )
+  )
+  .map(([h, port, junk]) => `${h.text}${port}${junk}`);
+const authority = fc
+  .array(
+    fc.oneof(
+      host.map((h) => h.text),
+      fc.constantFrom('.', ':', '@', '-', '_', '%', '*', '&', '0', '1', '80', '3000', '65536', 'a')
+    ),
+    { minLength: 1, maxLength: 6 }
+  )
+  .map((parts) => parts.join(''))
+  // Elsewhere `[` ends the URL, as in `http://localhost:3000[docs]`.
+  .filter((text) => !/[^@]\[/.test(text));
 const punctuation = fc.string({
   unit: fc.constantFrom(',', '.', '!', '?', ';', ':', "'", '"', '<', '>', '}', ')', ']'),
   minLength: 1,
@@ -196,6 +230,45 @@ describe('terminal preview URL detection properties', () => {
             urlPath: `${expected.pathname}${expected.search}`,
           },
         ]);
+      })
+    );
+  });
+
+  it('never reports a URL that only starts like a loopback one, but reports the next URL', () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom('http', 'https'),
+        foreignAuthority,
+        fc.constantFrom('', '/', '/app', '?q=1', '#top'),
+        prefix,
+        fc.nat(),
+        (scheme, foreign, tail, before, splitSeed) => {
+          const line = `${before}${scheme}://${foreign}${tail}\n`;
+          const split = splitSeed % (line.length + 1);
+          const chunks = [line.slice(0, split), line.slice(split)];
+          expect(detectChunks(chunks)).toEqual([]);
+          expect(detectChunks([...chunks, 'http://localhost:5173/\n'])).toEqual([
+            { protocol: 'http:', host: 'localhost', port: 5173, urlPath: '/' },
+          ]);
+        }
+      )
+    );
+  });
+
+  it('only reports the host and port that the whole URL has', () => {
+    fc.assert(
+      fc.property(fc.constantFrom('http', 'https'), authority, (scheme, text) => {
+        const [detected, ...others] = detectChunks([`${scheme}://${text}/app\n`]);
+        expect(others).toEqual([]);
+        if (!detected) return;
+        const whole = new URL(`${scheme}://${text}/app`);
+        const reported = new URL(
+          `${detected.protocol}//${detected.host === '::1' ? '[::1]' : detected.host}:${detected.port}${detected.urlPath}`
+        );
+        const loopback = whole.hostname.replace('0.0.0.0', '127.0.0.1').replace('[::]', '[::1]');
+        expect(reported.href).toBe(
+          `${whole.protocol}//${loopback}${whole.port && `:${whole.port}`}/app`
+        );
       })
     );
   });

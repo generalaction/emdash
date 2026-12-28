@@ -13,14 +13,39 @@ export const PROBE_STEADY_INTERVAL_MS = 15_000;
 const PROBE_TIMEOUT_MS = 500;
 const PROBE_FAILURES_TO_CLOSE = 2;
 /**
- * A URL can arrive split across PTY reads (`http://localhost:30` + `00/`), and its prefix already
- * matches URL_PATTERN with a wrong port or path. A URL only grows by non-whitespace characters,
- * so wait for a terminator or an idle interval, but never let progress output renew the hold
- * beyond two intervals from the first match.
+ * A URL can arrive split across PTY reads (`http://localhost:30` + `00/`), and its prefix can
+ * already be a loopback URL with a wrong port, path or host. A URL only grows by non-whitespace
+ * characters, so wait for a terminator or an idle interval, but never let progress output renew the
+ * hold beyond two intervals from the first match.
  */
 export const URL_SETTLE_MS = 100;
-const URL_PATTERN =
-  /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[[0-9a-f:]+\])(?::\d{2,5})?(?:\/[^\s\x1b]*)?/gi;
+/**
+ * Matches every HTTP URL, loopback or not, so that its whole authority is judged and nothing inside
+ * another URL is mistaken for a separate one. The host and port stop at quotes, brackets, commas and
+ * other text that can follow a URL. An opening bracket after `:` is a port placeholder (`:<port>`).
+ */
+const URL_PATTERN = new RegExp(
+  [
+    /https?:\/\//.source,
+    /(?:[^\s\x00-\x1f\x7f-\x9f/?#\\"<>`{}|^]*@)?/.source, // Userinfo: the host follows the last `@`.
+    /(?:\[[0-9a-f:.]*\])?(?:[\w.~%!$&*+=:\p{L}\p{M}\p{N}-]|(?<=:)[<{[(])*/u.source,
+    /(?:[/?#][^\s\x1b]*)?/.source,
+  ].join(''),
+  'giu'
+);
+/**
+ * A loopback origin that ends where its URL's authority does: before a path, query or fragment, or
+ * before trailing markup (`**http://localhost:3000**`). Non-ASCII text can directly follow a port,
+ * but after a host it would continue an internationalized domain name.
+ */
+const LOOPBACK_ORIGIN = new RegExp(
+  [
+    /^https?:\/\/(?:[^/?#]*@)?/.source,
+    /(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[[0-9a-f:]+\])/.source,
+    /(?:(?::\d+)?(?=[/?#]|[*_~.!&]*$)|:\d+(?=[^\x00-\x7f]))/.source,
+  ].join(''),
+  'iu'
+);
 const MAX_BUFFER = 4096;
 
 export type PreviewServerProtocol = 'http:' | 'https:';
@@ -81,10 +106,12 @@ export function wireTerminalUrlDetector({
     void onSourceClosed?.({ reason: 'pty-exit' });
   });
 
-  // Only hold matches whose start survives the upcoming trim.
-  const scan = (flush: boolean, trim = 0) => {
+  // Only hold matches whose start survives the upcoming trim. Returns where to trim: a URL that
+  // would lose its start is dropped whole, or a URL in its query would be left looking separate.
+  const scan = (flush: boolean, trim = 0): number => {
     const settledEnd = flush ? buffer.length : lastWhitespaceIndex(buffer);
     for (const match of buffer.matchAll(URL_PATTERN)) {
+      if (match.index < trim) trim = Math.max(trim, match.index + match[0].length);
       const parsed = parsePreviewUrl(match[0]);
       if (!parsed) continue;
 
@@ -99,12 +126,12 @@ export function wireTerminalUrlDetector({
               ? pending.deadline
               : performance.now() + 2 * URL_SETTLE_MS,
         };
-        return;
+        return trim;
       }
 
       detected.set(key, parsed);
       void onDetected(parsed);
-      if (stopped) return;
+      if (stopped) return trim;
 
       if (probeLocalPorts) {
         stopProbes.set(
@@ -121,6 +148,7 @@ export function wireTerminalUrlDetector({
       }
     }
     pending = undefined;
+    return trim;
   };
 
   pty.onData((chunk) => {
@@ -128,9 +156,7 @@ export function wireTerminalUrlDetector({
     buffer += stripTerminalControls(chunk, controls);
 
     clearTimeout(settleTimer);
-    const trim = Math.max(0, buffer.length - MAX_BUFFER);
-    scan(false, trim);
-    buffer = buffer.slice(trim);
+    buffer = buffer.slice(scan(false, Math.max(0, buffer.length - MAX_BUFFER)));
     if (pending) {
       const delay = Math.min(URL_SETTLE_MS, pending.deadline - performance.now());
       if (delay <= 0) scan(true);
@@ -193,11 +219,15 @@ export function stripTerminalControls(value: string, stream?: { tail: string }):
 }
 
 function parsePreviewUrl(raw: string): DetectedPreviewUrl | null {
+  const text = normalizeTerminalHttpUrl(raw);
+  const origin = LOOPBACK_ORIGIN.exec(text)?.[0];
+  if (!origin) return null;
+  const rest = text.slice(origin.length);
   try {
-    const url = new URL(normalizeTerminalHttpUrl(raw));
+    const url = new URL(/^[/?#]/.test(rest) ? text : origin);
     const protocol = url.protocol === 'https:' ? 'https:' : 'http:';
     const host = normalizeHost(url.hostname);
-    if (!host) return null;
+    if (!host || url.port === '0') return null;
     const port = Number(url.port) || (protocol === 'https:' ? 443 : 80);
     const urlPath = `${url.pathname || '/'}${url.search}${url.hash}`;
     return { protocol, host, port, urlPath };
