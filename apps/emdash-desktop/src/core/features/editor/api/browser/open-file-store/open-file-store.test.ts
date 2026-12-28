@@ -1607,6 +1607,180 @@ describe('OpenFileStore', () => {
     });
   });
 
+  describe('discarding files the user deleted in Emdash', () => {
+    const fileRef = hostFileRefFromNativePath;
+    const uriOf = (path: string) => encodeResourceUri(fileRef(path));
+    const deletedFile = (path: string) => ({ ref: fileRef(path), includeDescendants: false });
+    const deletedFolder = (path: string) => ({ ref: fileRef(path), includeDescendants: true });
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    /** Opens `path`, edits it and waits for its backup. */
+    async function openUnsaved(h: Harness, path: string) {
+      const opened = await openReady(h, path, 'disk');
+      bufferHandle(opened.entry).setText('unsaved');
+      await h.clock.advanceBy(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await waitFor(() => h.backups.has(opened.entry.uri));
+      return opened;
+    }
+
+    /** Outlasts every delayed backup, then checks that nothing unsaved is left at `path`. */
+    async function expectDiscarded(h: Harness, path: string) {
+      await h.clock.advanceBy(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await h.store.flushPendingBackups();
+      await settle();
+      expect(h.store.dirtyEntries().map((entry) => entry.uri)).not.toContain(uriOf(path));
+      expect(h.store.peek(fileRef(path))?.conflicted ?? false).toBe(false);
+      expect(h.backups.has(uriOf(path))).toBe(false);
+    }
+
+    it('drops the edits and the backup, and a new file there opens with its own text', async () => {
+      const h = start();
+      const opened = await openUnsaved(h, '/repo/a.ts');
+
+      h.store.discardDeleted(deletedFile('/repo/a.ts'));
+      opened.bufferLease.release();
+      opened.diskLease.release();
+
+      // Nothing lingers, so reopening the path does not depend on the old file's watch.
+      expect(h.store.peek(fileRef('/repo/a.ts'))).toBeUndefined();
+      await expectDiscarded(h, '/repo/a.ts');
+
+      const recreated = await openReady(h, '/repo/a.ts', 'new file', 'e2');
+      await settle();
+      expect(bufferHandle(recreated.entry).getText()).toBe('new file');
+      expect(recreated.entry.dirty).toBe(false);
+      expect(toastInfo).not.toHaveBeenCalled();
+    });
+
+    it('covers everything below a folder but no path that only shares its prefix', async () => {
+      const h = start();
+      const gone = ['/repo/dir/a.ts', '/repo/dir/sub/deep/b.ts'];
+      const kept = ['/repo/dir2/a.ts', '/repo/dir-backup.ts', '/repo/other.ts'];
+      const entries = new Map<string, OpenFileEntry>();
+      for (const path of [...gone, ...kept]) entries.set(path, (await openUnsaved(h, path)).entry);
+      const remote = h.store.acquire(hostFileRefFromNativePath('/repo/dir/a.ts', 'ssh-1'), BUFFER);
+      h.publish({ uri: remote.entry.uri, source: 'disk' }, textContent('disk', 'e1'));
+      await waitFor(() => remote.entry.handleFor(BUFFER) !== undefined);
+      bufferHandle(remote.entry).setText('unsaved on another host');
+
+      h.store.discardDeleted(deletedFolder('/repo/dir'));
+
+      for (const path of gone) await expectDiscarded(h, path);
+      for (const path of kept) {
+        expect(entries.get(path)!.dirty).toBe(true);
+        expect(bufferHandle(entries.get(path)!).getText()).toBe('unsaved');
+        expect(h.backups.get(uriOf(path))?.content).toBe('unsaved');
+      }
+      expect(remote.entry.dirty).toBe(true);
+    });
+
+    it('drops text a rename carried to a path that was deleted before it loaded', async () => {
+      const h = start();
+      const { entry, bufferLease, diskLease } = await openUnsaved(h, '/repo/a.ts');
+      await h.store.rekey(fileRef('/repo/a.ts'), fileRef('/repo/b.ts'));
+      expect(entry.dirty).toBe(true);
+      expect(entry.handleFor(BUFFER)).toBeUndefined();
+      expect(h.backups.get(uriOf('/repo/b.ts'))?.content).toBe('unsaved');
+
+      h.store.discardDeleted(deletedFile('/repo/b.ts'));
+      await expectDiscarded(h, '/repo/b.ts');
+
+      // The read of the renamed file was already on its way.
+      h.publish(h.diskKey('/repo/b.ts'), textContent('disk', 'e1'));
+      await waitFor(() => entry.handleFor(BUFFER) !== undefined);
+      expect(bufferHandle(entry).getText()).toBe('disk');
+      await expectDiscarded(h, '/repo/b.ts');
+
+      bufferLease.release();
+      diskLease.release();
+      expect(h.store.peek(fileRef('/repo/b.ts'))).toBeUndefined();
+    });
+
+    it('does not restore a backup whose lookup was running when the file was deleted', async () => {
+      const h = start();
+      const lookup = deferred<void>();
+      h.beforeGetBuffer.mockImplementation(() => lookup.promise);
+      h.backups.set(uriOf('/repo/a.ts'), { content: 'from the last run', baseEtag: 'e1' });
+      const { entry } = await openReady(h, '/repo/a.ts', 'disk');
+
+      h.store.discardDeleted(deletedFile('/repo/a.ts'));
+      lookup.resolve();
+
+      await expectDiscarded(h, '/repo/a.ts');
+      expect(bufferHandle(entry).getText()).toBe('disk');
+    });
+
+    it('drops the backup of a file that is not open', async () => {
+      const h = start();
+      h.backups.set(uriOf('/repo/a.ts'), { content: 'from the last run' });
+      h.store.discardDeleted(deletedFile('/repo/a.ts'));
+      await expectDiscarded(h, '/repo/a.ts');
+    });
+
+    it('drops and evicts an unsaved file that no tab holds any more', async () => {
+      const h = start();
+      const { bufferLease, diskLease } = await openUnsaved(h, '/repo/a.ts');
+      bufferLease.release();
+      diskLease.release();
+      expect(h.store.dirtyEntries()).toHaveLength(1);
+
+      h.store.discardDeleted(deletedFile('/repo/a.ts'));
+
+      expect(h.store.peek(fileRef('/repo/a.ts'))).toBeUndefined();
+      await expectDiscarded(h, '/repo/a.ts');
+    });
+
+    it('removes a backup whose write lands after the delete', async () => {
+      const h = start();
+      const { entry } = await openReady(h, '/repo/a.ts', 'disk');
+      const write = deferred<void>();
+      h.beforeSaveBuffer.mockImplementationOnce(() => write.promise);
+      bufferHandle(entry).setText('unsaved');
+      await h.clock.advanceBy(BUFFER_AUTOSAVE_DEBOUNCE_MS);
+      await waitFor(() => h.saveBufferCalls.length === 1);
+
+      h.store.discardDeleted(deletedFile('/repo/a.ts'));
+      await settle();
+      write.resolve();
+
+      await expectDiscarded(h, '/repo/a.ts');
+    });
+
+    it.each(['lands', 'conflicts'] as const)(
+      'stays discarded when a save in flight %s after the delete',
+      async (outcome) => {
+        const h = start();
+        const { entry } = await openUnsaved(h, '/repo/a.ts');
+        const write = deferred<void>();
+        h.beforeWrite.mockImplementationOnce(() => write.promise);
+        const saving = h.store.save(entry);
+        await waitFor(() => h.beforeWrite.mock.calls.length === 1);
+
+        h.store.discardDeleted(deletedFile('/repo/a.ts'));
+        if (outcome === 'conflicts') {
+          h.publish(h.diskKey('/repo/a.ts'), unavailableContent('not-found'));
+        }
+        write.resolve();
+
+        expect(await saving).toEqual(ok(undefined));
+        expect(entry.saving).toBe(false);
+        await expectDiscarded(h, '/repo/a.ts');
+      }
+    );
+
+    it('leaves a file deleted outside Emdash unsaved, with its backup', async () => {
+      const h = start();
+      const { entry } = await openUnsaved(h, '/repo/a.ts');
+      h.publish(h.diskKey('/repo/a.ts'), unavailableContent('not-found'));
+      await waitFor(() => entry.status.kind === 'orphaned');
+      await settle();
+
+      expect(h.store.dirtyEntries()).toEqual([entry]);
+      expect(bufferHandle(entry).getText()).toBe('unsaved');
+      expect(h.backups.get(entry.uri)?.content).toBe('unsaved');
+    });
+  });
+
   describe('restoring a backup when the file opens again', () => {
     it('brings the backed-up text back as unsaved and says so once', async () => {
       const h = start();
