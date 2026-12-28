@@ -113,7 +113,7 @@ export const CreatePrModal = observer(function CreatePrModal({
     }
   };
   const defaultBranch = repo?.defaultBranchRef;
-  const needsPush = !checkout?.isPublished || checkout.aheadCount > 0;
+  const needsPush = !checkout?.isPublished || checkout.aheadCount > 0 || checkout.upstreamGone;
   const baseRemoteResolution = repo?.effectiveGitSettings.baseRemote ?? null;
   const projectRemoteName = repo?.baseRemote?.name ?? null;
   const fallbackRepository = useMemo(() => parseRepositoryRef(repositoryUrl), [repositoryUrl]);

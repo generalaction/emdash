@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   checkout: {
     isPublished: true,
     aheadCount: 0,
+    upstreamGone: false,
     push: vi.fn(),
     publishCurrentBranch: vi.fn(),
   },
@@ -131,6 +132,7 @@ describe('CreatePrModal provider routing', () => {
     mocks.save.mockResolvedValue({ success: true });
     mocks.checkout.isPublished = true;
     mocks.checkout.aheadCount = 0;
+    mocks.checkout.upstreamGone = false;
     mocks.checkout.push.mockResolvedValue({ success: true, data: undefined });
     mocks.checkout.publishCurrentBranch.mockResolvedValue({ success: true, data: undefined });
     dom = new JSDOM('<div id="root"></div>');
@@ -251,6 +253,28 @@ describe('CreatePrModal provider routing', () => {
     expect(mocks.create).toHaveBeenCalledWith(
       expect.objectContaining({ head: 'feature', base: 'main' })
     );
+  });
+
+  it('pushes a branch whose remote branch is gone before creating the PR', async () => {
+    mocks.checkout.upstreamGone = true;
+    await render('github');
+    await act(async () => button('Push & Create PR').click());
+    expect(mocks.checkout.push).toHaveBeenCalledTimes(1);
+    expect(mocks.checkout.publishCurrentBranch).not.toHaveBeenCalled();
+    expect(mocks.checkout.push.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.create.mock.invocationCallOrder[0]
+    );
+    expect(mocks.create).toHaveBeenCalledWith(
+      expect.objectContaining({ head: 'feature', base: 'main' })
+    );
+  });
+
+  it('does not push a published branch that is level with its remote branch', async () => {
+    await render('github');
+    expect(container.textContent).not.toContain('Push & Create PR');
+    await act(async () => button('Create PR').click());
+    expect(mocks.checkout.push).not.toHaveBeenCalled();
+    expect(mocks.create).toHaveBeenCalledTimes(1);
   });
 
   it('shows the publish error and skips creation when publishing fails', async () => {

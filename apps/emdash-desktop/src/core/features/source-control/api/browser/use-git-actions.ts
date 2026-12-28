@@ -31,6 +31,7 @@ export function useGitActions(projectId: string, taskId: string) {
 
   return {
     isPublished,
+    upstreamGone: git.upstreamGone,
     remotesKnown: git.remotesKnown,
     remotesLoading: git.remotesLoading,
     aheadCount: git.aheadCount,
