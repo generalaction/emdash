@@ -96,7 +96,11 @@ import {
   type CreationStageTimeline,
 } from './lifecycle';
 import { nestedWorkspacePaths } from './measure-usage';
-import { WorkspaceRecordStore, type DurableWorkspaceRecord } from './persistence/record-store';
+import {
+  isUntrustedCreation,
+  WorkspaceRecordStore,
+  type DurableWorkspaceRecord,
+} from './persistence/record-store';
 import type { WorkspaceRegistryDb } from './persistence/store';
 import {
   applyLegacyLifecycleSettingsImport,
@@ -379,7 +383,8 @@ export class WorkspaceRegistryRuntime {
       resolveLifecycleConfig: async (id) => {
         await this.bootConfigHydration;
         const resolved = await this.resolveProjectConfigFor(id);
-        const untrusted = this.store.get(id) ? isUntrustedWorkspace(this.store.get(id)!) : false;
+        const record = this.store.get(id);
+        const untrusted = record !== null && this.isUntrusted(record);
         return {
           untrusted,
           // Approval would not make an untrusted worktree run them, so it is not the reason.
@@ -1370,23 +1375,26 @@ export class WorkspaceRegistryRuntime {
   }
 
   /** Whether the path now holds something other than the workspace the record describes. */
-  private async isReplaced(
+  private isReplaced(
     record: DurableWorkspaceRecord,
     { kind, parentId, gitAdminName }: WorkspaceIdentity
-  ): Promise<boolean> {
-    if (record.kind !== kind) return true;
-    if (record.gitAdminName !== null && record.gitAdminName !== gitAdminName) return true;
-    if (record.parentId === parentId) return false;
-    // A repository that moved or was registered again also changes the parent. Unless the
-    // previous one is still there, an untrusted checkout keeps the creation that marks it.
-    if (!isUntrustedWorkspace(record)) return true;
-    const parent = record.parentId === null ? null : this.store.get(record.parentId);
-    return parent !== null && (await isDirectory(parent.path));
+  ): boolean {
+    return (
+      record.kind !== kind ||
+      record.parentId !== parentId ||
+      (record.gitAdminName !== null && record.gitAdminName !== gitAdminName)
+    );
+  }
+
+  /** The creation speaks for rows older than the durable mark, the mark for dropped creations. */
+  private isUntrusted(record: DurableWorkspaceRecord): boolean {
+    return isUntrustedCreation(record) || this.store.isUntrusted(record.id);
   }
 
   /**
    * Drops what `createWorktree` recorded about a worktree that was replaced: deletion, ref
-   * following and script facts would apply it to the new one. The copy is only told to stop;
+   * following and script facts would apply it to the new one. Callers persist the result with
+   * `markUntrusted`, because the creation may be all that marks it. The copy is only told to stop;
    * waiting for it here would block the mutation lane that its last write needs.
    */
   private withoutCreation(record: DurableWorkspaceRecord): DurableWorkspaceRecord {
@@ -1417,8 +1425,10 @@ export class WorkspaceRegistryRuntime {
     }
 
     const previousRoot = this.projectRootFor(record);
+    const replaced = this.isReplaced(record, identity);
+    const markUntrusted = replaced && this.isUntrusted(record);
     const updated: DurableWorkspaceRecord = {
-      ...((await this.isReplaced(record, identity)) ? this.withoutCreation(record) : record),
+      ...(replaced ? this.withoutCreation(record) : record),
       kind,
       parentId,
       gitAdminName,
@@ -1429,7 +1439,7 @@ export class WorkspaceRegistryRuntime {
     };
     this.scanner.evict(updated.id);
     await this.refreshConfig(updated.id, updated.path);
-    this.store.update(updated);
+    this.store.update(updated, { markUntrusted });
     this.publish(updated);
     if (previousRoot && previousRoot.id !== this.projectRootFor(updated)?.id) {
       this.invalidateProjectConfigForMembershipChange(previousRoot.id, [updated.id]);
@@ -1678,7 +1688,7 @@ export class WorkspaceRegistryRuntime {
     const command = resolved?.resolved[input.script]?.value;
     if (
       resolved &&
-      !isUntrustedWorkspace(record) &&
+      !this.isUntrusted(record) &&
       withheldTeamScripts(resolved).includes(input.script)
     ) {
       return err({ type: 'script-not-configured', message: TEAM_CONFIG_PENDING_MESSAGE });
@@ -1954,8 +1964,10 @@ export class WorkspaceRegistryRuntime {
         patch.gitAdminName != null &&
         patch.gitAdminName !== current.gitAdminName &&
         !this.worktreeCreations.has(id);
+      const markUntrusted = replaced && this.isUntrusted(current);
       this.saveRecord({ ...(replaced ? this.withoutCreation(current) : current), ...patch }, now, {
         deferPublish: true,
+        markUntrusted,
       });
     });
   }
@@ -2052,7 +2064,7 @@ export class WorkspaceRegistryRuntime {
       personalConfig,
       workspaceConfig: entry?.config ?? {},
       hostSettings: await this.getHostSettings(),
-      untrusted: isUntrustedWorkspace(record),
+      untrusted: this.isUntrusted(record),
     });
     return {
       workspaceId: record.id,
@@ -2204,7 +2216,7 @@ export class WorkspaceRegistryRuntime {
   private saveRecord(
     next: DurableWorkspaceRecord,
     now: number,
-    options?: { deferPublish?: boolean }
+    options?: { deferPublish?: boolean; markUntrusted?: boolean }
   ): void {
     const previous = this.store.get(next.id);
     const changed = !previous || !sameRecordEssence(previous, next);
@@ -2213,7 +2225,7 @@ export class WorkspaceRegistryRuntime {
       updatedAt: changed ? now : (previous?.updatedAt ?? now),
       lastObservedAt: now,
     };
-    this.store.update(record);
+    this.store.update(record, { markUntrusted: options?.markUntrusted });
     this.publish(record, options);
   }
 
@@ -2411,13 +2423,6 @@ function errorMessage(error: unknown): string {
   if (!(error instanceof Error)) return String(error);
   const code = 'code' in error && typeof error.code === 'string' ? `${error.code}: ` : '';
   return `${code}${error.message}`;
-}
-
-function isUntrustedWorkspace(record: DurableWorkspaceRecord): boolean {
-  if (record.creation?.untrusted !== undefined) return record.creation.untrusted;
-  return /^refs\/(pull|merge-requests)\//.test(
-    record.creation?.gitSetup?.fetchBranch?.sourceRef ?? ''
-  );
 }
 
 /** The change-detection view of a record: everything except the bookkeeping stamps. */

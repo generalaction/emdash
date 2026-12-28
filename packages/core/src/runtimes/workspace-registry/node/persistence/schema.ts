@@ -41,6 +41,11 @@ export const workspaceRecords = sqliteTable(
     })
       .notNull()
       .default(false),
+    /**
+     * Durable host-local mark of an untrusted checkout. Kept apart from `creation`, which is
+     * dropped when the path is taken over; nothing clears it while the record exists.
+     */
+    untrusted: integer('untrusted', { mode: 'boolean' }).notNull().default(false),
     lastActivatedAt: integer('last_activated_at'),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),

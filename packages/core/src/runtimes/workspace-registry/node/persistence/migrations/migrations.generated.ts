@@ -30,4 +30,11 @@ export const migrations: readonly BundledMigration[] = [
     hash: '723c42b449b0ef31ec8bdac0f12eb23b44678776291f400bfb31bbd754282271',
     sql: 'ALTER TABLE `workspace_records` ADD `personal_config` text;--> statement-breakpoint\nALTER TABLE `workspace_records` ADD `legacy_desktop_settings_migrated` integer DEFAULT false NOT NULL;',
   },
+  {
+    idx: 4,
+    tag: '0004_noisy_namorita',
+    when: 1798443055961,
+    hash: 'd2ea4d8bf92efa0d5b2c22e38fc1b008f2a772a0f29e514852dec76e867c4d19',
+    sql: 'ALTER TABLE `workspace_records` ADD `untrusted` integer DEFAULT false NOT NULL;',
+  },
 ];
