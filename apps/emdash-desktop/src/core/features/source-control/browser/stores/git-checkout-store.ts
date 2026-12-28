@@ -114,6 +114,7 @@ export class GitCheckoutStore {
       error: computed,
       statusIssue: computed,
       isPublished: computed,
+      upstreamGone: computed,
       remotesKnown: computed,
       remotesLoading: computed,
       aheadCount: computed,
@@ -281,6 +282,21 @@ export class GitCheckoutStore {
     const head = this.head;
     if (!head || head.kind === 'detached') return false;
     return head.upstream.kind === 'remote';
+  }
+
+  /**
+   * True when a push would recreate this branch's upstream: the branch tracks a same-named
+   * remote branch that has no tracking ref, and pushes go to that same remote.
+   *
+   * The push remote is unknown while remotes load, and null for a deleted pinned remote or a
+   * repository without remotes. A push then targets something else or fails, so none count.
+   */
+  get upstreamGone(): boolean {
+    const head = this.head;
+    if (head?.kind !== 'branch' || head.upstream.kind !== 'remote') return false;
+    const { mergeRef, remote, tracking } = head.upstream;
+    if (tracking.kind !== 'unresolved' || mergeRef !== head.ref) return false;
+    return getGitRepositoryStore(this.projectId)?.pushRemote?.name === remote;
   }
 
   get aheadCount(): number {

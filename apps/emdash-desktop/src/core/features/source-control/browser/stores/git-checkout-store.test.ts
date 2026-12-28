@@ -283,6 +283,140 @@ describe('GitCheckoutStore', () => {
     store.dispose();
   });
 
+  describe('upstreamGone', () => {
+    const goneUpstream = (
+      overrides: Partial<Extract<CheckoutUpstream, { kind: 'remote' }>> = {}
+    ): CheckoutUpstream => ({
+      kind: 'remote',
+      remote: 'origin',
+      mergeRef: localBranchRefSchema.parse('refs/heads/feature'),
+      tracking: { kind: 'unresolved' },
+      ...overrides,
+    });
+    const resolvedUpstream = (ahead: number): CheckoutUpstream =>
+      goneUpstream({
+        tracking: {
+          kind: 'resolved',
+          ref: remoteBranchRefSchema.parse('refs/remotes/origin/feature'),
+          oid: '1234567890123456789012345678901234567890',
+          ahead,
+          behind: 0,
+        },
+      });
+
+    async function storeWithHead(state: CheckoutHeadState) {
+      headState.set(state);
+      const store = new GitCheckoutStore('project-1', 'workspace-1', '/repo');
+      store.start();
+      await waitFor(() => store.hasData);
+      return store;
+    }
+
+    it('reports a published branch whose remote branch was deleted and pruned', async () => {
+      const store = await storeWithHead(head('feature', goneUpstream()));
+
+      expect(store.isPublished).toBe(true);
+      expect(store.aheadCount).toBe(0);
+      expect(store.upstreamGone).toBe(true);
+      store.dispose();
+    });
+
+    it('clears once a push recreates the remote branch', async () => {
+      const store = await storeWithHead(head('feature', goneUpstream()));
+      mocks.pushRun.mockImplementation(async () => {
+        headState.set(head('feature', resolvedUpstream(0)));
+        return ok({ output: '' });
+      });
+
+      await expect(store.push()).resolves.toMatchObject({ success: true });
+      await waitFor(() => !store.upstreamGone);
+
+      expect(mocks.pushRun).toHaveBeenCalledWith(
+        expect.objectContaining({ options: { remote: 'origin' } }),
+        expect.anything()
+      );
+      expect(store.isPublished).toBe(true);
+      expect(store.aheadCount).toBe(0);
+      store.dispose();
+    });
+
+    it.each<[string, CheckoutHeadState]>([
+      ['a branch level with its upstream', head('feature', resolvedUpstream(0))],
+      ['a branch ahead of its upstream', head('feature', resolvedUpstream(2))],
+      ['a branch without an upstream', head('feature', { kind: 'none' })],
+      [
+        'a missing local upstream',
+        head('feature', {
+          kind: 'local',
+          mergeRef: localBranchRefSchema.parse('refs/heads/feature'),
+          tracking: { kind: 'unresolved' },
+        }),
+      ],
+      [
+        'a missing upstream with another name',
+        head(
+          'feature',
+          goneUpstream({ mergeRef: localBranchRefSchema.parse('refs/heads/renamed') })
+        ),
+      ],
+      [
+        'an unborn branch',
+        {
+          kind: 'unborn',
+          ref: localBranchRefSchema.parse('refs/heads/feature'),
+          upstream: goneUpstream(),
+        },
+      ],
+      [
+        'a detached head',
+        {
+          kind: 'detached',
+          shortHash: '1234567',
+          oid: '1234567890123456789012345678901234567890',
+        },
+      ],
+    ])('is false for %s', async (_description, state) => {
+      const store = await storeWithHead(state);
+
+      expect(store.upstreamGone).toBe(false);
+      store.dispose();
+    });
+
+    it.each<[string, unknown]>([
+      ['pushes go to another remote', { pushRemote: { name: 'fork', url: `${forkUrl}.git` } }],
+      [
+        'the pinned push remote was removed',
+        {
+          pushRemote: null,
+          effectiveGitSettings: {
+            pushRemote: {
+              value: null,
+              provenance: { kind: 'broken-setting', staleValue: 'fork' },
+            },
+          },
+        },
+      ],
+      [
+        'the remotes are not loaded',
+        {
+          pushRemote: null,
+          remotesObservation: { kind: 'unavailable' },
+          effectiveGitSettings: {
+            pushRemote: { value: null, provenance: { kind: 'unresolvable' } },
+          },
+        },
+      ],
+      ['the repository store is missing', undefined],
+    ])('is false when %s', async (_description, repository) => {
+      mocks.getGitRepositoryStore.mockReturnValue(repository);
+      const store = await storeWithHead(head('feature', goneUpstream()));
+
+      expect(store.isPublished).toBe(true);
+      expect(store.upstreamGone).toBe(false);
+      store.dispose();
+    });
+  });
+
   it('publishes through the checkout and refreshes head before settling', async () => {
     headState.set(head('main', { kind: 'none' }));
     const store = new GitCheckoutStore('project-1', 'workspace-1', '/repo');
