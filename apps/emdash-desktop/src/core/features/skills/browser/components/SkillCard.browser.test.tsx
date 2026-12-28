@@ -17,13 +17,14 @@ afterEach(async () => {
   await cleanup();
 });
 
-async function renderCard() {
+async function renderCard(shown = skill) {
   const onClick = vi.fn();
   const onInstall = vi.fn();
+  const onUninstall = vi.fn();
   const { container } = await render(
-    <SkillCard skill={skill} onInstall={onInstall} onUninstall={vi.fn()} onClick={onClick} />
+    <SkillCard skill={shown} onInstall={onInstall} onUninstall={onUninstall} onClick={onClick} />
   );
-  return { container, onClick, onInstall };
+  return { container, onClick, onInstall, onUninstall };
 }
 
 describe('SkillCard', () => {
@@ -45,6 +46,23 @@ describe('SkillCard', () => {
     await userEvent.keyboard('{Enter}');
 
     expect(onInstall).toHaveBeenCalledExactlyOnceWith('review');
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it('uninstalls the installation it shows, not just its catalog id', async () => {
+    const installed = {
+      ...skill,
+      installed: true,
+      installId: 'skillssh-acme-tools-review-a0771ab7',
+      localPath: '/skills/skillssh-acme-tools-review-a0771ab7',
+    };
+    const { container, onClick, onInstall, onUninstall } = await renderCard(installed);
+
+    container.querySelector('button')!.focus();
+    await userEvent.keyboard('{Enter}');
+
+    expect(onUninstall).toHaveBeenCalledExactlyOnceWith(installed);
+    expect(onInstall).not.toHaveBeenCalled();
     expect(onClick).not.toHaveBeenCalled();
   });
 });
