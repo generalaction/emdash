@@ -1,4 +1,5 @@
 import { StringDecoder } from 'node:string_decoder';
+import { GROWTH_TEST_TIMEOUT_MS, LINEAR_GROWTH_LIMIT, measureGrowth } from '@emdash/shared/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   PROBE_FAST_INTERVAL_MS,
@@ -473,7 +474,7 @@ describe('URLs split across output chunks', () => {
 
   it.each([
     ['/', '.'],
-    ['', 'x'],
+    ['', '!'],
   ])('reports a pending URL ending in %j before %j output evicts it', (path, fill) => {
     const { pty, detected } = detectorHarness();
     pty.emitData(`http://localhost:3000${path}`);
@@ -513,6 +514,193 @@ describe('URLs split across output chunks', () => {
     expect(onDetected).toHaveBeenCalledTimes(1);
     expect(portProbe).not.toHaveBeenCalled();
   });
+});
+
+describe('URL authority boundaries', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** Feeds the chunks through a probing detector; returns detections and probed addresses. */
+  async function detect(...chunks: string[]) {
+    const pty = fakePty();
+    const detected: string[] = [];
+    const probes: string[] = [];
+    const stop = wireTerminalUrlDetector({
+      pty,
+      portProbe: async (host, port) => {
+        probes.push(`${host} ${port}`);
+        return true;
+      },
+      onDetected: ({ protocol, host, port, urlPath }) => {
+        detected.push(`${protocol}//${host} ${port} ${urlPath}`);
+      },
+    });
+    for (const chunk of chunks) pty.emitData(chunk);
+    await vi.advanceTimersByTimeAsync(1_000);
+    stop();
+    return { detected, probes };
+  }
+
+  const ignored = [
+    'http://localhost.example.com:3000/',
+    'https://localhost.example.com:8443/app',
+    'http://localhost.example.com',
+    'http://localhost-api.dev:8080/',
+    'http://localhost_dev:3000/',
+    'http://localhost2:3000/',
+    'http://localhosté.example:3000/',
+    'http://localhost%2eexample.com/',
+    'http://127.0.0.1.nip.io:3000/',
+    'http://127.0.0.10:3000/',
+    'http://0.0.0.0.example.com:8080/',
+    'http://[::1]evil.com:3000/',
+    'http://[::1].example.com/',
+    'http://localhost:80@example.com/',
+    'http://localhost@example.com/',
+    'http://localhost:pass,word@example.com/',
+    'http://[::1]:3000@example.com/',
+    'http://localhost:3000abc/app',
+    'http://localhost:3000abc',
+    'http://localhost:3000.example.com/',
+    'http://localhost:3000-beta/',
+    'http://localhost:3000:3001/',
+    'http://[::1]:3000x/',
+    'http://localhost:99999/',
+    'http://localhost:300000/',
+    'http://localhost:0/',
+    'http://localhost:PORT/',
+    'http://localhost:$PORT/',
+    'http://localhost:${PORT}/',
+    'http://localhost:<port>/',
+    'http://localhost:{port}/',
+    'http://localhost:[port]/',
+    'http://localhost:*',
+    'https://example.com/login?next=http://localhost:3000/callback',
+  ];
+
+  it.each(ignored)('neither detects nor probes %s', async (url) => {
+    for (const text of [url, `${url}\n`, `see (${url}).\n`, `"${url}"\n`]) {
+      expect(await detect(text)).toEqual({ detected: [], probes: [] });
+    }
+  });
+
+  it.each(ignored)('ignores %s at every split position', async (url) => {
+    for (let split = 1; split < url.length; split++) {
+      expect(await detect(url.slice(0, split), `${url.slice(split)}\n`)).toEqual({
+        detected: [],
+        probes: [],
+      });
+    }
+  });
+
+  it.each([
+    ['http://localhost', 'http://localhost 80 /'],
+    ['https://localhost', 'https://localhost 443 /'],
+    ['HTTP://LOCALHOST:3000', 'http://localhost 3000 /'],
+    ['http://localhost?foo=1', 'http://localhost 80 /?foo=1'],
+    ['http://localhost#top', 'http://localhost 80 /#top'],
+    ['http://localhost:3000?foo=1#top', 'http://localhost 3000 /?foo=1#top'],
+    ['http://localhost:8/', 'http://localhost 8 /'],
+    ['https://127.0.0.1:8443/path', 'https://127.0.0.1 8443 /path'],
+    ['http://0.0.0.0:5173', 'http://127.0.0.1 5173 /'],
+    ['http://[::1]:3000/', 'http://::1 3000 /'],
+    ['http://[::]:4000/', 'http://::1 4000 /'],
+    ['http://user:pass@localhost:3000/', 'http://localhost 3000 /'],
+    ['http://localhost:80@127.0.0.1:3000/', 'http://127.0.0.1 3000 /'],
+    ['http://localhost:3000/foo_(bar)', 'http://localhost 3000 /foo_(bar)'],
+    ['http://localhost:3000/@scope/a:b', 'http://localhost 3000 /@scope/a:b'],
+  ])('detects %s', async (url, expected) => {
+    for (const text of [url, `${url}\n`, `(${url})`, `"${url}"\n`, `${url}.\n`]) {
+      expect((await detect(text)).detected).toEqual([expected]);
+    }
+  });
+
+  it.each([
+    ['(', ')'],
+    ['[', ']'],
+    ['<', '>'],
+    ['"', '"'],
+    ["'", "'"],
+    ['`', '`'],
+    ['**', '**'],
+    ['│ ', '│'],
+    ['', '.'],
+    ['', ','],
+    ['', ';'],
+    ['', ':'],
+    ['', '!'],
+    ['', '...'],
+    ['', '，然后'],
+    ['请访问', '查看'],
+    ['', '(press h for help)'],
+    ['{"url":"', '","port":1}'],
+    ['{"message":"ready on ', '\\n"}'],
+    ['<a href="', '">open</a>'],
+    ['[', '](http://localhost:3000)'],
+  ])('detects a bare URL between %j and %j', async (before, after) => {
+    for (const url of ['http://localhost:3000', 'http://[::1]:3000']) {
+      const { detected } = await detect(`${before}${url}${after}\n`);
+      expect(detected).toEqual([`http://${url.includes('[') ? '::1' : 'localhost'} 3000 /`]);
+    }
+  });
+
+  it.each([
+    'See https://localhost.example.com/docs and http://localhost:5173/\n',
+    'http://localhost:80@example.com/ http://localhost:5173/\n',
+    '"http://localhost.example.com","http://localhost:5173"\n',
+    'http://localhost:0,http://localhost:5173\n',
+  ])('detects a loopback URL after an ignored one: %s', async (text) => {
+    expect(await detect(text)).toEqual({
+      detected: ['http://localhost 5173 /'],
+      probes: ['localhost 5173'],
+    });
+  });
+
+  it.each([',', "','", '","', '|'])('detects both bare URLs separated by %j', async (separator) => {
+    const { detected } = await detect(`http://localhost:3000${separator}http://[::1]:3001\n`);
+    expect(detected).toEqual(['http://localhost 3000 /', 'http://::1 3001 /']);
+  });
+
+  it('does not hold a loopback URL behind an unterminated ignored one', async () => {
+    const { detected } = await detect('http://localhost:5173/\nhttp://localhost.example.com');
+    expect(detected).toEqual(['http://localhost 5173 /']);
+  });
+
+  it('does not detect a URL inside an ignored one after the buffer drops its start', async () => {
+    const url = 'https://example.com/login?next=http://localhost:3000/callback';
+    for (let kept = 4096 - url.length; kept <= 4096; kept++) {
+      expect((await detect(`${url}\n`, `${' '.repeat(kept)}\n`, 'ready\n')).detected).toEqual([]);
+    }
+  });
+
+  it.each([
+    ['ignored hosts', (size: number) => 'http://localhost.example.com '.repeat(size / 25)],
+    ['one long host', (size: number) => `http://localhost${'.a'.repeat(size / 2)}`],
+    ['a long userinfo', (size: number) => `http://localhost:${'a@'.repeat(size / 2)}`],
+    ['trailing punctuation', (size: number) => `http://localhost${'*.'.repeat(size / 2)}a`],
+    ['unfinished schemes', (size: number) => 'http://'.repeat(size / 7)],
+  ])(
+    'scans %s in linear time',
+    (_name, output) => {
+      vi.useRealTimers(); // Growth is measured on the real clock.
+      const growth = measureGrowth(
+        (size) => {
+          const pty = fakePty();
+          const stop = wireTerminalUrlDetector({ pty, onDetected: () => {} });
+          pty.emitData(output(size));
+          stop();
+        },
+        { size: 2_000 }
+      );
+      expect(growth.ratio, JSON.stringify(growth)).toBeLessThan(LINEAR_GROWTH_LIMIT);
+    },
+    GROWTH_TEST_TIMEOUT_MS
+  );
 });
 
 describe('adaptive probe cadence', () => {
