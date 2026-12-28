@@ -1,0 +1,1 @@
+ALTER TABLE `workspace_records` ADD `untrusted` integer DEFAULT false NOT NULL;

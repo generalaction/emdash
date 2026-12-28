@@ -128,9 +128,10 @@ export const workspaceRegistryContract = defineContract({
   /**
    * Register an existing path. Kind is host-detected; registering a worktree of an
    * unregistered repository auto-registers the parent (adopted). Replay: same id + same
-   * path is a no-op success; a different path under the same id is an
+   * path succeeds with the existing record; a different path under the same id is an
    * immutable-field-mismatch; the same path under a different id returns the
-   * canonical existing record as success.
+   * canonical existing record as success. A replay re-inspects the path and updates the
+   * record when it was missing or changed kind; otherwise it is a no-op.
    */
   createWorkspace: fallible({
     input: createWorkspaceInputSchema,

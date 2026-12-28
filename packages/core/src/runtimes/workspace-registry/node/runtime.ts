@@ -80,6 +80,8 @@ import {
   canonicalizeWorkspacePath,
   inspectWorkspacePath,
   isDirectory,
+  ownsGitDirectory,
+  type PathInspection,
   type PathInspector,
 } from './inspect-path';
 import {
@@ -94,7 +96,11 @@ import {
   type CreationStageTimeline,
 } from './lifecycle';
 import { nestedWorkspacePaths } from './measure-usage';
-import { WorkspaceRecordStore, type DurableWorkspaceRecord } from './persistence/record-store';
+import {
+  isUntrustedCreation,
+  WorkspaceRecordStore,
+  type DurableWorkspaceRecord,
+} from './persistence/record-store';
 import type { WorkspaceRegistryDb } from './persistence/store';
 import {
   applyLegacyLifecycleSettingsImport,
@@ -377,7 +383,8 @@ export class WorkspaceRegistryRuntime {
       resolveLifecycleConfig: async (id) => {
         await this.bootConfigHydration;
         const resolved = await this.resolveProjectConfigFor(id);
-        const untrusted = this.store.get(id) ? isUntrustedWorkspace(this.store.get(id)!) : false;
+        const record = this.store.get(id);
+        const untrusted = record !== null && this.isUntrusted(record);
         return {
           untrusted,
           // Approval would not make an untrusted worktree run them, so it is not the reason.
@@ -1278,11 +1285,7 @@ export class WorkspaceRegistryRuntime {
     }
 
     const existing = this.store.get(input.workspaceId);
-    if (existing) {
-      if (this.store.pathsEqual(existing.path, canonical)) {
-        // Idempotent replay: same id, same path — no-op success.
-        return ok(this.toWire(existing));
-      }
+    if (existing && !this.store.pathsEqual(existing.path, canonical)) {
       return err({
         type: 'immutable-field-mismatch',
         workspaceId: input.workspaceId,
@@ -1290,10 +1293,11 @@ export class WorkspaceRegistryRuntime {
       });
     }
 
-    const byPath = this.store.getByPath(canonical);
-    if (byPath) {
-      // The Host owns path identity: a second desktop consumes the canonical record.
-      return ok(this.toWire(byPath));
+    // The Host owns path identity: a second desktop consumes the canonical record.
+    const registered = existing ?? this.store.getByPath(canonical);
+    if (registered && this.worktreeCreations.has(registered.id)) {
+      // finalizeWorktreeCreation settles this record.
+      return ok(this.toWire(registered));
     }
 
     const inspection = await this.inspector(canonical);
@@ -1302,16 +1306,22 @@ export class WorkspaceRegistryRuntime {
     }
 
     const now = this.clock.now();
-    let parentId: string | null = null;
-    let gitAdminName: string | null = null;
-    if (inspection.kind === 'worktree') {
-      parentId = await this.ensureRepositoryRegistered(inspection.repositoryPath, now);
-      gitAdminName = inspection.gitAdminName;
+    if (registered) {
+      const identity = (await this.keepsIdentity(registered, inspection))
+        ? registered
+        : await this.identityFrom(inspection, canonical, registered.parentId, now);
+      return ok(this.toWire(await this.refreshRegistration(registered, identity, now)));
     }
 
+    const { kind, parentId, gitAdminName } = await this.identityFrom(
+      inspection,
+      canonical,
+      null,
+      now
+    );
     const record: DurableWorkspaceRecord = {
       id: input.workspaceId,
-      kind: inspection.kind,
+      kind,
       path: canonical,
       parentId,
       origin: 'registered',
@@ -1331,6 +1341,112 @@ export class WorkspaceRegistryRuntime {
     this.store.insert(record);
     this.publish(record);
     return ok(this.toWire(record));
+  }
+
+  /** What an inspected path is, with the owning repository of a worktree registered. */
+  private async identityFrom(
+    inspection: Exclude<PathInspection, { kind: 'inspect-failed' }>,
+    canonicalPath: string,
+    currentParentId: string | null,
+    now: number
+  ): Promise<WorkspaceIdentity> {
+    if (inspection.kind !== 'worktree') {
+      return { kind: inspection.kind, parentId: null, gitAdminName: null };
+    }
+    const { repositoryPath, gitAdminName } = inspection;
+    const parentId = this.store.pathsEqual(repositoryPath, canonicalPath)
+      ? null
+      : await this.ensureRepositoryRegistered(repositoryPath, now, currentParentId);
+    return { kind: 'worktree', parentId, gitAdminName };
+  }
+
+  /**
+   * Two records look like a plain directory without having become one: a worktree whose
+   * creation never succeeded (its retry matches on the parent), and a repository without a
+   * work tree of its own (registered through one of its worktrees).
+   */
+  private async keepsIdentity(
+    record: DurableWorkspaceRecord,
+    inspection: PathInspection
+  ): Promise<boolean> {
+    if (inspection.kind !== 'directory') return false;
+    if (record.creation !== null && record.lastCreateOutcome?.status !== 'succeeded') return true;
+    return record.kind === 'repository' && (await ownsGitDirectory(record.path));
+  }
+
+  /** Whether the path now holds something other than the workspace the record describes. */
+  private isReplaced(
+    record: DurableWorkspaceRecord,
+    { kind, parentId, gitAdminName }: WorkspaceIdentity
+  ): boolean {
+    return (
+      record.kind !== kind ||
+      record.parentId !== parentId ||
+      (record.gitAdminName !== null && record.gitAdminName !== gitAdminName)
+    );
+  }
+
+  /** The creation speaks for rows older than the durable mark, the mark for dropped creations. */
+  private isUntrusted(record: DurableWorkspaceRecord): boolean {
+    return isUntrustedCreation(record) || this.store.isUntrusted(record.id);
+  }
+
+  /**
+   * Drops what `createWorktree` recorded about a worktree that was replaced: deletion, ref
+   * following and script facts would apply it to the new one. Callers persist the result with
+   * `markUntrusted`, because the creation may be all that marks it. The copy is only told to stop;
+   * waiting for it here would block the mutation lane that its last write needs.
+   */
+  private withoutCreation(record: DurableWorkspaceRecord): DurableWorkspaceRecord {
+    if (record.creation === null && record.lastCreateOutcome === null) return record;
+    void this.backgroundSteps.cancelCopy(record.id);
+    return { ...record, creation: null, lastCreateOutcome: null, lifecycle: null };
+  }
+
+  /**
+   * Brings a registered record up to date with a path just found on disk. An unchanged
+   * record is neither written nor published. Mutation-lane only.
+   */
+  private async refreshRegistration(
+    record: DurableWorkspaceRecord,
+    identity: WorkspaceIdentity,
+    now: number
+  ): Promise<DurableWorkspaceRecord> {
+    const { kind, parentId, gitAdminName } = identity;
+    if (
+      record.observedStatus === 'present' &&
+      record.kind === kind &&
+      record.parentId === parentId &&
+      record.gitAdminName === gitAdminName
+    ) {
+      // Only a failed read leaves a present record without a config entry.
+      if (!this.configs.get(record.id)) await this.refreshConfig(record.id, record.path);
+      return record;
+    }
+
+    const previousRoot = this.projectRootFor(record);
+    const replaced = this.isReplaced(record, identity);
+    const markUntrusted = replaced && this.isUntrusted(record);
+    const updated: DurableWorkspaceRecord = {
+      ...(replaced ? this.withoutCreation(record) : record),
+      kind,
+      parentId,
+      gitAdminName,
+      observedStatus: 'present',
+      git: null,
+      updatedAt: now,
+      lastObservedAt: now,
+    };
+    this.scanner.evict(updated.id);
+    await this.refreshConfig(updated.id, updated.path);
+    this.store.update(updated, { markUntrusted });
+    this.publish(updated);
+    if (previousRoot && previousRoot.id !== this.projectRootFor(updated)?.id) {
+      this.invalidateProjectConfigForMembershipChange(previousRoot.id, [updated.id]);
+    }
+    // Worktrees resolve their config through this record only while it is a repository.
+    if (record.kind !== kind) this.invalidateProjectConfigForProjectRoot(updated.id);
+    return updated;
   }
 
   /** Late-bound because the scheduler needs the runtime before it can be pointed at. */
@@ -1572,7 +1688,7 @@ export class WorkspaceRegistryRuntime {
     const command = resolved?.resolved[input.script]?.value;
     if (
       resolved &&
-      !isUntrustedWorkspace(record) &&
+      !this.isUntrusted(record) &&
       withheldTeamScripts(resolved).includes(input.script)
     ) {
       return err({ type: 'script-not-configured', message: TEAM_CONFIG_PENDING_MESSAGE });
@@ -1617,6 +1733,9 @@ export class WorkspaceRegistryRuntime {
     return this.enqueue(async () => {
       const record = this.store.get(id);
       if (!record) return;
+      // Background steps only run when the record lists them: one it no longer lists belongs
+      // to a worktree that was replaced meanwhile.
+      if (isBackgroundStep(stepId) && !getLifecycleStep(record.lifecycle, stepId)) return;
       // Script runs can land on records with no creation history (adopted worktrees,
       // manual runs before any activation): mint the section rather than drop the run.
       const lifecycle = record.lifecycle ?? { steps: [], preservePatterns: [] };
@@ -1839,18 +1958,29 @@ export class WorkspaceRegistryRuntime {
     return this.enqueue(() => {
       const current = this.store.get(id);
       if (!current) return;
-      this.saveRecord({ ...current, ...patch }, now, {
+      // Another admin name is another worktree; a running creation settles its own record.
+      const replaced =
+        current.gitAdminName !== null &&
+        patch.gitAdminName != null &&
+        patch.gitAdminName !== current.gitAdminName &&
+        !this.worktreeCreations.has(id);
+      const markUntrusted = replaced && this.isUntrusted(current);
+      this.saveRecord({ ...(replaced ? this.withoutCreation(current) : current), ...patch }, now, {
         deferPublish: true,
+        markUntrusted,
       });
     });
   }
 
-  /** The vanished landing, re-validated like {@link applyObservation}. */
+  /**
+   * The vanished landing, re-validated like {@link applyObservation} and against the disk:
+   * the path may have come back, and been registered again, since the scan looked.
+   */
   private applyVanished(id: string, now: number): Promise<void> {
     return this.attachments.deleteOwner(id, () =>
-      this.enqueue(() => {
+      this.enqueue(async () => {
         const current = this.store.get(id);
-        if (!current) return false;
+        if (!current || (await isDirectory(current.path))) return false;
         return this.recordVanished(current, now);
       })
     );
@@ -1934,7 +2064,7 @@ export class WorkspaceRegistryRuntime {
       personalConfig,
       workspaceConfig: entry?.config ?? {},
       hostSettings: await this.getHostSettings(),
-      untrusted: isUntrustedWorkspace(record),
+      untrusted: this.isUntrusted(record),
     });
     return {
       workspaceId: record.id,
@@ -2086,7 +2216,7 @@ export class WorkspaceRegistryRuntime {
   private saveRecord(
     next: DurableWorkspaceRecord,
     now: number,
-    options?: { deferPublish?: boolean }
+    options?: { deferPublish?: boolean; markUntrusted?: boolean }
   ): void {
     const previous = this.store.get(next.id);
     const changed = !previous || !sameRecordEssence(previous, next);
@@ -2095,17 +2225,29 @@ export class WorkspaceRegistryRuntime {
       updatedAt: changed ? now : (previous?.updatedAt ?? now),
       lastObservedAt: now,
     };
-    this.store.update(record);
+    this.store.update(record, { markUntrusted: options?.markUntrusted });
     this.publish(record, options);
   }
 
   /**
    * Registering a worktree of an unregistered repository auto-registers the parent as
-   * adopted (host-minted id) so `parentId` always resolves.
+   * adopted (host-minted id) so `parentId` always resolves. A registered parent is brought
+   * up to date: the worktree proves that its repository exists.
    */
-  private async ensureRepositoryRegistered(repositoryPath: string, now: number): Promise<string> {
-    const existing = this.store.getByPath(repositoryPath);
-    if (existing) return existing.id;
+  private async ensureRepositoryRegistered(
+    repositoryPath: string,
+    now: number,
+    currentParentId: string | null
+  ): Promise<string> {
+    const candidates = this.store.recordsAtPath(repositoryPath);
+    const existing = candidates.find(({ id }) => id === currentParentId) ?? candidates[0];
+    if (existing) {
+      if (!this.worktreeCreations.has(existing.id)) {
+        const identity = { kind: 'repository', parentId: null, gitAdminName: null } as const;
+        await this.refreshRegistration(existing, identity, now);
+      }
+      return existing.id;
+    }
 
     const parent: DurableWorkspaceRecord = {
       id: crypto.randomUUID(),
@@ -2251,6 +2393,12 @@ export class WorkspaceRegistryRuntime {
   }
 }
 
+type WorkspaceIdentity = Pick<DurableWorkspaceRecord, 'kind' | 'parentId' | 'gitAdminName'>;
+
+function isBackgroundStep(id: WorkspaceLifecycleStepId): boolean {
+  return BACKGROUND_STEP_IDS.some((stepId) => stepId === id);
+}
+
 function hasIncompleteBackgroundSteps(record: DurableWorkspaceRecord): boolean {
   const lifecycle = record.lifecycle;
   if (!lifecycle || record.lastCreateOutcome?.status !== 'succeeded') return false;
@@ -2275,13 +2423,6 @@ function errorMessage(error: unknown): string {
   if (!(error instanceof Error)) return String(error);
   const code = 'code' in error && typeof error.code === 'string' ? `${error.code}: ` : '';
   return `${code}${error.message}`;
-}
-
-function isUntrustedWorkspace(record: DurableWorkspaceRecord): boolean {
-  if (record.creation?.untrusted !== undefined) return record.creation.untrusted;
-  return /^refs\/(pull|merge-requests)\//.test(
-    record.creation?.gitSetup?.fetchBranch?.sourceRef ?? ''
-  );
 }
 
 /** The change-detection view of a record: everything except the bookkeeping stamps. */

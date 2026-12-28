@@ -8,6 +8,14 @@ import { pin, remote, snapshot } from '@emdash/wire/state';
 import { createTestWire, type TestWire } from '@emdash/wire/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TempStoreHandle } from '#primitives/sqlite-store/api';
+// oxlint-disable-next-line emdash/core-module-boundaries -- contract tests wire a real scripts runtime behind the registry, mirroring host composition (activation-scripts-via-terminals spec)
+import { scriptsContract } from '#runtimes/scripts/api';
+// oxlint-disable-next-line emdash/core-module-boundaries -- see above
+import { createScriptsController } from '#runtimes/scripts/node/api/controller';
+// oxlint-disable-next-line emdash/core-module-boundaries -- see above
+import { ScriptsRuntime } from '#runtimes/scripts/node/runtime';
+// oxlint-disable-next-line emdash/core-module-boundaries -- see above
+import { ChildProcessPtySpawner } from '#runtimes/scripts/node/script-test-support';
 import { workspaceRegistryContract } from '#runtimes/workspace-registry/api';
 import { WorkspaceRecordStore } from '#runtimes/workspace-registry/node/persistence/record-store';
 import {
@@ -18,6 +26,7 @@ import {
   WorkspaceRegistryRuntime,
   type WorkspaceRegistryRuntimeOptions,
 } from '#runtimes/workspace-registry/node/runtime';
+import { RegistryScanner } from '#runtimes/workspace-registry/node/scan/scanner';
 import { WorkspaceScanScheduler } from '#runtimes/workspace-registry/node/scan/scheduler';
 import { approveCurrentTeamConfig } from '#runtimes/workspace-registry/node/team-config-test-support';
 import { WORKSPACE_USAGE_TTL_MS } from '#runtimes/workspace-registry/node/usage-cache';
@@ -26,7 +35,14 @@ import * as execApi from '#services/exec/api';
 import { measureAbsolutePathUsage } from '#services/fs-usage/node';
 import { nativeWatchBackend } from '#services/fs-watch/impl/native-backend';
 import { createWatchService } from '#services/fs-watch/impl/watch-service';
-import { eventually, git, makeRepo, readRecords } from '../registry-test-support';
+import {
+  eventually,
+  exists,
+  git,
+  makeRepo,
+  readRecords,
+  TEST_USER_ENV,
+} from '../registry-test-support';
 import { createWorkspaceRegistryController } from './controller';
 
 // Contract-seam tests for the host workspace registry (ADR 0005), against real SQLite
@@ -1447,5 +1463,749 @@ describe('workspace registry contract', () => {
 
     const records = await listRecords();
     expect(records['ws-1']).toMatchObject({ id: 'ws-1', kind: 'repository', path: repoPath });
+  });
+
+  describe('createWorkspace on an already registered path', () => {
+    /** Runs `work` and returns the live-model updates it published. */
+    async function recordUpdatesDuring(work: () => Promise<void>): Promise<LiveUpdate[]> {
+      const lease = runtime.recordsHost.acquireState(undefined, 'list');
+      const source = await lease.ready();
+      const updates: LiveUpdate[] = [];
+      const unsubscribe = await source.subscribe((update) => updates.push(update));
+      try {
+        await work();
+        return updates;
+      } finally {
+        unsubscribe();
+        await lease.release();
+      }
+    }
+
+    async function register(workspaceId: string, workspacePath: string) {
+      const result = await wire.client.createWorkspace({ workspaceId, path: workspacePath });
+      if (!result.success) throw new Error(`createWorkspace failed: ${result.error.type}`);
+      return result.data;
+    }
+
+    const worktreeInput = (repositoryId: string, name: string) => ({
+      workspaceId: `ws-${name}`,
+      repositoryId,
+      branch: name,
+      baseRef: 'main',
+      path: path.join(root, name),
+      preservePatterns: [],
+    });
+
+    it.each([
+      ['the same id', 'ws-back'],
+      ['a new id', 'ws-other-desktop'],
+    ])('restores a recreated workspace registered again under %s', async (_label, secondId) => {
+      const repoPath = await makeRepo(root, 'repo');
+      const original = await register('ws-back', repoPath);
+      await wire.client.activateWorkspace({ workspaceId: 'ws-back' });
+      const activated = (await listRecords())['ws-back']!;
+
+      await fs.rm(repoPath, { recursive: true });
+      await wire.client.refresh({});
+      expect((await listRecords())['ws-back']).toMatchObject({
+        observedStatus: 'missing',
+        config: null,
+      });
+      expect(await wire.client.activateWorkspace({ workspaceId: 'ws-back' })).toMatchObject({
+        error: { type: 'workspace-missing' },
+      });
+
+      await makeRepo(root, 'repo');
+      await fs.writeFile(
+        path.join(repoPath, '.emdash.json'),
+        JSON.stringify({ preservePatterns: ['.env'], scripts: { setup: 'echo again' } })
+      );
+      await clock.advanceBy(1_000);
+      const watched: string[][] = [];
+      runtime.setOnRecordsChanged(() =>
+        watched.push(
+          runtime
+            .scanTargets()
+            .filter((target) => target.observedStatus === 'present')
+            .map((target) => target.id)
+        )
+      );
+
+      const again = await register(secondId, repoPath);
+      expect(again).toMatchObject({
+        id: 'ws-back',
+        kind: 'repository',
+        observedStatus: 'present',
+        git: null,
+        origin: original.origin,
+        createdAt: original.createdAt,
+        lastActivatedAt: activated.lastActivatedAt,
+        updatedAt: 11_000,
+        lastObservedAt: 11_000,
+        config: { scripts: { setup: true }, preservePatterns: ['.env'], parseError: false },
+      });
+      expect(Object.keys(await listRecords())).toEqual(['ws-back']);
+      expect((await listRecords())['ws-back']).toEqual(again);
+      expect(watched.at(-1)).toEqual(['ws-back']);
+
+      expect(await wire.client.refreshProjectConfig({ workspaceId: 'ws-back' })).toMatchObject({
+        success: true,
+        data: { teamConfig: { status: 'pending', commands: { setup: 'echo again' } } },
+      });
+      await approveCurrentTeamConfig(wire.client, 'ws-back');
+      expect(await wire.client.activateWorkspace({ workspaceId: 'ws-back' })).toMatchObject({
+        success: true,
+      });
+      expect(await wire.client.cleanArtifacts({ workspaceId: 'ws-back' })).toEqual({
+        success: true,
+        data: undefined,
+      });
+    });
+
+    it('attaches the Git watch again without waiting for the polling floor', async () => {
+      const repoPath = await makeRepo(root, 'repo');
+      await register('ws-watched', repoPath);
+      const watchService = createWatchService({ backend: nativeWatchBackend() });
+      const scheduler = new WorkspaceScanScheduler({
+        watcher: watchService,
+        execute: (request) => runtime.scanner.executeScanRequest(request),
+        listTargets: () => runtime.scanTargets(),
+        isActive: (id) => runtime.isWorkspaceActive(id),
+        debounceMs: 25,
+        pollIntervalMs: 60 * 60_000,
+      });
+      runtime.setOnRecordsChanged(() => scheduler.syncWatches());
+      await scheduler.start();
+      try {
+        await fs.rm(repoPath, { recursive: true });
+        await eventually(async () => {
+          await wire.client.refresh({});
+          expect((await listRecords())['ws-watched']?.observedStatus).toBe('missing');
+        });
+        await makeRepo(root, 'repo');
+        await register('ws-watched', repoPath);
+        await eventually(async () => {
+          expect((await listRecords())['ws-watched']?.git).toMatchObject({ branch: 'main' });
+        });
+        git(repoPath, 'checkout', '-b', 'after-return');
+        await eventually(async () => {
+          expect((await listRecords())['ws-watched']?.git).toMatchObject({
+            branch: 'after-return',
+          });
+        });
+      } finally {
+        await scheduler.dispose();
+        await watchService.dispose();
+      }
+    }, 30_000);
+
+    it('turns a directory into a repository after git init', async () => {
+      const directory = path.join(root, 'project');
+      await fs.mkdir(directory);
+      await fs.writeFile(
+        path.join(directory, '.emdash.json'),
+        JSON.stringify({ preservePatterns: ['.env'] })
+      );
+      expect(await register('ws-project', directory)).toMatchObject({ kind: 'directory' });
+      await wire.client.patchPersonalProjectConfig({
+        workspaceId: 'ws-project',
+        patch: { scripts: { setup: 'personal setup' } },
+      });
+
+      await makeRepo(root, 'project');
+      expect(await wire.client.createWorktree(worktreeInput('ws-project', 'early'))).toMatchObject({
+        error: { type: 'repository-not-found' },
+      });
+      expect(await register('ws-project', directory)).toMatchObject({
+        id: 'ws-project',
+        kind: 'repository',
+        observedStatus: 'present',
+        config: { preservePatterns: ['.env'] },
+      });
+
+      expect(await wire.client.createWorktree(worktreeInput('ws-project', 'task'))).toMatchObject({
+        success: true,
+        data: { kind: 'worktree', parentId: 'ws-project', observedStatus: 'present' },
+      });
+      expect(await wire.client.getProjectConfig({ workspaceId: 'ws-task' })).toMatchObject({
+        success: true,
+        data: {
+          repositoryId: 'ws-project',
+          resolved: { setup: { value: 'personal setup', from: 'personal' } },
+        },
+      });
+    });
+
+    it('turns a repository into a directory and drops its Git observations', async () => {
+      const repoPath = await makeRepo(root, 'repo');
+      await register('ws-repo', repoPath);
+      await wire.client.refresh({});
+      expect((await listRecords())['ws-repo']?.git).toMatchObject({ branch: 'main' });
+
+      await fs.rm(path.join(repoPath, '.git'), { recursive: true });
+      const again = await register('ws-repo', repoPath);
+      expect(again).toMatchObject({
+        kind: 'directory',
+        parentId: null,
+        gitAdminName: null,
+        observedStatus: 'present',
+        git: null,
+      });
+      expect((await listRecords())['ws-repo']).toEqual(again);
+    });
+
+    it('moves a worktree replaced by its own repository to its own project config', async () => {
+      const repoPath = await makeRepo(root, 'repo');
+      await register('ws-repo', repoPath);
+      const worktreePath = await makeWorktree(repoPath, root, 'checkout');
+      expect(await register('ws-checkout', worktreePath)).toMatchObject({
+        kind: 'worktree',
+        parentId: 'ws-repo',
+        gitAdminName: 'checkout',
+      });
+      const { scope, current } = pinProjectConfig('ws-checkout');
+      try {
+        await current.refresh();
+        expect(snapshot(current).value?.repositoryId).toBe('ws-repo');
+
+        git(repoPath, 'worktree', 'remove', '--force', worktreePath);
+        await makeRepo(root, 'checkout');
+        expect(await register('ws-checkout', worktreePath)).toMatchObject({
+          kind: 'repository',
+          parentId: null,
+          gitAdminName: null,
+        });
+        await eventually(() => {
+          expect(snapshot(current).value?.repositoryId).toBe('ws-checkout');
+        });
+      } finally {
+        await scope.dispose();
+      }
+    });
+
+    it('restores a missing parent repository when a child worktree is registered', async () => {
+      const repoPath = await makeRepo(root, 'repo');
+      const worktreePath = await makeWorktree(repoPath, root, 'child');
+      await register('ws-repo', repoPath);
+      const awayPath = path.join(root, 'unmounted');
+      await fs.rename(repoPath, awayPath);
+      await wire.client.refresh({ workspaceId: 'ws-repo' });
+      expect((await listRecords())['ws-repo']).toMatchObject({ observedStatus: 'missing' });
+
+      await fs.rename(awayPath, repoPath);
+      await fs.writeFile(
+        path.join(repoPath, '.emdash.json'),
+        JSON.stringify({ preservePatterns: ['.env'] })
+      );
+      expect(await register('ws-child', worktreePath)).toMatchObject({
+        kind: 'worktree',
+        parentId: 'ws-repo',
+        config: { preservePatterns: ['.env'] },
+      });
+      expect((await listRecords())['ws-repo']).toMatchObject({
+        kind: 'repository',
+        observedStatus: 'present',
+        config: { preservePatterns: ['.env'] },
+      });
+    });
+
+    it('turns a directory parent into a repository when a child worktree is registered', async () => {
+      const directory = path.join(root, 'project');
+      await fs.mkdir(directory);
+      await register('ws-project', directory);
+      await makeRepo(root, 'project');
+      const worktreePath = await makeWorktree(directory, root, 'child');
+
+      expect(await register('ws-child', worktreePath)).toMatchObject({ parentId: 'ws-project' });
+      expect((await listRecords())['ws-project']).toMatchObject({
+        kind: 'repository',
+        observedStatus: 'present',
+      });
+      expect(await wire.client.createWorktree(worktreeInput('ws-project', 'task'))).toMatchObject({
+        success: true,
+      });
+    });
+
+    it.each(['bare repository', 'checkout with a bare .git'])(
+      'keeps a %s that owns worktrees registered as a repository',
+      async (layout) => {
+        const source = await makeRepo(root, 'source');
+        const owner = path.join(root, 'owner');
+        const gitDir = layout === 'bare repository' ? owner : path.join(owner, '.git');
+        git(root, 'clone', '--bare', source, gitDir);
+        const worktreePath = path.join(root, 'linked');
+        git(gitDir, 'worktree', 'add', worktreePath, '-b', 'linked');
+        const parentId = (await register('ws-linked', worktreePath)).parentId!;
+
+        const before = (await listRecords())[parentId];
+        expect(before).toMatchObject({ kind: 'repository', path: owner });
+        await clock.advanceBy(1_000);
+        expect(await register('ws-owner', owner)).toEqual(before);
+        expect(await wire.client.createWorktree(worktreeInput(parentId, 'task'))).toMatchObject({
+          success: true,
+        });
+      }
+    );
+
+    it('reports a broken .git without changing the record', async () => {
+      const repoPath = await makeRepo(root, 'repo');
+      await register('ws-repo', repoPath);
+      await wire.client.refresh({});
+      const before = (await listRecords())['ws-repo'];
+      await fs.writeFile(path.join(repoPath, '.git', 'config'), '[broken\n');
+      await clock.advanceBy(1_000);
+
+      const updates = await recordUpdatesDuring(async () => {
+        for (const workspaceId of ['ws-repo', 'ws-other-desktop']) {
+          await expect(
+            wire.client.createWorkspace({ workspaceId, path: repoPath })
+          ).resolves.toMatchObject({
+            success: false,
+            error: { type: 'inspect-failed', path: repoPath },
+          });
+        }
+      });
+      expect(updates).toEqual([]);
+      expect((await listRecords())['ws-repo']).toEqual(before);
+    });
+
+    it('leaves a worktree creation still in flight alone', async () => {
+      const repoPath = await makeRepo(root, 'repo');
+      await register('ws-repo', repoPath);
+      const hold = await holdCheckouts(repoPath);
+      const input = slowWorktree();
+      const creation = wire.client.createWorktree(input);
+      await eventually(async () => expect(await hold.checkouts()).toBe('checkout\n'));
+
+      const before = (await listRecords())['ws-slow'];
+      expect(before).toMatchObject({
+        observedStatus: 'missing',
+        lastCreateOutcome: { status: 'started' },
+      });
+      await clock.advanceBy(1_000);
+      const updates = await recordUpdatesDuring(async () => {
+        expect(await register('ws-slow', input.path)).toEqual(before);
+        expect(await register('ws-other-desktop', input.path)).toEqual(before);
+      });
+      expect(updates).toEqual([]);
+
+      await hold.release();
+      expect(await creation).toMatchObject({
+        success: true,
+        data: {
+          kind: 'worktree',
+          parentId: 'ws-repo',
+          observedStatus: 'present',
+          lastCreateOutcome: { status: 'succeeded' },
+        },
+      });
+    }, 15_000);
+
+    it('keeps an unfinished worktree creation retryable after its path held a plain directory', async () => {
+      const repoPath = await makeRepo(root, 'repo');
+      await register('ws-repo', repoPath);
+      const input = { ...worktreeInput('ws-repo', 'retried'), baseRef: 'not-there-yet' };
+      expect(await wire.client.createWorktree(input)).toMatchObject({
+        error: { type: 'stage-failed' },
+      });
+      await fs.mkdir(input.path);
+
+      expect(await register('ws-retried', input.path)).toMatchObject({
+        kind: 'worktree',
+        parentId: 'ws-repo',
+        observedStatus: 'present',
+        lastCreateOutcome: { status: 'failed' },
+      });
+      git(repoPath, 'branch', 'not-there-yet');
+      await fs.rmdir(input.path);
+      expect(await wire.client.createWorktree(input)).toMatchObject({
+        success: true,
+        data: { kind: 'worktree', lastCreateOutcome: { status: 'succeeded' } },
+      });
+    });
+
+    it('replays an unchanged registration without writing or publishing', async () => {
+      const repoPath = await makeRepo(root, 'repo');
+      await register('ws-repo', repoPath);
+      const worktreePath = await makeWorktree(repoPath, root, 'child');
+      await register('ws-child', worktreePath);
+      const directory = path.join(root, 'plain');
+      await fs.mkdir(directory);
+      await register('ws-plain', directory);
+      await wire.client.refresh({});
+      const settleScans = vi.spyOn(runtime.scanner, 'executeScanRequest');
+      expect(await wire.client.createWorktree(worktreeInput('ws-repo', 'made'))).toMatchObject({
+        success: true,
+      });
+      await eventually(async () => {
+        const steps = (await listRecords())['ws-made']?.runtime?.lifecycle ?? [];
+        expect(steps.some((step) => step.status === 'running' || step.status === 'pending')).toBe(
+          false
+        );
+      });
+      await Promise.all(settleScans.mock.results.map((scan) => scan.value));
+
+      const before = await listRecords();
+      const storeWrites = vi.spyOn(WorkspaceRecordStore.prototype, 'update');
+      await clock.advanceBy(1_000);
+      const updates = await recordUpdatesDuring(async () => {
+        for (const [id, record] of Object.entries(before)) {
+          expect(await register(id, record.path)).toEqual(record);
+          expect(await register('ws-other-desktop', record.path)).toEqual(record);
+        }
+      });
+      expect(updates).toEqual([]);
+      expect(storeWrites).not.toHaveBeenCalled();
+      expect(await listRecords()).toEqual(before);
+    });
+
+    it('is not undone by a scan that saw the directory missing earlier', async () => {
+      let reachedVanished!: () => void;
+      const vanishing = new Promise<void>((resolve) => (reachedVanished = resolve));
+      let landVanished!: () => void;
+      const gate = new Promise<void>((resolve) => (landVanished = resolve));
+      rebuildRuntime({
+        createScanner: (landing, deps) =>
+          new RegistryScanner(
+            {
+              ...landing,
+              vanished: async (id, now) => {
+                reachedVanished();
+                await gate;
+                await landing.vanished(id, now);
+              },
+            },
+            deps
+          ),
+      });
+      const directory = path.join(root, 'flapping');
+      await fs.mkdir(directory);
+      await register('ws-flapping', directory);
+
+      await fs.rm(directory, { recursive: true });
+      const scan = wire.client.refresh({});
+      await vanishing;
+      await fs.mkdir(directory);
+      await register('ws-flapping', directory);
+      landVanished();
+      await scan;
+
+      expect((await listRecords())['ws-flapping']).toMatchObject({
+        observedStatus: 'present',
+        config: { parseError: false },
+      });
+    });
+
+    describe('a created worktree', () => {
+      /** Creates a worktree and waits until its background steps and their scans are done. */
+      async function createSettled(repositoryId: string, name: string, extra = {}) {
+        const settleScans = vi.spyOn(runtime.scanner, 'executeScanRequest');
+        const created = await wire.client.createWorktree({
+          ...worktreeInput(repositoryId, name),
+          ...extra,
+        });
+        if (!created.success) throw new Error(`createWorktree failed: ${created.error.type}`);
+        await eventually(async () => {
+          const steps = (await listRecords())[`ws-${name}`]?.lifecycle?.steps ?? [];
+          expect(steps.length).toBeGreaterThan(0);
+          expect(steps.filter((step) => /pending|running/.test(step.status))).toEqual([]);
+          expect(settleScans).toHaveBeenCalled();
+        });
+        await Promise.all(settleScans.mock.results.map((scan) => scan.value));
+        settleScans.mockRestore();
+        return (await listRecords())[`ws-${name}`]!;
+      }
+
+      const withoutCreation = { creation: null, lastCreateOutcome: null, lifecycle: null };
+
+      it.each([undefined, 'repo-b-wt'])(
+        'replaced by one of another repository deletes only the branch named by the caller (%s)',
+        async (named) => {
+          const repoA = await makeRepo(root, 'repo-a');
+          const repoB = await makeRepo(root, 'repo-b');
+          await register('ws-a', repoA);
+          await register('ws-b', repoB);
+          const worktree = await createSettled('ws-a', 'shared-name');
+          git(repoA, 'worktree', 'remove', '--force', worktree.path);
+          git(repoB, 'branch', 'shared-name');
+          git(repoB, 'worktree', 'add', '-b', 'repo-b-wt', worktree.path);
+
+          expect(await register(worktree.id, worktree.path)).toMatchObject({
+            kind: 'worktree',
+            parentId: 'ws-b',
+            ...withoutCreation,
+          });
+          expect((await listRecords())[worktree.id]).toMatchObject(withoutCreation);
+
+          expect(
+            await wire.client.deleteWorktree({
+              workspaceId: worktree.id,
+              deleteBranch: true,
+              ...(named === undefined ? {} : { branch: named }),
+            })
+          ).toEqual({ success: true, data: undefined });
+          expect(await exists(worktree.path)).toBe(false);
+          expect(git(repoB, 'branch', '--format=%(refname:short)').split('\n')).toEqual(
+            named === undefined ? ['main', 'repo-b-wt', 'shared-name'] : ['main', 'shared-name']
+          );
+          expect(git(repoA, 'branch', '--list', 'shared-name')).not.toBe('');
+        }
+      );
+
+      it.each(['registration', 'scan'])(
+        'replaced by another of the same repository keeps the old branch (seen by a %s first)',
+        async (first) => {
+          const repoPath = await makeRepo(root, 'repo');
+          await register('ws-repo', repoPath);
+          // Takes the admin name 'task', so the created worktree gets another one.
+          const elsewhere = path.join(root, 'elsewhere', 'task');
+          git(repoPath, 'worktree', 'add', '-b', 'other', elsewhere);
+          const worktree = await createSettled('ws-repo', 'task');
+          expect(worktree.gitAdminName).not.toBe('task');
+          git(repoPath, 'worktree', 'remove', '--force', elsewhere);
+          git(repoPath, 'worktree', 'remove', '--force', worktree.path);
+          git(repoPath, 'worktree', 'add', '-b', 'replacement', worktree.path);
+
+          if (first === 'scan') await wire.client.refresh({ workspaceId: worktree.id });
+          expect(await register(worktree.id, worktree.path)).toMatchObject({
+            kind: 'worktree',
+            parentId: 'ws-repo',
+            gitAdminName: 'task',
+            ...withoutCreation,
+          });
+          expect(
+            await wire.client.deleteWorktree({ workspaceId: worktree.id, deleteBranch: true })
+          ).toEqual({ success: true, data: undefined });
+          expect(git(repoPath, 'branch', '--list', 'task')).not.toBe('');
+          expect(git(repoPath, 'branch', '--list', 'replacement')).not.toBe('');
+        }
+      );
+
+      it.each(['repository', 'directory'] as const)(
+        'replaced by a standalone %s loses its creation details',
+        async (kind) => {
+          const repoPath = await makeRepo(root, 'repo');
+          await register('ws-repo', repoPath);
+          const worktree = await createSettled('ws-repo', 'task');
+          git(repoPath, 'worktree', 'remove', '--force', worktree.path);
+          if (kind === 'repository') await makeRepo(root, 'task');
+          else await fs.mkdir(worktree.path);
+
+          const again = await register(worktree.id, worktree.path);
+          expect(again).toMatchObject({ kind, parentId: null, ...withoutCreation });
+          expect((await listRecords())[worktree.id]).toEqual(again);
+        }
+      );
+
+      it('keeps its creation details when it was only missing for a while', async () => {
+        const repoPath = await makeRepo(root, 'repo');
+        await register('ws-repo', repoPath);
+        const worktree = await createSettled('ws-repo', 'task');
+        const awayPath = path.join(root, 'unmounted');
+        await fs.rename(worktree.path, awayPath);
+        await wire.client.refresh({});
+        expect((await listRecords())[worktree.id]).toMatchObject({ observedStatus: 'missing' });
+        await fs.rename(awayPath, worktree.path);
+
+        expect(await register(worktree.id, worktree.path)).toMatchObject({
+          kind: 'worktree',
+          parentId: 'ws-repo',
+          observedStatus: 'present',
+          creation: worktree.creation,
+          lastCreateOutcome: worktree.lastCreateOutcome,
+          lifecycle: worktree.lifecycle,
+        });
+        expect(
+          await wire.client.deleteWorktree({ workspaceId: worktree.id, deleteBranch: true })
+        ).toEqual({ success: true, data: undefined });
+        expect(git(repoPath, 'branch', '--list', 'task')).toBe('');
+      });
+
+      describe('that is untrusted', () => {
+        let markers: string;
+        let scriptsRuntime: ScriptsRuntime;
+        let scriptsWire: TestWire<typeof scriptsContract>;
+
+        const restart = () => rebuildRuntime({ scripts: scriptsWire.client });
+
+        beforeEach(async () => {
+          markers = path.join(root, 'markers');
+          await fs.mkdir(markers);
+          scriptsRuntime = new ScriptsRuntime({
+            spawner: new ChildProcessPtySpawner(),
+            userEnv: async () => TEST_USER_ENV,
+          });
+          scriptsWire = createTestWire(scriptsContract, createScriptsController(scriptsRuntime));
+          restart();
+        });
+
+        afterEach(() => {
+          // Detaches the registry from the scripts runtime before that goes away.
+          rebuildRuntime();
+          scriptsWire.dispose();
+          scriptsRuntime.dispose();
+        });
+
+        const markCommand = (name: string) => `echo ran > "${path.join(markers, name)}"`;
+
+        /** Gives a repository approved team scripts and a personal one, all leaving markers. */
+        async function configureScripts(repositoryId: string, repoPath: string): Promise<void> {
+          await fs.writeFile(
+            path.join(repoPath, '.emdash.json'),
+            JSON.stringify({
+              scripts: {
+                prepare: markCommand('prepare'),
+                run: markCommand('run'),
+                teardown: markCommand('teardown'),
+              },
+            })
+          );
+          await wire.client.refreshProjectConfig({ workspaceId: repositoryId });
+          await approveCurrentTeamConfig(wire.client, repositoryId);
+          const patched = await wire.client.patchPersonalProjectConfig({
+            workspaceId: repositoryId,
+            patch: { scripts: { setup: markCommand('setup') }, autoRunRun: true },
+          });
+          expect(patched).toMatchObject({
+            success: true,
+            data: { teamConfig: { status: 'approved' } },
+          });
+        }
+
+        async function expectScriptsWithheld(
+          workspaceId: string,
+          repositoryId: string
+        ): Promise<void> {
+          const config = await wire.client.getProjectConfig({ workspaceId });
+          if (!config.success) throw new Error('getProjectConfig failed');
+          expect(config.data.repositoryId).toBe(repositoryId);
+          expect(config.data.resolved.autoRunSetup.value).toBe(false);
+          const scripts = ['prepare', 'setup', 'run', 'teardown'] as const;
+          for (const script of scripts) expect(config.data.resolved[script]).toBeUndefined();
+
+          expect(await wire.client.activateWorkspace({ workspaceId })).toMatchObject({
+            success: true,
+          });
+          for (const script of scripts) {
+            expect(
+              await wire.client.runScript({ workspaceId, script, provenance: 'manual' })
+            ).toMatchObject({ success: false, error: { type: 'script-not-configured' } });
+          }
+          await wire.client.deactivateWorkspace({ workspaceId });
+          expect((await listRecords())[workspaceId]?.lifecycle?.steps ?? []).toEqual([]);
+          expect(await fs.readdir(markers)).toEqual([]);
+        }
+
+        /** Shows that the same scripts do run in a trusted worktree of the repository. */
+        async function expectScriptsRunWhenTrusted(repositoryId: string): Promise<void> {
+          const { id: workspaceId } = await createSettled(repositoryId, 'trusted');
+          await wire.client.activateWorkspace({ workspaceId });
+          await eventually(async () =>
+            expect((await fs.readdir(markers)).sort()).toEqual(['prepare', 'run', 'setup'])
+          );
+        }
+
+        it.each(['registered again', 'moved', 'moved and its old directory recreated'])(
+          'stays untrusted when its repository was %s under a new id',
+          async (change) => {
+            const repoPath = await makeRepo(root, 'repo-a');
+            await register('ws-repo', repoPath);
+            const worktree = await createSettled('ws-repo', 'task', { untrusted: true });
+            let currentPath = repoPath;
+            if (change === 'registered again') {
+              await wire.client.deleteWorkspace({ workspaceId: 'ws-repo' });
+            } else {
+              currentPath = path.join(root, 'repo-a-moved');
+              await fs.rename(repoPath, currentPath);
+              if (change !== 'moved') await fs.mkdir(repoPath);
+              git(currentPath, 'worktree', 'repair', worktree.path);
+            }
+            await register('ws-repo-again', currentPath);
+            await configureScripts('ws-repo-again', currentPath);
+
+            expect(await register(worktree.id, worktree.path)).toMatchObject({
+              kind: 'worktree',
+              parentId: 'ws-repo-again',
+              gitAdminName: worktree.gitAdminName,
+              ...withoutCreation,
+            });
+            await expectScriptsWithheld(worktree.id, 'ws-repo-again');
+            restart();
+            await expectScriptsWithheld(worktree.id, 'ws-repo-again');
+            await expectScriptsRunWhenTrusted('ws-repo-again');
+          }
+        );
+
+        it('replaced after its repository was deleted keeps the branch of the new one', async () => {
+          const repoA = await makeRepo(root, 'repo-a');
+          await register('ws-a', repoA);
+          const worktree = await createSettled('ws-a', 'shared-name', { untrusted: true });
+          await fs.rm(worktree.path, { recursive: true });
+          await fs.rm(repoA, { recursive: true });
+          const repoB = await makeRepo(root, 'repo-b');
+          await register('ws-b', repoB);
+          await configureScripts('ws-b', repoB);
+          git(repoB, 'branch', 'shared-name');
+          git(repoB, 'worktree', 'add', '-b', 'repo-b-wt', worktree.path);
+
+          expect(await register(worktree.id, worktree.path)).toMatchObject({
+            kind: 'worktree',
+            parentId: 'ws-b',
+            gitAdminName: worktree.gitAdminName,
+            ...withoutCreation,
+          });
+          await expectScriptsWithheld(worktree.id, 'ws-b');
+
+          expect(
+            await wire.client.deleteWorktree({ workspaceId: worktree.id, deleteBranch: true })
+          ).toEqual({ success: true, data: undefined });
+          expect(await exists(worktree.path)).toBe(false);
+          expect(git(repoB, 'branch', '--list', 'shared-name')).not.toBe('');
+          expect(await fs.readdir(markers)).toEqual([]);
+        });
+
+        it('stays untrusted when a scan finds it replaced', async () => {
+          const repoPath = await makeRepo(root, 'repo');
+          await register('ws-repo', repoPath);
+          await configureScripts('ws-repo', repoPath);
+          // Takes the admin name 'task', so the created worktree gets another one.
+          const elsewhere = path.join(root, 'elsewhere', 'task');
+          git(repoPath, 'worktree', 'add', '-b', 'other', elsewhere);
+          const worktree = await createSettled('ws-repo', 'task', { untrusted: true });
+          expect(worktree.gitAdminName).not.toBe('task');
+          git(repoPath, 'worktree', 'remove', '--force', elsewhere);
+          git(repoPath, 'worktree', 'remove', '--force', worktree.path);
+          git(repoPath, 'worktree', 'add', '-b', 'replacement', worktree.path);
+
+          await wire.client.refresh({ workspaceId: 'ws-repo' });
+          expect((await listRecords())[worktree.id]).toMatchObject({
+            gitAdminName: 'task',
+            ...withoutCreation,
+          });
+          await expectScriptsWithheld(worktree.id, 'ws-repo');
+          restart();
+          await expectScriptsWithheld(worktree.id, 'ws-repo');
+        });
+      });
+    });
+
+    it('keeps the script steps of a directory that becomes a repository', async () => {
+      const directory = path.join(root, 'project');
+      await fs.mkdir(directory);
+      await register('ws-project', directory);
+      await wire.client.patchPersonalProjectConfig({
+        workspaceId: 'ws-project',
+        patch: { scripts: { setup: 'personal setup' } },
+      });
+      await wire.client.activateWorkspace({ workspaceId: 'ws-project' });
+      const { lifecycle } = (await listRecords())['ws-project']!;
+      expect(lifecycle?.steps.map((step) => step.id)).toEqual(['setup']);
+
+      await makeRepo(root, 'project');
+      expect(await register('ws-project', directory)).toMatchObject({
+        kind: 'repository',
+        lifecycle,
+      });
+    });
   });
 });

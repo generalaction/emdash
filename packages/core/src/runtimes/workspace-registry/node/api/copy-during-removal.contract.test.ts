@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { SleepOptions } from '@emdash/shared/scheduling';
 import { ManualClock } from '@emdash/shared/testing';
 import { createTestWire, type TestWire } from '@emdash/wire/testing';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TempStoreHandle } from '#primitives/sqlite-store/api';
 import { workspaceRegistryContract } from '#runtimes/workspace-registry/api';
 import { COPY_STOP_TIMEOUT_MS } from '#runtimes/workspace-registry/node/background-steps';
@@ -17,7 +17,7 @@ import {
 } from '#runtimes/workspace-registry/node/persistence/store';
 import { WorkspaceRegistryRuntime } from '#runtimes/workspace-registry/node/runtime';
 import { LocalAttachmentStore } from '#services/attachments/node/local-attachment-store';
-import { exists, git, readRecords } from '../registry-test-support';
+import { eventually, exists, git, readRecords } from '../registry-test-support';
 import { createWorkspaceRegistryController } from './controller';
 
 // The background artifact copy against the verbs that remove or stop a worktree: a delete
@@ -210,5 +210,31 @@ describe('workspace registry: artifact copy during removal', () => {
     await clock.advanceBy(COPY_STOP_TIMEOUT_MS);
 
     expect(await deactivating).toMatchObject({ success: true });
+  });
+
+  it('a worktree replaced and registered again during the copy gets neither files nor steps', async () => {
+    const scans = vi.spyOn(runtime.scanner, 'executeScanRequest');
+    git(repoPath, 'worktree', 'remove', '--force', worktreePath);
+    await fs.mkdir(worktreePath);
+    git(worktreePath, 'init', '--initial-branch=main');
+
+    // The copy is still parked: registering must not wait for it.
+    const registered = await wire.client.createWorkspace({
+      workspaceId: 'ws-wt',
+      path: worktreePath,
+    });
+    expect(registered).toMatchObject({
+      success: true,
+      data: { kind: 'repository', creation: null, lastCreateOutcome: null, lifecycle: null },
+    });
+    openGate();
+    // Every background step asks for a scan once its last write is done.
+    await eventually(() => {
+      expect(scans).toHaveBeenCalledWith({ kind: 'workspace', id: 'ws-wt', mode: 'full' });
+      expect(scans).toHaveBeenCalledWith({ kind: 'workspace', id: 'ws-repo', mode: 'refs' });
+    });
+
+    expect(await fs.readdir(worktreePath)).toEqual(['.git']);
+    expect((await records())['ws-wt']).toMatchObject({ kind: 'repository', lifecycle: null });
   });
 });

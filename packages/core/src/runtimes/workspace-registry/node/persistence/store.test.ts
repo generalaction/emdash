@@ -1,6 +1,8 @@
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { POSIX_PATH_PROFILE, WIN32_PATH_PROFILE } from '#primitives/path/api';
+import type { WorkspaceCreation } from '../../api/schemas';
+import { serializeCreationPayload } from './payload-codecs';
 import { WorkspaceRecordStore, type DurableWorkspaceRecord } from './record-store';
 import { workspaceRecords } from './schema';
 import { workspaceRegistryStore } from './store';
@@ -23,6 +25,22 @@ function repositoryRecord(): DurableWorkspaceRecord {
     createdAt: 1,
     updatedAt: 1,
     lastObservedAt: 1,
+  };
+}
+
+function worktreeRecord(
+  id: string,
+  creation: Partial<WorkspaceCreation> | null
+): DurableWorkspaceRecord {
+  const worktreePath = path.resolve('/tmp', id);
+  return {
+    ...repositoryRecord(),
+    id,
+    kind: 'worktree',
+    path: worktreePath,
+    parentId: 'repo-1',
+    gitAdminName: id,
+    creation: creation && { branch: id, baseRef: 'main', requestedPath: worktreePath, ...creation },
   };
 }
 
@@ -71,6 +89,84 @@ describe('workspace registry settings persistence', () => {
         env: { CLAUDE_CONFIG_DIR: '/tmp/claude-project' },
         autoRunSetup: false,
       });
+    } finally {
+      handle.close();
+    }
+  });
+
+  it('marks an untrusted creation on insert and keeps the mark on ordinary updates', async () => {
+    const handle = await workspaceRegistryStore.openTemp();
+    try {
+      const records = new WorkspaceRecordStore(handle);
+      const insert = (id: string, creation: Partial<WorkspaceCreation> | null) => {
+        const record = worktreeRecord(id, creation);
+        records.insert(record);
+        return record;
+      };
+      const fetchBranch = { remote: 'origin', sourceRef: 'refs/pull/7/head' };
+      const fork = insert('fork', { untrusted: true });
+      insert('pull', { gitSetup: { fetchBranch } });
+      insert('own-pull', { gitSetup: { fetchBranch }, untrusted: false });
+      const plain = insert('plain', {});
+      insert('adopted', null);
+      expect(records.list().map(({ id }) => [id, records.isUntrusted(id)])).toEqual([
+        ['fork', true],
+        ['pull', true],
+        ['own-pull', false],
+        ['plain', false],
+        ['adopted', false],
+      ]);
+      expect(records.isUntrusted('does-not-exist')).toBe(false);
+      expect(records.get('fork')).not.toHaveProperty('untrusted');
+
+      records.update({ ...fork, creation: null });
+      records.update({ ...fork, creation: null }, { markUntrusted: false });
+      expect(records.isUntrusted('fork')).toBe(true);
+      records.update({ ...plain, updatedAt: 2 });
+      expect(records.isUntrusted('plain')).toBe(false);
+    } finally {
+      handle.close();
+    }
+  });
+
+  it('marks a row older than the untrusted column in the write that drops its creation', () => {
+    const handle = workspaceRegistryStore.openAtMigration(4);
+    try {
+      const seed = handle.connection.native.prepare(
+        `INSERT INTO workspace_records
+           (id, kind, path, parent_id, origin, git_admin_name, observed_status, creation,
+            created_at, updated_at, last_observed_at)
+         VALUES (@id, @kind, @path, @parentId, @origin, @gitAdminName, @observedStatus, @creation,
+            @createdAt, @updatedAt, @lastObservedAt)`
+      );
+      const trusted = worktreeRecord('trusted', {});
+      const untrusted = worktreeRecord('untrusted', { untrusted: true });
+      for (const record of [trusted, untrusted]) {
+        seed.run({ ...record, creation: serializeCreationPayload(record.creation!) });
+      }
+
+      handle.migrateToLatest();
+      const records = new WorkspaceRecordStore(handle);
+      expect(records.list()).toEqual([trusted, untrusted]);
+      expect(records.isUntrusted('trusted')).toBe(false);
+      expect(records.isUntrusted('untrusted')).toBe(false);
+
+      handle.connection.native.exec(`
+        CREATE TABLE writes (id TEXT, creation TEXT, untrusted INTEGER);
+        CREATE TRIGGER log_writes AFTER UPDATE ON workspace_records BEGIN
+          INSERT INTO writes VALUES (NEW.id, NEW.creation, NEW.untrusted);
+        END;
+      `);
+      records.update({ ...untrusted, creation: null }, { markUntrusted: true });
+      records.update({ ...trusted, creation: null }, { markUntrusted: false });
+      records.update({ ...untrusted, creation: null, updatedAt: 2 });
+      expect(handle.connection.native.prepare('SELECT * FROM writes').all()).toEqual([
+        { id: 'untrusted', creation: null, untrusted: 1 },
+        { id: 'trusted', creation: null, untrusted: 0 },
+        { id: 'untrusted', creation: null, untrusted: 1 },
+      ]);
+      expect(records.isUntrusted('untrusted')).toBe(true);
+      expect(records.isUntrusted('trusted')).toBe(false);
     } finally {
       handle.close();
     }
