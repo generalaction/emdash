@@ -1,5 +1,11 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ProcessTreeTerminator, type ProcessTreeTarget } from './process-tree-terminator';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import {
+  createChildProcessTreeTerminator,
+  ProcessTreeTerminator,
+  type ProcessTreeTarget,
+} from './process-tree-terminator';
 
 describe('ProcessTreeTerminator', () => {
   afterEach(() => {
@@ -21,6 +27,24 @@ describe('ProcessTreeTerminator', () => {
     expect(taskkill).toHaveBeenNthCalledWith(2, ['/PID', '4321', '/T', '/F']);
     expect(target.kill).toHaveBeenNthCalledWith(1, 'SIGTERM');
     expect(target.kill).toHaveBeenNthCalledWith(2, 'SIGKILL');
+  });
+
+  it('forces a Windows tree that refuses to end before killing its root', async () => {
+    const calls: string[] = [];
+    const target = { ...fakeTarget(4321), kill: () => void calls.push('kill root') };
+    const taskkill = async (args: string[]) => {
+      calls.push(args.join(' '));
+      if (!args.includes('/F')) throw new Error('could not be terminated');
+    };
+
+    await new ProcessTreeTerminator(target, {
+      platform: 'win32',
+      graceMs: 0,
+      forceRefused: true,
+      taskkill,
+    }).terminate();
+
+    expect(calls.slice(0, 3)).toEqual(['/PID 4321 /T', '/PID 4321 /T /F', 'kill root']);
   });
 
   it('does not address a Windows PID again after the original child exits', async () => {
@@ -89,6 +113,32 @@ describe('ProcessTreeTerminator', () => {
     expect(process.kill).toHaveBeenNthCalledWith(1, -4321, 'SIGTERM');
     expect(target.kill).toHaveBeenCalledWith('SIGTERM');
   });
+
+  it.runIf(process.platform === 'win32')(
+    'ends the programs a real cmd wrapper started',
+    { timeout: 20_000 },
+    async () => {
+      const leaf = 'console.log(process.pid); setInterval(() => {}, 1000)';
+      const child = spawn('cmd.exe', ['/d', '/c', `node -e "${leaf}"`], {
+        windowsVerbatimArguments: true,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      const [output] = await once(child.stdout, 'data');
+      const pid = Number(String(output));
+
+      onTestFinished(() => {
+        try {
+          process.kill(pid);
+        } catch {
+          // Already ended, as it should be.
+        }
+      });
+
+      await createChildProcessTreeTerminator(child).terminate();
+
+      await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow('ESRCH'), 5_000);
+    }
+  );
 });
 
 function fakeTarget(pid: number, isExited: () => boolean = () => false): ProcessTreeTarget {

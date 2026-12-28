@@ -69,7 +69,7 @@ class ChildTerminalProcess implements AcpTerminalProcess {
   private error: Error | undefined;
   private readonly exitListeners: ((status: AcpTerminalExit) => void)[] = [];
   private readonly errorListeners: ((error: Error) => void)[] = [];
-  private _exitCode: number | null = null;
+  private killSignal: NodeJS.Signals | undefined;
   private readonly terminator: ProcessTreeTerminator;
 
   constructor(
@@ -91,8 +91,11 @@ class ChildTerminalProcess implements AcpTerminalProcess {
     });
     // `close` follows stdio drainage; `exit` can precede the last output chunk.
     child.once('close', (code, signal) => {
-      this._exitCode = code;
-      this.exitStatus = { exitCode: code, signal: signal ?? null };
+      // Windows reports a process that taskkill ended as exit code 1, without a signal.
+      const killed = platform === 'win32' && code === 1 && this.killSignal;
+      this.exitStatus = killed
+        ? { exitCode: null, signal: killed }
+        : { exitCode: code, signal: signal ?? null };
       for (const listener of this.exitListeners) listener(this.exitStatus);
     });
   }
@@ -107,7 +110,7 @@ class ChildTerminalProcess implements AcpTerminalProcess {
   }
 
   get exitCode() {
-    return this._exitCode;
+    return this.exitStatus?.exitCode ?? null;
   }
 
   onExit(cb: (status: AcpTerminalExit) => void): void {
@@ -120,7 +123,9 @@ class ChildTerminalProcess implements AcpTerminalProcess {
     if (this.error) cb(this.error);
   }
 
-  kill(signal?: NodeJS.Signals): Promise<void> {
+  kill(signal: NodeJS.Signals = 'SIGTERM'): Promise<void> {
+    // A command that already ended keeps its own exit code.
+    if (this.child.exitCode === null) this.killSignal ??= signal;
     return this.terminator.terminate(signal);
   }
 }

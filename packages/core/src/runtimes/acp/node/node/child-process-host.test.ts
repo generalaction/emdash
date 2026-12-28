@@ -100,6 +100,22 @@ describe('ChildAcpProcessHost', () => {
     expect(spawnMock.mock.results[1]?.value.kill).toHaveBeenCalledWith('SIGTERM');
   });
 
+  it('reports a killed Windows terminal the same way through exitCode and onExit', async () => {
+    const terminal = await new ChildAcpProcessHost({ platform: 'win32' }).spawnTerminal({
+      command: { kind: 'shell-line', commandLine: 'dir' },
+      cwd: 'C:\\workspace',
+      env: windowsEnv(),
+    });
+    const onExit = vi.fn();
+    terminal.onExit(onExit);
+
+    await terminal.kill('SIGKILL');
+    spawnMock.mock.results[0]!.value.emit('close', 1, null);
+
+    expect(onExit).toHaveBeenCalledExactlyOnceWith({ exitCode: null, signal: 'SIGKILL' });
+    expect(terminal.exitCode).toBeNull();
+  });
+
   it('plans explicit Windows scripts through cmd without modifying the script', async () => {
     const commandLine = '"C:\\Program Files\\tool.exe" && echo done > result';
     await new ChildAcpProcessHost({ platform: 'win32' }).spawnTerminal({

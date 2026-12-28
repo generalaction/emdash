@@ -145,7 +145,8 @@ export class NodeExecutionContext implements IExecutionContext {
           reject(terminationError);
           return;
         }
-        resolve({ exitCode: code });
+        // Stopped on purpose. Windows would report the exit code 1 of a forced end.
+        resolve({ exitCode: stopped ? null : code });
       });
     });
   }

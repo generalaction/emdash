@@ -133,6 +133,19 @@ describe('NodeExecutionContext', () => {
     expect(isProcessAlive(descendantPid)).toBe(false);
   });
 
+  it('reports no exit code when the consumer stops a program that then exits by itself', async () => {
+    const program =
+      "process.on('SIGTERM', () => process.exit(3)); process.stdout.write('ready'); setTimeout(() => process.exit(3), 10);";
+    const context = new NodeExecutionContext();
+
+    await expect(
+      context.execStreaming(process.execPath, ['-e', program], () => false)
+    ).resolves.toEqual({ exitCode: null });
+    await expect(
+      context.execStreaming(process.execPath, ['-e', program], () => true)
+    ).resolves.toEqual({ exitCode: 3 });
+  });
+
   it('awaits forced descendant cleanup when the context is disposed', async () => {
     const dir = await mkdtemp(path.join(tmpdir(), 'emdash-context-dispose-tree-'));
     const pidPath = path.join(dir, 'descendant.pid');
