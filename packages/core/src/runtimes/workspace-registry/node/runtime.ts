@@ -1369,15 +1369,42 @@ export class WorkspaceRegistryRuntime {
     return record.kind === 'repository' && (await ownsGitDirectory(record.path));
   }
 
+  /** Whether the path now holds something other than the workspace the record describes. */
+  private async isReplaced(
+    record: DurableWorkspaceRecord,
+    { kind, parentId, gitAdminName }: WorkspaceIdentity
+  ): Promise<boolean> {
+    if (record.kind !== kind) return true;
+    if (record.gitAdminName !== null && record.gitAdminName !== gitAdminName) return true;
+    if (record.parentId === parentId) return false;
+    // A repository that moved or was registered again also changes the parent. Unless the
+    // previous one is still there, an untrusted checkout keeps the creation that marks it.
+    if (!isUntrustedWorkspace(record)) return true;
+    const parent = record.parentId === null ? null : this.store.get(record.parentId);
+    return parent !== null && (await isDirectory(parent.path));
+  }
+
+  /**
+   * Drops what `createWorktree` recorded about a worktree that was replaced: deletion, ref
+   * following and script facts would apply it to the new one. The copy is only told to stop;
+   * waiting for it here would block the mutation lane that its last write needs.
+   */
+  private withoutCreation(record: DurableWorkspaceRecord): DurableWorkspaceRecord {
+    if (record.creation === null && record.lastCreateOutcome === null) return record;
+    void this.backgroundSteps.cancelCopy(record.id);
+    return { ...record, creation: null, lastCreateOutcome: null, lifecycle: null };
+  }
+
   /**
    * Brings a registered record up to date with a path just found on disk. An unchanged
    * record is neither written nor published. Mutation-lane only.
    */
   private async refreshRegistration(
     record: DurableWorkspaceRecord,
-    { kind, parentId, gitAdminName }: WorkspaceIdentity,
+    identity: WorkspaceIdentity,
     now: number
   ): Promise<DurableWorkspaceRecord> {
+    const { kind, parentId, gitAdminName } = identity;
     if (
       record.observedStatus === 'present' &&
       record.kind === kind &&
@@ -1391,7 +1418,7 @@ export class WorkspaceRegistryRuntime {
 
     const previousRoot = this.projectRootFor(record);
     const updated: DurableWorkspaceRecord = {
-      ...record,
+      ...((await this.isReplaced(record, identity)) ? this.withoutCreation(record) : record),
       kind,
       parentId,
       gitAdminName,
@@ -1696,6 +1723,9 @@ export class WorkspaceRegistryRuntime {
     return this.enqueue(async () => {
       const record = this.store.get(id);
       if (!record) return;
+      // Background steps only run when the record lists them: one it no longer lists belongs
+      // to a worktree that was replaced meanwhile.
+      if (isBackgroundStep(stepId) && !getLifecycleStep(record.lifecycle, stepId)) return;
       // Script runs can land on records with no creation history (adopted worktrees,
       // manual runs before any activation): mint the section rather than drop the run.
       const lifecycle = record.lifecycle ?? { steps: [], preservePatterns: [] };
@@ -1918,7 +1948,13 @@ export class WorkspaceRegistryRuntime {
     return this.enqueue(() => {
       const current = this.store.get(id);
       if (!current) return;
-      this.saveRecord({ ...current, ...patch }, now, {
+      // Another admin name is another worktree; a running creation settles its own record.
+      const replaced =
+        current.gitAdminName !== null &&
+        patch.gitAdminName != null &&
+        patch.gitAdminName !== current.gitAdminName &&
+        !this.worktreeCreations.has(id);
+      this.saveRecord({ ...(replaced ? this.withoutCreation(current) : current), ...patch }, now, {
         deferPublish: true,
       });
     });
@@ -2346,6 +2382,10 @@ export class WorkspaceRegistryRuntime {
 }
 
 type WorkspaceIdentity = Pick<DurableWorkspaceRecord, 'kind' | 'parentId' | 'gitAdminName'>;
+
+function isBackgroundStep(id: WorkspaceLifecycleStepId): boolean {
+  return BACKGROUND_STEP_IDS.some((stepId) => stepId === id);
+}
 
 function hasIncompleteBackgroundSteps(record: DurableWorkspaceRecord): boolean {
   const lifecycle = record.lifecycle;
