@@ -34,6 +34,7 @@ describe.runIf(process.platform === 'win32')('a command an agent runs in cmd', (
 
     await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow('ESRCH'), 5_000);
     await expect(exit).resolves.toEqual({ exitCode: null, signal: 'SIGTERM' });
+    expect(terminal.exitCode).toBeNull();
   });
 
   it('keeps its own exit code when it failed before the kill', { timeout: 20_000 }, async () => {
@@ -46,5 +47,6 @@ describe.runIf(process.platform === 'win32')('a command an agent runs in cmd', (
     await terminal.kill('SIGTERM');
 
     await expect(exit).resolves.toEqual({ exitCode: 1, signal: null });
+    expect(terminal.exitCode).toBe(1);
   });
 });
