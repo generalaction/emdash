@@ -178,8 +178,8 @@ describe('initializeRepository', () => {
         expect.objectContaining({ id: 'task', kind: 'worktree', parentId: 'project-root' })
       );
     } finally {
-      registryWire.dispose();
-      gitWire.dispose();
+      await registryWire.dispose();
+      await gitWire.dispose();
       registryRuntime.dispose();
       await gitRuntime.dispose();
       handle.close();
