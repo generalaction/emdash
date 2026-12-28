@@ -160,6 +160,16 @@ export const catalogData: Record<string, CatalogEntryDef> = {
     docsUrl: 'https://developers.notion.com/docs/mcp',
     credentialKeys: [],
   },
+  atomicmail: {
+    config: {
+      type: 'http',
+      url: 'https://mcp.atomicmail.ai/mcp',
+    },
+    name: 'Atomic Mail',
+    description: 'Search your inbox, read email and reply to threads',
+    docsUrl: 'https://docs.atomicmail.ai/mcp-remote',
+    credentialKeys: [],
+  },
   notra: {
     config: {
       type: 'http',
