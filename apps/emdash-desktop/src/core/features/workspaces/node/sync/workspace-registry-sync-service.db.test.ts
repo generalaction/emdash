@@ -157,4 +157,52 @@ describe('WorkspaceRegistrySyncService identity invariant', () => {
     await service.attachHost(LOCAL_HOST_REF);
     expect(onError).toHaveBeenCalledTimes(1);
   });
+
+  function seedMirrorRows() {
+    const registry = createWorkspaceRegistry(fixture.db);
+    registry.adopt({
+      id: 'mirror',
+      type: 'local',
+      kind: 'repository',
+      location: 'local',
+      path: '/mirror',
+    });
+    registry.adopt({
+      id: 'untracked',
+      type: 'local',
+      kind: 'repository',
+      location: 'local',
+      path: '/untracked',
+    });
+    registry.untrack(['untracked'], '2026-01-06T00:00:00.000Z');
+    return registry;
+  }
+
+  function rowIds(): string[] {
+    return (
+      fixture.sqlite.prepare('SELECT id FROM workspaces ORDER BY id').all() as { id: string }[]
+    ).map(({ id }) => id);
+  }
+
+  it('applies nothing from a failed read: no sweep and no purge', async () => {
+    const registry = seedMirrorRows();
+    hostRecords.set({}, { status: 'error', error: new Error('registry read failed') });
+
+    await service.attachHost(LOCAL_HOST_REF).catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    expect(rowIds()).toEqual(['mirror', 'untracked']);
+    expect(registry.getLive('mirror')).toBeDefined();
+    expect(onError).toHaveBeenCalledWith('workspace registry snapshot sync', expect.anything());
+  });
+
+  it('purges untracked rows once a live delivery confirms their records gone', async () => {
+    const registry = seedMirrorRows();
+    hostRecords.set({ mirror: hostRecord('mirror', '/mirror') });
+
+    await service.attachHost(LOCAL_HOST_REF);
+
+    expect(rowIds()).toEqual(['mirror']);
+    expect(registry.getLive('mirror')).toBeDefined();
+  });
 });

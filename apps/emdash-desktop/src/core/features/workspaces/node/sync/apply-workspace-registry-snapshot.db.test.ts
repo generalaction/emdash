@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createWorkspaceRegistry,
   workspaceRegistryTable,
+  type WorkspaceHostIdentity,
 } from '@core/features/workspaces/api/node/registry';
 import { appDbPokes } from '@core/services/app-db/node/pokes';
 import {
@@ -115,6 +116,7 @@ describe('applyWorkspaceRegistrySnapshot', () => {
       markedMissing: 0,
       untracked: 0,
       purgedTombstones: 0,
+      purged: 0,
     });
 
     const registry = createWorkspaceRegistry(fixture.db);
@@ -160,6 +162,7 @@ describe('applyWorkspaceRegistrySnapshot', () => {
       markedMissing: 0,
       untracked: 0,
       purgedTombstones: 0,
+      purged: 0,
     });
   });
 
@@ -350,6 +353,7 @@ describe('applyWorkspaceRegistrySnapshot', () => {
       markedMissing: 0,
       untracked: 0,
       purgedTombstones: 0,
+      purged: 0,
     });
     expect(registry.getLive('wt-1')).toMatchObject({
       observedGit: { branch: 'feature/x', diffStats: { added: 12, deleted: 3 } },
@@ -465,6 +469,7 @@ describe('applyWorkspaceRegistrySnapshot', () => {
       markedMissing: 1,
       untracked: 1,
       purgedTombstones: 0,
+      purged: 1,
     });
     expect(registry.getLive('wt-linked')).toMatchObject({
       observedStatus: 'missing',
@@ -657,6 +662,7 @@ describe('applyWorkspaceRegistrySnapshot', () => {
       markedMissing: 0,
       untracked: 0,
       purgedTombstones: 0,
+      purged: 0,
     });
     expect(registry.getLive('wt-doomed')?.deletionTombstone).toMatchObject({
       targetRecordId: 'wt-doomed',
@@ -674,6 +680,7 @@ describe('applyWorkspaceRegistrySnapshot', () => {
       markedMissing: 0,
       untracked: 0,
       purgedTombstones: 1,
+      purged: 0,
     });
     expect(registry.getLive('wt-doomed')).toBeUndefined();
   });
@@ -702,6 +709,7 @@ describe('applyWorkspaceRegistrySnapshot', () => {
       markedMissing: 0,
       untracked: 0,
       purgedTombstones: 0,
+      purged: 0,
     });
     expect(registry.getLive('wt-remote')).toMatchObject({ observedStatus: 'present' });
 
@@ -880,5 +888,204 @@ describe('applyWorkspaceRegistrySnapshot', () => {
     ).toMatchObject({ adopted: 1, refreshed: 1 });
     expect(registry.getLive('existing')?.path).toBe('/after');
     expect(registry.getLive('incoming')?.path).toBe('/before');
+  });
+
+  /**
+   * Untracked rows only stop sync from adopting again a record the host still lists. Once
+   * the host's own full snapshot no longer lists the record, sync deletes the row, unless
+   * something on the desktop still names it.
+   */
+  describe('purge of records the host confirms gone', () => {
+    function storedIds(): string[] {
+      return (
+        fixture.sqlite.prepare('SELECT id FROM workspaces ORDER BY id').all() as { id: string }[]
+      ).map(({ id }) => id);
+    }
+
+    function seedUntracked(
+      id: string,
+      options: {
+        parentId?: string | null;
+        host?: WorkspaceHostIdentity;
+      } = {}
+    ): void {
+      const registry = createWorkspaceRegistry(fixture.db);
+      const host = options.host ?? LOCAL_HOST;
+      registry.adopt({
+        id,
+        type: host.location === 'remote' ? 'project-ssh' : 'local',
+        kind: 'worktree',
+        ...host,
+        path: `/worktrees/${id}`,
+        parentId: options.parentId ?? null,
+      });
+      registry.untrack([id], '2026-01-06T00:00:00.000Z');
+    }
+
+    function seedAutomation(id: string, workspaceId: string, deletedAt: number | null): void {
+      const taskConfig = JSON.stringify({
+        version: '1',
+        taskConfig: { version: '1', name: 'Nightly' },
+        workspaceConfig: {
+          version: '2',
+          git: { kind: 'none' },
+          workspace: { kind: 'repository-instance', workspaceId },
+        },
+      });
+      fixture.sqlite
+        .prepare(
+          `INSERT INTO automations
+             (id, name, task_config, enabled, revision, created_at, updated_at, deleted_at)
+           VALUES (?, ?, ?, 1, 1, 0, 0, ?)`
+        )
+        .run(id, `automation-${id}`, taskConfig, deletedAt);
+    }
+
+    async function deliver(
+      records: Record<string, WorkspaceRecord> = {},
+      host: WorkspaceHostIdentity = LOCAL_HOST
+    ) {
+      return applyWorkspaceRegistrySnapshot({ db: fixture.db, host, records });
+    }
+
+    it('deletes an untracked row the snapshot no longer lists, and keeps one it still lists', async () => {
+      seedUntracked('wt-gone');
+      seedUntracked('wt-still-listed');
+
+      const result = await deliver({ 'wt-still-listed': hostRecord({ id: 'wt-still-listed' }) });
+
+      expect(result).toMatchObject({ adopted: 0, purged: 1 });
+      expect(storedIds()).toEqual(['wt-still-listed']);
+      // The kept row still stops the listed record from coming back.
+      expect(createWorkspaceRegistry(fixture.db).getLive('wt-still-listed')).toBeUndefined();
+    });
+
+    it('deletes a pure mirror row in the same pass that untracks it', async () => {
+      await deliver({ 'wt-mirror': hostRecord({ id: 'wt-mirror' }) });
+      expect(storedIds()).toEqual(['wt-mirror']);
+
+      expect(await deliver()).toMatchObject({ untracked: 1, purged: 1 });
+      expect(storedIds()).toEqual([]);
+    });
+
+    it('keeps rows that a task names, archived and deleted tasks included', async () => {
+      seedUntracked('wt-active-task');
+      seedUntracked('wt-archived-task');
+      seedUntracked('wt-deleted-task');
+      seedUntracked('wt-free');
+      seedTask('project-1', 'task-active', 'wt-active-task');
+      fixture.sqlite
+        .prepare(
+          `INSERT INTO tasks (id, project_id, name, status, workspace_id, archived_at, deleted_at)
+           VALUES ('task-archived', 'project-1', 'archived', 'done', 'wt-archived-task', '2026-01-05', NULL),
+                  ('task-deleted', 'project-1', 'deleted', 'done', 'wt-deleted-task', NULL, '2026-01-05')`
+        )
+        .run();
+
+      expect(await deliver()).toMatchObject({ purged: 1 });
+      expect(storedIds()).toEqual(['wt-active-task', 'wt-archived-task', 'wt-deleted-task']);
+    });
+
+    it('keeps rows that a project names, soft-deleted projects included', async () => {
+      seedUntracked('repo-live');
+      seedUntracked('repo-deleted');
+      seedUntracked('wt-free');
+      fixture.sqlite
+        .prepare(
+          `INSERT INTO projects (id, name, repository_workspace_id, deleted_at)
+           VALUES ('project-live', 'live', 'repo-live', NULL),
+                  ('project-deleted', 'deleted', 'repo-deleted', '2026-01-05')`
+        )
+        .run();
+
+      expect(await deliver()).toMatchObject({ purged: 1 });
+      expect(storedIds()).toEqual(['repo-deleted', 'repo-live']);
+    });
+
+    it('keeps rows that an automation runs in, deleted automations included', async () => {
+      seedUntracked('wt-automation');
+      seedUntracked('wt-deleted-automation');
+      seedUntracked('wt-free');
+      seedAutomation('automation-live', 'wt-automation', null);
+      seedAutomation('automation-deleted', 'wt-deleted-automation', 1);
+
+      expect(await deliver()).toMatchObject({ purged: 1 });
+      expect(storedIds()).toEqual(['wt-automation', 'wt-deleted-automation']);
+    });
+
+    it('never deletes a row with a deletion tombstone', async () => {
+      const registry = createWorkspaceRegistry(fixture.db);
+      for (const id of ['wt-pending', 'wt-released']) {
+        registry.adopt({
+          id,
+          type: 'local',
+          kind: 'worktree',
+          location: 'local',
+          path: `/worktrees/${id}`,
+        });
+        registry.tombstone(id, {
+          version: '1',
+          targetRecordId: id,
+          tombstonedAt: Date.parse('2026-01-06T00:00:00.000Z'),
+          options: { deleteBranch: true, deleteConversations: false },
+        });
+      }
+      // Untrack-anyway releases the row but keeps its tombstone (ADR 0006).
+      registry.untrack(['wt-released'], '2026-01-06T00:00:00.000Z');
+
+      // The pending one is confirmed gone here and untracked, tombstone kept.
+      expect(await deliver()).toMatchObject({ purgedTombstones: 1, purged: 0 });
+      expect(storedIds()).toEqual(['wt-pending', 'wt-released']);
+      expect(await deliver()).toMatchObject({ purged: 0 });
+      expect(storedIds()).toEqual(['wt-pending', 'wt-released']);
+    });
+
+    it('keeps a parent while a row that stays still names it, up the whole chain', async () => {
+      seedUntracked('repo-kept');
+      seedUntracked('wt-middle', { parentId: 'repo-kept' });
+      seedUntracked('wt-child', { parentId: 'wt-middle' });
+      seedTask('project-1', 'task-1', 'wt-child');
+      seedUntracked('repo-gone');
+      seedUntracked('wt-gone', { parentId: 'repo-gone' });
+
+      expect(await deliver()).toMatchObject({ purged: 2 });
+      expect(storedIds()).toEqual(['repo-kept', 'wt-child', 'wt-middle']);
+    });
+
+    it('keeps a parent that a live row still names', async () => {
+      seedUntracked('repo-parent');
+      const live = hostRecord({ id: 'wt-live', parentId: 'repo-parent' });
+
+      expect(await deliver({ 'wt-live': live })).toMatchObject({ adopted: 1, purged: 0 });
+      expect(storedIds()).toEqual(['repo-parent', 'wt-live']);
+    });
+
+    it('only deletes rows of the host that sent the snapshot', async () => {
+      const remote = seedSshHost('ssh-1');
+      seedUntracked('wt-local');
+      seedUntracked('wt-remote', { host: remote });
+
+      expect(await deliver({}, remote)).toMatchObject({ purged: 1 });
+      expect(storedIds()).toEqual(['wt-local']);
+    });
+
+    it('deletes a large backlog in batches of 500 ids', async () => {
+      const ids = Array.from(
+        { length: 1201 },
+        (_, index) => `wt-${String(index).padStart(4, '0')}`
+      );
+      fixture.sqlite.transaction(() => {
+        for (const id of ids) seedUntracked(id);
+      })();
+      const prepare = vi.spyOn(fixture.sqlite, 'prepare');
+
+      expect(await deliver()).toMatchObject({ purged: 1201 });
+
+      const deletes = prepare.mock.calls
+        .map(([sql]) => sql)
+        .filter((sql) => /^delete from ["`]?workspaces["`]?/i.test(sql));
+      expect(deletes).toHaveLength(3);
+      expect(storedIds()).toEqual([]);
+    });
   });
 });

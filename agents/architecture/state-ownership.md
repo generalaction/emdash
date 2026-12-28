@@ -60,6 +60,17 @@ activate/deactivate/delete) live on the host.
 - Contribute behavior through manifests and definitions. Keep shared vocabulary, such
   as statuses and outcome classes, centrally owned and mechanically reviewable.
 
+## Untracked Workspace Rows
+
+An untracked workspace row only stops registry sync from adopting again a record that
+the host still lists. Snapshot sync removes the row (`WorkspaceRegistry.purge`) in the
+same transaction when that host's live, full snapshot no longer lists the record. A
+failed or not-yet-live read applies nothing, and rows of other hosts are not touched.
+A row stays when a task (archived or deleted included), a project (soft-deleted
+included) or an automation (deleted included) still names it, when a row that stays
+names it as its parent, or when it has a deletion tombstone (ADR 0006 owns those).
+There is no user action for this; it runs with every applied snapshot.
+
 ## Archive Script Cleanup
 
 Task archive requests host workspace deactivation using the task's persisted workspace
