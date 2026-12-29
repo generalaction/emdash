@@ -1,10 +1,9 @@
 /**
  * Law: across any sequence of opening a task, opening and closing conversation tabs, and
- * reopening the task, the reopened focused pane shows exactly the persisted tabs; a task with no
- * persisted layout opens exactly one tab, for its initial conversation, once the conversation
- * list has loaded (none when it has no initial conversation).
- *
- * Every persisted layout here keeps at least one tab; restoring an empty layout is not covered.
+ * reopening the task, the reopened focused pane shows exactly the persisted tabs, and stays empty
+ * when the user had closed them all (#2403); a task with no persisted layout opens exactly one
+ * tab, for its initial conversation, once the conversation list has loaded (none when it has no
+ * initial conversation).
  *
  * Guards afe667a6ea (#1986): a new task opened with no conversation tab because the initial
  * conversation was not yet in the store when the default tab was chosen (today: the tab is chosen
@@ -183,7 +182,7 @@ class OpenConversationCommand implements fc.AsyncCommand<SeedModel, SeedWorld> {
 class CloseTabCommand implements fc.AsyncCommand<SeedModel, SeedWorld> {
   constructor(readonly index: number) {}
   check(model: SeedModel): boolean {
-    return model.open !== null && model.open.length >= 2;
+    return model.open !== null && model.open.length >= 1;
   }
   async run(model: SeedModel, world: SeedWorld): Promise<void> {
     const pane = world.session!.layout.focusedPane;
@@ -216,8 +215,7 @@ const conversationsArb: fc.Arbitrary<SeedConversation[]> = fc
 
 /**
  * Sessions of one task: the first command always opens it; later commands open and close
- * conversation tabs and reopen the task. The last tab is never closed, so every persisted layout
- * is non-empty.
+ * conversation tabs, including the last one, and reopen the task.
  */
 function paneSeedScenarioArb() {
   return fc.record({
