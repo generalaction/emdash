@@ -9,6 +9,7 @@ type Conversation = { isInitialConversation: boolean; data: { type: 'acp' | 'pty
 
 function createHarness(options: {
   conversations: [string, Conversation][];
+  /** Tabs of the stored layout; omit it for a task that has no stored layout yet. */
   tabOrder?: string[];
   spaceReady?: Promise<void>;
   load?: Promise<void>;
@@ -36,6 +37,11 @@ function createHarness(options: {
   const hydrate = vi.fn(async () => {
     hydrating = false;
     for (const request of queued.splice(0)) open(request.kind, request.args);
+    return options.tabOrder !== undefined;
+  });
+  const releasePendingOpens = vi.fn(() => {
+    hydrating = false;
+    for (const request of queued.splice(0)) open(request.kind, request.args);
   });
   const load = vi.fn(async () => await options.load);
   const taskView = Object.create(TaskComposition.prototype) as TaskComposition;
@@ -48,10 +54,7 @@ function createHarness(options: {
     paneLayout: {
       value: {
         prepareHydration,
-        releasePendingOpens: vi.fn(() => {
-          hydrating = false;
-          for (const request of queued.splice(0)) open(request.kind, request.args);
-        }),
+        releasePendingOpens,
         hydrate,
         open,
         focusedPane: {
@@ -74,6 +77,7 @@ function createHarness(options: {
     hydrate,
     load,
     prepareHydration,
+    releasePendingOpens,
     openedTabIds,
     tabOrder,
     get activeTab() {
@@ -88,34 +92,31 @@ function createHarness(options: {
 }
 
 // 378302cbb8, renderer half: opening a freshly created task showed no tab — the
-// initial conversation was not opened once the (empty) persisted layout loaded. Its
+// initial conversation was not opened once the task turned out to have no stored layout. Its
 // main-process half (createTask marking the conversation initial) is not tested here.
 // The ready-ordering case below guards 5ecef4b372 (layout restore gated on hydration).
 describe('TaskComposition initial conversation tab', () => {
   it.each([
     ['acp', 'acp-chat'],
     ['pty', 'conversation'],
-  ] as const)(
-    'opens the initial %s conversation when the restored layout is empty',
-    async (type, tab) => {
-      const harness = createHarness({
-        conversations: [
-          ['other', { isInitialConversation: false, data: { type } }],
-          ['initial', { isInitialConversation: true, data: { type } }],
-        ],
-      });
+  ] as const)('opens the initial %s conversation when no layout is stored', async (type, tab) => {
+    const harness = createHarness({
+      conversations: [
+        ['other', { isInitialConversation: false, data: { type } }],
+        ['initial', { isInitialConversation: true, data: { type } }],
+      ],
+    });
 
-      await harness.seed();
+    await harness.seed();
 
-      expect(harness.prepareHydration).toHaveBeenCalledOnce();
-      expect(harness.hydrate).toHaveBeenCalledOnce();
-      expect(harness.open).toHaveBeenCalledExactlyOnceWith(
-        tab,
-        { conversationId: 'initial' },
-        { preview: false }
-      );
-    }
-  );
+    expect(harness.prepareHydration).toHaveBeenCalledOnce();
+    expect(harness.hydrate).toHaveBeenCalledOnce();
+    expect(harness.open).toHaveBeenCalledExactlyOnceWith(
+      tab,
+      { conversationId: 'initial' },
+      { preview: false }
+    );
+  });
 
   it('keeps a restored layout instead of reopening the initial conversation', async () => {
     const harness = createHarness({
@@ -127,6 +128,41 @@ describe('TaskComposition initial conversation tab', () => {
 
     expect(harness.prepareHydration).toHaveBeenCalledOnce();
     expect(harness.open).not.toHaveBeenCalled();
+  });
+
+  it.each(['acp', 'pty'] as const)(
+    'keeps a stored empty layout empty instead of reopening the initial %s conversation',
+    async (type) => {
+      const harness = createHarness({
+        conversations: [['initial', { isInitialConversation: true, data: { type } }]],
+        tabOrder: [],
+      });
+
+      await harness.seed();
+
+      expect(harness.hydrate).toHaveBeenCalledOnce();
+      expect(harness.open).not.toHaveBeenCalled();
+      expect(harness.tabOrder).toEqual([]);
+    }
+  );
+
+  it.each([
+    ['no stored layout', undefined, ['initial']],
+    ['a stored empty layout', [], []],
+  ])('retries after a failed restore with %s', async (_name, tabOrder, expected) => {
+    const harness = createHarness({
+      conversations: [['initial', { isInitialConversation: true, data: { type: 'acp' } }]],
+      tabOrder,
+    });
+    harness.hydrate.mockRejectedValueOnce(new Error('layout unavailable'));
+
+    await expect(harness.seed()).rejects.toThrow('layout unavailable');
+    expect(harness.releasePendingOpens).toHaveBeenCalledOnce();
+    expect(harness.open).not.toHaveBeenCalled();
+
+    await harness.seed();
+    expect(harness.hydrate).toHaveBeenCalledTimes(2);
+    expect(harness.tabOrder).toEqual(expected);
   });
 
   it('restores the persisted layout only after the task subject space is ready', async () => {
@@ -145,6 +181,22 @@ describe('TaskComposition initial conversation tab', () => {
     ready();
     await seeded;
     expect(harness.hydrate).toHaveBeenCalledOnce();
+  });
+
+  it('keeps only the tab opened while loading when no layout is stored', async () => {
+    let resolveLoad!: () => void;
+    const harness = createHarness({
+      conversations: [['initial', { isInitialConversation: true, data: { type: 'acp' } }]],
+      load: new Promise<void>((resolve) => (resolveLoad = resolve)),
+    });
+
+    const seeded = harness.seed();
+    await drainMicrotasks();
+    harness.open('browser', { conversationId: 'opened-during-load' });
+    resolveLoad();
+    await seeded;
+
+    expect(harness.tabOrder).toEqual(['opened-during-load']);
   });
 
   it('queues a tab opened while conversations load and restores it exactly once', async () => {

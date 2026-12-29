@@ -296,6 +296,7 @@ export class TaskComposition {
   private async hydrateAndSeedPaneLayout(): Promise<void> {
     if (this._paneHydrated) return;
     this.paneLayout.prepareHydration();
+    let restored: boolean;
     try {
       await this._conversations.list.load();
       // Persisted pane state must be loaded before hydrate() reads it; the
@@ -303,14 +304,15 @@ export class TaskComposition {
       // hydrate() also awaits the memento's own ready internally, so restore
       // can never silently skip on slow hydration.
       await this.space.ready;
-      await this.paneLayout.hydrate();
+      restored = await this.paneLayout.hydrate();
       this._paneHydrated = true;
     } catch (error) {
       this.paneLayout.releasePendingOpens();
       throw error;
     }
 
-    if (this.paneLayout.focusedPane.tabOrder.length !== 0) return;
+    // A stored layout wins even when it is empty: the user closed every tab.
+    if (restored || this.paneLayout.focusedPane.tabOrder.length !== 0) return;
     runInAction(() => {
       for (const [id, store] of this._conversations.conversations) {
         if (!store.isInitialConversation) continue;
