@@ -1077,9 +1077,10 @@ describe('ProjectAttachmentManager', () => {
     rows.clear();
     rows.set('surviving', project('surviving', '/new/surviving'));
 
-    await expect(manager.invalidateAll('relink')).resolves.toBeUndefined();
+    await expect(manager.invalidateAll('database-replaced')).resolves.toBeUndefined();
 
-    for (const { provider } of replaced) expect(provider.dispose).toHaveBeenCalledOnce();
+    for (const { provider } of replaced)
+      expect(provider.dispose).toHaveBeenCalledExactlyOnceWith('detach');
     expect(closed).toHaveBeenCalledTimes(3);
     for (const projectId of states.keys()) expect(closed).toHaveBeenCalledWith(projectId);
     for (const projectId of ['deleted-1', 'deleted-2']) {
@@ -1092,6 +1093,28 @@ describe('ProjectAttachmentManager', () => {
     expect(manager.requireAttached('surviving')).toEqual(ok(opened[3]!.provider));
 
     vi.restoreAllMocks();
+    await owner.dispose();
+    await scope.dispose();
+  });
+
+  it.each([
+    ['database-replaced', 'detach'],
+    ['relink', undefined],
+    ['deletion', undefined],
+  ] as const)('leaves %s to tear sessions down by mode %s', async (cause, mode) => {
+    const project = localProject();
+    const provider = projectProvider();
+    const { scope, manager } = createManagerHarness({
+      loadProject: async () => project,
+      open: vi.fn().mockResolvedValue(ok(projectProvider())).mockResolvedValueOnce(ok(provider)),
+    });
+    const owner = createScope({ label: 'project-owner' });
+    const state = manager.track(project.id, owner);
+    await vi.waitFor(() => expect(peek(state).kind).toBe('attached'));
+
+    await manager.invalidate(project.id, cause);
+
+    expect(provider.dispose).toHaveBeenCalledExactlyOnceWith(mode);
     await owner.dispose();
     await scope.dispose();
   });
@@ -1111,7 +1134,7 @@ describe('ProjectAttachmentManager', () => {
     await vi.waitFor(() => expect(peek(state).kind).toBe('attaching'));
     project = undefined;
 
-    await manager.invalidateAll('relink');
+    await manager.invalidateAll('database-replaced');
     opened.resolve(ok(provider));
 
     await vi.waitFor(() => expect(provider.dispose).toHaveBeenCalledOnce());

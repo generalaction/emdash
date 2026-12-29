@@ -110,7 +110,7 @@ describe('legacy import wiring', () => {
       expect(calls).toEqual([
         'reload-settings',
         'clear-provider-settings',
-        'invalidate-projects:relink',
+        'invalidate-projects:database-replaced',
         'reattach-hosts',
       ]);
       calls.length = 0;

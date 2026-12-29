@@ -122,7 +122,7 @@ export function createDesktopWireOptions(
             refreshed = Promise.all([
               // Detaches the replaced projects, which would otherwise keep fetching and writing
               // for rows that are gone. Projects that still exist attach again from their new row.
-              services.projects.invalidateAll('relink'),
+              services.projects.invalidateAll('database-replaced'),
               // Registers the imported workspaces and conversations with their hosts. Until then
               // imported tasks cannot be opened.
               services.hostAttachments.reattachHosts(),

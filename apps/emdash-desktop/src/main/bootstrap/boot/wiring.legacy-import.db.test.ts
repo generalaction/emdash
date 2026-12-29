@@ -438,7 +438,9 @@ describe('legacy import wiring over a real database', () => {
         success: true,
       });
 
-      for (const provider of replaced) expect(provider.dispose).toHaveBeenCalledOnce();
+      // Their settings are gone with the old rows, so running sessions are kept.
+      for (const provider of replaced)
+        expect(provider.dispose).toHaveBeenCalledExactlyOnceWith('detach');
       expect(closed.sort()).toEqual(['beta-project', 'stale']);
       const missing = (projectId: string) => ({
         success: false,

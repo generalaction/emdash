@@ -193,7 +193,8 @@ export class ProjectAttachmentManagerService implements ProjectAttachmentManager
     if (!entry) return;
     const cleanup = await Promise.allSettled([
       this.cancelAttempt(entry),
-      this.disposeProvider(entry),
+      // The settings that say whether to keep sessions running were replaced too, so keep them.
+      this.disposeProvider(entry, cause === 'database-replaced' ? 'detach' : undefined),
       entry.hostScope?.dispose() ?? Promise.resolve(),
     ]);
     entry.hostScope = undefined;
@@ -515,13 +516,13 @@ export class ProjectAttachmentManagerService implements ProjectAttachmentManager
     await attempt.scope.dispose();
   }
 
-  private async disposeProvider(entry: AttachmentEntry): Promise<void> {
+  private async disposeProvider(entry: AttachmentEntry, mode?: 'detach'): Promise<void> {
     const provider = entry.provider;
     if (!provider) return;
     entry.provider = undefined;
     entry.providerReleased = true;
     try {
-      await provider.dispose();
+      await provider.dispose(mode);
     } finally {
       this.hooks.callHookBackground('projectClosed', entry.projectId);
     }
