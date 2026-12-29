@@ -22,6 +22,11 @@ type Disposable = {
   dispose(): void | Promise<void>;
 };
 
+type ActiveServer = Disposable & {
+  /** Resolves when the stdio client is gone. Absent in socket mode, which outlives its clients. */
+  disconnected?: Promise<void>;
+};
+
 async function main(): Promise<void> {
   const logger = initProcessLogging({ name: 'workspace-server', redact: redactAll });
   const config = loadWorkspaceServerConfig();
@@ -32,7 +37,7 @@ async function main(): Promise<void> {
   switch (config.data.command) {
     case 'serve': {
       const active = await serve(config.data, logger);
-      installSignalHandlers(active);
+      installShutdownHandlers(active);
       break;
     }
     case 'start':
@@ -47,7 +52,7 @@ async function main(): Promise<void> {
   }
 }
 
-async function serve(config: WorkspaceServerConfig, logger: Logger): Promise<Disposable> {
+async function serve(config: WorkspaceServerConfig, logger: Logger): Promise<ActiveServer> {
   const scope = createScope({
     label: config.serve.kind === 'socket' ? 'workspace-server' : 'workspace-server-stdio',
   });
@@ -69,10 +74,13 @@ async function serve(config: WorkspaceServerConfig, logger: Logger): Promise<Dis
     });
 
     if (config.serve.kind !== 'socket') {
-      const dispose = serveStdio(controller);
-      scope.add(dispose);
+      // A dropped SSH connection closes stderr too. Losing the log must not crash the shutdown.
+      process.stderr.on('error', () => {});
+      const disconnected = new Promise<void>((resolve) => {
+        scope.add(serveStdio(controller, { onDisconnect: resolve }));
+      });
       writeStderrLine('workspace-server wire stdio listening');
-      return { dispose: () => scope.dispose() };
+      return { dispose: () => scope.dispose(), disconnected };
     }
 
     const handle = await serveSocket(controller, { socketPath: config.serve.path });
@@ -128,17 +136,21 @@ async function runStatus(config: WorkspaceServerConfig): Promise<void> {
   );
 }
 
-function installSignalHandlers(active: Disposable): void {
+function installShutdownHandlers(active: ActiveServer): void {
   let disposing = false;
-  const disposeAndExit = (signal: NodeJS.Signals): void => {
+  let exitCode = 0;
+  const disposeAndExit = (code: number): void => {
+    // Callers often close stdin and signal together; the first signal decides the exit code.
+    exitCode ||= code;
     if (disposing) return;
     disposing = true;
     Promise.resolve(active.dispose()).finally(() => {
-      process.exit(signal === 'SIGINT' ? 130 : 143);
+      process.exit(exitCode);
     });
   };
-  process.once('SIGINT', disposeAndExit);
-  process.once('SIGTERM', disposeAndExit);
+  process.once('SIGINT', () => disposeAndExit(130));
+  process.once('SIGTERM', () => disposeAndExit(143));
+  void active.disconnected?.then(() => disposeAndExit(0));
 }
 
 void main().catch((error: unknown) => {

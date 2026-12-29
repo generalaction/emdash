@@ -9,6 +9,11 @@ independent wire session.
 Stdio mode runs the same controller over stdin/stdout. It is primarily a test and
 debugging harness because stdout is reserved for the wire protocol.
 
+A stdio server has exactly one client, so it lives only as long as that client. When stdin ends or
+either stream closes or fails, it stops the runtime children and exits 0. Closing stdin also cancels
+calls still in flight, so read the responses you need first. `SIGINT` and `SIGTERM` exit 130 and 143,
+as in socket mode. A socket server keeps running when clients disconnect.
+
 ## Process Roles
 
 The command line has two roles:
@@ -203,8 +208,8 @@ whether the daemon is not running or unhealthy.
 
 ## Code Map
 
-- `src/index.ts` parses config, dispatches commands, and installs signal handlers
-  for `serve`.
+- `src/index.ts` parses config, dispatches commands, and installs signal and stdio-disconnect
+  handlers for `serve`.
 - `src/config.ts` defines command and serve-mode parsing.
 - `src/daemon/paths.ts` centralizes socket, pid, lock, and log paths.
 - `src/daemon/probe.ts` implements the wire `health` probe.

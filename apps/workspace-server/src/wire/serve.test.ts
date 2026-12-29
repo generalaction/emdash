@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { PROTOCOL_VERSION, workspaceWireContract } from '@emdash/core/workspace-server';
 import { client as createClient, connect, streamTransport } from '@emdash/wire/rpc';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTestWorkspaceWireController } from '../testing/controller';
 import { serveSocket, type SocketServeHandle } from './serve-socket';
 import { serveStdio } from './serve-stdio';
@@ -107,7 +107,74 @@ describe('serveStdio', () => {
       data: { protocolVersion: PROTOCOL_VERSION },
     });
   });
+
+  it.each<[string, (streams: TestStdioStreams) => void]>([
+    ['input end', ({ input }) => input.end()],
+    ['input close', ({ input }) => input.destroy()],
+    ['input error', ({ input }) => input.destroy(new Error('read failed'))],
+    ['output close', ({ output }) => output.destroy()],
+    ['output error', ({ output }) => output.destroy(new Error('write EPIPE'))],
+  ])('reports a disconnect once on %s', async (_name, disconnect) => {
+    const streams = createStdioStreams();
+    const { onDisconnect } = serveTestStdio(streams);
+    await settle();
+    expect(onDisconnect).not.toHaveBeenCalled();
+
+    disconnect(streams);
+    await vi.waitFor(() => expect(onDisconnect).toHaveBeenCalledOnce());
+
+    streams.input.destroy();
+    streams.output.destroy();
+    await settle();
+    expect(onDisconnect).toHaveBeenCalledOnce();
+  });
+
+  it.each<[string, (streams: TestStdioStreams) => void]>([
+    ['input ended', ({ input }) => input.resume().end()],
+    ['input closed', ({ input }) => input.destroy()],
+    ['output ended', ({ output }) => output.end()],
+    ['output closed', ({ output }) => output.destroy()],
+  ])('reports a disconnect that happened before serving: %s', async (_name, disconnect) => {
+    const streams = createStdioStreams();
+    disconnect(streams);
+    await settle();
+
+    const { onDisconnect } = serveTestStdio(streams);
+    await settle();
+
+    expect(onDisconnect).toHaveBeenCalledOnce();
+  });
+
+  it('does not report a disconnect after it was disposed', async () => {
+    const streams = createStdioStreams();
+    const { onDisconnect, dispose } = serveTestStdio(streams);
+
+    dispose();
+    streams.input.end();
+    streams.output.destroy();
+    await settle();
+
+    expect(onDisconnect).not.toHaveBeenCalled();
+  });
 });
+
+type TestStdioStreams = { input: PassThrough; output: PassThrough };
+
+function createStdioStreams(): TestStdioStreams {
+  return { input: new PassThrough(), output: new PassThrough() };
+}
+
+function serveTestStdio(streams: TestStdioStreams) {
+  const onDisconnect = vi.fn();
+  const dispose = serveStdio(createTestWorkspaceWireController(), { ...streams, onDisconnect });
+  disposers.push(dispose);
+  return { onDisconnect, dispose };
+}
+
+/** Lets pending stream events run. */
+function settle(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 10));
+}
 
 async function serveTestSocket(): Promise<SocketServeHandle> {
   const handle = await serveSocket(createTestWorkspaceWireController(), {
