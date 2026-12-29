@@ -7,7 +7,7 @@ import type { AppSettings, AppSettingsKey, SettingsMeta, SettingsOverrides } fro
 import { computeDelta, isPlainObject, mergeDeep } from './utils';
 
 export class SettingsStore {
-  private readonly cache: Partial<AppSettings> = {};
+  private cache: Partial<AppSettings> = {};
 
   constructor(
     private readonly db: AppDb,
@@ -133,9 +133,18 @@ export class SettingsStore {
     } as AppSettings[K]);
   }
 
+  keys(): AppSettingsKey[] {
+    return Object.keys(this.contributions) as AppSettingsKey[];
+  }
+
+  clearCache(): void {
+    this.cache = {};
+  }
+
   async getAll(): Promise<AppSettings> {
-    const keys = Object.keys(this.contributions) as AppSettingsKey[];
-    const entries = await Promise.all(keys.map(async (key) => [key, await this.get(key)] as const));
+    const entries = await Promise.all(
+      this.keys().map(async (key) => [key, await this.get(key)] as const)
+    );
     return Object.fromEntries(entries) as AppSettings;
   }
 

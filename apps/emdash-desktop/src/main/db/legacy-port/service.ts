@@ -53,6 +53,11 @@ export type RunLegacyPortOptions = {
   stateStore?: LegacyPortStateStore;
   sources?: LegacyImportSource[];
   conflictChoices?: Record<string, LegacyImportSource>;
+  /**
+   * Called once the replaced rows are committed and before legacy settings are merged into them.
+   * In-memory copies of the previous rows must be dropped here.
+   */
+  onDataReplaced?: () => void;
 };
 
 async function resolveAppTarget(appSqlite?: Database.Database): Promise<AppTarget> {
@@ -126,6 +131,7 @@ async function runLegacyPortExclusive(
 
   if (selectedSources.size === 0) {
     clearDestinationDataPreservingSignIn(appTarget.sqlite);
+    options.onDataReplaced?.();
     await markStatus(stateStore, 'wiped-beta');
     return;
   }
@@ -142,6 +148,7 @@ async function runLegacyPortExclusive(
           })
         )
       );
+      options.onDataReplaced?.();
     } else {
       log.warn('legacy-port: v1-beta source selected but emdash3.db was not found', { betaPath });
     }
@@ -256,6 +263,7 @@ async function runLegacyPortExclusive(
           withBetaDatabaseAttached(appTarget.sqlite, migratedBetaPath, runImport)
         )
       : runImport();
+    options.onDataReplaced?.();
 
     logSummary(sshSummary);
     logSummary(projectsSummary);

@@ -2,6 +2,11 @@ import type { EmdashAccountService } from '@core/features/account/node/services/
 import { submitFeedback } from '@core/features/account/node/submit-feedback';
 import { provisionWorkspaceErrorToWorkspaceError } from '@core/features/workspaces/node/wire-controller';
 import type { DesktopControllerContext } from '@core/manifests/node/controllers';
+import { appDbPokes } from '@core/services/app-db/node/pokes';
+import {
+  applySettingsRuntimeState,
+  type SettingsRuntimePort,
+} from '@core/services/settings/node/wire-controller';
 import { appOperations } from '@main/core/app/controller';
 import { terminalFileSources } from '@main/core/app/persist-terminal-attachment';
 import { ensureAgentDependenciesProbed } from '@main/core/dependencies/dependency-managers';
@@ -45,6 +50,12 @@ export function createDesktopWireOptions(
 ): DesktopControllerOptions {
   const taskService = services.taskService;
   const github = services.github;
+  const settingsRuntime: SettingsRuntimePort = {
+    setKeyboardSettings: (settings) => browserWebContentsRegistry.setKeyboardSettings(settings),
+    setBrowserSettings: setBrowserCorsRelaxationSettings,
+    setTheme: applyNativeTheme,
+    setTrayVisible,
+  };
   return {
     terminalFileSources,
     accountService: services.account,
@@ -99,10 +110,24 @@ export function createDesktopWireOptions(
     legacyPortOperations: {
       ...legacyPortOperations,
       runImport: async (input) => {
-        const result = await legacyPortOperations.runImport(input);
+        const result = await legacyPortOperations.runImport(input, {
+          onDataReplaced: () => {
+            database.appSettings.reload();
+            services.providerSettings.clearCache();
+            // Registers the imported workspaces and conversations with their hosts. Without it
+            // imported tasks cannot be opened until the next launch.
+            services.hostAttachments.reattachHosts();
+          },
+        });
+        if (!result.success) return result;
         // The import clears and refills the live database without entity events, so nothing
-        // else indexes the rows it brings in.
-        if (result.success) services.search.rebuildIndex();
+        // else indexes the rows it brings in, re-queries the live lists or applies the settings.
+        services.search.rebuildIndex();
+        appDbPokes.projects.poke({});
+        appDbPokes.tasks.poke({});
+        appDbPokes.workspaces.poke({});
+        appDbPokes.conversations.poke({});
+        await applySettingsRuntimeState(database.appSettings, settingsRuntime);
         return result;
       },
     },
@@ -125,12 +150,7 @@ export function createDesktopWireOptions(
       getMementosRuntimeClient: async () => runtimes.clients.mementos,
       getPullRequestsRuntimeClient: async () => runtimes.clients.pullRequests,
     },
-    settingsRuntime: {
-      setKeyboardSettings: (settings) => browserWebContentsRegistry.setKeyboardSettings(settings),
-      setBrowserSettings: setBrowserCorsRelaxationSettings,
-      setTheme: applyNativeTheme,
-      setTrayVisible,
-    },
+    settingsRuntime,
     telemetry: telemetryService,
     taskService,
     taskSessions: services.taskSessions,

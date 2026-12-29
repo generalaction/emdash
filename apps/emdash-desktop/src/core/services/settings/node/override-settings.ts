@@ -42,6 +42,11 @@ export class OverrideSettings<TConfig extends object> {
     this.cache = null;
   }
 
+  /** Call after the stored row was replaced without going through this class. */
+  clearCache(): void {
+    this.cache = null;
+  }
+
   async getAll(): Promise<Record<string, TConfig>> {
     if (this.cache) return this.cache;
 

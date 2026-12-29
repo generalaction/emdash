@@ -12,7 +12,11 @@ import {
   resolveExistingBetaDatabasePath,
   resolveExistingLegacyDatabasePath,
 } from './legacy-source/path';
-import { createDefaultLegacyPortStateStore, runLegacyPort } from './service';
+import {
+  createDefaultLegacyPortStateStore,
+  runLegacyPort,
+  type RunLegacyPortOptions,
+} from './service';
 import { createLegacyPortPreview } from './source-analysis';
 
 export const legacyPortOperations = {
@@ -78,15 +82,19 @@ export const legacyPortOperations = {
     }
   },
 
-  runImport: async (args?: {
-    sources?: LegacyImportSource[];
-    conflictChoices?: Record<string, LegacyImportSource>;
-  }) => {
+  runImport: async (
+    args?: {
+      sources?: LegacyImportSource[];
+      conflictChoices?: Record<string, LegacyImportSource>;
+    },
+    hooks: Pick<RunLegacyPortOptions, 'onDataReplaced'> = {}
+  ) => {
     const userDataPath = app.getPath('userData');
     try {
       await runLegacyPort(userDataPath, {
         sources: args?.sources,
         conflictChoices: args?.conflictChoices,
+        onDataReplaced: hooks.onDataReplaced,
       });
       return { success: true };
     } catch (error) {

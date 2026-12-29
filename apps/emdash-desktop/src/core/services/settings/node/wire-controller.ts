@@ -28,6 +28,16 @@ async function reconcileSettingsRuntimeState(
   }
 }
 
+/** Re-applies every setting the main process holds a copy of outside the settings service. */
+export async function applySettingsRuntimeState(
+  service: AppSettingsService,
+  runtime: SettingsRuntimePort
+): Promise<void> {
+  for (const key of ['theme', 'keyboard', 'browser', 'interface'] as const) {
+    await reconcileSettingsRuntimeState(service, runtime, key);
+  }
+}
+
 async function resetSettingField<K extends AppSettingsKey>(
   service: AppSettingsService,
   key: K,

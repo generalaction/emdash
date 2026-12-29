@@ -76,6 +76,25 @@ describe('SettingsStore contributions', () => {
     ).toBe('pty');
   });
 
+  it('reads rows replaced behind its back once reloaded, and announces every key', async () => {
+    rows.clear();
+    rows.set('theme', JSON.stringify('emlight'));
+    rows.set('tasks', JSON.stringify({ autoGenerateName: false }));
+    const service = new AppSettingsService(new SettingsStore(db, appSettingsContributions));
+    await service.initialize();
+    const changed: AppSettingsKey[] = [];
+    service.on('app-settings:changed', (key) => changed.push(key));
+
+    rows.clear();
+    rows.set('theme', JSON.stringify('emdark'));
+    expect(await service.get('theme')).toBe('emlight');
+    service.reload();
+
+    expect(await service.get('theme')).toBe('emdark');
+    expect(await service.get('tasks')).toEqual(getDefaultForKey('tasks'));
+    expect(changed).toEqual(Object.keys(appSettingsContributions));
+  });
+
   it('applies tray visibility immediately through Wire updates and resets', async () => {
     rows.clear();
     const service = new AppSettingsService(new SettingsStore(db, appSettingsContributions));
