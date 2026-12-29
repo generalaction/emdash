@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer';
-import { execFile, spawnSync } from 'node:child_process';
+import { exec, execFile, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -16,6 +16,7 @@ import {
   makeHookPostCommand,
   makeNotificationHookCommand,
   makeStdinHookCommand,
+  makeWindowsHookPostScript,
   makeWindowsPowerShellHookCommand,
 } from './hooks';
 
@@ -84,6 +85,39 @@ describe('hook command helpers', () => {
     expect(script).toContain('$null = $request.GetResponse() } catch { exit 0 }');
     // Its -TimeoutSec leaves the response body unbounded in Windows PowerShell 5.1.
     expect(script).not.toContain('Invoke-WebRequest');
+  });
+
+  it('forwards Windows hook stdin as raw bytes instead of decoding it', () => {
+    const script = decodeWindowsHookScript(makeStdinHookCommand('stop', { platform: 'win32' }));
+
+    expect(script).toContain('[Console]::OpenStandardInput().CopyTo($payload); ');
+    expect(script).toContain('$body = $payload.ToArray(); ');
+    // Decodes with the console's OEM code page.
+    expect(script).not.toContain('[Console]::In.');
+  });
+
+  it('sends a Windows payload expression as UTF-8', () => {
+    const expression = '@{ id = $env:ID } | ConvertTo-Json -Compress';
+
+    expect(makeWindowsHookPostScript('session', expression)).toContain(
+      `$payload = ${expression}; $body = [Text.Encoding]::UTF8.GetBytes($payload); try { `
+    );
+  });
+
+  it('replaces the OEM stdout writer before a Windows hook prints its JSON', () => {
+    const stdoutJson = { reason: 'don\u2019t run \u2014 \u65e5\u672c\u8a9e \u2713' };
+    const script = decodeWindowsHookScript(
+      makeStdinHookCommand('stop', { platform: 'win32', stdoutJson })
+    );
+
+    // Set up outside the `try`, whose script exits early without the routing variables.
+    expect(script).toContain(
+      '$stdout = New-Object IO.StreamWriter ([Console]::OpenStandardOutput()); ' +
+        '$stdout.AutoFlush = $true; [Console]::SetOut($stdout); try { '
+    );
+    expect(script).toContain(
+      `finally { [Console]::Out.WriteLine('{"reason":"don\u2019\u2019t run \u2014 \u65e5\u672c\u8a9e \u2713"}') }`
+    );
   });
 
   it('keeps every quote PowerShell reads as a single quote inside its Windows hook strings', () => {
@@ -395,4 +429,45 @@ describe.skipIf(process.platform === 'win32')('hook commands with curl', () => {
       expect(proxied).toEqual([]);
     });
   });
+});
+
+describe.runIf(process.platform === 'win32')('hook commands with Windows PowerShell', () => {
+  const nonAscii = 'h\u00e9llo \u2713 \u65e5\u672c\u8a9e \u{1f680} "q" & | > < ^ %PATH%';
+
+  /** Runs a hook command through cmd.exe, returning its stdout bytes. */
+  async function runWindowsHook(command: string, env: Record<string, string>, input: string) {
+    return await new Promise<{ status: number | null; stdout: Buffer }>((resolve) => {
+      const child = exec(
+        command,
+        { env: { ...process.env, ...env }, encoding: 'buffer', timeout: 30_000 },
+        (error, stdout) => resolve({ status: error ? (error.code ?? null) : 0, stdout })
+      );
+      child.stdin?.end(input);
+    });
+  }
+
+  it('delivers UTF-8 stdin and prints UTF-8 JSON byte for byte', async () => {
+    const stdoutJson = { decision: 'stop', reason: nonAscii };
+    const command = makeStdinHookCommand('stop', { platform: 'win32', stdoutJson });
+    const printed = Buffer.from(`${JSON.stringify(stdoutJson)}\r\n`);
+    await withRecordingServer(async (port, requests) => {
+      const hookEnv = {
+        EMDASH_HOOK_PORT: String(port),
+        EMDASH_HOOK_NONCE: 'hook-nonce',
+        EMDASH_PTY_ID: 'pty-1',
+      };
+      const inputs = [JSON.stringify({ message: nonAscii }), ''];
+      for (const input of inputs) {
+        expect(await runWindowsHook(command, hookEnv, input)).toEqual({
+          status: 0,
+          stdout: printed,
+        });
+      }
+      expect(await runWindowsHook(command, { EMDASH_HOOK_PORT: '' }, inputs[0])).toEqual({
+        status: 0,
+        stdout: printed,
+      });
+      expect(requests.map((request) => request.body)).toEqual(inputs);
+    });
+  }, 120_000);
 });
