@@ -1,7 +1,12 @@
 import type Database from 'better-sqlite3';
 import { tableExists } from './sqlite-utils';
 
-function runDelete(sqlite: Database.Database, tableName: string, sql: string, ids: string[]): void {
+function runOnTable(
+  sqlite: Database.Database,
+  tableName: string,
+  sql: string,
+  ids: string[]
+): void {
   if (!tableExists(sqlite, tableName)) return;
   sqlite.prepare(sql).run(...ids);
 }
@@ -54,6 +59,11 @@ function deleteUnreferencedWorkspaces(sqlite: Database.Database, workspaceIds: s
     .run(...workspaceIds);
 }
 
+/**
+ * Deletes the given projects with everything that belongs to them. The import runs with foreign
+ * keys disabled, so SQLite performs no `ON DELETE` action: every one that starts at a project or
+ * at one of its tasks is performed here, children before parents.
+ */
 export function deleteProjectsById(
   sqlite: Database.Database,
   projectIds: ReadonlySet<string>
@@ -66,7 +76,7 @@ export function deleteProjectsById(
   const ownedWorkspaceIds = workspaceIdsOwnedByProjects(sqlite, ids, placeholders);
 
   if (tableExists(sqlite, 'conversations')) {
-    runDelete(
+    runOnTable(
       sqlite,
       'messages',
       `DELETE FROM messages WHERE conversation_id IN (
@@ -76,31 +86,59 @@ export function deleteProjectsById(
     );
   }
 
-  runDelete(
+  runOnTable(
     sqlite,
     'terminals',
     `DELETE FROM terminals WHERE project_id IN (${placeholders})`,
     ids
   );
-  runDelete(
+  runOnTable(
     sqlite,
     'conversations',
     `DELETE FROM conversations WHERE project_id IN (${placeholders})`,
     ids
   );
-  runDelete(
+  if (tableExists(sqlite, 'tasks')) {
+    // A row can be linked to a task of another project, or to a task and no project.
+    const deletedTasks = `SELECT id FROM tasks WHERE project_id IN (${placeholders})`;
+    runOnTable(
+      sqlite,
+      'terminals',
+      `DELETE FROM terminals WHERE task_id IN (${deletedTasks})`,
+      ids
+    );
+    runOnTable(
+      sqlite,
+      'conversations',
+      `UPDATE conversations SET task_id = NULL WHERE task_id IN (${deletedTasks})`,
+      ids
+    );
+  }
+  runOnTable(
     sqlite,
     'editor_buffers',
     `DELETE FROM editor_buffers WHERE project_id IN (${placeholders})`,
     ids
   );
-  runDelete(
+  runOnTable(
     sqlite,
     'project_remotes',
     `DELETE FROM project_remotes WHERE project_id IN (${placeholders})`,
     ids
   );
-  runDelete(sqlite, 'tasks', `DELETE FROM tasks WHERE project_id IN (${placeholders})`, ids);
+  runOnTable(
+    sqlite,
+    'project_settings',
+    `DELETE FROM project_settings WHERE project_id IN (${placeholders})`,
+    ids
+  );
+  runOnTable(
+    sqlite,
+    'automations',
+    `UPDATE automations SET project_id = NULL WHERE project_id IN (${placeholders})`,
+    ids
+  );
+  runOnTable(sqlite, 'tasks', `DELETE FROM tasks WHERE project_id IN (${placeholders})`, ids);
   sqlite.prepare(`DELETE FROM projects WHERE id IN (${placeholders})`).run(...ids);
   deleteUnreferencedWorkspaces(sqlite, ownedWorkspaceIds);
 }
