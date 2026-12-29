@@ -6,6 +6,7 @@
 - `packages/core/src/runtimes/terminals/` — interactive terminal lifecycle and Wire component
 - `packages/core/src/runtimes/scripts/` — lifecycle script execution through the shared PTY plane
 - `packages/core/src/runtimes/tui-agents/` — PTY-backed agent sessions, runtime-owned hook server, hook installation, and agent state LiveModels
+- `packages/core/src/runtimes/agent-config/node/runtime/auth.ts` — agent login PTYs
 - `src/main/core/agent-status/` — desktop projection of runtime agent states into the conversation cache
 - `src/services/notifications/` — desktop notification feed, batching, sound sink, and OS notification sink
 
@@ -33,7 +34,8 @@
 - construct every PTY environment through `packages/core/src/services/pty/api/terminal-env.ts`
 - give every POSIX PTY a UTF-8 encoding with `withUtf8Locale` (`buildTerminalEnv` applies it).
   Apply it over the inherited env, which includes the allowlisted host `LANG` that TUI agents
-  receive, and below explicit overrides. Never set `LC_ALL`: it overrides every other category
+  and agent logins receive, and below explicit overrides. Never set `LC_ALL`: it overrides every
+  other category
 - keep the host/worker `process.env` separate from the captured user-shell environment; only the
   host process captures it, spawning runtimes receive a parent-owned source and resolve that source
   exactly once per spawn, never as an ambient fallback or immutable worker config
