@@ -181,7 +181,9 @@ export async function deleteTask(
     }
     if (workspace?.path) {
       try {
-        if (workspaceIsUntracked(db, workspace.id)) {
+        // Snapshot sync can purge the untracked row before this check, so an absent row counts
+        // as removed too. A failed removal keeps the row live.
+        if (createWorkspaceRegistry(db).getLive(workspace.id) === undefined) {
           const removed = hostFileRefFromNativePath(workspace.path, sshConnectionIdOf(host));
           await dependencies.evictFileSearchRoot(removed.path, removed.host);
         }
@@ -269,14 +271,4 @@ export async function purgeTaskLocalState(
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function workspaceIsUntracked(db: AppDb, workspaceId: string): boolean {
-  const row = db
-    .select({ untrackedAt: workspaces.untrackedAt })
-    .from(workspaces)
-    .where(eq(workspaces.id, workspaceId))
-    .limit(1)
-    .get();
-  return row !== undefined && row.untrackedAt !== null;
 }

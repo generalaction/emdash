@@ -178,6 +178,25 @@ describe('deleteTask', () => {
     }
   );
 
+  it('evicts the file-search root when snapshot sync purges the row during editor cleanup', async () => {
+    await seedTask();
+    const { runtimes } = makeRuntimes();
+    const { dependencies, evictFileSearchRoot, forgetEditorBuffers } = makeDependencies(runtimes);
+    let purged = 0;
+    forgetEditorBuffers.mockImplementationOnce(() => {
+      purged = createWorkspaceRegistry(fixture.db).purge(['workspace-1']);
+    });
+
+    const result = await deleteTask(dependencies, { taskId: 'task-1' });
+
+    expect(result.success).toBe(true);
+    expect(purged).toBe(1);
+    expect(evictFileSearchRoot).toHaveBeenCalledExactlyOnceWith(
+      hostFileRefFromNativePath('/repo/.worktrees/example', undefined).path,
+      LOCAL_HOST_REF
+    );
+  });
+
   it.each([
     ['local', undefined, LOCAL_HOST_REF],
     ['ssh', 'ssh-1', hostRef('remote', 'ssh-1')],
@@ -249,11 +268,13 @@ describe('deleteTask', () => {
       success: false,
       error: { type: 'remove-failed', message: 'Directory not empty' },
     } as never);
-    const { dependencies, telemetry, forgetEditorBuffers } = makeDependencies(runtimes);
+    const { dependencies, telemetry, forgetEditorBuffers, evictFileSearchRoot } =
+      makeDependencies(runtimes);
 
     const result = await deleteTask(dependencies, { taskId: 'task-1', deleteBranch: true });
 
     expect(forgetEditorBuffers).not.toHaveBeenCalled();
+    expect(evictFileSearchRoot).not.toHaveBeenCalled();
     expect(result.success).toBe(false);
     if (result.success) return;
     expect(result.error.type).toBe(WORKTREE_NOT_REMOVED);

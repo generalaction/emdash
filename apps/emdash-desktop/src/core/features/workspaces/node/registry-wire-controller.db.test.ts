@@ -388,6 +388,7 @@ describe('createWorkspaceRegistryWireController', () => {
         markedMissing: 0,
         untracked: 0,
         purgedTombstones: 0,
+        purged: 0,
       });
       expect(registry.getLive('wt-1')).toBeUndefined();
     });

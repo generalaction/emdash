@@ -1,7 +1,7 @@
 import { nativePathIdentityKey, stableNativePathDisplay } from '@emdash/core/primitives/path/api';
 import type { WorkspaceRecords } from '@emdash/core/runtimes/workspace-registry/api';
 import { isDeepEqual } from '@emdash/shared';
-import { and, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, getTableColumns, inArray, isNull, or, sql } from 'drizzle-orm';
 import {
   createWorkspaceRegistry,
   isAnnotatedWorkspace,
@@ -15,7 +15,7 @@ import {
 import type { AppDb, DrizzleTx } from '@core/services/app-db/node/db';
 import { appDbPokes } from '@core/services/app-db/node/pokes';
 import { type WorkspaceRow } from '@core/services/app-db/node/schema';
-import { loadWorkspaceAnnotations } from './workspace-annotations';
+import { loadAutomationWorkspaceIds, loadWorkspaceAnnotations } from './workspace-annotations';
 
 export interface ApplyWorkspaceRegistrySnapshotInput {
   db: AppDb;
@@ -32,6 +32,8 @@ export interface ApplyWorkspaceRegistrySnapshotResult {
   untracked: number;
   /** Tombstoned rows whose host record this delivery confirmed gone (ADR 0006). */
   purgedTombstones: number;
+  /** Untracked rows hard-deleted because this delivery confirmed their host record gone. */
+  purged: number;
 }
 
 export class WorkspaceIdentityConflictError extends Error {
@@ -64,8 +66,10 @@ export class WorkspaceIdentityConflictError extends Error {
  * `records` delivery applies as a single idempotent transaction through the registry
  * sole-writer verbs — refresh matches by id, adopt unknowns, sweep unmatched rows
  * through the missing rules. Observations (the git block, create outcome, runtime
- * overlay included) overwrite wholesale; annotations are never touched. Callers must
- * only invoke this after a successful read: an unreachable host sweeps nothing.
+ * overlay included) overwrite wholesale; annotations are never touched. Untracked rows
+ * that the snapshot no longer lists are then deleted (see `purgeConfirmedGoneRows`).
+ * Callers must only invoke this after a successful read: an unreachable host sweeps
+ * nothing.
  */
 export async function applyWorkspaceRegistrySnapshot(
   input: ApplyWorkspaceRegistrySnapshotInput
@@ -86,7 +90,7 @@ function applyWorkspaceRegistrySnapshotTx(
   now: string
 ): ApplyWorkspaceRegistrySnapshotResult {
   const observedAt = input.observedAt ?? Date.now();
-  const hostRows = loadLiveHostRows(tx, input.host);
+  const { live: hostRows, untracked: untrackedHostRows } = loadHostRows(tx, input.host);
   const hostRowsById = new Map(hostRows.map((row) => [row.id, row]));
   assertNoIdentityConflicts(input.host, hostRows, input.records);
   releaseMovedPaths(tx, hostRows, input.records);
@@ -96,6 +100,7 @@ function applyWorkspaceRegistrySnapshotTx(
     markedMissing: 0,
     untracked: 0,
     purgedTombstones: 0,
+    purged: 0,
   };
 
   const recordList = Object.values(input.records);
@@ -146,6 +151,7 @@ function applyWorkspaceRegistrySnapshotTx(
     row.deletionTombstone === null && row.config === null ? [row.id] : []
   );
   const annotations = loadWorkspaceAnnotations(tx, annotationCandidateIds);
+  const purgeCandidates = untrackedHostRows.filter((row) => !seen.has(row.id));
 
   for (const row of unmatchedRows) {
     // Purge-on-mirror-confirmed-gone (ADR 0006): the delivery is the host's full
@@ -172,10 +178,73 @@ function applyWorkspaceRegistrySnapshotTx(
       // Pure mirror entries follow the mirror.
       registry.untrack([row.id], now, tx);
       counts.untracked += 1;
+      purgeCandidates.push(row);
     }
   }
 
+  counts.purged = purgeConfirmedGoneRows(tx, registry, purgeCandidates);
   return counts;
+}
+
+// SQLite caps bound parameters per statement; the purge binds its id lists in chunks.
+const PURGE_ID_CHUNK_SIZE = 500;
+
+/**
+ * Deletes untracked rows whose record this host's snapshot no longer lists. An untracked
+ * row only stops sync from adopting again a record that the host still lists; once the
+ * full snapshot confirms the record is gone, the row guards nothing and is removed. Rows
+ * stay when a task (archived included), a project (soft-deleted included) or an automation
+ * still names them, or when a row that stays still names them as its parent. Rows with a
+ * deletion tombstone never reach this point: `loadHostRows` leaves them to ADR 0006.
+ */
+function purgeConfirmedGoneRows(
+  tx: DrizzleTx,
+  registry: WorkspaceRegistry,
+  candidates: readonly Pick<WorkspaceRow, 'id'>[]
+): number {
+  if (candidates.length === 0) return 0;
+  const purgeIds = new Set(candidates.map((row) => row.id));
+  for (const ids of chunks([...purgeIds], PURGE_ID_CHUNK_SIZE)) {
+    const annotations = loadWorkspaceAnnotations(tx, ids);
+    for (const id of annotations.taskWorkspaceIds) purgeIds.delete(id);
+    for (const id of annotations.projectRepositoryWorkspaceIds) purgeIds.delete(id);
+  }
+  for (const id of loadAutomationWorkspaceIds(tx, [...purgeIds])) purgeIds.delete(id);
+
+  const children: { id: string; parentId: string | null }[] = [];
+  for (const ids of chunks([...purgeIds], PURGE_ID_CHUNK_SIZE)) {
+    children.push(
+      ...tx
+        .select({ id: workspaces.id, parentId: workspaces.parentId })
+        .from(workspaces)
+        .where(inArray(workspaces.parentId, ids))
+        .all()
+    );
+  }
+  // A parent stays while any child that stays points at it; keeping one parent can keep
+  // its own parent too, so repeat until nothing changes.
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const child of children) {
+      if (child.parentId === null || purgeIds.has(child.id)) continue;
+      if (purgeIds.delete(child.parentId)) changed = true;
+    }
+  }
+
+  let purged = 0;
+  for (const ids of chunks([...purgeIds], PURGE_ID_CHUNK_SIZE)) {
+    purged += registry.purge(ids, tx);
+  }
+  return purged;
+}
+
+function chunks<T>(items: readonly T[], size: number): T[][] {
+  const result: T[][] = [];
+  for (let start = 0; start < items.length; start += size) {
+    result.push(items.slice(start, start + size));
+  }
+  return result;
 }
 
 /**
@@ -239,16 +308,33 @@ function observationUnchanged(existing: HostRow, observation: WorkspaceObservati
   });
 }
 
-function loadLiveHostRows(tx: DrizzleTx, host: WorkspaceHostIdentity): HostRow[] {
+/**
+ * One read of this host's rows: the live rows the snapshot converges, and the untracked
+ * rows without a deletion tombstone that the purge may remove.
+ */
+function loadHostRows(
+  tx: DrizzleTx,
+  host: WorkspaceHostIdentity
+): { live: HostRow[]; untracked: HostRow[] } {
   const hostIdentity =
     host.sshConnectionId === null
       ? isNull(workspaces.sshConnectionId)
       : eq(workspaces.sshConnectionId, host.sshConnectionId);
-  return tx
+  const rows = tx
     .select({ ...getTableColumns(workspaces), storedObservedJson: storedObservedJsonMask })
     .from(workspaces)
-    .where(and(liveWorkspaces(), eq(workspaces.location, host.location), hostIdentity))
+    .where(
+      and(
+        or(liveWorkspaces(), isNull(workspaces.deletionTombstone)),
+        eq(workspaces.location, host.location),
+        hostIdentity
+      )
+    )
     .all();
+  const live: HostRow[] = [];
+  const untracked: HostRow[] = [];
+  for (const row of rows) (row.untrackedAt === null ? live : untracked).push(row);
+  return { live, untracked };
 }
 
 const UNKNOWN_ID_CHUNK_SIZE = 500;
