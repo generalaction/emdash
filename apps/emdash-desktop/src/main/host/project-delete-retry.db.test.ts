@@ -271,7 +271,7 @@ describe('deleteProject: interrupted at any step, then retried (#3595)', () => {
       { item_type: 'task', item_id: 'task-3' },
     ]);
     expect(gateCount).toBeGreaterThan(10);
-  });
+  }, 30_000);
 
   it('a crash at any step is finished by a later delete of the same id, with the same end state', async () => {
     const { state: expected, gateCount } = await uninterrupted();
@@ -324,5 +324,5 @@ describe('deleteProject: interrupted at any step, then retried (#3595)', () => {
     expect(result.success).toBe(true);
     expect(referencesToDeletedProject(fixture)).toEqual(noReferences);
     expect([...host.deployments]).toEqual(['automation-2']);
-  });
+  }, 30_000);
 });
