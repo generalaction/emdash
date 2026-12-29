@@ -54,4 +54,9 @@ export type ProjectRecoveryRequestError = {
   projectId: string;
 };
 
-export type AttachmentInvalidationCause = 'deletion' | 'relink' | 'repository-changed';
+export type AttachmentInvalidationCause =
+  | 'deletion'
+  | 'relink'
+  | 'repository-changed'
+  /** An import replaced every row, the Project's own settings included. */
+  | 'database-replaced';

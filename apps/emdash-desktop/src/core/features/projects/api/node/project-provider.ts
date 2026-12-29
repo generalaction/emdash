@@ -156,11 +156,15 @@ export class ProjectProvider implements Disposable {
     return this.releasePromise;
   }
 
-  dispose(): Promise<void> {
+  /** `mode` decides what happens to running task sessions; by default the tmux setting does. */
+  dispose(mode?: 'detach' | 'terminate'): Promise<void> {
     this.disposePromise ??= (async () => {
       try {
         this.gitRepositoryFetchService.stop();
-        await this.taskSessions.teardownAllForProject(this.projectId, await this.teardownMode());
+        await this.taskSessions.teardownAllForProject(
+          this.projectId,
+          mode ?? (await this.teardownMode())
+        );
       } finally {
         try {
           // Port forwards run on this computer, so they stop even when the Host is offline.

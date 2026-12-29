@@ -1,6 +1,9 @@
 import { eq, sql } from 'drizzle-orm';
 import type { AppDb } from '@core/services/app-db/node/db';
-import { projectSettings as projectSettingsTable } from '@core/services/app-db/node/schema';
+import {
+  projects,
+  projectSettings as projectSettingsTable,
+} from '@core/services/app-db/node/schema';
 
 export type StoredProjectSettings = {
   baseProjectSettingsJson: string;
@@ -10,6 +13,7 @@ export type StoredProjectSettings = {
 
 export interface ProjectSettingsStorage {
   get(projectId: string): Promise<StoredProjectSettings | undefined>;
+  /** Inserts nothing for a project that no longer exists. */
   insertIfMissing(projectId: string, settings: StoredProjectSettings): Promise<void>;
   mutate(
     projectId: string,
@@ -35,16 +39,25 @@ export class ProjectSettingsRepository implements ProjectSettingsStorage {
   }
 
   async insertIfMissing(projectId: string, settings: StoredProjectSettings): Promise<void> {
-    await this.db
-      .insert(projectSettingsTable)
-      .values({
-        projectId,
-        baseProjectSettingsJson: settings.baseProjectSettingsJson,
-        shareableProjectSettingsJson: settings.shareableProjectSettingsJson,
-        legacyConfigMigratedAt: settings.legacyConfigMigratedAt,
-        updatedAt: sql`CURRENT_TIMESTAMP`,
-      })
-      .onConflictDoNothing();
+    this.db.transaction((tx) => {
+      // Detaching a project that an import just deleted still reads its settings.
+      const project = tx
+        .select({ id: projects.id })
+        .from(projects)
+        .where(eq(projects.id, projectId))
+        .get();
+      if (!project) return;
+      tx.insert(projectSettingsTable)
+        .values({
+          projectId,
+          baseProjectSettingsJson: settings.baseProjectSettingsJson,
+          shareableProjectSettingsJson: settings.shareableProjectSettingsJson,
+          legacyConfigMigratedAt: settings.legacyConfigMigratedAt,
+          updatedAt: sql`CURRENT_TIMESTAMP`,
+        })
+        .onConflictDoNothing()
+        .run();
+    });
   }
 
   async mutate(

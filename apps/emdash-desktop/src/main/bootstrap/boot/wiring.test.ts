@@ -63,14 +63,15 @@ const { createDesktopWireOptions } = await import('./wiring');
 
 // The legacy import replaces the rows of the live database without entity events, so nothing
 // else refreshes what the main process derived from them: the palette search index, the live
-// project, task, workspace and conversation lists, the cached settings, and the hosts' records.
+// project, task, workspace and conversation lists, the cached settings, the hosts' records, and
+// the attached projects.
 describe('legacy import wiring', () => {
   afterEach(() => {
     applyNativeTheme.mockClear();
     setTrayVisible.mockClear();
   });
 
-  function wireImport(registered = Promise.resolve()) {
+  function wireImport({ registered = Promise.resolve(), detached = Promise.resolve() } = {}) {
     const calls: string[] = [];
     const appSettings = {
       reload: () => calls.push('reload-settings'),
@@ -79,6 +80,12 @@ describe('legacy import wiring', () => {
     const services = {
       github: {},
       hostAttachments: { reattachHosts: () => (calls.push('reattach-hosts'), registered) },
+      projects: {
+        invalidateAll: (cause: string) => {
+          calls.push(`invalidate-projects:${cause}`);
+          return detached;
+        },
+      },
       providerSettings: { clearCache: () => calls.push('clear-provider-settings') },
       search: { rebuildIndex: () => calls.push('rebuild-index') },
     };
@@ -100,7 +107,12 @@ describe('legacy import wiring', () => {
       onDataReplaced();
       // Legacy settings are merged from here on, so the replaced ones must be gone. Any earlier,
       // the rest would be refreshed from the rows the import is about to replace.
-      expect(calls).toEqual(['reload-settings', 'clear-provider-settings', 'reattach-hosts']);
+      expect(calls).toEqual([
+        'reload-settings',
+        'clear-provider-settings',
+        'invalidate-projects:database-replaced',
+        'reattach-hosts',
+      ]);
       calls.length = 0;
       return { success: true };
     });
@@ -119,9 +131,12 @@ describe('legacy import wiring', () => {
     expect(setTrayVisible).toHaveBeenCalledExactlyOnceWith(false);
   });
 
-  it('reports success only once the imported workspaces are registered', async () => {
-    const registered = deferred<void>();
-    const { calls, runImport } = wireImport(registered.promise);
+  it.each([
+    ['the imported workspaces are registered', 'registered'],
+    ['the replaced projects are detached', 'detached'],
+  ] as const)('reports success only once %s', async (_label, step) => {
+    const pending = deferred<void>();
+    const { calls, runImport } = wireImport({ [step]: pending.promise });
     legacyImport.mockImplementationOnce(async (_input, { onDataReplaced }) => {
       onDataReplaced();
       return { success: true };
@@ -133,7 +148,7 @@ describe('legacy import wiring', () => {
     expect(settled).toBe(false);
     expect(calls).not.toContain('poke-projects');
 
-    registered.resolve();
+    pending.resolve();
     await expect(importing).resolves.toEqual({ success: true });
     expect(calls).toContain('poke-projects');
   });
@@ -141,7 +156,7 @@ describe('legacy import wiring', () => {
   it('does not hold a committed import back for a registration that stalls', async () => {
     vi.useFakeTimers();
     onTestFinished(() => void vi.useRealTimers());
-    const { calls, runImport } = wireImport(new Promise(() => {}));
+    const { calls, runImport } = wireImport({ registered: new Promise(() => {}) });
     legacyImport.mockImplementationOnce(async (_input, { onDataReplaced }) => {
       onDataReplaced();
       return { success: true };

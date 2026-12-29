@@ -30,6 +30,25 @@ describe('atomic Project settings writes', () => {
     return JSON.parse((await storage.get('p'))!.baseProjectSettingsJson);
   }
 
+  // An import deletes projects that are still attached; detaching them reads their settings.
+  it('stores nothing for a project that no longer exists', async () => {
+    await storage.insertIfMissing('deleted', {
+      baseProjectSettingsJson: '{}',
+      shareableProjectSettingsJson: '{}',
+      legacyConfigMigratedAt: null,
+    });
+    expect(await storage.get('deleted')).toBeUndefined();
+  });
+
+  it('keeps the stored settings of a project that has some', async () => {
+    await storage.insertIfMissing('p', {
+      baseProjectSettingsJson: JSON.stringify({ baseRemote: 'upstream' }),
+      shareableProjectSettingsJson: '{}',
+      legacyConfigMigratedAt: null,
+    });
+    expect(await stored()).toEqual({ baseRemote: 'origin' });
+  });
+
   it('merges simultaneous provider patches against the current row', async () => {
     const results = await Promise.all([
       authority.patch('p', {

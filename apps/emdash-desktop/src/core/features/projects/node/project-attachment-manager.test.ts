@@ -1046,6 +1046,107 @@ describe('ProjectAttachmentManager', () => {
     await scope.dispose();
   });
 
+  // A legacy import replaces the project rows of the running app wholesale.
+  it('detaches every replaced Project and re-attaches the ones that still exist', async () => {
+    const project = (id: string, path: string): Project => ({ ...localProject(), id, path });
+    const rows = new Map(
+      ['deleted-1', 'deleted-2', 'surviving'].map((id) => [id, project(id, `/old/${id}`)])
+    );
+    const opened: Array<{ path: string; provider: ProjectProvider }> = [];
+    const { scope, manager } = createManagerHarness({
+      loadProject: async (id) => rows.get(id),
+      open: async ({ path }) => {
+        const provider = projectProvider();
+        opened.push({ path, provider });
+        return ok(provider);
+      },
+    });
+    const closed = vi.fn();
+    manager.on('projectClosed', closed);
+    const owner = createScope({ label: 'project-owner' });
+    const states = new Map([...rows.keys()].map((id) => [id, manager.track(id, owner)]));
+    await vi.waitFor(() =>
+      expect([...states.values()].map((state) => peek(state).kind)).toEqual(
+        Array(3).fill('attached')
+      )
+    );
+    const replaced = [...opened];
+    // A cleanup that fails must not keep the others attached.
+    vi.mocked(replaced[0]!.provider.dispose).mockRejectedValue(new Error('dispose failed'));
+    vi.spyOn(log, 'error').mockImplementation(() => {});
+    rows.clear();
+    rows.set('surviving', project('surviving', '/new/surviving'));
+
+    await expect(manager.invalidateAll('database-replaced')).resolves.toBeUndefined();
+
+    for (const { provider } of replaced)
+      expect(provider.dispose).toHaveBeenCalledExactlyOnceWith('detach');
+    expect(closed).toHaveBeenCalledTimes(3);
+    for (const projectId of states.keys()) expect(closed).toHaveBeenCalledWith(projectId);
+    for (const projectId of ['deleted-1', 'deleted-2']) {
+      const missing = { type: 'project-missing', projectId };
+      expect(peek(states.get(projectId)!)).toEqual({ kind: 'absent', lastFailure: missing });
+      expect(manager.requireAttached(projectId)).toEqual(err(missing));
+    }
+    await vi.waitFor(() => expect(manager.requireAttached('surviving').success).toBe(true));
+    expect(opened.slice(3).map(({ path }) => path)).toEqual(['/new/surviving']);
+    expect(manager.requireAttached('surviving')).toEqual(ok(opened[3]!.provider));
+
+    vi.restoreAllMocks();
+    await owner.dispose();
+    await scope.dispose();
+  });
+
+  it.each([
+    ['database-replaced', 'detach'],
+    ['relink', undefined],
+    ['deletion', undefined],
+  ] as const)('leaves %s to tear sessions down by mode %s', async (cause, mode) => {
+    const project = localProject();
+    const provider = projectProvider();
+    const { scope, manager } = createManagerHarness({
+      loadProject: async () => project,
+      open: vi.fn().mockResolvedValue(ok(projectProvider())).mockResolvedValueOnce(ok(provider)),
+    });
+    const owner = createScope({ label: 'project-owner' });
+    const state = manager.track(project.id, owner);
+    await vi.waitFor(() => expect(peek(state).kind).toBe('attached'));
+
+    await manager.invalidate(project.id, cause);
+
+    expect(provider.dispose).toHaveBeenCalledExactlyOnceWith(mode);
+    await owner.dispose();
+    await scope.dispose();
+  });
+
+  it('drops an attachment in flight when its Project is replaced', async () => {
+    let project: Project | undefined = localProject();
+    const provider = projectProvider();
+    const opened = deferred<ReturnType<typeof ok<ProjectProvider>>>();
+    const { scope, manager } = createManagerHarness({
+      loadProject: async () => project,
+      open: () => opened.promise,
+    });
+    const projectOpened = vi.fn();
+    manager.on('projectOpened', projectOpened);
+    const owner = createScope({ label: 'project-owner' });
+    const state = manager.track('local-project', owner);
+    await vi.waitFor(() => expect(peek(state).kind).toBe('attaching'));
+    project = undefined;
+
+    await manager.invalidateAll('database-replaced');
+    opened.resolve(ok(provider));
+
+    await vi.waitFor(() => expect(provider.dispose).toHaveBeenCalledOnce());
+    expect(projectOpened).not.toHaveBeenCalled();
+    expect(manager.requireAttached('local-project')).toEqual(
+      err({ type: 'project-missing', projectId: 'local-project' })
+    );
+
+    await owner.dispose();
+    await scope.dispose();
+  });
+
   it('cancels in-flight ownership before the shutdown release phase completes', async () => {
     const project = sshProject();
     const provider = projectProvider();

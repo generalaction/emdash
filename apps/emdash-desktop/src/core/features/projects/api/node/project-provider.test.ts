@@ -145,4 +145,14 @@ describe('ProjectProvider.dispose', () => {
 
     expect(teardownAllForProject).toHaveBeenCalledExactlyOnceWith('project-1', mode);
   });
+
+  it('does not read the tmux setting when the caller decides', async () => {
+    const resolveTmux = vi.fn(async () => ({ value: false }));
+    const { project, teardownAllForProject } = disposable({ resolveTmux });
+
+    await project.dispose('detach');
+
+    expect(teardownAllForProject).toHaveBeenCalledExactlyOnceWith('project-1', 'detach');
+    expect(resolveTmux).not.toHaveBeenCalled();
+  });
 });
