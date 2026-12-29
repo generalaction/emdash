@@ -43,7 +43,7 @@ export function withUtf8Locale(
 function isUtf8Locale(key: string, value: string, platform: NodeJS.Platform): boolean {
   // A bare `UTF-8` exists only on macOS, and only for LC_CTYPE; elsewhere it falls back to C.
   if (platform === 'darwin' && key === 'LC_CTYPE' && /^utf-8$/i.test(value)) return true;
-  return /\.utf-?8(@.*)?$/i.test(value);
+  return /^[^.@]*\.utf-?8(@[^@]*)?$/i.test(value);
 }
 
 export function buildTerminalEnv(options: {
