@@ -112,12 +112,14 @@ describe('hook command helpers', () => {
 
     // Set up outside the `try`, whose script exits early without the routing variables.
     expect(script).toContain(
-      '$stdout = New-Object IO.StreamWriter ([Console]::OpenStandardOutput()); ' +
+      '$stdout = [IO.StreamWriter]::new([Console]::OpenStandardOutput()); ' +
         '$stdout.AutoFlush = $true; [Console]::SetOut($stdout); try { '
     );
     expect(script).toContain(
       `finally { [Console]::Out.WriteLine('{"reason":"don\u2019\u2019t run \u2014 \u65e5\u672c\u8a9e \u2713"}') }`
     );
+    // A cmdlet's module load writes progress records to stderr.
+    expect(script).not.toContain('New-Object');
   });
 
   it('keeps every quote PowerShell reads as a single quote inside its Windows hook strings', () => {
@@ -434,16 +436,19 @@ describe.skipIf(process.platform === 'win32')('hook commands with curl', () => {
 describe.runIf(process.platform === 'win32')('hook commands with Windows PowerShell', () => {
   const nonAscii = 'h\u00e9llo \u2713 \u65e5\u672c\u8a9e \u{1f680} "q" & | > < ^ %PATH%';
 
-  /** Runs a hook command through cmd.exe, returning its stdout bytes. */
+  /** Runs a hook command through cmd.exe, returning its output bytes. */
   async function runWindowsHook(command: string, env: Record<string, string>, input: string) {
-    return await new Promise<{ status: number | null; stdout: Buffer }>((resolve) => {
-      const child = exec(
-        command,
-        { env: { ...process.env, ...env }, encoding: 'buffer', timeout: 30_000 },
-        (error, stdout) => resolve({ status: error ? (error.code ?? null) : 0, stdout })
-      );
-      child.stdin?.end(input);
-    });
+    return await new Promise<{ status: number | null; stdout: Buffer; stderr: Buffer }>(
+      (resolve) => {
+        const child = exec(
+          command,
+          { env: { ...process.env, ...env }, encoding: 'buffer', timeout: 30_000 },
+          (error, stdout, stderr) =>
+            resolve({ status: error ? (error.code ?? null) : 0, stdout, stderr })
+        );
+        child.stdin?.end(input);
+      }
+    );
   }
 
   it('delivers UTF-8 stdin and prints UTF-8 JSON byte for byte', async () => {
@@ -461,11 +466,13 @@ describe.runIf(process.platform === 'win32')('hook commands with Windows PowerSh
         expect(await runWindowsHook(command, hookEnv, input)).toEqual({
           status: 0,
           stdout: printed,
+          stderr: Buffer.alloc(0),
         });
       }
       expect(await runWindowsHook(command, { EMDASH_HOOK_PORT: '' }, inputs[0])).toEqual({
         status: 0,
         stdout: printed,
+        stderr: Buffer.alloc(0),
       });
       expect(requests.map((request) => request.body)).toEqual(inputs);
     });

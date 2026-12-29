@@ -69,7 +69,8 @@ export function makePosixHookCurl(eventType: string, payloadArgs: string): strin
 /**
  * Windows PowerShell's `[Console]::In` and `[Console]::Out` use the console's OEM code page, but
  * agents write and read UTF-8. So stdin is forwarded as raw bytes, and stdout gets a UTF-8 writer
- * (a `StreamWriter` emits no BOM by default).
+ * (a `StreamWriter` emits no BOM by default). Neither uses a cmdlet such as `New-Object`: loading its
+ * module writes progress records to stderr.
  */
 function makeWindowsHookPostCommand(
   eventType: string,
@@ -80,7 +81,7 @@ function makeWindowsHookPostCommand(
     payload === 'stdin'
       ? makeWindowsHookBodyPostScript(
           eventType,
-          '$payload = New-Object IO.MemoryStream; ' +
+          '$payload = [IO.MemoryStream]::new(); ' +
             '[Console]::OpenStandardInput().CopyTo($payload); ' +
             '$body = $payload.ToArray()'
         )
@@ -88,7 +89,7 @@ function makeWindowsHookPostCommand(
   return makeWindowsPowerShellHookCommand(
     stdoutJson === undefined
       ? script
-      : '$stdout = New-Object IO.StreamWriter ([Console]::OpenStandardOutput()); ' +
+      : '$stdout = [IO.StreamWriter]::new([Console]::OpenStandardOutput()); ' +
           '$stdout.AutoFlush = $true; [Console]::SetOut($stdout); ' +
           `try { ${script} } finally { [Console]::Out.WriteLine(${quotePowerShellString(JSON.stringify(stdoutJson))}) }`
   );
