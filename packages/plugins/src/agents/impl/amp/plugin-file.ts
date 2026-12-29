@@ -20,6 +20,7 @@ async function notifyEmdash(eventType: 'start' | 'stop' | 'session', body: Recor
         'X-Emdash-Event-Type': eventType,
       },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(2000),
     });
   } catch {
     // Emdash may not be running when Amp is launched directly; ignore hook failures.
