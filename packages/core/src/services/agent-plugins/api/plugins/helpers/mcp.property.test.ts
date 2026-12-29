@@ -158,9 +158,6 @@ function canonical(s: McpServer, dropped: Array<keyof McpServer> = []): Record<s
   const value: Record<string, unknown> = { ...s, providers: [] };
   for (const key of Object.keys(value)) if (value[key] === undefined) delete value[key];
   if (value.enabled === true) delete value.enabled; // absent and true both mean enabled
-  // Bob spells "OAuth off" as `{ enabled: false }` (see bobMcpAdapter); both mean the same.
-  const oauth = value.oauth as Record<string, unknown> | false | undefined;
-  if (oauth && Object.keys(oauth).length === 1 && oauth.enabled === false) value.oauth = false;
   for (const key of dropped) delete value[key];
   return value;
 }

@@ -320,6 +320,14 @@ export function bobMcpAdapter(configPath = '.bob/settings/mcp.json') {
       if (typeof entry.url === 'string' && typeof entry.command !== 'string') {
         entry.transport = 'http';
         entry.type = 'http';
+        // Undo toNative's opt-out. An object with more keys holds user settings, so it stays.
+        if (
+          isRecord(entry.oauth) &&
+          Object.keys(entry.oauth).length === 1 &&
+          entry.oauth.enabled === false
+        ) {
+          entry.oauth = false;
+        }
       }
       if (disabled === true) entry.enabled = false;
       return { ...entry, name } as McpServerRegistration;

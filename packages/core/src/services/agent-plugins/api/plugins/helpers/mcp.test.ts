@@ -1,6 +1,11 @@
 import { parse as parseTOML, stringify as stringifyTOML } from 'smol-toml';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  mcpServerToRegistration,
+  registrationToMcpServer,
+  type McpServerRegistration,
+} from '#primitives/mcp/api';
+import {
   ampMcpAdapter,
   bobMcpAdapter,
   codexMcpAdapter,
@@ -538,6 +543,115 @@ describe('bobMcpAdapter', () => {
           disabledTools: ['delete'],
         },
       },
+    });
+  });
+
+  it('round-trips oauth: false through its native opt-out object', async () => {
+    const fs = memoryFs();
+    const server: McpServerRegistration = {
+      name: 'docs',
+      transport: 'http',
+      type: 'http',
+      url: 'https://example.com/mcp',
+      oauth: false,
+    };
+
+    await adapter.writeServers(fs, [server]);
+
+    expect(JSON.parse((await fs.read('.bob/settings/mcp.json'))!)).toEqual({
+      mcpServers: { docs: { url: 'https://example.com/mcp', oauth: { enabled: false } } },
+    });
+    expect(await adapter.readServers(fs)).toEqual([server]);
+  });
+
+  it.each([
+    ['the opt-out object', { enabled: false }, false],
+    ['a bare false', false, false],
+    ['an enabled object', { enabled: true }, { enabled: true }],
+    [
+      'an opt-out with other settings',
+      { enabled: false, clientId: 'abc' },
+      { enabled: false, clientId: 'abc' },
+    ],
+    ['settings without enabled', { clientId: 'abc' }, { clientId: 'abc' }],
+    ['an empty object', {}, {}],
+  ])('reads oauth given as %s', async (_label, native, expected) => {
+    const fs = memoryFs({
+      '.bob/settings/mcp.json': jsonFile({
+        mcpServers: { docs: { url: 'https://example.com/mcp', oauth: native } },
+      }),
+    });
+
+    const [server] = await adapter.readServers(fs);
+
+    expect(server.oauth).toEqual(expected);
+  });
+
+  it('leaves oauth absent when an HTTP server does not set it', async () => {
+    const fs = memoryFs({
+      '.bob/settings/mcp.json': jsonFile({
+        mcpServers: { docs: { url: 'https://example.com/mcp' } },
+      }),
+    });
+
+    const [server] = await adapter.readServers(fs);
+
+    expect(server).not.toHaveProperty('oauth');
+  });
+
+  it('keeps Bob-only settings and stdio servers when OAuth is turned off', async () => {
+    const mcpServers = {
+      docs: {
+        url: 'https://example.com/mcp',
+        oauth: { enabled: false },
+        alwaysAllow: ['search'],
+        disabledTools: ['delete'],
+      },
+      local: { command: 'node', args: ['server.js'], alwaysAllow: ['read'] },
+    };
+    const fs = memoryFs({ '.bob/settings/mcp.json': jsonFile({ mcpServers }) });
+
+    const servers = await adapter.readServers(fs);
+    expect(servers).toEqual([
+      { ...mcpServers.docs, name: 'docs', transport: 'http', type: 'http', oauth: false },
+      { ...mcpServers.local, name: 'local' },
+    ]);
+
+    await adapter.writeServers(fs, servers);
+    expect(JSON.parse((await fs.read('.bob/settings/mcp.json'))!)).toEqual({ mcpServers });
+  });
+
+  it('keeps OAuth off when a server read from Bob is written for other agents', async () => {
+    const fs = memoryFs();
+    await adapter.writeServers(fs, [
+      { name: 'docs', type: 'http', url: 'https://example.com/mcp', oauth: false },
+    ]);
+    // The path AgentMcpConfigManager takes: registration -> McpServer -> registration.
+    const servers = (await adapter.readServers(fs)).map((reg) =>
+      mcpServerToRegistration(registrationToMcpServer(reg, ['bob']))
+    );
+
+    await codexMcpAdapter('codex.toml').writeServers(fs, servers);
+    expect(parseTOML((await fs.read('codex.toml'))!)).toEqual({
+      mcp_servers: { docs: { url: 'https://example.com/mcp' } },
+    });
+
+    await passthroughMcpAdapter('claude.json').writeServers(fs, servers);
+    const claude = JSON.parse((await fs.read('claude.json'))!);
+    expect(claude.mcpServers.docs).not.toHaveProperty('oauth');
+
+    // Prime Agent's adapter lives in @emdash/plugins, which core cannot import. This stand-in
+    // uses the same rule: every value except `false` turns OAuth on.
+    const booleanOauthAdapter = createMcpAdapter({
+      configPath: 'prime.json',
+      format: 'json',
+      serversKey: 'mcpServers',
+      toNative: ({ url, oauth }) => ({ url, oauth: oauth !== false }),
+      fromNative: (name, raw) => ({ ...raw, name }),
+    });
+    await booleanOauthAdapter.writeServers(fs, servers);
+    expect(JSON.parse((await fs.read('prime.json'))!)).toEqual({
+      mcpServers: { docs: { url: 'https://example.com/mcp', oauth: false } },
     });
   });
 });
