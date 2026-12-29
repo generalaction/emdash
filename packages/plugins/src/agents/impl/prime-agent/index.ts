@@ -121,7 +121,10 @@ export const provider = registerPluginBehavior(plugin, {
       if (type === 'http') {
         if (server.url !== undefined) entry.url = server.url;
         if (server.headers !== undefined) entry.headers = server.headers;
-        if (server.oauth !== undefined) entry.oauth = server.oauth !== false;
+        // Prime's `oauth` is a boolean; an object can still say OAuth is off (`enabled: false`).
+        if (server.oauth !== undefined) {
+          entry.oauth = server.oauth !== false && server.oauth?.enabled !== false;
+        }
       } else {
         delete entry.bearerTokenEnvVar;
         if (server.command !== undefined) entry.command = server.command;
