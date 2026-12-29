@@ -279,4 +279,72 @@ describe('prime-agent provider', () => {
       },
     });
   });
+
+  it.each([
+    { oauth: false as const, expected: false },
+    { oauth: { enabled: false }, expected: false },
+    { oauth: { enabled: false, clientId: 'abc' }, expected: false },
+    { oauth: {}, expected: true },
+    { oauth: { enabled: true }, expected: true },
+    { oauth: { clientId: 'abc' }, expected: true },
+    { oauth: { enabled: true, clientId: 'abc' }, expected: true },
+  ])('writes oauth $oauth as $expected', async ({ oauth, expected }) => {
+    const configPath = '.prime/agent/settings.json';
+    // The opposite value is on disk, so a stale entry cannot pass for the written one.
+    const fs = createMemoryFs({
+      [configPath]: JSON.stringify({
+        mcpServers: {
+          docs: {
+            type: 'http',
+            url: 'https://example.com/mcp',
+            oauth: !expected,
+            bearerTokenEnvVar: 'DOCS_TOKEN',
+            enabledTools: ['search'],
+            disabledTools: ['delete'],
+            startupTimeoutMs: 30_000,
+          },
+        },
+      }),
+    });
+
+    await provider.behavior.mcp!.writeServers(fs, [
+      { name: 'docs', transport: 'http', type: 'http', url: 'https://example.com/mcp', oauth },
+    ]);
+
+    expect(JSON.parse((await fs.read(configPath))!)).toEqual({
+      mcpServers: {
+        docs: {
+          type: 'http',
+          url: 'https://example.com/mcp',
+          oauth: expected,
+          bearerTokenEnvVar: 'DOCS_TOKEN',
+          enabledTools: ['search'],
+          disabledTools: ['delete'],
+          startupTimeoutMs: 30_000,
+        },
+      },
+    });
+    const [docs] = await provider.behavior.mcp!.readServers(fs);
+    expect(docs.oauth).toEqual(expected ? {} : false);
+  });
+
+  it('keeps OAuth off when a server read back from Prime Agent is written again', async () => {
+    const configPath = '.prime/agent/settings.json';
+    const fs = createMemoryFs();
+    await provider.behavior.mcp!.writeServers(fs, [
+      {
+        name: 'docs',
+        transport: 'http',
+        type: 'http',
+        url: 'https://example.com/mcp',
+        oauth: { enabled: false, clientId: 'abc' },
+      },
+    ]);
+    const written = await fs.read(configPath);
+
+    await provider.behavior.mcp!.writeServers(fs, await provider.behavior.mcp!.readServers(fs));
+
+    expect(await fs.read(configPath)).toBe(written);
+    expect(JSON.parse(written!).mcpServers.docs.oauth).toBe(false);
+  });
 });
