@@ -5,20 +5,32 @@ import type { PortableRelativePath } from './types';
 
 export const ROOT_RELATIVE_PATH = '' as PortableRelativePath;
 
-export function parsePortableRelativePath(input: string): Result<PortableRelativePath, PathError> {
+export type ParsePortableRelativePathOptions = {
+  /** Reads two leading backslashes as part of a file name instead of as a UNC prefix. */
+  allowLeadingBackslashes?: boolean;
+};
+
+export function parsePortableRelativePath(
+  input: string,
+  options: ParsePortableRelativePathOptions = {}
+): Result<PortableRelativePath, PathError> {
   if (input.includes('\0')) return err(invalidPath(input, 'Path contains a null byte'));
-  if (input.startsWith('/')) return err(invalidPath(input, 'Path must be relative'));
-  if (/^[A-Za-z]:[/\\]/u.test(input)) return err(invalidPath(input, 'Path must be relative'));
-  if (input.startsWith('\\\\')) {
-    return err(invalidPath(input, 'Path must be relative'));
-  }
+  if (hasRootPrefix(input, options)) return err(invalidPath(input, 'Path must be relative'));
 
   const segments = normalizeSegmentStack(splitPosixInput(input), input, {
     normalization: 'preserve',
     allowBackslash: true,
   });
   if (!segments.success) return segments;
-  return ok(segments.data.join('/') as PortableRelativePath);
+  const normalized = segments.data.join('/');
+  // Resolving `./` or `a/../` can move a drive or UNC prefix to the front.
+  if (hasRootPrefix(normalized, options)) return err(invalidPath(input, 'Path must be relative'));
+  return ok(normalized as PortableRelativePath);
+}
+
+function hasRootPrefix(path: string, options: ParsePortableRelativePathOptions): boolean {
+  if (path.startsWith('/') || /^[A-Za-z]:[/\\]/u.test(path)) return true;
+  return !options.allowLeadingBackslashes && path.startsWith('\\\\');
 }
 
 export function joinPortableRelativePath(

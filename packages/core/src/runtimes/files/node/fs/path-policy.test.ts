@@ -21,6 +21,34 @@ describe('RootPathPolicy', () => {
     expect(normalizeRelativePath('src\\file').success).toBe(path.sep !== '\\');
   });
 
+  it.each([
+    './C:',
+    './C:relative',
+    './C:/Windows/win.ini',
+    'a/../C:',
+    'a/../C:/foo',
+    'a/../C:relative',
+    'a/b/../../D:foo',
+    './\\\\server\\share',
+  ])('rejects %j, whose root prefix appears only once dot segments are resolved', (input) => {
+    const rejected = { success: false, error: { type: 'invalid-path', path: input } };
+    expect(normalizeRelativePath(input)).toMatchObject(rejected);
+    expect(new RootPathPolicy(path.resolve('workspace')).resolveEntry(input)).toMatchObject(
+      rejected
+    );
+  });
+
+  it('keeps colons that are not a drive prefix', () => {
+    for (const name of [
+      'foo/bar:baz.txt',
+      'foo:bar',
+      'sub/C:file.txt',
+      '2026-12-29T01:00:00.log',
+    ]) {
+      expect(normalizeRelativePath(name)).toEqual({ success: true, data: name });
+    }
+  });
+
   it('follows external symlinks', async () => {
     const root = await makeRoot();
     const outside = await makeRoot();
