@@ -3,7 +3,7 @@
  * names, including `__proto__` and `constructor`, any field values) and every config file the user
  * already has:
  * - writing the servers and reading them back gives the same canonical servers (agents that reject
- *   `oauth: false` leave it out);
+ *   `oauth: false` leave it out, and Prime Agent keeps only whether OAuth is on);
  * - the user's other settings in the file survive the write;
  * - removing one server removes exactly that server and keeps everything else;
  * - writing the same servers twice leaves the same file;
@@ -14,6 +14,7 @@
  * - b39949b266 (#3059) Prime Agent dropped canonical fields (`oauth`, `cwd`, `timeout`) on write
  * - 324c9305c0 (#2641) OpenCode wrote every MCP server as enabled, re-enabling disabled ones
  * - cee9e971b5 (#4046) Bob read `oauth: false` back as `{ enabled: false }`
+ * - 408955a213 Prime Agent wrote `oauth: { enabled: false, ... }` as `oauth: true`
  */
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -85,7 +86,10 @@ const httpServer = fc.record(
     headers: stringMap,
     enabled: fc.boolean(),
     timeout: fc.integer({ min: 1, max: 600_000 }),
-    oauth: fc.constant(false as const),
+    oauth: fc.oneof(
+      fc.constant(false as const),
+      fc.record({ enabled: fc.boolean(), clientId: text }, { requiredKeys: [] })
+    ),
   },
   { requiredKeys: ['url'] }
 );
@@ -123,10 +127,19 @@ function parseFile(path: string, content: string): Record<string, unknown> {
 
 /** The servers an adapter is expected to read back after writing `servers`. */
 function expected(id: string, servers: McpServer[]): McpServer[] {
-  if (!OAUTH_FALSE_DROPPED.has(id)) return canonical(servers);
   return canonical(
-    servers.map(({ oauth, ...server }) => (oauth === false ? server : { ...server, oauth }))
+    servers.map((server) => ({ ...server, oauth: expectedOauth(id, server.oauth) }))
   );
+}
+
+function expectedOauth(id: string, oauth: McpServer['oauth']): McpServer['oauth'] {
+  if (oauth === undefined) return undefined;
+  if (oauth === false) return OAUTH_FALSE_DROPPED.has(id) ? undefined : false;
+  // Prime Agent stores a boolean, so only on or off survives.
+  if (id === 'prime-agent') return oauth.enabled === false ? false : {};
+  // Bob writes `oauth: false` as `{ enabled: false }`, so exactly that object reads back as false.
+  if (id === 'bob' && oauth.enabled === false && Object.keys(oauth).length === 1) return false;
+  return oauth;
 }
 
 function canonical(servers: Array<{ name: string } & Record<string, unknown>>): McpServer[] {
