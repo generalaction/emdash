@@ -13,6 +13,7 @@
  * - dfe6d6936e (#3483) prototype-chain lookups: removing an absent `__proto__` server rewrote files
  * - b39949b266 (#3059) Prime Agent dropped canonical fields (`oauth`, `cwd`, `timeout`) on write
  * - 324c9305c0 (#2641) OpenCode wrote every MCP server as enabled, re-enabling disabled ones
+ * - cee9e971b5 (#4046) Bob read `oauth: false` back as `{ enabled: false }`
  */
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -50,14 +51,10 @@ function memoryFs(initial: Record<string, string> = {}) {
   return { fs, store, writes };
 }
 
-/** Left out: Bob stores `oauth: false` as `{ enabled: false }` and reads it back in that form, which canonical() does not treat as equal. */
-const KNOWN_LIVE = new Set(['bob']);
-
 const allMcpAdapters = pluginRegistry
   .getAll()
   .filter((plugin) => plugin.capabilities.mcp.kind === 'supported' && plugin.behavior.mcp)
   .map((plugin) => plugin.metadata.id);
-const adapters = allMcpAdapters.filter((id) => !KNOWN_LIVE.has(id));
 
 /** Agents that reject `oauth: false`, so their adapters leave the opt-out out. */
 const OAUTH_FALSE_DROPPED = new Set(['codex', 'claude', 'droid']);
@@ -293,7 +290,7 @@ describe('MCP config adapters', () => {
       await rm(home, { recursive: true, force: true });
     }
   });
-  it.each(adapters)('%s round-trips servers and keeps the rest of the file', async (id) => {
+  it.each(allMcpAdapters)('%s round-trips servers and keeps the rest of the file', async (id) => {
     const plugin = pluginRegistry.get(id)!;
     const capability = plugin.capabilities.mcp;
     if (capability.kind !== 'supported') return;
