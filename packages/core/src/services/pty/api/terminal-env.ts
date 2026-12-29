@@ -21,9 +21,9 @@ export const XTERM_PTY_DEFAULT_ENV: Readonly<Record<string, string>> = {
 /**
  * Makes the character encoding of a PTY UTF-8 when the inherited env leaves it at C/POSIX, as
  * GUI launches, containers and bare SSH hosts do. The first non-empty of LC_ALL, LC_CTYPE and
- * LANG decides the encoding; only that variable changes, so other locale preferences survive.
- * LC_ALL is dropped, never set: it would override every other category. Apply this to the
- * inherited env, below explicit overrides.
+ * LANG decides the encoding, and that variable is replaced. LC_ALL is dropped, never set: it
+ * would override every other category. A LANG that names a language is kept when another variable
+ * decides. Apply this to the inherited env, below explicit overrides.
  */
 export function withUtf8Locale(
   env: Record<string, string>,
@@ -37,7 +37,11 @@ export function withUtf8Locale(
     return withUtf8Locale(rest, platform);
   }
   // Older macOS releases have no C.UTF-8; minimal Linux hosts may have nothing else.
-  return { ...env, [key]: platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8' };
+  const fallback = platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8';
+  const result = { ...env, [key]: fallback };
+  // Ubuntu 26.04's `ls` (uutils) reads LANG but ignores LC_CTYPE.
+  if (/^(C|POSIX)?$/.test(env.LANG ?? '')) result.LANG = fallback;
+  return result;
 }
 
 function isUtf8Locale(key: string, value: string, platform: NodeJS.Platform): boolean {

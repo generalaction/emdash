@@ -19,6 +19,7 @@ const LOCALES: Array<[string, Record<string, string>]> = [
   ['no locale', {}],
   ['LANG=C', { LANG: 'C' }],
   ['LC_CTYPE=POSIX', { LC_CTYPE: 'POSIX' }],
+  ['LANG=C and LC_CTYPE=C', { LANG: 'C', LC_CTYPE: 'C' }],
   ['LANG and LC_ALL=POSIX', { LANG: 'POSIX', LC_ALL: 'POSIX' }],
   ['LC_ALL=C over a UTF-8 LANG', { LANG: 'en_US.UTF-8', LC_CTYPE: 'C', LC_ALL: 'C' }],
 ];

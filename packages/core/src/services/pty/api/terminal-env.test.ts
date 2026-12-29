@@ -85,12 +85,16 @@ describe('buildTerminalEnv UTF-8 locale', () => {
           return;
         }
         expect(['de_DE.UTF-8', fallback]).toContain(encodingLocale(result));
-        // LC_ALL is only ever removed, and at most one other variable changes.
+        // LC_ALL is only ever removed; anything else that changes becomes the fallback.
         if (input.LC_ALL) expect(result).not.toHaveProperty('LC_ALL');
         else expect(result.LC_ALL).toBe(input.LC_ALL);
-        const changed = (['LC_CTYPE', 'LANG'] as const).filter((key) => result[key] !== input[key]);
-        expect(changed.length).toBeLessThanOrEqual(1);
-        for (const key of changed) expect(result[key]).toBe(fallback);
+        for (const key of ['LC_CTYPE', 'LANG'] as const) {
+          if (result[key] !== input[key]) expect(result[key]).toBe(fallback);
+        }
+        // A LANG that names a language is kept unless it decides the encoding itself.
+        if (input.LC_CTYPE && input.LANG?.startsWith('de_DE')) {
+          expect(result.LANG).toBe(input.LANG);
+        }
       }
     );
 
@@ -111,9 +115,15 @@ describe('buildTerminalEnv UTF-8 locale', () => {
       [
         'every variable non-UTF-8',
         { LC_ALL: 'C', LC_CTYPE: 'POSIX', LANG: 'C' },
-        { LC_CTYPE: fallback, LANG: 'C' },
+        { LC_CTYPE: fallback, LANG: fallback },
       ],
-    ])('changes only the deciding variable with %s', (_name, input, expected) => {
+      ['LC_CTYPE=POSIX alone', { LC_CTYPE: 'POSIX' }, { LC_CTYPE: fallback, LANG: fallback }],
+      [
+        'LC_CTYPE=C over a non-UTF-8 language',
+        { LC_CTYPE: 'C', LANG: 'de_DE.ISO-8859-1' },
+        { LC_CTYPE: fallback, LANG: 'de_DE.ISO-8859-1' },
+      ],
+    ])('changes only what it must with %s', (_name, input, expected) => {
       expect(localeFor(platform, input)).toEqual(expected);
     });
 
@@ -151,7 +161,10 @@ describe('buildTerminalEnv UTF-8 locale', () => {
     expect(localeFor('darwin', { LC_CTYPE: 'UTF-8' })).toEqual({ LC_CTYPE: 'UTF-8' });
     expect(localeFor('darwin', { LANG: 'UTF-8' })).toEqual({ LANG: 'en_US.UTF-8' });
     // SSH from macOS forwards this value to Linux hosts, which have no such locale.
-    expect(localeFor('linux', { LC_CTYPE: 'UTF-8' })).toEqual({ LC_CTYPE: 'C.UTF-8' });
+    expect(localeFor('linux', { LC_CTYPE: 'UTF-8' })).toEqual({
+      LC_CTYPE: 'C.UTF-8',
+      LANG: 'C.UTF-8',
+    });
   });
 
   it.each(COMBINATIONS)(
