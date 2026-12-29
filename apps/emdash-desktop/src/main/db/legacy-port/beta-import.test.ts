@@ -495,6 +495,34 @@ describe('importing the v1 beta database', () => {
       expectSignInPreserved();
       expectSoundDatabase(fixture.sqlite);
     });
+
+    it('unlinks what other projects keep in the tasks of a replaced project', async () => {
+      const beta = new Database(join(directory, 'emdash3.db'));
+      beta.exec(`
+        INSERT INTO conversations (id, project_id, task_id, title, provider)
+          VALUES ('crossing-conversation', 'beta-local', 'beta-shared-task', 'Crossing', 'claude');
+        INSERT INTO terminals (id, project_id, task_id, name)
+          VALUES ('crossing-terminal', 'beta-local', 'beta-shared-task', 'Terminal');
+      `);
+      beta.close();
+
+      await importLegacy({
+        sources: ['v0', 'v1-beta'],
+        conflictChoices: { [localProjectIdentityKey(SHARED_PATH)]: 'v0' },
+      });
+
+      expect(status).toBe('completed');
+      expect(
+        fixture.sqlite
+          .prepare(
+            `SELECT project_id AS projectId, task_id AS taskId FROM conversations
+             WHERE id = 'crossing-conversation'`
+          )
+          .get()
+      ).toEqual({ projectId: 'beta-local', taskId: null });
+      expect(ids(fixture.sqlite, 'terminals')).toEqual(['beta-local-terminal']);
+      expectSoundDatabase(fixture.sqlite);
+    });
   });
 
   it('imports a beta database that stopped at the first migration', async () => {
