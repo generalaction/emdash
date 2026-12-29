@@ -26,6 +26,9 @@
 - v0 imports seed existing worktree paths and non-colliding provider resume handles, and invalidate
   completion markers only for imported projects' destination hosts so subsequent Host backfill
   registers the imported records without replaying unrelated hosts.
+- a legacy import replaces rows with SQL while the app runs, without entity events. Main-process state
+  derived from app tables that onboarding can observe must be refreshed in the import wiring in
+  `src/main/bootstrap/boot/wiring.ts`.
 
 ## Development Workflow
 

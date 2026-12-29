@@ -76,4 +76,21 @@ describe('OverrideSettings', () => {
       overrides: {},
     });
   });
+
+  it('reads a row replaced behind its back once the cache is cleared', async () => {
+    store.clear();
+    const settings = new OverrideSettings(
+      db,
+      'providerConfigs',
+      () => ({}),
+      z.object({ extraArgs: z.string().optional() })
+    );
+    await settings.updateItem('claude', { extraArgs: '--old' });
+    expect(await settings.getItem('claude')).toEqual({ extraArgs: '--old' });
+
+    store.set('providerConfigs', JSON.stringify({ claude: { extraArgs: '--new' } }));
+    settings.clearCache();
+
+    expect(await settings.getItem('claude')).toEqual({ extraArgs: '--new' });
+  });
 });

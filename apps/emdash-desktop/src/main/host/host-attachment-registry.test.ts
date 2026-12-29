@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { hostRef, LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
+import { hostRef, LOCAL_HOST_REF, type HostRef } from '@emdash/core/primitives/host/api';
 import { deferred } from '@emdash/shared/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { HostAttachmentRegistry } from './host-attachment-registry';
@@ -78,6 +78,62 @@ describe('HostAttachmentRegistry', () => {
     await vi.waitFor(() => expect(detach).toHaveBeenCalledWith(hostRef('remote', 'ssh-1')));
     expect(fixture.registry.attachedHosts()).not.toContainEqual(hostRef('remote', 'ssh-1'));
     await fixture.registry.dispose();
+  });
+
+  it('detaches every host before attaching it again, in registration order', async () => {
+    const fixture = createFixture();
+    const calls: string[] = [];
+    const participant = (label: string) => ({
+      label,
+      attach: (host: HostRef) => void calls.push(`${label} attach ${host.id}`),
+      detach: (host: HostRef) => void calls.push(`${label} detach ${host.id}`),
+    });
+    fixture.registry.register(participant('backfill'));
+    fixture.registry.register(participant('sync'));
+    fixture.ssh.emit('connection-event', connected('ssh-1'));
+    await vi.waitFor(() => expect(calls).toHaveLength(4));
+    calls.length = 0;
+
+    await fixture.registry.reattachHosts();
+
+    expect(calls).toContain(`sync attach ${LOCAL_HOST_REF.id}`);
+    await vi.waitFor(() => expect(calls).toHaveLength(8));
+    for (const id of [LOCAL_HOST_REF.id, 'ssh-1']) {
+      expect(calls.filter((call) => call.endsWith(` ${id}`))).toEqual([
+        `sync detach ${id}`,
+        `backfill detach ${id}`,
+        `backfill attach ${id}`,
+        `sync attach ${id}`,
+      ]);
+    }
+    expect(fixture.registry.attachedHosts()).toHaveLength(2);
+    await fixture.registry.dispose();
+  });
+
+  it('waits for the local host to be attached again, but not for remote ones', async () => {
+    const fixture = createFixture();
+    const local = deferred<void>();
+    let blocking = false;
+    fixture.registry.register({
+      label: 'slow',
+      attach: (host) => {
+        if (!blocking) return;
+        return host.type === 'local' ? local.promise : new Promise(() => {});
+      },
+      detach: vi.fn(),
+    });
+    fixture.ssh.emit('connection-event', connected('ssh-1'));
+    await new Promise((resolve) => setImmediate(resolve));
+    blocking = true;
+    const done = vi.fn();
+
+    const reattached = fixture.registry.reattachHosts().then(done);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(done).not.toHaveBeenCalled();
+
+    local.resolve();
+    await reattached;
+    expect(done).toHaveBeenCalledOnce();
   });
 
   it('isolates participant failures and includes the participant label in the log', async () => {

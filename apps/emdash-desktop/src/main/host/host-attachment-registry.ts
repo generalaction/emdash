@@ -67,6 +67,19 @@ export class HostAttachmentRegistry {
     return [...this.hosts.values()];
   }
 
+  /**
+   * Detaches and attaches every host, for when the rows the participants converge were replaced
+   * wholesale. Detaching first keeps the backfills ahead of the live subscriptions. Resolves once
+   * the local host is attached again; remote hosts may be slow and are not waited for.
+   */
+  async reattachHosts(): Promise<void> {
+    for (const host of this.attachedHosts()) {
+      this.detachHost(host);
+      this.attachHost(host);
+    }
+    await this.chains.get(formatHostRef(LOCAL_HOST_REF));
+  }
+
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;

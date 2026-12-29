@@ -1,7 +1,13 @@
+import { runWithTimeout } from '@emdash/shared/scheduling';
 import type { EmdashAccountService } from '@core/features/account/node/services/emdash-account-service';
 import { submitFeedback } from '@core/features/account/node/submit-feedback';
 import { provisionWorkspaceErrorToWorkspaceError } from '@core/features/workspaces/node/wire-controller';
 import type { DesktopControllerContext } from '@core/manifests/node/controllers';
+import { appDbPokes } from '@core/services/app-db/node/pokes';
+import {
+  applySettingsRuntimeState,
+  type SettingsRuntimePort,
+} from '@core/services/settings/node/wire-controller';
 import { appOperations } from '@main/core/app/controller';
 import { terminalFileSources } from '@main/core/app/persist-terminal-attachment';
 import { ensureAgentDependenciesProbed } from '@main/core/dependencies/dependency-managers';
@@ -24,6 +30,9 @@ import { telemetryService } from '@main/lib/telemetry';
 import type { DatabaseBundle } from './phases/database';
 import type { ServicesBundle } from './phases/services';
 
+// Well within the 30 s deadline of the import call, which has already committed by then.
+const IMPORT_REGISTRATION_TIMEOUT_MS = 10_000;
+
 export function wireAccountTelemetry(accountService: EmdashAccountService): void {
   accountService.on('accountChanged', (username, userId, email) => {
     void telemetryService.identify(username, userId, email);
@@ -45,6 +54,12 @@ export function createDesktopWireOptions(
 ): DesktopControllerOptions {
   const taskService = services.taskService;
   const github = services.github;
+  const settingsRuntime: SettingsRuntimePort = {
+    setKeyboardSettings: (settings) => browserWebContentsRegistry.setKeyboardSettings(settings),
+    setBrowserSettings: setBrowserCorsRelaxationSettings,
+    setTheme: applyNativeTheme,
+    setTrayVisible,
+  };
   return {
     terminalFileSources,
     accountService: services.account,
@@ -99,10 +114,29 @@ export function createDesktopWireOptions(
     legacyPortOperations: {
       ...legacyPortOperations,
       runImport: async (input) => {
-        const result = await legacyPortOperations.runImport(input);
+        let registered = Promise.resolve();
+        const result = await legacyPortOperations.runImport(input, {
+          onDataReplaced: () => {
+            database.appSettings.reload();
+            services.providerSettings.clearCache();
+            // Registers the imported workspaces and conversations with their hosts. Until then
+            // imported tasks cannot be opened.
+            registered = services.hostAttachments.reattachHosts();
+          },
+        });
+        if (!result.success) return result;
+        // On timeout the registration finishes in the background, as it does after a launch.
+        await runWithTimeout(() => registered, {
+          timeoutMs: IMPORT_REGISTRATION_TIMEOUT_MS,
+        }).catch((error) => log.warn('Imported workspaces are still being registered', { error }));
         // The import clears and refills the live database without entity events, so nothing
-        // else indexes the rows it brings in.
-        if (result.success) services.search.rebuildIndex();
+        // else indexes the rows it brings in, re-queries the live lists or applies the settings.
+        services.search.rebuildIndex();
+        appDbPokes.projects.poke({});
+        appDbPokes.tasks.poke({});
+        appDbPokes.workspaces.poke({});
+        appDbPokes.conversations.poke({});
+        await applySettingsRuntimeState(database.appSettings, settingsRuntime);
         return result;
       },
     },
@@ -125,12 +159,7 @@ export function createDesktopWireOptions(
       getMementosRuntimeClient: async () => runtimes.clients.mementos,
       getPullRequestsRuntimeClient: async () => runtimes.clients.pullRequests,
     },
-    settingsRuntime: {
-      setKeyboardSettings: (settings) => browserWebContentsRegistry.setKeyboardSettings(settings),
-      setBrowserSettings: setBrowserCorsRelaxationSettings,
-      setTheme: applyNativeTheme,
-      setTrayVisible,
-    },
+    settingsRuntime,
     telemetry: telemetryService,
     taskService,
     taskSessions: services.taskSessions,
