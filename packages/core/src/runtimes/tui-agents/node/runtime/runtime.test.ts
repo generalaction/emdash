@@ -6,6 +6,7 @@ import { defineContract } from '@emdash/wire/rpc';
 import { peek } from '@emdash/wire/state';
 import { createTestWire } from '@emdash/wire/testing';
 import { describe, expect, it, vi } from 'vitest';
+import { buildAllowlistedAgentEnv, currentAgentEnvPlatform } from '#primitives/agent-env/api';
 import type { TuiAgentStartInput } from '#runtimes/tui-agents/api';
 import { tuiAgentsContract } from '#runtimes/tui-agents/api';
 import type {
@@ -635,7 +636,7 @@ describe('TuiAgentsRuntime', () => {
   });
 
   it('starts eagerly and output attachment does not spawn', async () => {
-    const { runtime, spawner } = createRuntime();
+    const { runtime, spawner } = createRuntime({ platform: 'linux' });
 
     await runtime.outputLog({ conversationId: 'conversation-1' }).snapshot();
     expect(spawner.specs).toHaveLength(0);
@@ -655,6 +656,7 @@ describe('TuiAgentsRuntime', () => {
           COLORTERM: 'truecolor',
           TERM_PROGRAM: 'emdash',
           FORCE_HYPERLINK: '1',
+          LANG: 'C.UTF-8',
           AGENT: '1',
         },
         cols: 120,
@@ -664,6 +666,54 @@ describe('TuiAgentsRuntime', () => {
 
     await runtime.outputLog({ conversationId: 'conversation-1' }).snapshot();
     expect(spawner.specs).toHaveLength(1);
+  });
+
+  describe('UTF-8 locale fallback', () => {
+    const localeOf = (env: Record<string, string> | undefined) =>
+      Object.fromEntries(Object.entries(env ?? {}).filter(([key]) => /^(LANG|LC_.*)$/.test(key)));
+
+    // The plugin host hands the runtime this allowlisted copy of the host env.
+    async function spawnedLocale(
+      platform: NodeJS.Platform,
+      hostEnv: Record<string, string>,
+      providerVars?: Record<string, string>
+    ) {
+      const { runtime, spawner } = createRuntime({
+        platform,
+        commandEnv: buildAllowlistedAgentEnv(hostEnv, {
+          platform: currentAgentEnvPlatform(platform),
+        }),
+      });
+      await runtime.startSession(startInput({ providerVars }));
+      return localeOf(spawner.specs[0]?.env);
+    }
+
+    it.each<[string, NodeJS.Platform, Record<string, string>, Record<string, string>]>([
+      ['no locale', 'linux', {}, { LANG: 'C.UTF-8' }],
+      ['an inherited LANG=POSIX', 'linux', { LANG: 'POSIX' }, { LANG: 'C.UTF-8' }],
+      [
+        'POSIX in LANG and LC_ALL',
+        'linux',
+        { LANG: 'POSIX', LC_ALL: 'POSIX' },
+        { LANG: 'C.UTF-8' },
+      ],
+      ['no locale on macOS', 'darwin', {}, { LANG: 'en_US.UTF-8' }],
+      ['a UTF-8 LANG', 'linux', { LANG: 'de_DE.UTF-8' }, { LANG: 'de_DE.UTF-8' }],
+      ['no locale on Windows', 'win32', {}, {}],
+      ['LANG=C on Windows', 'win32', { LANG: 'C' }, { LANG: 'C' }],
+    ])('handles %s', async (_name, platform, hostEnv, expected) => {
+      await expect(spawnedLocale(platform, hostEnv)).resolves.toEqual(expected);
+    });
+
+    it('lets explicit provider env choose another locale', async () => {
+      await expect(spawnedLocale('linux', {}, { LANG: 'POSIX' })).resolves.toEqual({
+        LANG: 'POSIX',
+      });
+      await expect(spawnedLocale('linux', { LANG: 'C' }, { LC_ALL: 'C' })).resolves.toEqual({
+        LANG: 'C.UTF-8',
+        LC_ALL: 'C',
+      });
+    });
   });
 
   it('lets provider env override the FORCE_HYPERLINK default', async () => {
