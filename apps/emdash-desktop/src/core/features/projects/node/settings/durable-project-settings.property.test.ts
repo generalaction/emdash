@@ -8,13 +8,13 @@
  *
  * Laws, after every command:
  *  - after a patch sets `branchPrefix` to the typed text t, the raw stored JSON holds
- *    exactly `normalizeBranchPrefix(t)` (write-side normalization); a patch of any other
- *    field rewrites the stored prefix p as `normalizeBranchPrefix(p)` (the row is re-read
- *    through the normalizing reader);
+ *    exactly t without its surrounding whitespace and '/' (write-side normalization); a patch
+ *    of any other field rewrites the stored prefix the same way (the row is re-read through
+ *    the normalizing reader);
  *  - `read()` returns, for every git-identity field, the last value patched (null/undefined
- *    clears it), the branch prefix as `normalizeBranchPrefix(raw stored)` (read-side
- *    normalization), integration accounts merged per provider,
- *    `tmux` as last patched — independently of the order other fields were patched in;
+ *    clears it), the branch prefix normalized like that (read-side normalization, so both
+ *    sides agree), integration accounts merged per provider, `tmux` as last patched —
+ *    independently of the order other fields were patched in;
  *  - legacy auto-run keys present in the starting row survive every patch (they are the
  *    lifecycle migration's source until its finalizer runs);
  *  - `read()` of a row whose raw prefix is not normalized already returns it normalized.
@@ -23,11 +23,12 @@
  *  - 4e5a7ca30d (#3375) the project branch prefix override was stored as typed (" /team/ ")
  *    and produced invalid branch names;
  *  - 06b3bfa56d a prefix stored before write normalization (or edited by hand) was read
- *    back unnormalized.
+ *    back unnormalized;
+ *  - whitespace between slashes survived one normalization, so "/ /" was stored as " " and
+ *    read back as "".
  */
 import fc from 'fast-check';
 import { describe, it } from 'vitest';
-import { normalizeBranchPrefix } from '@core/primitives/tasks/api';
 import { DesktopProjectSettingsAuthority } from './durable-project-settings';
 import type { ProjectSettingsStorage, StoredProjectSettings } from './project-settings-storage';
 
@@ -35,7 +36,7 @@ const GIT_FIELDS = ['baseRemote', 'pushRemote', 'agentGitCredentials', 'branchPr
 type GitField = (typeof GIT_FIELDS)[number];
 
 type Model = {
-  /** Raw values as the row should store them (branch prefix normalized once on write). */
+  /** Raw values as the row should store them (branch prefix normalized on write). */
   git: Partial<Record<GitField, string>>;
   accounts: Record<string, unknown>;
   tmux: boolean | undefined;
@@ -68,25 +69,16 @@ function fail(message: string): never {
 }
 
 /**
- * The model normalizes with `normalizeBranchPrefix`, checked here against an independent
- * statement of what a normalized prefix is: it neither starts nor ends with '/', and the typed
- * text, with surrounding whitespace removed, is that prefix wrapped only in '/' characters.
+ * What a normalized prefix is, stated without `normalizeBranchPrefix`: the text between the
+ * first and the last character that is neither whitespace nor '/'.
  */
 function normalized(text: string): string {
-  const out = normalizeBranchPrefix(text);
-  const trimmed = text.trim();
-  const at = trimmed.indexOf(out);
-  const onlySlashes = (s: string) => s.split('/').every((part) => part === '');
-  if (
-    out.startsWith('/') ||
-    out.endsWith('/') ||
-    at === -1 ||
-    !onlySlashes(trimmed.slice(0, at)) ||
-    !onlySlashes(trimmed.slice(at + out.length))
-  ) {
-    fail(`normalizeBranchPrefix(${JSON.stringify(text)}) = ${JSON.stringify(out)}`);
-  }
-  return out;
+  const isEdge = (char: string) => char === '/' || char.trim() === '';
+  let start = 0;
+  let end = text.length;
+  while (start < end && isEdge(text[start])) start++;
+  while (end > start && isEdge(text[end - 1])) end--;
+  return text.slice(start, end);
 }
 
 class PatchGit implements fc.AsyncCommand<Model, Real> {
@@ -98,8 +90,6 @@ class PatchGit implements fc.AsyncCommand<Model, Real> {
     });
     if (!result.success) fail(`patch failed: ${JSON.stringify(result.error)}`);
     rewritten(m);
-    // A git-identity patch normalizes the resulting prefix once more on write.
-    if (!Object.hasOwn(this.stored, 'branchPrefix')) rewritten(m);
     for (const [field, value] of Object.entries(this.stored) as Array<[GitField, string | null]>) {
       if (value === null || value === undefined) delete m.git[field];
       else m.git[field] = field === 'branchPrefix' ? normalized(value) : value;
