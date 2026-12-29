@@ -48,12 +48,15 @@ function makePosixHookPostCommand(eventType: string, payload: HookPostPayload): 
 
 /**
  * The hook POST itself, for a payload given as curl data arguments; the nonce stays off
- * argv (see {@link loopbackCurlCommand}).
+ * argv (see {@link loopbackCurlCommand}). The response body is discarded because agents can read
+ * a hook's stdout as instructions.
  */
 export function makePosixHookCurl(eventType: string, payloadArgs: string): string {
   return loopbackCurlCommand(
     'EMDASH_HOOK_NONCE',
-    `-sf --connect-timeout ${EMDASH_HOOK_TIMEOUT_SECONDS} --max-time ${EMDASH_HOOK_TIMEOUT_SECONDS} -X POST ` +
+    '-sf -o /dev/null ' +
+      `--connect-timeout ${EMDASH_HOOK_TIMEOUT_SECONDS} --max-time ${EMDASH_HOOK_TIMEOUT_SECONDS} ` +
+      '-X POST ' +
       '-H "Content-Type: application/json" ' +
       '-H "X-Emdash-Pty-Id: $EMDASH_PTY_ID" ' +
       `-H "X-Emdash-Event-Type: ${eventType}" ` +

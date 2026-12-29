@@ -3,7 +3,7 @@ import { execFile, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer, type IncomingMessage } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -25,7 +25,7 @@ describe('hook command helpers', () => {
       `${EMDASH_HOOK_VERSION_MARKER}; ` +
         'if [ -z "${EMDASH_HOOK_PORT:-}" ] || [ -z "${EMDASH_HOOK_NONCE:-}" ] || [ -z "${EMDASH_PTY_ID:-}" ]; then exit 0; fi; ' +
         '{ printf "header = \\"X-Emdash-Token: %s\\"\\n" "$EMDASH_HOOK_NONCE" | ' +
-        '{ curl -q --noproxy "*" -K /dev/fd/3 -sf --connect-timeout 2 --max-time 2 -X POST ' +
+        '{ curl -q --noproxy "*" -K /dev/fd/3 -sf -o /dev/null --connect-timeout 2 --max-time 2 -X POST ' +
         '-H "Content-Type: application/json" ' +
         '-H "X-Emdash-Pty-Id: $EMDASH_PTY_ID" ' +
         '-H "X-Emdash-Event-Type: stop" ' +
@@ -194,7 +194,7 @@ type RecordedRequest = { url?: string; headers: IncomingMessage['headers']; body
 /** A loopback HTTP server that records every request, answering once `beforeResponse` settles. */
 async function withRecordingServer(
   run: (port: number, requests: RecordedRequest[]) => Promise<void>,
-  beforeResponse: () => Promise<void> = async () => {}
+  beforeResponse: (response: ServerResponse) => Promise<void> = async () => {}
 ): Promise<void> {
   const requests: RecordedRequest[] = [];
   const server = createServer((request, response) => {
@@ -204,7 +204,7 @@ async function withRecordingServer(
     });
     request.on('end', () => {
       requests.push({ url: request.url, headers: request.headers, body });
-      void beforeResponse().finally(() => response.end());
+      void beforeResponse(response).finally(() => response.end());
     });
   });
   server.listen(0, '127.0.0.1');
@@ -362,6 +362,20 @@ describe.skipIf(process.platform === 'win32')('hook commands with curl', () => {
     },
     15_000
   );
+
+  it('prints nothing of a response that stalls midway', async () => {
+    await withRecordingServer(
+      async (port) => {
+        const command = makeStdinHookCommand('stop', { platform: 'linux' });
+        const result = await runHookCommand('/bin/sh', command, hookEnv(port));
+        expect(result).toEqual({ status: 0, stdout: '' });
+      },
+      (response) => {
+        response.write('partial');
+        return new Promise(() => {});
+      }
+    );
+  }, 15_000);
 
   it('ignores curlrc options that would reroute the request or print to the agent', async () => {
     await withRecordingServer(async (proxyPort, proxied) => {

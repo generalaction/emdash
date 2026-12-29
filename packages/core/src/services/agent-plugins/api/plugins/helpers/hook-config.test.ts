@@ -107,7 +107,7 @@ describe('nested JSON hook config upgrades', () => {
     "$env:EMDASH_HOOK_PORT + '/hook') -Body $payload | Out-Null } catch { exit 0 }";
   const withoutTimeout = {
     linux: makeStdinHookCommand('stop', { platform: 'linux' }).replace(
-      '--connect-timeout 2 --max-time 2 ',
+      '-o /dev/null --connect-timeout 2 --max-time 2 ',
       ''
     ),
     win32:
