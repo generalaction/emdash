@@ -126,14 +126,19 @@ const listInstalledFontsLinux = async (): Promise<string[]> => {
  * Fonts installed for all users are registered under HKLM, fonts installed for one user under HKCU,
  * a key that may not exist. Windows PowerShell prints in the console's OEM code page, so the names
  * go through a UTF-8 writer without a BOM. The registry is read without cmdlets: loading their
- * module can write progress records to stderr.
+ * module can write progress records to stderr. Where AppLocker or WDAC restricts PowerShell's
+ * language mode, .NET methods are blocked, so there cmdlets print the names in the OEM code page.
  */
 const listInstalledFontsWindows = async (): Promise<string[]> => {
+  const fontsKey = 'SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts';
   const script =
+    "if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { " +
+    `(Get-Item -Path 'HKLM:\\${fontsKey}', 'HKCU:\\${fontsKey}' -ErrorAction SilentlyContinue).Property ` +
+    "-replace '\\s*\\(.*\\)$', ''; exit 0 } " +
     '$out = [IO.StreamWriter]::new([Console]::OpenStandardOutput(), [Text.UTF8Encoding]::new($false)); ' +
     'try { ' +
     'foreach ($hive in [Microsoft.Win32.Registry]::LocalMachine, [Microsoft.Win32.Registry]::CurrentUser) { ' +
-    "$key = $hive.OpenSubKey('SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts'); " +
+    `$key = $hive.OpenSubKey('${fontsKey}'); ` +
     'if ($null -ne $key) { ' +
     "try { foreach ($name in $key.GetValueNames()) { $out.WriteLine(($name -replace '\\s*\\(.*\\)$', '')) } } " +
     'finally { $key.Dispose() } ' +

@@ -74,31 +74,50 @@ describe.runIf(process.platform === 'win32')('listInstalledFontsAll with the rea
   const run = promisify(realExecFile);
   const reg = (...args: string[]) => run('reg.exe', args, { windowsHide: true });
 
-  it('lists fonts of all users and of this user, with exact non-ASCII names', async () => {
-    const suffix = `${process.pid}-${Date.now()}`;
-    const names = [`EmdashTestMono-${suffix}`, `EmdashCafé日本語-${suffix}`];
+  /** Lists the fonts while this user has the named ones registered. */
+  async function listWithUserFonts(names: string[], scriptPrefix = '') {
     const outputs: { stdout: string; stderr: string }[] = [];
     mocks.execFile.mockImplementation(
       (file: string, args: string[], options: ChildProcess.ExecFileOptions, callback: Callback) =>
-        realExecFile(file, args, { ...options, encoding: 'utf8' }, (error, stdout, stderr) => {
-          outputs.push({ stdout, stderr });
-          callback(error, stdout, stderr);
-        })
+        realExecFile(
+          file,
+          [...args.slice(0, -1), scriptPrefix + args.at(-1)],
+          { ...options, encoding: 'utf8' },
+          (error, stdout, stderr) => {
+            outputs.push({ stdout, stderr });
+            callback(error, stdout, stderr);
+          }
+        )
     );
     try {
       for (const name of names) {
         await reg('add', userFontsKey, '/v', `${name} (TrueType)`, '/d', 'emdash-test.ttf', '/f');
       }
-      const fonts = await listInstalledFontsAll();
-      expect(fonts).toEqual(expect.arrayContaining(['Arial', ...names]));
-      expect(fonts.join('')).not.toMatch(/[\r\n\uFEFF\uFFFD]/);
-      expect(outputs).toHaveLength(1);
-      expect(outputs[0].stdout.startsWith('\uFEFF')).toBe(false);
-      expect(outputs[0].stderr).toBe('');
+      return { fonts: await listInstalledFontsAll(), outputs };
     } finally {
       for (const name of names) {
         await reg('delete', userFontsKey, '/v', `${name} (TrueType)`, '/f').catch(() => {});
       }
     }
+  }
+
+  it('lists fonts of all users and of this user, with exact non-ASCII names', async () => {
+    const suffix = `${process.pid}-${Date.now()}`;
+    const names = [`EmdashTestMono-${suffix}`, `EmdashCafé日本語-${suffix}`];
+    const { fonts, outputs } = await listWithUserFonts(names);
+    expect(fonts).toEqual(expect.arrayContaining(['Arial', ...names]));
+    expect(fonts.join('')).not.toMatch(/[\r\n\uFEFF\uFFFD]/);
+    expect(outputs).toHaveLength(1);
+    expect(outputs[0].stdout.startsWith('\uFEFF')).toBe(false);
+    expect(outputs[0].stderr).toBe('');
+  }, 120_000);
+
+  it('still lists fonts when policy restricts the language mode', async () => {
+    const name = `EmdashTestMono-${process.pid}-${Date.now()}`;
+    const { fonts } = await listWithUserFonts(
+      [name],
+      "$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'; "
+    );
+    expect(fonts).toEqual(expect.arrayContaining(['Arial', name]));
   }, 120_000);
 });
