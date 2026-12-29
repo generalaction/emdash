@@ -7,6 +7,7 @@ import {
   defaultHookEventParser,
   homeConfigRoot,
   makePosixHookCurl,
+  makeWindowsHookPostScript,
   makeWindowsPowerShellHookCommand,
   makeStdinHookCommand,
 } from '@emdash/core/services/agent-plugins/api/plugins/helpers';
@@ -15,20 +16,12 @@ export const GROK_HOOKS_PATH = 'hooks/emdash.json';
 
 function makeGrokSessionStartCommand(): string {
   if (process.platform === 'win32') {
-    const script = [
-      "$ErrorActionPreference = 'SilentlyContinue'",
-      'if (-not $env:EMDASH_HOOK_PORT -or -not $env:EMDASH_HOOK_NONCE -or -not $env:EMDASH_PTY_ID) { exit 0 }',
-      '$payload = @{ session_id = $env:GROK_SESSION_ID } | ConvertTo-Json -Compress',
-      'try { Invoke-WebRequest -UseBasicParsing -Method POST ' +
-        "-Uri ('http://127.0.0.1:' + $env:EMDASH_HOOK_PORT + '/hook') " +
-        '-Headers @{ ' +
-        "'Content-Type' = 'application/json'; " +
-        "'X-Emdash-Token' = $env:EMDASH_HOOK_NONCE; " +
-        "'X-Emdash-Pty-Id' = $env:EMDASH_PTY_ID; " +
-        "'X-Emdash-Event-Type' = 'session' " +
-        '} -Body $payload | Out-Null } catch { exit 0 }',
-    ].join('; ');
-    return makeWindowsPowerShellHookCommand(script);
+    return makeWindowsPowerShellHookCommand(
+      makeWindowsHookPostScript(
+        'session',
+        '@{ session_id = $env:GROK_SESSION_ID } | ConvertTo-Json -Compress'
+      )
+    );
   }
   const payloadArgs = `--data-binary '{"session_id":"'"$GROK_SESSION_ID"'"}' `;
   return (
