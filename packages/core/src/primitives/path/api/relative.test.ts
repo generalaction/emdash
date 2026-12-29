@@ -64,6 +64,34 @@ describe('portable relative paths', () => {
     });
   });
 
+  it.each([
+    './C:/Windows/win.ini',
+    'a/../C:/Windows/win.ini',
+    './/c:/x',
+    './C:\\Windows\\win.ini',
+    './\\\\server\\share',
+    'a/../\\\\server/share',
+  ])('rejects %j, whose root prefix appears only once dot segments are resolved', (input) => {
+    expect(parsePortableRelativePath(input)).toMatchObject({
+      success: false,
+      error: { type: 'invalid-path', input },
+    });
+  });
+
+  it('keeps colons that do not start a rooted path', () => {
+    for (const name of [
+      'foo/bar:baz.txt',
+      'foo:bar',
+      'sub/C:file.txt',
+      'sub/C:/file.txt',
+      '2026-12-29T01:00:00.log',
+      'C:relative',
+    ]) {
+      expect(parsePortableRelativePath(name)).toEqual({ success: true, data: name });
+      expect(parsePortableRelativePath(`./${name}`)).toEqual({ success: true, data: name });
+    }
+  });
+
   it('supports portable path utilities', () => {
     const parsed = parsePortableRelativePath('src/components/Button.tsx');
     expect(parsed.success).toBe(true);

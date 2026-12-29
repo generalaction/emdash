@@ -81,6 +81,7 @@ describe('parseGitFilePath', () => {
     '/etc/passwd',
     'C:\\Windows\\win.ini',
     'C:/Windows/win.ini',
+    './C:/Windows/win.ini',
     '\\\\notes\0.txt',
   ])('rejects %j and reports the path as it was given', (input) => {
     expect(parseGitFilePath(input)).toMatchObject({

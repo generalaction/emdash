@@ -1,4 +1,4 @@
-import { err, type Result } from '@emdash/shared';
+import type { Result } from '@emdash/shared';
 import { z } from 'zod';
 import {
   parsePortableRelativePath,
@@ -28,13 +28,11 @@ export type GitChangeStatus = z.infer<typeof gitChangeStatusSchema>;
 /**
  * Parses a checkout-relative path as Git names it. Git separates directories with `/` on every
  * host, so a backslash is part of a file name: `\\notes.txt` is a file in the checkout root,
- * not a UNC share. Such a name is parsed as `./<name>`, which keeps every other portable path
- * rule. Hosts whose separator is a backslash still refuse these names before running Git.
+ * not a UNC share. Every other portable path rule applies. Hosts whose separator is a backslash
+ * still refuse these names before running Git.
  */
 export function parseGitFilePath(input: string): Result<PortableRelativePath, PathError> {
-  if (!input.startsWith('\\\\')) return parsePortableRelativePath(input);
-  const parsed = parsePortableRelativePath(`./${input}`);
-  return parsed.success ? parsed : err({ ...parsed.error, input });
+  return parsePortableRelativePath(input, { allowLeadingBackslashes: true });
 }
 
 export const gitFilePathSchema = z
