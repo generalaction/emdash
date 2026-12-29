@@ -1,10 +1,11 @@
 import { createScope, type Run, type RunExit, type Scope } from '@emdash/shared/concurrency';
 import { retrySchedules, TimeoutError } from '@emdash/shared/scheduling';
 import { createManualClock, createStubLogger, deferred } from '@emdash/shared/testing';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { z } from 'zod';
 import { defineContract, procedure } from '../api/define';
 import { createController } from '../rpc/controller';
+import { queuedClient } from '../rpc/queued-client';
 import { FakeWorkerProcessSpawner } from '../testing';
 import { defineWireComponent } from './component/define';
 import { requireContract } from './component/requirements';
@@ -389,6 +390,375 @@ describe('WireWorkerHost and WorkerSlot', () => {
     });
   });
 
+  describe('giving up', () => {
+    const spawnError = new Error('spawn EACCES');
+
+    /** One retry, so the second failure in a row is terminal. */
+    function createFailingHost() {
+      const clock = createManualClock();
+      const fake = new FakeWorkerProcessSpawner();
+      const spawns = { failing: false };
+      const host = createWireWorkerHost({
+        scope: createScope({ label: 'root' }),
+        processSpawner: {
+          spawn: async (spec, scope) => {
+            if (spawns.failing) throw spawnError;
+            return await fake.spawn(spec, scope);
+          },
+        },
+        clock,
+      });
+      const worker = host.create(apiComponent, {
+        name: 'demo',
+        executable: 'worker',
+        dependencies: {},
+        config: {},
+        shutdownGraceMs: 0,
+        readyTimeoutMs: 5_000,
+        supervision: { restart: 'on-failure', schedule: retrySchedules.sequence([10]) },
+      });
+      const start = async () => {
+        const count = fake.processes.length;
+        const ready = worker.ready();
+        await waitFor(() => fake.processes.length === count + 1);
+        void startChild(fake.latest());
+        return await ready;
+      };
+      return { clock, fake, spawns, host, worker, start };
+    }
+
+    type FailingHost = ReturnType<typeof createFailingHost>;
+
+    async function crashIntoRestart({ fake, worker }: FailingHost) {
+      fake.latest().emitExit({ code: 1 });
+      await waitFor(() => worker.state.kind === 'restarting');
+    }
+
+    it.each<{
+      path: string;
+      cause: string;
+      giveUp: (host: FailingHost, holdCall: () => void) => Promise<void>;
+    }>([
+      {
+        path: 'a ready worker exits with no retry left',
+        cause: "Worker 'demo' exited (code 1, signal null)",
+        giveUp: async (setup, holdCall) => {
+          await crashIntoRestart(setup);
+          await setup.clock.advanceBy(10);
+          void startChild(setup.fake.latest());
+          await waitFor(() => setup.worker.state.kind === 'ready');
+          setup.fake.latest().emitExit({ code: 1 });
+          holdCall();
+        },
+      },
+      {
+        path: 'a ready worker exits cleanly',
+        cause: "Worker 'demo' exited (code 0, signal null)",
+        giveUp: async (setup, holdCall) => {
+          setup.fake.latest().emitExit({ code: 0 });
+          holdCall();
+        },
+      },
+      {
+        path: 'the last retry exits before ready',
+        cause: 'Worker exited before ready (code 1)',
+        giveUp: async (setup, holdCall) => {
+          await crashIntoRestart(setup);
+          holdCall();
+          await setup.clock.advanceBy(10);
+          setup.fake.latest().emitExit({ code: 1 });
+        },
+      },
+      {
+        path: 'the last retry fails to spawn',
+        cause: 'Worker failed to spawn: spawn EACCES',
+        giveUp: async (setup, holdCall) => {
+          await crashIntoRestart(setup);
+          holdCall();
+          setup.spawns.failing = true;
+          await setup.clock.advanceBy(10);
+        },
+      },
+      {
+        path: 'a retry misses its ready deadline',
+        cause: "Worker 'demo' was not ready: Operation timed out after 5000ms",
+        giveUp: async (setup, holdCall) => {
+          await crashIntoRestart(setup);
+          holdCall();
+          await setup.clock.advanceBy(10);
+          await flush();
+          await setup.clock.advanceBy(5_000);
+        },
+      },
+    ])('rejects held and new calls at once when $path', async ({ giveUp, cause }) => {
+      const setup = createFailingHost();
+      const client = await setup.start();
+      const held: Array<() => unknown> = [];
+
+      await giveUp(setup, () => {
+        held.push(
+          settlement(client.ping('no deadline', { timeoutMs: 0 })),
+          settlement(client.ping('default deadline'))
+        );
+      });
+      await waitFor(() => setup.worker.state.kind === 'failed');
+      const failedAt = setup.clock.now();
+      const late = settlement(client.ping('late', { timeoutMs: 0 }));
+
+      expect(held).toHaveLength(2);
+      const expected = { code: 'DISCONNECTED', cause: { message: cause } };
+      for (const outcome of [...held, late]) {
+        await waitFor(() => outcome() !== undefined);
+        expect(outcome()).toMatchObject(expected);
+      }
+      expect(setup.clock.now()).toBe(failedAt);
+      await setup.host.dispose();
+    });
+
+    it('starts over with a new client when ready() is called after a failure', async () => {
+      const setup = createFailingHost();
+      const { fake, worker, host } = setup;
+      const failedClient = await setup.start();
+      fake.latest().emitExit({ code: 0 });
+      await waitFor(() => worker.state.kind === 'failed');
+
+      const client = await setup.start();
+
+      await expect(client.ping('again')).resolves.toBe('pong:again');
+      expect(await worker.ready()).toBe(client);
+      const stale = settlement(failedClient.ping('stale', { timeoutMs: 0 }));
+      await waitFor(() => stale() !== undefined);
+      expect(stale()).toMatchObject({ code: 'DISCONNECTED' });
+
+      // The new client is held and flushed across restarts like the first one was.
+      await crashIntoRestart(setup);
+      const held = client.ping('held', { timeoutMs: 0 });
+      await setup.clock.advanceBy(10);
+      void startChild(fake.latest());
+      await expect(held).resolves.toBe('pong:held');
+      await host.dispose();
+    });
+
+    it('retries a failed startup for a queued client that opted in', async () => {
+      const { clock, fake, spawns, host, worker } = createFailingHost();
+      const client = queuedClient(api, () => worker.ready(), { retryReadinessOnFailure: true });
+
+      spawns.failing = true;
+      const first = settlement(client.ping('one'));
+      await waitFor(() => worker.state.kind === 'restarting');
+      await clock.advanceBy(10);
+      await waitFor(() => first() !== undefined);
+      expect(first()).toMatchObject({ message: 'Worker failed to spawn: spawn EACCES' });
+
+      spawns.failing = false;
+      const second = client.ping('two');
+      await waitFor(() => fake.processes.length === 1);
+      void startChild(fake.latest());
+      await expect(second).resolves.toBe('pong:two');
+      await host.dispose();
+    });
+
+    it('lets a state observer start the worker over from the failure itself', async () => {
+      const setup = createFailingHost();
+      const { fake, worker, host } = setup;
+      await setup.start();
+      let restarted: ReturnType<typeof worker.ready> | undefined;
+      worker.onStateChanged((state) => {
+        if (state.kind === 'failed') restarted = worker.ready();
+      });
+
+      fake.latest().emitExit({ code: 0 });
+      await waitFor(() => fake.processes.length === 2);
+      void startChild(fake.latest());
+
+      await expect((await restarted)?.ping('again')).resolves.toBe('pong:again');
+      await host.dispose();
+    });
+  });
+
+  describe('retry budget', () => {
+    function createCrashingHost() {
+      const clock = createManualClock();
+      const spawner = new FakeWorkerProcessSpawner();
+      const host = createWireWorkerHost({
+        scope: createScope({ label: 'root' }),
+        processSpawner: spawner,
+        clock,
+      });
+      const worker = host.create(apiComponent, {
+        name: 'demo',
+        executable: 'worker',
+        dependencies: {},
+        config: {},
+        shutdownGraceMs: 0,
+        supervision: {
+          restart: 'on-failure',
+          schedule: retrySchedules.fixed(10, 1),
+          stableResetMs: 1_000,
+        },
+      });
+      const ready = worker.ready();
+      ready.catch(() => {});
+      /** Brings the pending generation up, keeps it ready for `uptimeMs`, then crashes it. */
+      const crashAfter = async (uptimeMs: number) => {
+        const generation = spawner.processes.length;
+        void startChild(spawner.latest());
+        await waitFor(() => worker.state.kind === 'ready');
+        await clock.advanceBy(uptimeMs);
+        spawner.latest().emitExit({ code: null, signal: 'SIGKILL' });
+        await waitFor(() => worker.state.kind !== 'ready');
+        if (worker.state.kind !== 'restarting') return;
+        await clock.advanceBy(10);
+        await waitFor(() => spawner.processes.length === generation + 1);
+      };
+      return { spawner, host, worker, ready, crashAfter };
+    }
+
+    it('starts over after a generation stayed ready for the stability window', async () => {
+      const { spawner, host, worker, ready, crashAfter } = createCrashingHost();
+      await waitFor(() => spawner.processes.length === 1);
+
+      for (let crash = 1; crash <= 4; crash += 1) {
+        await crashAfter(1_000);
+        expect(worker.state.kind).toBe('starting');
+      }
+
+      void startChild(spawner.latest());
+      await expect((await ready).ping('alive')).resolves.toBe('pong:alive');
+      await host.dispose();
+    });
+
+    it('still gives up on a worker that keeps crashing inside the stability window', async () => {
+      const { spawner, host, worker, crashAfter } = createCrashingHost();
+      await waitFor(() => spawner.processes.length === 1);
+
+      await crashAfter(999);
+      expect(worker.state.kind).toBe('starting');
+      await crashAfter(999);
+
+      expect(worker.state).toMatchObject({ kind: 'failed', attempts: 2 });
+      expect(spawner.processes).toHaveLength(2);
+      await host.dispose();
+    });
+
+    it('does not count a wall clock correction as uptime', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      onTestFinished(() => void vi.useRealTimers());
+      const spawner = new FakeWorkerProcessSpawner();
+      const host = createWireWorkerHost({
+        scope: createScope({ label: 'root' }),
+        processSpawner: spawner,
+      });
+      const worker = host.create(apiComponent, {
+        name: 'demo',
+        executable: 'worker',
+        dependencies: {},
+        config: {},
+        shutdownGraceMs: 0,
+        supervision: { restart: 'on-failure', schedule: retrySchedules.fixed(0, 1) },
+      });
+      void worker.ready();
+
+      for (let crash = 1; crash <= 2; crash += 1) {
+        await vi.waitFor(() => expect(spawner.processes).toHaveLength(crash));
+        void startChild(spawner.latest());
+        await waitFor(() => worker.state.kind === 'ready');
+        vi.setSystemTime(Date.now() + 3_600_000);
+        spawner.latest().emitExit({ code: 1 });
+        await waitFor(() => worker.state.kind !== 'ready');
+      }
+
+      expect(worker.state).toMatchObject({ kind: 'failed', attempts: 2 });
+      await host.dispose();
+    });
+  });
+
+  describe('stop() during a spawn', () => {
+    /** The first spawn finishes only when released; its process ignores the shutdown request. */
+    function createSlowSpawnHost() {
+      const clock = createManualClock();
+      const fake = new FakeWorkerProcessSpawner();
+      const release = deferred<void>();
+      const exits: unknown[] = [];
+      let spawns = 0;
+      const host = createWireWorkerHost({
+        scope: createScope({ label: 'root' }),
+        processSpawner: {
+          spawn: async (spec, scope) => {
+            spawns += 1;
+            if (spawns > 1) return await fake.spawn(spec, scope);
+            await release.promise;
+            const process = await fake.spawn(spec, scope);
+            process.onExit((exit) => exits.push(exit));
+            return process;
+          },
+        },
+        clock,
+      });
+      const worker = host.create(apiComponent, {
+        name: 'demo',
+        executable: 'worker',
+        dependencies: {},
+        config: {},
+      });
+      return { clock, fake, release, exits, host, worker, spawns: () => spawns };
+    }
+
+    it('kills the late process and leaves the worker idle', async () => {
+      const { clock, fake, release, exits, host, worker, spawns } = createSlowSpawnHost();
+      const ready = settlement(worker.ready());
+      await waitFor(() => spawns() === 1);
+      await worker.stop();
+      release.resolve();
+      await waitFor(() => fake.processes.length === 1);
+      await flush();
+      await clock.advanceBy(1_000);
+
+      expect(exits).toEqual([{ code: null, signal: 'SIGKILL' }]);
+      expect(ready()).toMatchObject({ message: "Wire worker 'demo' stopped" });
+      expect(worker.state.kind).toBe('idle');
+      await host.dispose();
+    });
+
+    it.each(['before', 'after'] as const)(
+      'kills the late process that appears %s its replacement, which keeps serving',
+      async (order) => {
+        const { clock, fake, release, exits, host, worker, spawns } = createSlowSpawnHost();
+        worker.ready().catch(() => {});
+        await waitFor(() => spawns() === 1);
+        await worker.stop();
+
+        if (order === 'before') {
+          release.resolve();
+          await waitFor(() => fake.processes.length === 1);
+          await flush();
+        }
+        const ready = worker.ready();
+        await waitFor(() => spawns() === 2);
+        const count = order === 'before' ? 2 : 1;
+        await waitFor(() => fake.processes.length === count);
+        const replacement = fake.latest();
+        void startChild(replacement);
+        const client = await ready;
+        if (order === 'after') {
+          release.resolve();
+          await waitFor(() => fake.processes.length === 2);
+          await flush();
+        }
+        await clock.advanceBy(1_000);
+
+        expect(exits).toEqual([{ code: null, signal: 'SIGKILL' }]);
+        const ping = settlement(client.ping('replacement'));
+        await waitFor(() => ping() !== undefined);
+        expect(ping()).toBe('pong:replacement');
+        const disposed = host.dispose();
+        await waitFor(() => replacement.parentMessages.includes(WORKER_SHUTDOWN_SIGNAL));
+        await clock.advanceBy(1_000);
+        await disposed;
+      }
+    );
+  });
+
   it('starts workers explicitly and reports structured runtime logs', async () => {
     const { logger, calls } = createStubLogger();
     const spawner = new FakeWorkerProcessSpawner();
@@ -675,6 +1045,16 @@ async function startChild(process: { childPort: WorkerParentPort }) {
 
 async function startHangingChild(process: { childPort: WorkerParentPort }) {
   await runWireComponentWorker(hangingComponent, { port: process.childPort, exit: () => {} });
+}
+
+/** Reads how a promise settled, so a call that hangs fails its test instead of timing it out. */
+function settlement(promise: Promise<unknown>): () => unknown {
+  let outcome: unknown;
+  promise.then(
+    (value) => (outcome = value),
+    (error: unknown) => (outcome = error)
+  );
+  return () => outcome;
 }
 
 async function waitFor(predicate: () => boolean): Promise<void> {

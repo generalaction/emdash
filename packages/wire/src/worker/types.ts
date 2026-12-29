@@ -46,6 +46,11 @@ export type WorkerSupervision =
   | {
       restart: 'on-failure';
       schedule: RetrySchedule;
+      /**
+       * A generation that stayed ready this long starts the schedule over when it fails.
+       * Shorter-lived generations keep using up the same schedule. Defaults to 60 s.
+       */
+      stableResetMs?: number;
     };
 
 export type WireWorkerState =

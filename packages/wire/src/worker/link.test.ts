@@ -59,4 +59,22 @@ describe('WorkerLink', () => {
       },
     ]);
   });
+
+  it('reports a failure once, also to late subscribers, and never carries traffic again', () => {
+    const link = new WorkerLink();
+    const cause = new Error('gave up');
+    const failures: unknown[] = [];
+    link.onTerminalFailure((error) => failures.push(error));
+
+    link.fail(cause);
+    link.fail(new Error('again'));
+    link.close();
+    link.onTerminalFailure((error) => failures.push(error));
+    link.attach(1, new FakeWorkerProcess({ entry: 'worker' }));
+    link.markReady(1);
+
+    expect(failures).toEqual([cause, cause]);
+    expect(link.failed).toBe(true);
+    expect(() => link.post({ kind: 'cancel', id: 'call' })).toThrow(WireError);
+  });
 });
