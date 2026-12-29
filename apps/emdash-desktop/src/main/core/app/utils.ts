@@ -43,6 +43,7 @@ export const execFileCommand = (file: string, args: string[]): Promise<void> =>
       {
         timeout: 30_000,
         env: externalToolEnv(),
+        windowsHide: true,
       },
       (error) => {
         if (error) return reject(error);
@@ -82,6 +83,7 @@ const execFileOutput = (
         maxBuffer: 8 * 1024 * 1024,
         timeout: opts?.timeout ?? 30_000,
         env: externalToolEnv(),
+        windowsHide: true,
       },
       (error, stdout, stderr) => {
         if (error) return reject(error);
@@ -120,11 +122,22 @@ const listInstalledFontsLinux = async (): Promise<string[]> => {
   return dedupeAndSortFonts(stdout.split(/[\n,]/));
 };
 
+/**
+ * Fonts installed for all users are registered under HKLM, fonts installed for one user under HKCU,
+ * a key that may not exist. Windows PowerShell prints in the console's OEM code page, so the names
+ * go through a UTF-8 writer without a BOM. The registry is read without cmdlets: loading their
+ * module can write progress records to stderr.
+ */
 const listInstalledFontsWindows = async (): Promise<string[]> => {
   const script =
-    "$fonts = Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts';" +
-    "$props = $fonts.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' };" +
-    "$props | ForEach-Object { ($_.Name -replace '\\s*\\(.*\\)$','').Trim() }";
+    '$out = [IO.StreamWriter]::new([Console]::OpenStandardOutput(), [Text.UTF8Encoding]::new($false)); ' +
+    'try { ' +
+    'foreach ($hive in [Microsoft.Win32.Registry]::LocalMachine, [Microsoft.Win32.Registry]::CurrentUser) { ' +
+    "$key = $hive.OpenSubKey('SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts'); " +
+    'if ($null -ne $key) { ' +
+    "try { foreach ($name in $key.GetValueNames()) { $out.WriteLine(($name -replace '\\s*\\(.*\\)$', '')) } } " +
+    'finally { $key.Dispose() } ' +
+    '} } } finally { $out.Dispose() }';
   const stdout = await execFileOutput(
     windowsPowerShellExecutable(),
     ['-NoProfile', '-Command', script],
