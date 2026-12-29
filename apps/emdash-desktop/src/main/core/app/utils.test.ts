@@ -85,10 +85,6 @@ describe.runIf(process.platform === 'win32')('listInstalledFontsAll with the rea
           callback(error, stdout, stderr);
         })
     );
-    const keyExisted = await reg('query', userFontsKey).then(
-      () => true,
-      () => false
-    );
     try {
       for (const name of names) {
         await reg('add', userFontsKey, '/v', `${name} (TrueType)`, '/d', 'emdash-test.ttf', '/f');
@@ -103,7 +99,6 @@ describe.runIf(process.platform === 'win32')('listInstalledFontsAll with the rea
       for (const name of names) {
         await reg('delete', userFontsKey, '/v', `${name} (TrueType)`, '/f').catch(() => {});
       }
-      if (!keyExisted) await reg('delete', userFontsKey, '/f').catch(() => {});
     }
   }, 120_000);
 });
