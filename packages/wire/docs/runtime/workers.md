@@ -61,14 +61,24 @@ await host.dispose();
 ```
 
 `worker.ready()` starts the process, waits for the child ready signal, and returns the stable
-typed client. The pending worker intentionally exposes no public client. Calls through a previously
-returned client fail fast while the worker is unavailable; Wire does not buffer requests during
-downtime.
+typed client. The pending worker intentionally exposes no public client.
 
 Startup and exposure are explicit composition-site decisions. For eager startup, await
 `worker.ready()` under an owning scope or call `host.spawn(component, options)` to get the client. For Electron
 windows, compose a forwarding controller and use `exposeWireToWindows()` with a `beforeOpen` hook
 that awaits `worker.ready()`.
+
+## Supervision
+
+- While a worker restarts or is stopped, new calls are held until it is ready again or their deadline
+  passes. Calls already sent to the lost process reject with `DISCONNECTED`.
+- A failed generation is retried on the `supervision.schedule`. A generation that stayed ready for
+  `stableResetMs` (60 s by default) starts the schedule over, so only crash loops exhaust it.
+- When the schedule is exhausted, the process exits cleanly, or it misses its ready deadline, the
+  worker enters `failed`. Held and later calls then reject at once with `DISCONNECTED` and the failure
+  as `cause`, whatever their deadline.
+- A client of a failed worker stays failed. Calling `ready()` again starts the worker over and returns
+  a new client; `queuedClient(..., { retryReadinessOnFailure: true })` does this after failed startups.
 
 ## Child Side
 

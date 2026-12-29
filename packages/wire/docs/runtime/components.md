@@ -186,8 +186,8 @@ import { component as counterComponent } from './component';
 void runWireComponentWorker(counterComponent);
 ```
 
-The client returned by `ready()` is stable across process generations. Calls fail while the worker is
-unavailable; the client does not buffer calls during restarts.
+The client returned by `ready()` is stable across restarts, which hold new calls until the worker is
+ready again. See [Supervision](./workers.md#supervision) for failures that end supervision.
 
 ## Unrecoverable Failures
 

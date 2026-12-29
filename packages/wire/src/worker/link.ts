@@ -14,6 +14,7 @@ type ActiveGeneration = {
 export class WorkerLink implements WireTransport {
   private active: ActiveGeneration | undefined;
   private closed = false;
+  private failure: { cause: unknown } | undefined;
   private readonly messageEmitter = createEmitter<WireMessage>();
   private readonly disconnectEmitter = createEmitter<void>();
   private readonly reconnectEmitter = createEmitter<void>();
@@ -45,7 +46,7 @@ export class WorkerLink implements WireTransport {
   }
 
   onTerminalFailure(cb: (error: unknown) => void): Unsubscribe {
-    if (this.closed) cb(new Error('Wire worker link closed'));
+    if (this.failure) cb(this.failure.cause);
     return this.terminalFailureEmitter.subscribe(cb);
   }
 
@@ -53,12 +54,17 @@ export class WorkerLink implements WireTransport {
     return this.readyEmitter.subscribe(cb);
   }
 
+  /** Terminal: a failed link never carries traffic again. */
+  get failed(): boolean {
+    return this.failure !== undefined;
+  }
+
   hasReadySignal(generation: number): boolean {
     return this.active?.generation === generation && this.active.readySignaled;
   }
 
   attach(generation: number, process: WorkerProcess): void {
-    if (this.closed) return;
+    if (this.failure) return;
     this.active = { generation, process, ready: false, readySignaled: false };
   }
 
@@ -94,12 +100,20 @@ export class WorkerLink implements WireTransport {
     if (!this.closed) this.disconnectEmitter.emit();
   }
 
+  /** Rejects held and future calls with `cause`; unlike a detach, nothing can reconnect it. */
+  fail(cause: unknown): void {
+    if (this.failure) return;
+    this.failure = { cause };
+    this.active = undefined;
+    this.terminalFailureEmitter.emit(cause);
+  }
+
   close(): void {
     if (this.closed) return;
     this.closed = true;
     this.active = undefined;
     this.disconnectEmitter.emit();
-    this.terminalFailureEmitter.emit(new Error('Wire worker link closed'));
+    this.fail(new Error('Wire worker link closed'));
     this.messageEmitter.clear();
     this.disconnectEmitter.clear();
     this.reconnectEmitter.clear();
