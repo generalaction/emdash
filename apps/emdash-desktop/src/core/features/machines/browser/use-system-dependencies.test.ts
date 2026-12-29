@@ -79,18 +79,22 @@ describe('useSystemDependencies', () => {
     expect(container.querySelector('[data-testid="loading"]')?.textContent).toBe('true');
     expect(container.querySelector('[data-testid="dependencies"]')?.textContent).toBe('');
 
-    fixture.resolveFirstProbe(
-      hostDependencySnapshot([
-        hostDependencyView(GIT_DEPENDENCY_DESCRIPTOR, { resolvedPath: '/usr/bin/git' }),
-        hostDependencyView({
-          id: 'fake-agent',
-          name: 'Fake Agent',
-          category: 'agent',
-          binaryNames: ['fake-agent'],
-          status: 'active',
-        }),
-      ])
-    );
+    // Deliver snapshots inside act: otherwise React queues its effects on the real scheduler, where
+    // they can run after teardown has removed `window`.
+    await act(async () => {
+      fixture.resolveFirstProbe(
+        hostDependencySnapshot([
+          hostDependencyView(GIT_DEPENDENCY_DESCRIPTOR, { resolvedPath: '/usr/bin/git' }),
+          hostDependencyView({
+            id: 'fake-agent',
+            name: 'Fake Agent',
+            category: 'agent',
+            binaryNames: ['fake-agent'],
+            status: 'active',
+          }),
+        ])
+      );
+    });
 
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="dependencies"]')?.textContent).toBe('Git');
@@ -98,13 +102,15 @@ describe('useSystemDependencies', () => {
     expect(container.querySelector('[data-testid="loading"]')?.textContent).toBe('false');
     expect(fixture.refresh).not.toHaveBeenCalled();
 
-    fixture.snapshot.settle(
-      hostDependencySnapshot(
-        [hostDependencyView(GIT_DEPENDENCY_DESCRIPTOR, { resolvedPath: '/usr/bin/git' })],
-        2
-      )
-    );
-    flushStateTurn();
+    await act(async () => {
+      fixture.snapshot.settle(
+        hostDependencySnapshot(
+          [hostDependencyView(GIT_DEPENDENCY_DESCRIPTOR, { resolvedPath: '/usr/bin/git' })],
+          2
+        )
+      );
+      flushStateTurn();
+    });
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="generation"]')?.textContent).toBe('2');
     });
