@@ -25,16 +25,22 @@ export class TerminalPort {
     conversationId: string,
     defaultCwd: string,
     agentEnv: Readonly<Record<string, string>>,
+    explicitEnv: Readonly<Record<string, string>> | undefined,
     params: CreateTerminalRequest,
     command: CommandSpec = { kind: 'argv', command: params.command, args: params.args ?? [] }
   ): Promise<CreateTerminalResponse> {
+    const envPlatform = currentAgentEnvPlatform(this.platform);
     const envRecord = mergeAgentEnvLayers(
-      currentAgentEnvPlatform(this.platform),
+      envPlatform,
       buildTerminalEnv({
         baseEnv: agentEnv,
-        overrides: params.env
-          ? Object.fromEntries(params.env.map((entry) => [entry.name, entry.value]))
-          : {},
+        // `agentEnv` includes the explicit settings, but the terminal defaults replace some of them.
+        overrides: mergeAgentEnvLayers(
+          envPlatform,
+          explicitEnv ?? {},
+          Object.fromEntries(params.env?.map((entry) => [entry.name, entry.value]) ?? [])
+        ),
+        platform: this.platform,
       })
     );
     const terminalId = await this.terminals.create(conversationId, {

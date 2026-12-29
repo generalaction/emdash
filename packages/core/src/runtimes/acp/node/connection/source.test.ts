@@ -147,6 +147,26 @@ describe('createAcpConnectionSource', () => {
     });
   });
 
+  it('keeps provider environment settings apart from the env inherited by the agent', async () => {
+    const deps = sourceDeps(new FakeAcpProcessHost());
+    const source = createAcpConnectionSource(deps);
+    const env = { LANG: 'C' };
+
+    const acquired = await acquireResourceAsResult(
+      source,
+      { ...connectionKey(), env },
+      isAcpConnectionError
+    );
+
+    if (!isOk(acquired)) throw new Error('expected a connection');
+    expect(acquired.data.value.explicitEnv).toEqual(env);
+    expect(Object.keys(acquired.data.value.env).length).toBeGreaterThan(1);
+    expect(deps.buildClient).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ explicitEnv: env })
+    );
+  });
+
   it('forwards process close and invalidates closed entries', async () => {
     const agent = new FakeAcpAgent();
     const host = new FakeAcpProcessHost();

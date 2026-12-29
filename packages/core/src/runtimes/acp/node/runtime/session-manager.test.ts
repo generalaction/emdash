@@ -1591,6 +1591,22 @@ describe('AcpRuntime session manager', () => {
       expect.objectContaining({ env: expect.objectContaining({ ENV_TEST: 'this-is-a-test' }) })
     );
   });
+  it.each<Record<string, string>>([{ LANG: 'C' }, { LC_ALL: 'C' }])(
+    'keeps %j from the session environment in ACP-created terminals',
+    async (env) => {
+      const h = makeAcpHarness();
+      const rt = new AcpRuntime(h.deps);
+      try {
+        await rt.startSession(makeStartInput({ env }), 'resume');
+        await h.client().createTerminal!({ sessionId: 'session-1', command: 'ls' });
+        expect(h.fakeHost.spawnTerminalFn).toHaveBeenCalledWith(
+          expect.objectContaining({ env: expect.objectContaining(env) })
+        );
+      } finally {
+        await rt.dispose();
+      }
+    }
+  );
   it('adapts provider terminal commands at the connection boundary', async () => {
     const agent = new FakeAcpAgent();
     const h = makeAcpHarness({

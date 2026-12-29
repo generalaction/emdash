@@ -822,6 +822,7 @@ export class SessionManager {
       conversationId,
       connection.cwd,
       connection.env,
+      connection.explicitEnv,
       params,
       connection.terminalCommand?.(params)
     );
