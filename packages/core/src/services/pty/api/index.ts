@@ -44,5 +44,5 @@ export {
   tmuxIdentityActivityKey,
   type ResolvedTmuxSession,
 } from './tmux';
-export { buildTerminalEnv, XTERM_PTY_DEFAULT_ENV } from './terminal-env';
+export { buildTerminalEnv, withUtf8Locale, XTERM_PTY_DEFAULT_ENV } from './terminal-env';
 export type { PtyDimensions, PtyExitInfo, PtyProcess, PtySpawner, PtySpawnSpec } from './types';

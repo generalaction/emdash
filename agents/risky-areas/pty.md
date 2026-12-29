@@ -31,6 +31,9 @@
 ## Rules
 
 - construct every PTY environment through `packages/core/src/services/pty/api/terminal-env.ts`
+- give every POSIX PTY a UTF-8 encoding with `withUtf8Locale` (`buildTerminalEnv` applies it).
+  Apply it over the inherited env, which includes the allowlisted host `LANG` that TUI agents
+  receive, and below explicit overrides. Never set `LC_ALL`: it overrides every other category
 - keep the host/worker `process.env` separate from the captured user-shell environment; only the
   host process captures it, spawning runtimes receive a parent-owned source and resolve that source
   exactly once per spawn, never as an ambient fallback or immutable worker config

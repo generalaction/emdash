@@ -57,6 +57,7 @@ import {
   type PtyProcess,
   type PtySession,
   type PtySpawnSpec,
+  withUtf8Locale,
   workspaceLabel,
   XTERM_PTY_DEFAULT_ENV,
 } from '#services/pty/api';
@@ -745,13 +746,20 @@ export class TuiAgentsRuntime {
       applyGitCredentialsToEnv(
         mergeAgentEnvLayers(
           platform,
-          {
-            TERM: 'xterm-256color',
-            COLORTERM: 'truecolor',
-            TERM_PROGRAM: 'emdash',
-            ...XTERM_PTY_DEFAULT_ENV,
-          },
-          built.env,
+          // `built.env` carries the host's LANG, so the fallback must follow it.
+          withUtf8Locale(
+            mergeAgentEnvLayers(
+              platform,
+              {
+                TERM: 'xterm-256color',
+                COLORTERM: 'truecolor',
+                TERM_PROGRAM: 'emdash',
+                ...XTERM_PTY_DEFAULT_ENV,
+              },
+              built.env
+            ),
+            this.deps.platform
+          ),
           config.input.providerVars ?? {},
           hookEnv
         ),

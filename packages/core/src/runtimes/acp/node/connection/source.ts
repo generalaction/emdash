@@ -27,6 +27,8 @@ export interface AcpConnectionContext {
   providerId: string;
   cwd: string;
   env: Readonly<Record<string, string>>;
+  /** The part of `env` that settings chose, as opposed to what the host env passed down. */
+  explicitEnv?: Readonly<Record<string, string>>;
   normalize: AcpSessionUpdateNormalizer;
   terminalCommand?: IAcpBehavior['terminalCommand'];
 }
@@ -150,6 +152,7 @@ async function provisionAcpConnection(
           providerId: key.providerId,
           cwd: key.cwd,
           env: spawn.data.env,
+          explicitEnv: key.env,
           normalize,
           terminalCommand: binding.behavior.terminalCommand,
         }),
@@ -164,6 +167,7 @@ async function provisionAcpConnection(
     providerId: key.providerId,
     cwd: key.cwd,
     env: spawn.data.env,
+    explicitEnv: key.env,
     agent: connection.data.agent,
     normalize: connection.data.normalize,
     terminalCommand: binding.behavior.terminalCommand,
