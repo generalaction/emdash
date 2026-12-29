@@ -13,18 +13,20 @@ import { remote } from './remote';
 /**
  * Law of a `remote()` member whose upstream comes and goes: for every sequence of the upstream
  * becoming unavailable or available, upstream writes, `refresh()` calls and mutations (which
- * fail while the upstream is unavailable), once the upstream is available and the member is
- * refreshed (after the attachment in flight, if any, has settled), the member shows the upstream
- * value, live, and then follows a further upstream change without another refresh (its live
- * updates are restored, not just its snapshot). A failed attachment is never kept: each
- * later refresh or mutation attaches again.
+ * fail while the upstream is unavailable), each issued after the previous one settled or while it
+ * is still in flight, once the upstream is available and the member is refreshed, that refresh
+ * succeeds and the member shows the upstream value, live, and then follows a further upstream
+ * change without another refresh (its live updates are restored, not just its snapshot). A failed
+ * attachment is never kept: a refresh or mutation that finds one, or that joins one in flight
+ * that then fails, attaches again.
  *
- * Not covered: members with several states (a second state left detached passes), and a refresh
- * issued while a failing attachment is in flight (a separate, known issue).
+ * Not covered: members with several states (a second state left detached passes).
  *
  * Guards:
  * - 1119c33254 attach remote members again after a failed attachment (a member whose first
  *   attachment failed could never recover while observed)
+ * - a refresh that joined an attachment in flight failed with it, although the upstream was
+ *   available again
  */
 const api = defineContract({
   counter: liveModel({
@@ -45,6 +47,7 @@ type Step =
   | { kind: 'write' }
   | { kind: 'refresh' }
   | { kind: 'mutate' }
+  | { kind: 'turns'; count: number }
   | { kind: 'settle' };
 
 const step: fc.Arbitrary<Step> = fc.oneof(
@@ -52,6 +55,8 @@ const step: fc.Arbitrary<Step> = fc.oneof(
   fc.record({ kind: fc.constant('write' as const) }),
   fc.record({ kind: fc.constant('refresh' as const) }),
   fc.record({ kind: fc.constant('mutate' as const) }),
+  // Lands the next step part-way through whatever is in flight.
+  fc.record({ kind: fc.constant('turns' as const), count: fc.integer({ min: 1, max: 40 }) }),
   fc.record({ kind: fc.constant('settle' as const) })
 );
 
@@ -115,15 +120,12 @@ describe('remote member re-attachment', () => {
                 pending.push(member.states.value.refresh().catch(() => {}));
               else if (current.kind === 'mutate') {
                 pending.push(member.mutations.increment({ by: 10 }).catch(() => {}));
-              }
-              await settle();
+              } else if (current.kind === 'turns') await settleAsync(current.count);
+              else await settle();
             }
-            // Let the attachment in flight (if any) finish first: a refresh issued while an
-            // attachment that started before the upstream came back is still in flight joins it,
-            // and fails with it (a separate counterexample, not this law).
-            await settle();
+            // An attachment that started before the upstream came back may still be in flight.
             available = true;
-            await member.states.value.refresh().catch(() => {});
+            await member.states.value.refresh();
             for (let turn = 0; turn < 40; turn += 1) {
               await settleAsync(4);
               await new Promise<void>((resolve) => setImmediate(resolve));
