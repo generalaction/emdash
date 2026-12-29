@@ -9,27 +9,51 @@ export interface SwitchProps extends Omit<SwitchPrimitive.Root.Props, 'className
   size?: SwitchVariants['size'];
 }
 
+function hasShortcutModifier(event: React.KeyboardEvent): boolean {
+  return event.metaKey || event.ctrlKey || event.altKey;
+}
+
+function isActivationKey(key: string): key is 'Enter' | ' ' {
+  return key === 'Enter' || key === ' ';
+}
+
 const Switch = React.forwardRef<HTMLSpanElement, SwitchProps>(function Switch(
-  { className, size = 'base', onKeyDown, ...props },
+  { className, size = 'base', onKeyDown, onKeyUp, ...props },
   ref
 ) {
+  // Whether each key's current press began on this switch and has stayed free of modifiers.
+  const plainPress = React.useRef({ Enter: false, ' ': false });
+
   return (
     <SwitchPrimitive.Root
       ref={ref}
       data-slot="switch"
       data-size={size}
       className={cx(styles.switchRoot({ size }), className)}
+      // Modifier+Enter/Space belongs to shortcuts such as `app.confirm`. base-ui toggles Enter on
+      // keydown (repeats included) and Space on keyup without checking modifiers, and the modifier
+      // may be released first, so only presses that began unmodified may reach its handlers.
       onKeyDown={(event) => {
-        // The global `app.confirm` keybinding uses modifier+Enter; keep a focused
-        // switch from also toggling on the same press (base-ui ignores
-        // defaultPrevented, so its handler must be suppressed explicitly).
-        if (
-          (event.metaKey || event.ctrlKey || event.altKey) &&
-          (event.key === 'Enter' || event.key === ' ')
-        ) {
-          event.preventBaseUIHandler?.();
+        if (isActivationKey(event.key)) {
+          const modified = hasShortcutModifier(event);
+          const plain = !modified && (!event.repeat || plainPress.current[event.key]);
+          plainPress.current[event.key] = plain;
+          if (!plain) {
+            event.preventBaseUIHandler?.();
+            // The skipped handler would have kept an unmodified Space repeat from scrolling.
+            if (!modified) event.preventDefault();
+          }
         }
         onKeyDown?.(event);
+      }}
+      onKeyUp={(event) => {
+        if (isActivationKey(event.key)) {
+          if (hasShortcutModifier(event) || !plainPress.current[event.key]) {
+            event.preventBaseUIHandler?.();
+          }
+          plainPress.current[event.key] = false;
+        }
+        onKeyUp?.(event);
       }}
       {...props}
     >
