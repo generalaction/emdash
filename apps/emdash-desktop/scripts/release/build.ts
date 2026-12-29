@@ -19,6 +19,11 @@ import { exec } from './lib/exec.ts';
 import { verifyLanguageServerAssets } from './lib/language-servers.ts';
 import { fail, info, step, warn } from './lib/log.ts';
 import {
+  notarizeAndStapleApp,
+  resolveAppleApiCredentials,
+  signedAppPath,
+} from './lib/mac-notarize.ts';
+import {
   packagedLanguageServerApp,
   verifyPackagedLanguageServers,
   type PackagedLanguageServerApp,
@@ -36,6 +41,7 @@ const { values } = parseArgs({
     config: { type: 'string', default: 'electron-builder.config.ts' },
     channel: { type: 'string', default: 'stable' },
     'release-id': { type: 'string' },
+    'notarize-app': { type: 'boolean', default: false },
   },
   strict: true,
 });
@@ -43,8 +49,16 @@ const { values } = parseArgs({
 const platform = values.platform;
 if (!platform || !['mac', 'linux', 'win'].includes(platform)) {
   fail(
-    'Usage: build.ts --platform mac|linux|win [--arch arm64|x64|both] [--targets dmg,zip] [--config electron-builder.config.ts] [--channel stable|canary] [--release-id id]'
+    'Usage: build.ts --platform mac|linux|win [--arch arm64|x64|both] [--targets dmg,zip] [--config electron-builder.config.ts] [--channel stable|canary] [--release-id id] [--notarize-app]'
   );
+}
+
+const notarizeApp = values['notarize-app'];
+if (notarizeApp && platform !== 'mac') {
+  fail('--notarize-app is only valid with --platform mac');
+}
+if (notarizeApp && process.platform !== 'darwin') {
+  fail('--notarize-app requires a macOS host');
 }
 
 const channel = values.channel as ReleaseChannel;
@@ -106,6 +120,9 @@ if (draft.target_commitish !== ownership.sha) {
   fail(`Release ${releaseId} targets ${draft.target_commitish}, expected ${ownership.sha}`);
 }
 
+// Resolve credentials before the slow build so that a missing secret fails early.
+const notary = notarizeApp ? resolveAppleApiCredentials() : undefined;
+
 step('Creating deployment directory with production dependencies');
 const workspaceRoot = resolve(process.cwd(), '../..');
 const deployDir = mkdtempSync(join(workspaceRoot, '.emdash-deploy-'));
@@ -166,6 +183,7 @@ try {
       arch
     );
     const packagedApps: PackagedLanguageServerApp[] = [];
+    const stapledApps: string[] = [];
 
     await electronBuild({
       targets: buildTargets,
@@ -174,12 +192,25 @@ try {
         afterPack: async (context) => {
           packagedApps.push(packagedLanguageServerApp(context));
         },
+        // Runs after signing and before the DMG and ZIP are built, so both contain the ticket.
+        ...(notary && {
+          afterSign: async (context) => {
+            const appPath = signedAppPath(context);
+            await notarizeAndStapleApp(appPath, notary.credentials);
+            stapledApps.push(appPath);
+          },
+        }),
       },
       projectDir: deployDir,
       // Platform verification and notarization must run against the exact bytes that ship.
       // A later explicit step uploads those final files to the owned GitHub draft.
       publish: 'never',
     });
+
+    // electron-builder only warns when it skips afterSign.
+    if (notary && stapledApps.length !== 1) {
+      fail(`Expected one notarized ${arch} app before packaging, got ${stapledApps.length}`);
+    }
 
     if (arch === process.arch && ebPlatform.nodeName === process.platform) {
       if (packagedApps.length !== 1)
@@ -229,5 +260,6 @@ try {
     `Prepared ${generatedManifests.length} local update manifest(s) for post-verification upload`
   );
 } finally {
+  notary?.cleanup();
   rmSync(deployDir, { recursive: true, force: true });
 }
