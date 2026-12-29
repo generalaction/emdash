@@ -212,6 +212,12 @@ export class ProjectAttachmentManagerService implements ProjectAttachmentManager
     }
   }
 
+  async invalidateAll(cause: AttachmentInvalidationCause): Promise<void> {
+    await Promise.allSettled(
+      [...this.entries.keys()].map((projectId) => this.invalidate(projectId, cause))
+    );
+  }
+
   on<K extends keyof ProjectAttachmentManagerHooks>(
     name: K,
     handler: ProjectAttachmentManagerHooks[K]

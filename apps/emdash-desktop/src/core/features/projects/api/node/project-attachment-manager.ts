@@ -19,6 +19,8 @@ export interface ProjectAttachmentManager extends Disposable {
   recover(projectId: string): Promise<Result<void, ProjectRecoveryRequestError>>;
   requireAttached(projectId: string): Result<ProjectProvider, ProjectAttachmentError>;
   invalidate(projectId: string, cause: AttachmentInvalidationCause): Promise<void>;
+  /** Invalidates every tracked Project. Never rejects; cleanup failures are logged. */
+  invalidateAll(cause: AttachmentInvalidationCause): Promise<void>;
   release(): Promise<void>;
   on<K extends keyof ProjectAttachmentManagerHooks>(
     name: K,

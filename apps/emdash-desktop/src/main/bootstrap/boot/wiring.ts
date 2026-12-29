@@ -31,7 +31,7 @@ import type { DatabaseBundle } from './phases/database';
 import type { ServicesBundle } from './phases/services';
 
 // Well within the 30 s deadline of the import call, which has already committed by then.
-const IMPORT_REGISTRATION_TIMEOUT_MS = 10_000;
+const IMPORT_REFRESH_TIMEOUT_MS = 10_000;
 
 export function wireAccountTelemetry(accountService: EmdashAccountService): void {
   accountService.on('accountChanged', (username, userId, email) => {
@@ -114,21 +114,28 @@ export function createDesktopWireOptions(
     legacyPortOperations: {
       ...legacyPortOperations,
       runImport: async (input) => {
-        let registered = Promise.resolve();
+        let refreshed: Promise<unknown> = Promise.resolve();
         const result = await legacyPortOperations.runImport(input, {
           onDataReplaced: () => {
             database.appSettings.reload();
             services.providerSettings.clearCache();
-            // Registers the imported workspaces and conversations with their hosts. Until then
-            // imported tasks cannot be opened.
-            registered = services.hostAttachments.reattachHosts();
+            refreshed = Promise.all([
+              // Detaches the replaced projects, which would otherwise keep fetching and writing
+              // for rows that are gone. Projects that still exist attach again from their new row.
+              services.projects.invalidateAll('relink'),
+              // Registers the imported workspaces and conversations with their hosts. Until then
+              // imported tasks cannot be opened.
+              services.hostAttachments.reattachHosts(),
+            ]);
           },
         });
         if (!result.success) return result;
-        // On timeout the registration finishes in the background, as it does after a launch.
-        await runWithTimeout(() => registered, {
-          timeoutMs: IMPORT_REGISTRATION_TIMEOUT_MS,
-        }).catch((error) => log.warn('Imported workspaces are still being registered', { error }));
+        // On timeout this finishes in the background, as the registration does after a launch.
+        await runWithTimeout(() => refreshed, {
+          timeoutMs: IMPORT_REFRESH_TIMEOUT_MS,
+        }).catch((error) =>
+          log.warn('Replaced projects or imported workspaces are still being refreshed', { error })
+        );
         // The import clears and refills the live database without entity events, so nothing
         // else indexes the rows it brings in, re-queries the live lists or applies the settings.
         services.search.rebuildIndex();

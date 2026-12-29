@@ -4,10 +4,12 @@
 // rows. It did not: until the next launch, typed search missed imported projects, tasks and
 // conversations, the sidebar kept the replaced projects and tasks, and the replaced settings
 // stayed in force. Reloading the renderer did not help, as the stale state is in the main process.
+// Replaced projects also stayed attached, fetching in the background and writing for deleted rows.
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createScope } from '@emdash/shared/concurrency';
+import { ok } from '@emdash/shared';
+import { createScope, type Scope } from '@emdash/shared/concurrency';
 import { flushStateTurn, observe, peek, remote, whenReady } from '@emdash/wire/state';
 import { createTestWire } from '@emdash/wire/testing';
 import { openFixture } from '@tooling/utils/db';
@@ -16,6 +18,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { conversationEvents } from '@core/features/conversations/api/node/conversation-events';
 import { projectsWireContract } from '@core/features/projects/api';
 import { projectEvents } from '@core/features/projects/api/node/project-events';
+import type { ProjectProvider } from '@core/features/projects/api/node/project-provider';
+import { getProjectById } from '@core/features/projects/node/operations/getProjects';
+import { createProjectAttachmentManager } from '@core/features/projects/node/project-attachment-manager';
 import { createProjectsWireController } from '@core/features/projects/node/wire-controller';
 import { createSearchService } from '@core/features/search/node/search-service';
 import { tasksWireContract } from '@core/features/tasks/api';
@@ -30,6 +35,7 @@ import {
   getDefaultForKey,
 } from '@core/manifests/node/settings-contributions';
 import { appDbPokes } from '@core/services/app-db/node/pokes';
+import { createWorkerHostAvailability } from '@core/services/hosts/node/worker-host-availability';
 import { createAppSettingsService } from '@core/services/settings/node';
 import { createProviderOverrideSettings } from '@core/services/settings/node/provider-settings-service';
 import {
@@ -131,6 +137,7 @@ async function seedBeta(directory: string): Promise<void> {
 describe('legacy import wiring over a real database', () => {
   let fixture: Awaited<ReturnType<typeof openFixture>>;
   let directory: string;
+  let scope: Scope;
 
   beforeEach(async () => {
     // The import emits no entity events: keep the search service off the global event buses.
@@ -143,9 +150,11 @@ describe('legacy import wiring over a real database', () => {
     setAppDb(fixture);
     directory = mkdtempSync(join(tmpdir(), 'emdash-import-wiring-'));
     host.userData = directory;
+    scope = createScope({ label: 'legacy-import-wiring' });
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await scope.dispose();
     vi.restoreAllMocks();
     resetCoreServiceInstancesForTests();
     resetAppDbForTests();
@@ -167,6 +176,23 @@ describe('legacy import wiring over a real database', () => {
     return search;
   }
 
+  /** The real attachment manager over the live rows, on a local host that is always ready. */
+  function createProjects() {
+    return createProjectAttachmentManager({
+      scope,
+      availability: createWorkerHostAvailability({
+        scope,
+        readiness: { prepare: async () => ok() },
+      }),
+      adapter: {
+        loadProject: (projectId) => getProjectById(fixture.db, projectId),
+        statRepository: async () => ok({ type: 'directory' }),
+        open: async (project) =>
+          ok({ project, dispose: vi.fn(), release: vi.fn() } as unknown as ProjectProvider),
+      },
+    });
+  }
+
   /** The services as boot leaves them: settings cached, and the real import wired to them. */
   async function boot() {
     const search = createSearch();
@@ -175,15 +201,22 @@ describe('legacy import wiring over a real database', () => {
       contributions: appSettingsContributions,
     });
     const providerSettings = createProviderOverrideSettings(fixture.db);
+    const projects = createProjects();
     setCoreServiceInstances({ appSettings, providerSettings, promptLibrary: {} } as never);
     await appSettings.initialize();
     await providerSettings.getAll();
     const { legacyPortOperations } = createDesktopWireOptions(
       { appSettings } as never,
-      { github: {}, hostAttachments: { reattachHosts }, search, providerSettings } as never,
+      {
+        github: {},
+        hostAttachments: { reattachHosts },
+        projects,
+        search,
+        providerSettings,
+      } as never,
       { clients: { hostDependencies: {} } } as never
     );
-    return { appSettings, legacyPortOperations, providerSettings, search };
+    return { appSettings, legacyPortOperations, projects, providerSettings, search };
   }
 
   /** The real live queries, held warm by a subscriber as the onboarding window holds them. */
@@ -372,6 +405,59 @@ describe('legacy import wiring over a real database', () => {
     }
   });
 
+  it.each([
+    { sources: ['v0'] as const, survivingPath: undefined },
+    { sources: ['v1-beta'] as const, survivingPath: '/home/robin/beta-project' },
+    { sources: ['v0', 'v1-beta'] as const, survivingPath: '/home/robin/beta-project' },
+    { sources: [] as const, survivingPath: undefined },
+  ])(
+    'detaches the replaced projects when importing $sources',
+    async ({ sources, survivingPath }) => {
+      seedStaleDestination();
+      // The beta has this project too, at another path.
+      insertProject(fixture.sqlite, 'beta-project', 'Beta repo', 'Beta task');
+      fixture.sqlite
+        .prepare("UPDATE workspaces SET path = '/old/beta' WHERE id = 'beta-project-workspace'")
+        .run();
+      seedV0(directory);
+      await seedBeta(directory);
+      const { legacyPortOperations, projects } = await boot();
+      const closed: string[] = [];
+      projects.on('projectClosed', (projectId) => void closed.push(projectId));
+      const attached = async (projectId: string) => {
+        await vi.waitFor(() => expect(projects.requireAttached(projectId).success).toBe(true));
+        const result = projects.requireAttached(projectId);
+        if (!result.success) throw new Error('unreachable');
+        return result.data;
+      };
+      for (const id of ['stale', 'beta-project']) projects.track(id, scope);
+      const replaced = [await attached('stale'), await attached('beta-project')];
+      expect(replaced[1]!.project.path).toBe('/old/beta');
+
+      await expect(legacyPortOperations.runImport({ sources: [...sources] })).resolves.toEqual({
+        success: true,
+      });
+
+      for (const provider of replaced) expect(provider.dispose).toHaveBeenCalledOnce();
+      expect(closed.sort()).toEqual(['beta-project', 'stale']);
+      const missing = (projectId: string) => ({
+        success: false,
+        error: { type: 'project-missing', projectId },
+      });
+      expect(projects.requireAttached('stale')).toEqual(missing('stale'));
+      if (survivingPath) {
+        expect((await attached('beta-project')).project.path).toBe(survivingPath);
+      } else {
+        expect(projects.requireAttached('beta-project')).toEqual(missing('beta-project'));
+      }
+      // Imported projects attach without a relaunch.
+      if ((sources as readonly string[]).includes('v0')) {
+        projects.track('old-project', scope);
+        expect((await attached('old-project')).project.name).toBe('Zephyr repo');
+      }
+    }
+  );
+
   describe('settings', () => {
     beforeEach(async () => {
       seedStaleDestination();
@@ -463,7 +549,10 @@ describe('legacy import wiring over a real database', () => {
         CREATE TRIGGER refuse_import BEFORE DELETE ON projects
         BEGIN SELECT RAISE(ABORT, 'simulated import failure'); END
       `);
-      const { appSettings, legacyPortOperations, search } = await boot();
+      const { appSettings, legacyPortOperations, projects, search } = await boot();
+      projects.track('stale', scope);
+      await vi.waitFor(() => expect(projects.requireAttached('stale').success).toBe(true));
+      const attached = projects.requireAttached('stale');
       const rebuildIndex = vi.spyOn(search, 'rebuildIndex');
       const live = await openLiveQueries();
       const poked = vi.fn();
@@ -480,6 +569,8 @@ describe('legacy import wiring over a real database', () => {
         expect(poked).not.toHaveBeenCalled();
         expect(rebuildIndex).not.toHaveBeenCalled();
         expect(reattachHosts).not.toHaveBeenCalled();
+        expect(projects.requireAttached('stale')).toEqual(attached);
+        expect(attached.success && attached.data.dispose).not.toHaveBeenCalled();
         expect(live.read()).toEqual(staleState);
         expect(await appSettings.get('theme')).toBe('emlight');
         expect((await appSettings.get('files')).searchExclude).toEqual(['stale-only']);
