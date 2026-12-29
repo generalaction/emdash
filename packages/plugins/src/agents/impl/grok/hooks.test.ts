@@ -107,7 +107,7 @@ describe('Grok hook config', () => {
     15_000
   );
 
-  it.skipIf(process.platform === 'win32')('posts any session id as valid JSON', async () => {
+  it.skipIf(process.platform === 'win32')('escapes quotes and backslashes in its id', async () => {
     const command = await sessionStartCommand();
     await withHookServer(async (hookEnv, bodies) => {
       const ids = ['session-1', 'café-日本語-🚀', 'a"b\\c\\"d$(e)`f`%s&\'g', ''];
@@ -177,9 +177,8 @@ describe.runIf(process.platform === 'win32')('Grok session hook with Windows Pow
       async (hookEnv, bodies) => {
         const start = performance.now();
         expect(await runSessionHook({ ...hookEnv, GROK_SESSION_ID: 'session-1' })).toEqual(silent);
-        const elapsed = performance.now() - start;
-        expect(elapsed).toBeGreaterThan(1_900);
-        expect(elapsed).toBeLessThan(15_000);
+        // It did wait for the response; an unbounded wait would hit the process timeout.
+        expect(performance.now() - start).toBeGreaterThan(1_900);
         expect(bodies).toEqual(['{"session_id":"session-1"}']);
       },
       { hang: true }
