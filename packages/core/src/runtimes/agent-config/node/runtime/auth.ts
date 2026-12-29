@@ -9,6 +9,7 @@ import {
 } from '@emdash/shared/concurrency';
 import { isOneOf, trimEndWhile } from '@emdash/shared/util';
 import type { LiveLogSource } from '@emdash/wire/live';
+import { currentAgentEnvPlatform, mergeAgentEnvLayers } from '#primitives/agent-env/api';
 import type { AgentConfigAuthError, AuthStatusModelState } from '#runtimes/agent-config/api';
 import {
   agentEnvFingerprint,
@@ -19,6 +20,7 @@ import {
 import {
   PtyRegistry,
   resolveLocalPtySpawn,
+  withUtf8Locale,
   type PtyExitInfo,
   type PtySession,
 } from '#services/pty/api';
@@ -252,14 +254,20 @@ export class AgentAuthManager {
       },
     }));
 
+    const platform = this.deps.platform ?? process.platform;
     const spawn = resolveLocalPtySpawn({
       intent: {
         kind: 'run-command',
         cwd: this.deps.agentHost.homeDir,
         command: { kind: 'argv', command, args },
       },
-      platform: this.deps.platform ?? process.platform,
-      env,
+      platform,
+      // `env` includes `key.env`, but the locale fallback may replace an explicit locale in it.
+      env: mergeAgentEnvLayers(
+        currentAgentEnvPlatform(platform),
+        withUtf8Locale(env, platform),
+        key.env ?? {}
+      ),
     });
 
     const pty = await this.ptys.create(
