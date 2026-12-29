@@ -3,6 +3,10 @@ import type { UserConfig } from 'tsdown';
 import { adapterAssets } from './src/agents/adapter-manifest.ts';
 import { resolveAdapterSource } from './src/agents/helpers/adapter-assets.ts';
 
+// rolldown 1.1.0 (locked via tsdown 0.22.2) defaults lazyBarrel to on, which can drop entry
+// barrel re-exports depending on load order. Fixed in rolldown 1.1.1; default off in 1.1.4.
+const inputOptions = { experimental: { lazyBarrel: false } } satisfies UserConfig['inputOptions'];
+
 const mainConfig = {
   entry: {
     agents: 'src/agents/registry.ts',
@@ -19,6 +23,7 @@ const mainConfig = {
     'pull-requests/types': 'src/pull-requests/types.ts',
     repository: 'src/repository/index.ts',
   },
+  inputOptions,
   format: ['esm'],
   dts: true,
   deps: {
@@ -33,6 +38,7 @@ const adapterConfigs: UserConfig[] = adapterAssets.map((asset) => ({
   entry: {
     [`adapters/${asset.name}`]: resolveAdapterSource(asset, import.meta.url),
   },
+  inputOptions,
   format: [asset.format],
   dts: false,
   sourcemap: true,
