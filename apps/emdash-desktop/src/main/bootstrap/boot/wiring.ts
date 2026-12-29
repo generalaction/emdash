@@ -1,3 +1,4 @@
+import { runWithTimeout } from '@emdash/shared/scheduling';
 import type { EmdashAccountService } from '@core/features/account/node/services/emdash-account-service';
 import { submitFeedback } from '@core/features/account/node/submit-feedback';
 import { provisionWorkspaceErrorToWorkspaceError } from '@core/features/workspaces/node/wire-controller';
@@ -28,6 +29,9 @@ import { log } from '@main/lib/logger';
 import { telemetryService } from '@main/lib/telemetry';
 import type { DatabaseBundle } from './phases/database';
 import type { ServicesBundle } from './phases/services';
+
+// Well within the 30 s deadline of the import call, which has already committed by then.
+const IMPORT_REGISTRATION_TIMEOUT_MS = 10_000;
 
 export function wireAccountTelemetry(accountService: EmdashAccountService): void {
   accountService.on('accountChanged', (username, userId, email) => {
@@ -110,16 +114,21 @@ export function createDesktopWireOptions(
     legacyPortOperations: {
       ...legacyPortOperations,
       runImport: async (input) => {
+        let registered = Promise.resolve();
         const result = await legacyPortOperations.runImport(input, {
           onDataReplaced: () => {
             database.appSettings.reload();
             services.providerSettings.clearCache();
-            // Registers the imported workspaces and conversations with their hosts. Without it
-            // imported tasks cannot be opened until the next launch.
-            services.hostAttachments.reattachHosts();
+            // Registers the imported workspaces and conversations with their hosts. Until then
+            // imported tasks cannot be opened.
+            registered = services.hostAttachments.reattachHosts();
           },
         });
         if (!result.success) return result;
+        // On timeout the registration finishes in the background, as it does after a launch.
+        await runWithTimeout(() => registered, {
+          timeoutMs: IMPORT_REGISTRATION_TIMEOUT_MS,
+        }).catch((error) => log.warn('Imported workspaces are still being registered', { error }));
         // The import clears and refills the live database without entity events, so nothing
         // else indexes the rows it brings in, re-queries the live lists or applies the settings.
         services.search.rebuildIndex();

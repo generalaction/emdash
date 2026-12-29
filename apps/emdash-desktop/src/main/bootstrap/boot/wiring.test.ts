@@ -10,6 +10,7 @@
 // `showWorkspaceItemInFolder` was missing from the desktop host contract and from the host
 // operations wired into it. Its Result-to-ActionResult mapping in the app operations is not
 // tested (this test mocks the app operations).
+import { deferred } from '@emdash/shared/testing';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { desktopHostContract } from '@core/primitives/desktop-host/api/host-contract';
 import { appDbPokes } from '@core/services/app-db/node/pokes';
@@ -55,7 +56,7 @@ vi.mock('@main/host/tray', () => ({ setTrayVisible }));
 vi.mock('@main/host/updates/controller-operations', () => ({ updateOperations: {} }));
 vi.mock('@main/host/waitlist/controller-operations', () => ({ waitlistOperations: {} }));
 vi.mock('@main/host/window', () => ({ applyNativeTheme }));
-vi.mock('@main/lib/logger', () => ({ log: {} }));
+vi.mock('@main/lib/logger', () => ({ log: { warn: vi.fn() } }));
 vi.mock('@main/lib/telemetry', () => ({ telemetryService: {} }));
 
 const { createDesktopWireOptions } = await import('./wiring');
@@ -69,7 +70,7 @@ describe('legacy import wiring', () => {
     setTrayVisible.mockClear();
   });
 
-  function wireImport() {
+  function wireImport(registered = Promise.resolve()) {
     const calls: string[] = [];
     const appSettings = {
       reload: () => calls.push('reload-settings'),
@@ -77,7 +78,7 @@ describe('legacy import wiring', () => {
     };
     const services = {
       github: {},
-      hostAttachments: { reattachHosts: () => calls.push('reattach-hosts') },
+      hostAttachments: { reattachHosts: () => (calls.push('reattach-hosts'), registered) },
       providerSettings: { clearCache: () => calls.push('clear-provider-settings') },
       search: { rebuildIndex: () => calls.push('rebuild-index') },
     };
@@ -116,6 +117,41 @@ describe('legacy import wiring', () => {
     ]);
     expect(applyNativeTheme).toHaveBeenCalledExactlyOnceWith('theme-value');
     expect(setTrayVisible).toHaveBeenCalledExactlyOnceWith(false);
+  });
+
+  it('reports success only once the imported workspaces are registered', async () => {
+    const registered = deferred<void>();
+    const { calls, runImport } = wireImport(registered.promise);
+    legacyImport.mockImplementationOnce(async (_input, { onDataReplaced }) => {
+      onDataReplaced();
+      return { success: true };
+    });
+    let settled = false;
+
+    const importing = runImport({ sources: ['v0'] }).finally(() => (settled = true));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(settled).toBe(false);
+    expect(calls).not.toContain('poke-projects');
+
+    registered.resolve();
+    await expect(importing).resolves.toEqual({ success: true });
+    expect(calls).toContain('poke-projects');
+  });
+
+  it('does not hold a committed import back for a registration that stalls', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const { calls, runImport } = wireImport(new Promise(() => {}));
+    legacyImport.mockImplementationOnce(async (_input, { onDataReplaced }) => {
+      onDataReplaced();
+      return { success: true };
+    });
+
+    const importing = runImport({ sources: ['v0'] });
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    await expect(importing).resolves.toEqual({ success: true });
+    expect(calls).toContain('poke-projects');
   });
 
   it('leaves derived state alone when the import fails', async () => {

@@ -40,7 +40,7 @@ import { initializeDatabase } from '@main/db/initialize';
 import { resetAppDbForTests, setAppDb } from '@main/db/instance';
 import { createDesktopWireOptions } from './wiring';
 
-const reattachHosts = vi.fn();
+const reattachHosts = vi.fn(async () => {});
 const host = vi.hoisted(() => ({
   userData: '',
   setTheme: vi.fn(),
@@ -317,7 +317,7 @@ describe('legacy import wiring over a real database', () => {
     seedV0(directory);
     const { legacyPortOperations } = await boot();
     const rows = () => fixture.sqlite.prepare('SELECT id FROM projects').pluck().all();
-    reattachHosts.mockImplementation(() => {
+    reattachHosts.mockImplementation(async () => {
       expect(fixture.sqlite.inTransaction).toBe(false);
       expect(rows()).toEqual(['old-project']);
       // The backfill that registers the rows with their host only runs without this marker.
