@@ -1,4 +1,4 @@
-import { systemClock } from '@emdash/shared/scheduling';
+import { monotonicClock } from '@emdash/shared/scheduling';
 import type { ContractClient } from '../api/client';
 import type { ContractDefinitions } from '../api/define';
 import { setupComponentWorkerGeneration } from './component-bridge';
@@ -35,7 +35,7 @@ class WireWorkerHostImpl implements WireWorkerHost {
       definition,
       scope,
       processSpawner: this.options.processSpawner,
-      clock: this.options.clock ?? systemClock,
+      clock: this.options.clock ?? monotonicClock,
       logger,
       defaultReadyTimeoutMs: this.options.defaults?.readyTimeoutMs,
     });

@@ -1,7 +1,12 @@
 import { createEmitter, type Unsubscribe } from '@emdash/shared';
 import { type Run, type Scope } from '@emdash/shared/concurrency';
 import type { Logger } from '@emdash/shared/logger';
-import { retrySchedule, runWithTimeout, systemClock, type Clock } from '@emdash/shared/scheduling';
+import {
+  monotonicClock,
+  retrySchedule,
+  runWithTimeout,
+  type Clock,
+} from '@emdash/shared/scheduling';
 import type { ContractClient } from '../api/client';
 import { connect } from '../api/connect';
 import type { ContractDefinitions } from '../api/define';
@@ -86,7 +91,7 @@ export class WorkerSlot<Defs extends ContractDefinitions> implements WireWorker<
   private disposed = false;
 
   constructor(private readonly options: WorkerSlotOptions<Defs>) {
-    this.clock = options.clock ?? systemClock;
+    this.clock = options.clock ?? monotonicClock;
     this.supervision = options.definition.supervision ?? DEFAULT_WORKER_SUPERVISION;
     this.stableClient = this.connectClient();
     options.scope.add(() => this.dispose());

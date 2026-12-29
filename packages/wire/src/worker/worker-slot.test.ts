@@ -1,7 +1,7 @@
 import { createScope, type Run, type RunExit, type Scope } from '@emdash/shared/concurrency';
 import { retrySchedules, TimeoutError } from '@emdash/shared/scheduling';
 import { createManualClock, createStubLogger, deferred } from '@emdash/shared/testing';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { z } from 'zod';
 import { defineContract, procedure } from '../api/define';
 import { createController } from '../rpc/controller';
@@ -638,6 +638,37 @@ describe('WireWorkerHost and WorkerSlot', () => {
 
       expect(worker.state).toMatchObject({ kind: 'failed', attempts: 2 });
       expect(spawner.processes).toHaveLength(2);
+      await host.dispose();
+    });
+
+    it('does not count a wall clock correction as uptime', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      onTestFinished(() => void vi.useRealTimers());
+      const spawner = new FakeWorkerProcessSpawner();
+      const host = createWireWorkerHost({
+        scope: createScope({ label: 'root' }),
+        processSpawner: spawner,
+      });
+      const worker = host.create(apiComponent, {
+        name: 'demo',
+        executable: 'worker',
+        dependencies: {},
+        config: {},
+        shutdownGraceMs: 0,
+        supervision: { restart: 'on-failure', schedule: retrySchedules.fixed(0, 1) },
+      });
+      void worker.ready();
+
+      for (let crash = 1; crash <= 2; crash += 1) {
+        await vi.waitFor(() => expect(spawner.processes).toHaveLength(crash));
+        void startChild(spawner.latest());
+        await waitFor(() => worker.state.kind === 'ready');
+        vi.setSystemTime(Date.now() + 3_600_000);
+        spawner.latest().emitExit({ code: 1 });
+        await waitFor(() => worker.state.kind !== 'ready');
+      }
+
+      expect(worker.state).toMatchObject({ kind: 'failed', attempts: 2 });
       await host.dispose();
     });
   });
