@@ -66,32 +66,54 @@ export function makePosixHookCurl(eventType: string, payloadArgs: string): strin
   );
 }
 
+/**
+ * Windows PowerShell's `[Console]::In` and `[Console]::Out` use the console's OEM code page, but
+ * agents write and read UTF-8. So stdin is forwarded as raw bytes, and stdout gets a UTF-8 writer
+ * (a `StreamWriter` emits no BOM by default). Neither uses a cmdlet such as `New-Object`: loading its
+ * module writes progress records to stderr.
+ */
 function makeWindowsHookPostCommand(
   eventType: string,
   payload: HookPostPayload,
   stdoutJson?: Record<string, unknown>
 ): string {
-  const script = makeWindowsHookPostScript(
-    eventType,
+  const script =
     payload === 'stdin'
-      ? '[Console]::In.ReadToEnd()'
-      : quotePowerShellString(JSON.stringify(payload.json))
-  );
+      ? makeWindowsHookBodyPostScript(
+          eventType,
+          '$payload = [IO.MemoryStream]::new(); ' +
+            '[Console]::OpenStandardInput().CopyTo($payload); ' +
+            '$body = $payload.ToArray()'
+        )
+      : makeWindowsHookPostScript(eventType, quotePowerShellString(JSON.stringify(payload.json)));
   return makeWindowsPowerShellHookCommand(
     stdoutJson === undefined
       ? script
-      : `try { ${script} } finally { [Console]::Out.WriteLine(${quotePowerShellString(JSON.stringify(stdoutJson))}) }`
+      : '$stdout = [IO.StreamWriter]::new([Console]::OpenStandardOutput()); ' +
+          '$stdout.AutoFlush = $true; [Console]::SetOut($stdout); ' +
+          `try { ${script} } finally { [Console]::Out.WriteLine(${quotePowerShellString(JSON.stringify(stdoutJson))}) }`
   );
 }
 
 /**
- * The PowerShell script that posts a hook event, for a payload given as a PowerShell expression.
+ * The PowerShell script that posts a hook event, for a payload given as a PowerShell expression
+ * whose string value is sent as UTF-8.
+ */
+export function makeWindowsHookPostScript(eventType: string, payloadExpression: string): string {
+  return makeWindowsHookBodyPostScript(
+    eventType,
+    `$payload = ${payloadExpression}; $body = [Text.Encoding]::UTF8.GetBytes($payload)`
+  );
+}
+
+/**
+ * Posts the bytes that the `setBody` statements leave in `$body`.
  *
  * Not `Invoke-WebRequest`: it always downloads the response body, which its `-TimeoutSec` does not
  * bound in Windows PowerShell 5.1. This request's timeout covers everything up to the response
  * headers, and the body is never read.
  */
-export function makeWindowsHookPostScript(eventType: string, payloadExpression: string): string {
+function makeWindowsHookBodyPostScript(eventType: string, setBody: string): string {
   const post = [
     "$request = [Net.WebRequest]::Create('http://127.0.0.1:' + $env:EMDASH_HOOK_PORT + '/hook')",
     "$request.Method = 'POST'",
@@ -100,7 +122,6 @@ export function makeWindowsHookPostScript(eventType: string, payloadExpression: 
     "$request.Headers.Add('X-Emdash-Token', $env:EMDASH_HOOK_NONCE)",
     "$request.Headers.Add('X-Emdash-Pty-Id', $env:EMDASH_PTY_ID)",
     `$request.Headers.Add('X-Emdash-Event-Type', ${quotePowerShellString(eventType)})`,
-    '$body = [Text.Encoding]::UTF8.GetBytes($payload)',
     '$stream = $request.GetRequestStream()',
     '$stream.Write($body, 0, $body.Length)',
     '$stream.Close()',
@@ -109,7 +130,7 @@ export function makeWindowsHookPostScript(eventType: string, payloadExpression: 
   return [
     "$ErrorActionPreference = 'SilentlyContinue'",
     'if (-not $env:EMDASH_HOOK_PORT -or -not $env:EMDASH_HOOK_NONCE -or -not $env:EMDASH_PTY_ID) { exit 0 }',
-    `$payload = ${payloadExpression}`,
+    setBody,
     `try { ${post} } catch { exit 0 }`,
   ].join('; ');
 }
