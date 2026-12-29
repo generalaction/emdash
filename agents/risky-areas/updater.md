@@ -14,6 +14,7 @@
 - `electron-builder.canary.config.ts`
 - `scripts/release/build.ts`
 - `scripts/release/notarize-mac.ts`
+- `scripts/release/lib/mac-notarize.ts`
 - `scripts/release/rebuild-native.ts`
 - `scripts/release/upload-github-assets.ts`
 - `scripts/release/finalize-release.ts`
@@ -140,11 +141,20 @@ R2 uploads continue until telemetry confirms all clients have migrated to the Gi
 
 ## Release Scripts Library Usage
 
-- `scripts/release/build.ts` — uses `electron-builder`'s programmatic `build()` API (no CLI spawn)
+- `scripts/release/build.ts` — uses `electron-builder`'s programmatic `build()` API (no CLI spawn).
+  Both release workflows pass `--notarize-app` for macOS. It adds an `afterSign` hook that notarizes
+  and staples each signed `.app` before the DMG and ZIP are packaged, because a ticket stapled later
+  does not reach them. The build fails unless exactly one app per architecture was stapled
 - `scripts/release/upload-github-assets.ts` — uploads only final, platform-scoped artifacts after
   verification and regenerates updater metadata from their bytes
 - `scripts/release/rebuild-native.ts` — uses `@electron/rebuild`'s `rebuild()` API (no CLI spawn)
-- `scripts/release/notarize-mac.ts` — uses `@electron/notarize`'s `notarize()` API for DMG submission + auto-staple; system spawns are kept only for `.app` bundle stapling and Gatekeeper verification
+- `scripts/release/notarize-mac.ts` — runs after `build.ts`: notarizes and staples each DMG, one at
+  a time, then checks the `.app` inside every DMG and ZIP with `xcrun stapler validate` and `spctl`
+  (Gatekeeper). macOS auto-updates install from the ZIP, so both formats are checked
+- `scripts/release/lib/mac-notarize.ts` — shared by both scripts. Calls `@electron/notarize`'s
+  `notarize()` API for apps and DMGs, runs the verification commands, and resolves the Apple API
+  credentials. Inline key content is written to a private (`0o600`) temporary file that is removed
+  after use
 
 ## Release Manifest Parser Dependency
 
