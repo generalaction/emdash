@@ -1,6 +1,6 @@
 import { parseArgs } from 'node:util';
 import { RELEASE_DIR } from './lib/config.ts';
-import { fail, step } from './lib/log.ts';
+import { fail } from './lib/log.ts';
 import {
   findDmgs,
   notarizeAndStapleDmg,
@@ -37,5 +37,4 @@ try {
 }
 
 // build.ts --notarize-app staples the app before packaging; confirm that the ticket shipped.
-step('Verifying the app inside each DMG and ZIP');
 verifyMacReleaseArtifacts(RELEASE_DIR, appBundle);
