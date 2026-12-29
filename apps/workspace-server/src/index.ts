@@ -74,6 +74,8 @@ async function serve(config: WorkspaceServerConfig, logger: Logger): Promise<Act
     });
 
     if (config.serve.kind !== 'socket') {
+      // A dropped SSH connection closes stderr too. Losing the log must not crash the shutdown.
+      process.stderr.on('error', () => {});
       const disconnected = new Promise<void>((resolve) => {
         scope.add(serveStdio(controller, { onDisconnect: resolve }));
       });

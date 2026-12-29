@@ -67,6 +67,16 @@ describe.skipIf(process.platform === 'win32')('serve --stdio process', () => {
     expect(await exitOf(child)).toEqual([0, null]);
   }, 60_000);
 
+  it('exits 0 when every pipe closes before the server is ready', async () => {
+    const child = spawnServer();
+    // As when an SSH connection drops: the startup line has no stderr to go to.
+    child.stdin.destroy();
+    child.stdout.destroy();
+    child.stderr.destroy();
+
+    expect(await exitOf(child)).toEqual([0, null]);
+  }, 60_000);
+
   it.each([
     ['SIGINT', 130],
     ['SIGTERM', 143],
