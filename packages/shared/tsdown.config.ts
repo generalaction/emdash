@@ -16,6 +16,9 @@ export default defineConfig({
     'perf-node': 'src/perf/node/index.ts',
     plugins: 'src/plugins/index.ts',
   },
+  // rolldown 1.1.0 (locked via tsdown 0.22.2) defaults lazyBarrel to on, which can drop entry
+  // barrel re-exports depending on load order. Fixed in rolldown 1.1.1; default off in 1.1.4.
+  inputOptions: { experimental: { lazyBarrel: false } },
   format: ['esm'],
   dts: true,
   deps: {
