@@ -9,6 +9,11 @@ export type HookCommandOptions = {
 export const EMDASH_MARKER = 'EMDASH_HOOK_PORT';
 export const EMDASH_HOOK_CONFIG_VERSION = 1;
 export const EMDASH_HOOK_VERSION_MARKER = `EMDASH_HOOK_CONFIG_VERSION=${EMDASH_HOOK_CONFIG_VERSION}`;
+/**
+ * How long a hook waits for the hook server. Agents block on their hooks, and the server may hang,
+ * or another process may have taken over its port and never answer.
+ */
+export const EMDASH_HOOK_TIMEOUT_SECONDS = 2;
 export const EMDASH_HOOK_POSIX_GUARD =
   'if [ -z "${EMDASH_HOOK_PORT:-}" ] || [ -z "${EMDASH_HOOK_NONCE:-}" ] || [ -z "${EMDASH_PTY_ID:-}" ]; then exit 0; fi';
 
@@ -48,7 +53,7 @@ function makePosixHookPostCommand(eventType: string, payload: HookPostPayload): 
 export function makePosixHookCurl(eventType: string, payloadArgs: string): string {
   return loopbackCurlCommand(
     'EMDASH_HOOK_NONCE',
-    '-sf -X POST ' +
+    `-sf --connect-timeout ${EMDASH_HOOK_TIMEOUT_SECONDS} --max-time ${EMDASH_HOOK_TIMEOUT_SECONDS} -X POST ` +
       '-H "Content-Type: application/json" ' +
       '-H "X-Emdash-Pty-Id: $EMDASH_PTY_ID" ' +
       `-H "X-Emdash-Event-Type: ${eventType}" ` +
@@ -63,28 +68,47 @@ function makeWindowsHookPostCommand(
   payload: HookPostPayload,
   stdoutJson?: Record<string, unknown>
 ): string {
-  const bodyLine =
+  const script = makeWindowsHookPostScript(
+    eventType,
     payload === 'stdin'
-      ? '$payload = [Console]::In.ReadToEnd()'
-      : `$payload = ${quotePowerShellString(JSON.stringify(payload.json))}`;
-  const script = [
-    "$ErrorActionPreference = 'SilentlyContinue'",
-    'if (-not $env:EMDASH_HOOK_PORT -or -not $env:EMDASH_HOOK_NONCE -or -not $env:EMDASH_PTY_ID) { exit 0 }',
-    bodyLine,
-    'try { Invoke-WebRequest -UseBasicParsing -Method POST ' +
-      "-Uri ('http://127.0.0.1:' + $env:EMDASH_HOOK_PORT + '/hook') " +
-      '-Headers @{ ' +
-      "'Content-Type' = 'application/json'; " +
-      "'X-Emdash-Token' = $env:EMDASH_HOOK_NONCE; " +
-      "'X-Emdash-Pty-Id' = $env:EMDASH_PTY_ID; " +
-      `'X-Emdash-Event-Type' = ${quotePowerShellString(eventType)} ` +
-      '} -Body $payload | Out-Null } catch { exit 0 }',
-  ].join('; ');
+      ? '[Console]::In.ReadToEnd()'
+      : quotePowerShellString(JSON.stringify(payload.json))
+  );
   return makeWindowsPowerShellHookCommand(
     stdoutJson === undefined
       ? script
       : `try { ${script} } finally { [Console]::Out.WriteLine(${quotePowerShellString(JSON.stringify(stdoutJson))}) }`
   );
+}
+
+/**
+ * The PowerShell script that posts a hook event, for a payload given as a PowerShell expression.
+ *
+ * Not `Invoke-WebRequest`: it always downloads the response body, which its `-TimeoutSec` does not
+ * bound in Windows PowerShell 5.1. This request's timeout covers everything up to the response
+ * headers, and the body is never read.
+ */
+export function makeWindowsHookPostScript(eventType: string, payloadExpression: string): string {
+  const post = [
+    "$request = [Net.WebRequest]::Create('http://127.0.0.1:' + $env:EMDASH_HOOK_PORT + '/hook')",
+    "$request.Method = 'POST'",
+    `$request.Timeout = ${EMDASH_HOOK_TIMEOUT_SECONDS * 1000}`,
+    "$request.ContentType = 'application/json'",
+    "$request.Headers.Add('X-Emdash-Token', $env:EMDASH_HOOK_NONCE)",
+    "$request.Headers.Add('X-Emdash-Pty-Id', $env:EMDASH_PTY_ID)",
+    `$request.Headers.Add('X-Emdash-Event-Type', ${quotePowerShellString(eventType)})`,
+    '$body = [Text.Encoding]::UTF8.GetBytes($payload)',
+    '$stream = $request.GetRequestStream()',
+    '$stream.Write($body, 0, $body.Length)',
+    '$stream.Close()',
+    '$null = $request.GetResponse()',
+  ].join('; ');
+  return [
+    "$ErrorActionPreference = 'SilentlyContinue'",
+    'if (-not $env:EMDASH_HOOK_PORT -or -not $env:EMDASH_HOOK_NONCE -or -not $env:EMDASH_PTY_ID) { exit 0 }',
+    `$payload = ${payloadExpression}`,
+    `try { ${post} } catch { exit 0 }`,
+  ].join('; ');
 }
 
 /**

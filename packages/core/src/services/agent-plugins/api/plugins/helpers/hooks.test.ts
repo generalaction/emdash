@@ -25,7 +25,7 @@ describe('hook command helpers', () => {
       `${EMDASH_HOOK_VERSION_MARKER}; ` +
         'if [ -z "${EMDASH_HOOK_PORT:-}" ] || [ -z "${EMDASH_HOOK_NONCE:-}" ] || [ -z "${EMDASH_PTY_ID:-}" ]; then exit 0; fi; ' +
         '{ printf "header = \\"X-Emdash-Token: %s\\"\\n" "$EMDASH_HOOK_NONCE" | ' +
-        '{ curl -q --noproxy "*" -K /dev/fd/3 -sf -X POST ' +
+        '{ curl -q --noproxy "*" -K /dev/fd/3 -sf --connect-timeout 2 --max-time 2 -X POST ' +
         '-H "Content-Type: application/json" ' +
         '-H "X-Emdash-Pty-Id: $EMDASH_PTY_ID" ' +
         '-H "X-Emdash-Event-Type: stop" ' +
@@ -77,6 +77,15 @@ describe('hook command helpers', () => {
     );
   });
 
+  it('bounds the Windows hook request and never downloads its response', () => {
+    const script = decodeWindowsHookScript(makeStdinHookCommand('stop', { platform: 'win32' }));
+
+    expect(script).toContain('$request.Timeout = 2000; ');
+    expect(script).toContain('$null = $request.GetResponse() } catch { exit 0 }');
+    // Its -TimeoutSec leaves the response body unbounded in Windows PowerShell 5.1.
+    expect(script).not.toContain('Invoke-WebRequest');
+  });
+
   it('keeps every quote PowerShell reads as a single quote inside its Windows hook strings', () => {
     const text = "a'b \u2018c\u2019 \u201ad\u201b \u201ce\u201d";
     const doubled = "a''b \u2018\u2018c\u2019\u2019 \u201a\u201ad\u201b\u201b \u201ce\u201d";
@@ -85,7 +94,7 @@ describe('hook command helpers', () => {
     );
 
     expect(script).toContain(`$payload = '{"text":"${doubled}"}'; `);
-    expect(script).toContain(`'X-Emdash-Event-Type' = '${doubled}' }`);
+    expect(script).toContain(`$request.Headers.Add('X-Emdash-Event-Type', '${doubled}')`);
     expect(script).toContain(`[Console]::Out.WriteLine('{"text":"${doubled}"}')`);
   });
 
@@ -322,6 +331,36 @@ describe.skipIf(process.platform === 'win32')('hook commands with curl', () => {
       expect(curl).toMatch(/^curl -q --noproxy \* -K \/dev\/fd\/3 /);
       expect(argvs).not.toContain(nonce);
     }
+  );
+
+  it.each(hookShells)(
+    'gives up on a hook server that never responds (%s)',
+    async (shell) => {
+      const response = { decision: 'allow' };
+      await withRecordingServer(
+        async (port, requests) => {
+          const commands = [
+            makeStdinHookCommand('stop', { platform: 'linux' }),
+            makeNotificationHookCommand('idle_prompt', { platform: 'linux' }),
+            makeStdinHookCommand('stop', { platform: 'linux', stdoutJson: response }),
+          ];
+          const startedAt = performance.now();
+          const results = await Promise.all(
+            commands.map((command) => runHookCommand(shell, command, hookEnv(port)))
+          );
+          // Below runHookCommand's own 10 s limit, which would end a hook without a timeout.
+          expect(performance.now() - startedAt).toBeLessThan(8000);
+          expect(results).toEqual([
+            { status: 0, stdout: '' },
+            { status: 0, stdout: '' },
+            { status: 0, stdout: `${JSON.stringify(response)}\n` },
+          ]);
+          expect(requests).toHaveLength(commands.length);
+        },
+        () => new Promise(() => {})
+      );
+    },
+    15_000
   );
 
   it('ignores curlrc options that would reroute the request or print to the agent', async () => {
