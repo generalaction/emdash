@@ -22,6 +22,7 @@ import { provider as freebuff } from './impl/freebuff';
 import { provider as goose } from './impl/goose';
 import { provider as grok } from './impl/grok';
 import { provider as hermes } from './impl/hermes';
+import { provider as jcode } from './impl/jcode';
 import { provider as jules } from './impl/jules';
 import { provider as junie } from './impl/junie';
 import { provider as kilocode } from './impl/kilocode';
@@ -84,6 +85,7 @@ for (const p of [
   muse,
   zero,
   bob,
+  jcode,
 ]) {
   pluginRegistry.register(p);
 }
