@@ -29,9 +29,13 @@ export function groupItems<T>(
   }
 
   const allKeys = [...map.keys()];
-  const orderedKeys = order
-    ? [...order.filter((k) => map.has(k)), ...allKeys.filter((k) => !order.includes(k))]
-    : allKeys;
+  let orderedKeys: string[];
+  if (order) {
+    const orderSet = new Set(order);
+    orderedKeys = [...order.filter((k) => map.has(k)), ...allKeys.filter((k) => !orderSet.has(k))];
+  } else {
+    orderedKeys = allKeys;
+  }
 
   return orderedKeys.map((key) => ({ key, items: map.get(key)! }));
 }
