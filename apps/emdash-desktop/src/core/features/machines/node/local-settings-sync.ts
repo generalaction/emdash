@@ -47,11 +47,12 @@ export class LocalSettingsSync {
   /** The per-host toggle changed. ON mirrors immediately; OFF keeps the last value. */
   async handleSyncToggled(connectionId: string, enabled: boolean): Promise<void> {
     if (!enabled) return;
-    const host = [...this.attached.values()].find(
-      (candidate) => candidate.type === 'remote' && candidate.id === connectionId
-    );
-    if (!host) return;
-    await this.push(host);
+    for (const candidate of this.attached.values()) {
+      if (candidate.type === 'remote' && candidate.id === connectionId) {
+        await this.push(candidate);
+        return;
+      }
+    }
   }
 
   private async pushIfEnabled(host: HostRef): Promise<void> {
