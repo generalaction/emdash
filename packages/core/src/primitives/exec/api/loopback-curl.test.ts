@@ -183,19 +183,24 @@ describe('loopbackCurlCommand', () => {
     }
   );
 
-  it.skipIf(process.platform === 'win32' || !existsSync('/bin/bash'))(
-    'sends no nonce rather than exposing it when the shell has no builtin to write it',
-    async () => {
-      await withUploadServer(async (port, uploads) => {
-        await withArgvSpies(async (path, recorded) => {
-          const command = loopbackCurlCommand('NONCE', `-sS "http://127.0.0.1:${port}/"`, 'posix');
-          await runShell('/bin/bash', `enable -n printf; ${command}`, Buffer.alloc(0), {
-            PATH: path,
-          });
-          expect(uploads.map((upload) => upload.token)).toEqual([undefined]);
-          expect(recorded()).toBe('');
-        });
+  // Covers the fallback on machines without mksh.
+  it.skipIf(process.platform === 'win32' || !existsSync('/bin/bash')).each([
+    {
+      builtins: 'only print',
+      // Read-only, so that the command cannot unset this stand-in for a builtin.
+      setup:
+        'enable -n printf; print() { [ "$1 $2" = "-r --" ] && echo "$3"; }; readonly -f print',
+      token: nonce,
+    },
+    { builtins: 'neither printf nor print', setup: 'enable -n printf', token: undefined },
+  ])('keeps the nonce off argv when the shell has $builtins', async ({ setup, token }) => {
+    await withUploadServer(async (port, uploads) => {
+      await withArgvSpies(async (path, recorded) => {
+        const command = loopbackCurlCommand('NONCE', `-sS "http://127.0.0.1:${port}/"`, 'posix');
+        await runShell('/bin/bash', `${setup}; ${command}`, Buffer.alloc(0), { PATH: path });
+        expect(uploads.map((upload) => upload.token)).toEqual([token]);
+        expect(recorded()).toBe('');
       });
-    }
-  );
+    });
+  });
 });
