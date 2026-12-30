@@ -59,6 +59,11 @@ async function runShell(
   let stderr = '';
   child.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString()));
   child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString()));
+  // A shell that never reads stdin can exit before this write, which then fails with EPIPE, even
+  // for an empty input. Input that a shell should have read still fails the callers' assertions.
+  child.stdin.on('error', (error: NodeJS.ErrnoException) => {
+    if (error.code !== 'EPIPE') throw error;
+  });
   child.stdin.end(input);
   const [status] = (await once(child, 'close')) as [number | null];
   return { status, stdout, stderr };
