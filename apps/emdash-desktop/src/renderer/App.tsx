@@ -18,6 +18,7 @@ import { AppMenuEvents } from './app/app-menu-events';
 import { AppShutdownLifecycle } from './app/app-shutdown-lifecycle';
 import { WelcomeScreen } from './app/welcome';
 import { Workspace } from './app/workspace';
+import { KeybindingDispatcherMount } from './lib/keybindings/keybinding-dispatcher-mount';
 import { WorkspaceViewProvider } from './lib/layout/provider';
 import { ModalRenderer } from './lib/modal/modal-renderer';
 import { FeatureFlagProvider } from './lib/providers/feature-flag-override-context';
@@ -112,6 +113,8 @@ function AppContent() {
               <AppMenuEvents onOpenSettings={handleOpenSettingsFromMenu} />
               <ExternalLinkProvider openExternalLink={confirmOpenExternalLink}>
                 <ThemeProvider>
+                  {/* Modals open before the Workspace mounts, and their keys go through this. */}
+                  <KeybindingDispatcherMount />
                   <ModalRenderer />
                   <AppShutdownLifecycle />
                   <HostRecoveryWakeups />

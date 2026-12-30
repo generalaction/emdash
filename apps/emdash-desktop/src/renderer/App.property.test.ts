@@ -98,6 +98,9 @@ vi.mock('./app/welcome', () => ({
 vi.mock('./app/workspace', () => ({
   Workspace: () => createElement('div', { 'data-view': 'workspace' }),
 }));
+vi.mock('./lib/keybindings/keybinding-dispatcher-mount', () => ({
+  KeybindingDispatcherMount: () => null,
+}));
 vi.mock('./lib/layout/provider', () => ({ WorkspaceViewProvider: h.passthrough }));
 vi.mock('./lib/modal/modal-renderer', () => ({ ModalRenderer: () => null }));
 vi.mock('./lib/providers/feature-flag-override-context', () => ({
