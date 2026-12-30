@@ -23,8 +23,18 @@ const WINDOWS_SESSION_PAYLOAD =
   `[regex]::Replace([string]$env:GROK_SESSION_ID, '[\\x00-\\x1f"\\\\]', ` +
   `{ param($match) '\\u{0:x4}' -f [int][char]$match.Value }) + '"}'`;
 
-/** The session id with `\` and `"` escaped for a JSON string, as a POSIX shell substitution. */
-const POSIX_SESSION_ID_JSON = `$(printf %s "$GROK_SESSION_ID" | sed 's/[\\"]/\\\\&/g')`;
+/**
+ * The session id escaped for a JSON string, as a POSIX shell substitution. awk takes the id from
+ * its environment, which keeps newlines and leaves stdin, where curl's nonce is, unread. The C
+ * locale makes it work on bytes: those to escape never occur within a UTF-8 sequence.
+ */
+const POSIX_SESSION_ID_JSON =
+  `$(LC_ALL=C awk 'BEGIN { ` +
+  `for (n = 1; n < 93; n++) if (n < 32 || n == 34 || n == 92) ` +
+  `escaped[sprintf("%c", n)] = sprintf("\\\\u%04x", n); ` +
+  `id = ENVIRON["GROK_SESSION_ID"]; ` +
+  `for (i = 1; i <= length(id); i++) { ` +
+  `c = substr(id, i, 1); printf "%s", (c in escaped) ? escaped[c] : c } }')`;
 
 function makeGrokSessionStartCommand(): string {
   if (process.platform === 'win32') {
