@@ -413,7 +413,7 @@
     "better-sqlite3": "^13.2.0",
     "croner": "^10.0.1",
     "drizzle-orm": "^0.45.4",
-    "minimatch": "^11.0.10",
+    "minimatch": "^11.0.25",
     "pyright": "1.1.414",
     "semver": "^7.8.6",
     "smol-toml": "^1.9.1",
