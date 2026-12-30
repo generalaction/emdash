@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryFs } from '../../testing/memory-fs';
+import { mockHookEndpoint } from '../../testing/mock-hook-endpoint';
 import { provider } from './index';
 import { OPENCODE_PLUGIN_CONTENT } from './plugin-file';
 
@@ -8,27 +9,19 @@ async function loadPlugin() {
   return import(`data:text/javascript;base64,${source}#${crypto.randomUUID()}`);
 }
 
-function hookTypes(fetchMock: ReturnType<typeof vi.fn>): string[] {
-  return fetchMock.mock.calls.map(([, init]) => {
-    const headers = new Headers((init as RequestInit).headers);
-    return headers.get('X-Emdash-Event-Type') ?? '';
-  });
-}
-
 async function stubHookEnv() {
   vi.stubEnv('EMDASH_HOOK_PORT', '9876');
   vi.stubEnv('EMDASH_HOOK_NONCE', 'nonce');
   vi.stubEnv('EMDASH_PTY_ID', 'pty-outcomes');
-  const fetchMock = vi.fn().mockResolvedValue(new Response());
-  vi.stubGlobal('fetch', fetchMock);
+  const endpoint = mockHookEndpoint();
   const plugin = await loadPlugin();
-  return { fetchMock, plugin };
+  return { endpoint, plugin };
 }
 
 async function createEventHarness() {
-  const { fetchMock, plugin } = await stubHookEnv();
+  const { endpoint, plugin } = await stubHookEnv();
   const v1 = await plugin.EmdashNotifications();
-  return { fetchMock, send: v1.event };
+  return { endpoint, send: v1.event };
 }
 
 type PluginModule = Awaited<ReturnType<typeof loadPlugin>>;
@@ -78,7 +71,7 @@ function idleEvents(sessionID: string) {
 describe('OpenCode plugin hooks', () => {
   afterEach(() => {
     vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it('installs a plugin that supports the OpenCode v1 and v2 entry points', async () => {
@@ -95,7 +88,7 @@ describe('OpenCode plugin hooks', () => {
     ['1.3.4 and later', loadWithV1Loader],
     ['1.3.3 and earlier', loadWithLegacyLoader],
   ])('delivers each event once through the OpenCode %s loader', async (_versions, load) => {
-    const { fetchMock, plugin } = await stubHookEnv();
+    const { endpoint, plugin } = await stubHookEnv();
     const hooks = await load(plugin);
     const events = [
       { type: 'session.status', properties: { sessionID: 'ses_v1', status: { type: 'busy' } } },
@@ -107,18 +100,17 @@ describe('OpenCode plugin hooks', () => {
     }
 
     expect(hooks).toHaveLength(1);
-    expect(hookTypes(fetchMock)).toEqual(['session', 'start', 'session', 'stop', 'session']);
+    expect(endpoint.hookTypes()).toEqual(['session', 'start', 'session', 'stop', 'session']);
   });
 
   it('keeps hooks in order when OpenCode does not wait for the event handler', async () => {
-    const { fetchMock, plugin } = await stubHookEnv();
+    const { endpoint, plugin } = await stubHookEnv();
     const received: string[] = [];
     let delay = 20;
-    fetchMock.mockImplementation(async (_url: string, init: RequestInit) => {
+    endpoint.setMode(async ({ type }) => {
       // Each request is faster than the one before it, so parallel requests would overtake.
       await new Promise((resolve) => setTimeout(resolve, (delay -= 5)));
-      received.push(new Headers(init.headers).get('X-Emdash-Event-Type') ?? '');
-      return new Response();
+      received.push(type);
     });
     const [hook] = await loadWithV1Loader(plugin);
 
@@ -136,14 +128,14 @@ describe('OpenCode plugin hooks', () => {
   });
 
   it('does not hold up shutdown when Emdash does not respond', async () => {
-    const { fetchMock, plugin } = await stubHookEnv();
+    const { endpoint, plugin } = await stubHookEnv();
     const [hook] = await loadWithV1Loader(plugin);
     vi.useFakeTimers();
     try {
       await hook.dispose();
       expect(vi.getTimerCount()).toBe(0);
 
-      fetchMock.mockReturnValue(new Promise(() => {}));
+      endpoint.setMode('hangs');
       void hook.event({ event: { type: 'session.idle', properties: { sessionID: 'ses_hung' } } });
 
       const disposed = vi.fn();
@@ -157,7 +149,7 @@ describe('OpenCode plugin hooks', () => {
   });
 
   it('ignores child sessions through default.server()', async () => {
-    const { fetchMock, plugin } = await stubHookEnv();
+    const { endpoint, plugin } = await stubHookEnv();
     const [hook] = await loadWithV1Loader(plugin);
 
     await hook.event({
@@ -173,14 +165,14 @@ describe('OpenCode plugin hooks', () => {
       },
     });
     for (const event of idleEvents('ses_child')) await hook.event({ event });
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(endpoint.connect).not.toHaveBeenCalled();
 
     for (const event of idleEvents('ses_parent')) await hook.event({ event });
-    expect(hookTypes(fetchMock)).toEqual(['session', 'stop', 'session']);
+    expect(endpoint.hookTypes()).toEqual(['session', 'stop', 'session']);
   });
 
   it('maps session.status busy/idle for custom OpenAI-compatible providers', async () => {
-    const { fetchMock, send } = await createEventHarness();
+    const { endpoint, send } = await createEventHarness();
 
     await send({
       event: {
@@ -204,7 +196,7 @@ describe('OpenCode plugin hooks', () => {
       },
     });
 
-    expect(hookTypes(fetchMock)).toEqual([
+    expect(endpoint.hookTypes()).toEqual([
       'session',
       'start',
       'session',
@@ -215,17 +207,17 @@ describe('OpenCode plugin hooks', () => {
   });
 
   it('reports v1 idle events as stop so the sidebar spinner clears', async () => {
-    const { fetchMock, send } = await createEventHarness();
+    const { endpoint, send } = await createEventHarness();
 
     await send({
       event: { type: 'session.idle', properties: { sessionID: 'ses_v1' } },
     });
 
-    expect(hookTypes(fetchMock)).toEqual(['session', 'stop']);
+    expect(endpoint.hookTypes()).toEqual(['session', 'stop']);
   });
 
   it('reports v2 execution lifecycle events as start and stop hooks', async () => {
-    const { fetchMock, plugin } = await stubHookEnv();
+    const { endpoint, plugin } = await stubHookEnv();
     const events = [
       { type: 'session.execution.started', data: { sessionID: 'ses_v2' } },
       { type: 'session.execution.succeeded', data: { sessionID: 'ses_v2' } },
@@ -238,14 +230,14 @@ describe('OpenCode plugin hooks', () => {
       },
     });
 
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+    await vi.waitFor(() => expect(endpoint.requests).toHaveLength(4));
 
-    expect(hookTypes(fetchMock)).toEqual(['session', 'start', 'session', 'stop']);
+    expect(endpoint.hookTypes()).toEqual(['session', 'start', 'session', 'stop']);
     cleanup();
   });
 
   it('clears interrupted v2 executions without reporting completion on subsequent idle events', async () => {
-    const { fetchMock, plugin } = await stubHookEnv();
+    const { endpoint, plugin } = await stubHookEnv();
     const events = [
       { type: 'session.execution.started', data: { sessionID: 'ses_interrupted' } },
       {
@@ -262,9 +254,9 @@ describe('OpenCode plugin hooks', () => {
       },
     });
 
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(6));
+    await vi.waitFor(() => expect(endpoint.requests).toHaveLength(6));
 
-    expect(hookTypes(fetchMock)).toEqual([
+    expect(endpoint.hookTypes()).toEqual([
       'session',
       'start',
       'session',
@@ -272,7 +264,7 @@ describe('OpenCode plugin hooks', () => {
       'session',
       'session',
     ]);
-    expect(JSON.parse((fetchMock.mock.calls[3][1] as RequestInit).body as string)).toEqual({
+    expect(endpoint.requests[3].body).toEqual({
       title: 'OpenCode',
       message: 'OpenCode execution was interrupted.',
     });
@@ -282,7 +274,7 @@ describe('OpenCode plugin hooks', () => {
   it.each(['session.error', 'session.execution.failed'])(
     'preserves %s across both idle events and late completion signals',
     async (type) => {
-      const { fetchMock, send } = await createEventHarness();
+      const { endpoint, send } = await createEventHarness();
       const sessionID = 'ses_failed';
       const details = { sessionID, error: { message: 'Provider failed' } };
       const events = [
@@ -294,8 +286,8 @@ describe('OpenCode plugin hooks', () => {
       ];
       for (const event of events) await send({ event });
 
-      expect(hookTypes(fetchMock).filter((hook) => hook !== 'session')).toEqual(['start', 'error']);
-      expect(JSON.parse((fetchMock.mock.calls[3][1] as RequestInit).body as string)).toEqual({
+      expect(endpoint.hookTypes().filter((hook) => hook !== 'session')).toEqual(['start', 'error']);
+      expect(endpoint.requests[3].body).toEqual({
         title: 'OpenCode error',
         message: 'Provider failed',
       });
@@ -305,7 +297,7 @@ describe('OpenCode plugin hooks', () => {
   it.each(['busy', 'retry', 'session.execution.started'])(
     'allows the next turn to complete after %s resets a settled turn',
     async (start) => {
-      const { fetchMock, send } = await createEventHarness();
+      const { endpoint, send } = await createEventHarness();
       for (const outcome of [
         'session.error',
         'session.execution.interrupted',
@@ -324,7 +316,7 @@ describe('OpenCode plugin hooks', () => {
         await send({ event: { type: 'session.execution.succeeded', data: { sessionID } } });
       }
 
-      expect(hookTypes(fetchMock).filter((hook) => hook !== 'session')).toEqual([
+      expect(endpoint.hookTypes().filter((hook) => hook !== 'session')).toEqual([
         'error',
         'start',
         'stop',
@@ -339,7 +331,7 @@ describe('OpenCode plugin hooks', () => {
   );
 
   it('keeps terminal outcomes separate for interleaved sessions', async () => {
-    const { fetchMock, send } = await createEventHarness();
+    const { endpoint, send } = await createEventHarness();
     const events = [
       { type: 'session.error', properties: { sessionID: 'ses_failed' } },
       {
@@ -352,7 +344,7 @@ describe('OpenCode plugin hooks', () => {
     ];
     for (const event of events) await send({ event });
 
-    expect(hookTypes(fetchMock).filter((hook) => hook !== 'session')).toEqual([
+    expect(endpoint.hookTypes().filter((hook) => hook !== 'session')).toEqual([
       'error',
       'start',
       'stop',
@@ -360,7 +352,7 @@ describe('OpenCode plugin hooks', () => {
   });
 
   it('ignores child session events', async () => {
-    const { fetchMock, send } = await createEventHarness();
+    const { endpoint, send } = await createEventHarness();
 
     await send({
       event: {
@@ -375,11 +367,11 @@ describe('OpenCode plugin hooks', () => {
       },
     });
 
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(endpoint.connect).not.toHaveBeenCalled();
   });
 
   it('records child sessions when session info is in data', async () => {
-    const { fetchMock, send } = await createEventHarness();
+    const { endpoint, send } = await createEventHarness();
 
     await send({
       event: {
@@ -394,7 +386,7 @@ describe('OpenCode plugin hooks', () => {
       },
     });
 
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(endpoint.connect).not.toHaveBeenCalled();
   });
 
   it('declares start so Enter no longer owns the working spinner', () => {

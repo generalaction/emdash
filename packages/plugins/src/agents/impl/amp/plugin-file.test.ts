@@ -2,6 +2,7 @@ import fc from 'fast-check';
 import { transformSync } from 'rolldown/utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryFs } from '../../testing/memory-fs';
+import { type HookEndpointMode, mockHookEndpoint } from '../../testing/mock-hook-endpoint';
 import { provider } from './index';
 import { AMP_PLUGIN_CONTENT } from './plugin-file';
 
@@ -18,7 +19,6 @@ const EVENTS = [
 ] as const;
 
 type EventName = (typeof EVENTS)[number]['name'];
-type EndpointMode = 'ok' | 'rejects' | 'hangs';
 type Handler = (event: { thread: { id: string } }) => Promise<void>;
 
 /** Runs the installed plugin source itself (types stripped) and returns the handlers it registers. */
@@ -37,29 +37,6 @@ async function loadHandlers(): Promise<Record<EventName, Handler>> {
   return handlers as Record<EventName, Handler>;
 }
 
-/** A hook endpoint; one that hangs ends a request only when the request's signal aborts. */
-function respond(mode: EndpointMode, init?: RequestInit): Promise<Response> {
-  if (mode === 'ok') return Promise.resolve(new Response());
-  if (mode === 'rejects') return Promise.reject(new TypeError('fetch failed'));
-  return new Promise((_resolve, reject) => {
-    init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
-  });
-}
-
-/** Fakes timers, including `AbortSignal.timeout`, which Node does not run on fake timers. */
-function fakeTime(): () => void {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-  const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
-    const controller = new AbortController();
-    setTimeout(() => controller.abort(new DOMException('timed out', 'TimeoutError')), ms);
-    return controller.signal;
-  });
-  return () => {
-    timeout.mockRestore();
-    vi.useRealTimers();
-  };
-}
-
 /** Starts a handler and records how it settles, so a handler that never settles cannot hang a test. */
 function track(handled: Promise<void>) {
   const outcome: { state: 'pending' | 'resolved' | 'rejected' } = { state: 'pending' };
@@ -71,21 +48,20 @@ function track(handled: Promise<void>) {
 }
 
 describe('amp plugin hooks', () => {
-  const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>();
+  let endpoint: ReturnType<typeof mockHookEndpoint>;
 
   beforeEach(() => {
     vi.stubEnv('EMDASH_HOOK_PORT', '9876');
     vi.stubEnv('EMDASH_HOOK_NONCE', 'nonce');
     vi.stubEnv('EMDASH_HOOK_TOKEN', 'token');
     vi.stubEnv('EMDASH_PTY_ID', 'pty-amp');
-    fetchMock.mockReset();
-    fetchMock.mockImplementation((_url, init) => respond('ok', init));
-    vi.stubGlobal('fetch', fetchMock);
+    endpoint = mockHookEndpoint();
   });
 
   afterEach(() => {
     vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   it('installs the plugin under the Amp config directory', async () => {
@@ -106,37 +82,38 @@ describe('amp plugin hooks', () => {
 
     await handlers[name]({ thread: { id: 'T-1' } });
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchMock.mock.calls[0]!;
-    expect(url).toBe('http://127.0.0.1:9876/hook');
-    expect(init?.method).toBe('POST');
-    expect(init?.headers).toEqual({
+    expect(endpoint.requests).toHaveLength(1);
+    const [request] = endpoint.requests;
+    expect(request).toMatchObject({
+      host: '127.0.0.1',
+      port: 9876,
+      requestLine: 'POST /hook HTTP/1.1',
+      body: { ...extra, session_id: 'T-1' },
+    });
+    expect(request.headers).toEqual({
+      Host: '127.0.0.1:9876',
+      Connection: 'close',
       'Content-Type': 'application/json',
+      'Content-Length': expect.any(String),
       'X-Emdash-Token': 'nonce',
       'X-Emdash-Pty-Id': 'pty-amp',
       'X-Emdash-Event-Type': type,
     });
-    expect(JSON.parse(String(init?.body))).toEqual({ ...extra, session_id: 'T-1' });
-    expect(init?.signal).toBeInstanceOf(AbortSignal);
-    expect(init?.signal?.aborted).toBe(false);
   });
 
   it.each(EVENTS)('abandons $name at the deadline when nothing answers', async ({ name }) => {
-    fetchMock.mockImplementation((_url, init) => respond('hangs', init));
+    endpoint.setMode('hangs');
     const handlers = await loadHandlers();
-    const restoreTime = fakeTime();
-    try {
-      const outcome = track(handlers[name]({ thread: { id: 'T-1' } }));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const outcome = track(handlers[name]({ thread: { id: 'T-1' } }));
 
-      await vi.advanceTimersByTimeAsync(HOOK_DEADLINE_MS - 1);
-      expect(outcome.state).toBe('pending');
-      await vi.advanceTimersByTimeAsync(1);
+    await vi.advanceTimersByTimeAsync(HOOK_DEADLINE_MS - 1);
+    expect(outcome.state).toBe('pending');
+    expect(endpoint.requests[0].isClosed()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
 
-      expect(outcome.state).toBe('resolved');
-      expect(fetchMock.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
-    } finally {
-      restoreTime();
-    }
+    expect(outcome.state).toBe('resolved');
+    expect(endpoint.requests[0].isClosed()).toBe(true);
   });
 
   it('falls back to EMDASH_HOOK_TOKEN when there is no nonce', async () => {
@@ -145,8 +122,7 @@ describe('amp plugin hooks', () => {
 
     await handlers['session.start']({ thread: { id: 'T-1' } });
 
-    const headers = new Headers(fetchMock.mock.calls[0]?.[1]?.headers);
-    expect(headers.get('X-Emdash-Token')).toBe('token');
+    expect(endpoint.requests[0].headers['X-Emdash-Token']).toBe('token');
   });
 
   it.each([
@@ -159,7 +135,7 @@ describe('amp plugin hooks', () => {
 
     for (const { name } of EVENTS) await handlers[name]({ thread: { id: 'T-1' } });
 
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(endpoint.connect).not.toHaveBeenCalled();
   });
 
   // For every sequence of Amp events and any endpoint behaviour, each handler resolves (never
@@ -171,17 +147,16 @@ describe('amp plugin hooks', () => {
       const handlers = await loadHandlers();
       const step = fc.record({
         event: fc.constantFrom(...EVENTS),
-        mode: fc.constantFrom<EndpointMode>('ok', 'rejects', 'hangs'),
+        mode: fc.constantFrom<HookEndpointMode>('ok', 'rejects', 'hangs'),
         threadId: fc.oneof(fc.stringMatching(/^T-[a-f0-9-]{1,36}$/), fc.string({ unit: 'binary' })),
       });
 
       await fc.assert(
         fc.asyncProperty(fc.array(step, { minLength: 1, maxLength: 8 }), async (steps) => {
-          const restoreTime = fakeTime();
+          vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
           try {
             for (const { event, mode, threadId } of steps) {
-              fetchMock.mockReset();
-              fetchMock.mockImplementation((_url, init) => respond(mode, init));
+              endpoint.reset(mode);
 
               const outcome = track(handlers[event.name]({ thread: { id: threadId } }));
               await vi.advanceTimersByTimeAsync(HOOK_DEADLINE_MS - 1);
@@ -189,17 +164,14 @@ describe('amp plugin hooks', () => {
               await vi.advanceTimersByTimeAsync(1);
               expect(outcome.state).toBe('resolved');
 
-              expect(fetchMock).toHaveBeenCalledTimes(1);
-              const init = fetchMock.mock.calls[0]?.[1];
-              expect(new Headers(init?.headers).get('X-Emdash-Event-Type')).toBe(event.type);
-              expect(JSON.parse(String(init?.body))).toEqual({
-                ...event.extra,
-                session_id: threadId,
-              });
-              if (mode === 'hangs') expect(init?.signal?.aborted).toBe(true);
+              expect(endpoint.requests).toHaveLength(1);
+              const [request] = endpoint.requests;
+              expect(request.type).toBe(event.type);
+              expect(request.body).toEqual({ ...event.extra, session_id: threadId });
+              expect(request.isClosed()).toBe(true);
             }
           } finally {
-            restoreTime();
+            vi.useRealTimers();
           }
         }),
         { interruptAfterTimeLimit: 0.8 * PROPERTY_TIMEOUT, markInterruptAsFailure: true }
