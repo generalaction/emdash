@@ -1,5 +1,11 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import type { PluginFs } from '@emdash/core/services/agent-plugins/api/plugins';
+import {
+  type HookCommandOptions,
+  makeHookPostCommand,
+  makeNotificationHookCommand,
+} from '@emdash/core/services/agent-plugins/api/plugins/helpers';
 import { parse as parseToml } from 'smol-toml';
 import { describe, expect, it } from 'vitest';
 import { withDecodedHookScripts } from '../../testing/decode-hook-text';
@@ -28,6 +34,25 @@ function createMemoryFs(initial: Record<string, string> = {}): PluginFs & {
       return [...files.keys()].filter((file) => file.startsWith(path));
     },
   };
+}
+
+const HOOK_ENV = {
+  PATH: process.env.PATH ?? '',
+  EMDASH_HOOK_PORT: '1234',
+  EMDASH_HOOK_NONCE: 'nonce',
+  EMDASH_PTY_ID: 'pty-1',
+};
+
+async function installedCommand(
+  event: 'Stop' | 'PermissionRequest' | 'SessionStart',
+  opts?: HookCommandOptions
+): Promise<string> {
+  const fs = createMemoryFs();
+  await buildCodexHookConfig(opts).writeHooks(fs, []);
+  const config = parseToml((await fs.read(CODEX_CONFIG_PATH)) ?? '') as {
+    hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>>;
+  };
+  return config.hooks[event][0].hooks[0].command;
 }
 
 describe('buildCodexHookConfig', () => {
@@ -156,38 +181,95 @@ invalid = true
     );
   });
 
-  it.skipIf(process.platform === 'win32')(
-    'pipes the Codex session argument through to the hook request body',
-    async () => {
-      const fs = createMemoryFs();
-      const hooks = buildCodexHookConfig();
-      await hooks.writeHooks(fs, []);
+  it('builds the hook commands for the requested platform', async () => {
+    for (const platform of ['win32', 'linux'] as const) {
+      const opts = { platform };
+      expect(await installedCommand('Stop', opts)).toBe(
+        makeNotificationHookCommand('idle_prompt', opts)
+      );
+      expect(await installedCommand('PermissionRequest', opts)).toBe(
+        makeNotificationHookCommand('permission_prompt', opts)
+      );
+    }
+    expect(await installedCommand('SessionStart', { platform: 'win32' })).toBe(
+      makeHookPostCommand('session-start', 'stdin', { platform: 'win32' })
+    );
+    expect(await installedCommand('SessionStart', { platform: 'linux' })).toContain(
+      'X-Emdash-Event-Type: session-start'
+    );
+    expect(await installedCommand('SessionStart')).toBe(
+      await installedCommand('SessionStart', { platform: process.platform })
+    );
+  });
 
-      const config = parseToml((await fs.read(CODEX_CONFIG_PATH)) ?? '') as {
-        hooks: { SessionStart: Array<{ hooks: Array<{ command: string }> }> };
-      };
-      const command = config.hooks.SessionStart[0]?.hooks[0]?.command;
-      expect(command).toBeDefined();
+  describe.skipIf(process.platform === 'win32')('SessionStart command', () => {
+    const payload = JSON.stringify({
+      session_id: 'session-1',
+      cwd: `/tmp/%s "q" 'q' \\ \n é 日本`,
+    });
 
-      const payload = '{"session_id":"session-1"}';
+    it.each([
+      { mode: 'the first argument', args: [payload], input: 'unused stdin' },
+      { mode: 'stdin', args: [], input: `${payload}\n` },
+      { mode: 'stdin when the argument is empty', args: [''], input: `${payload}\n` },
+    ])('posts the session JSON from $mode unchanged', async ({ args, input }) => {
+      const command = await installedCommand('SessionStart');
       const result = spawnSync(
         '/bin/sh',
-        ['-c', `curl() { cat; }; ${command}`, 'codex-hook', payload],
-        {
-          encoding: 'utf8',
-          env: {
-            PATH: process.env.PATH ?? '',
-            EMDASH_HOOK_PORT: '1234',
-            EMDASH_HOOK_NONCE: 'nonce',
-            EMDASH_PTY_ID: 'pty-1',
-          },
-        }
+        ['-c', `curl() { cat; }; ${command}`, 'codex-hook', ...args],
+        { encoding: 'utf8', input, env: HOOK_ENV }
       );
 
       expect(result.status).toBe(0);
-      expect(result.stdout).toBe(payload);
-    }
-  );
+      expect(result.stdout).toBe(args[0] || input);
+    });
+
+    it('posts stdin larger than an argument can be when printf is not a builtin', async () => {
+      const command = await installedCommand('SessionStart');
+      // As in mksh. Linux limits a single argument to 128 KiB.
+      const shims = 'printf() { env printf "$@"; }; curl() { cat; }; ';
+      const input = JSON.stringify({ session_id: 'session-1', pad: 'x'.repeat(256 * 1024) });
+      const result = spawnSync('/bin/sh', ['-c', shims + command], {
+        encoding: 'utf8',
+        input,
+        env: HOOK_ENV,
+      });
+
+      expect(result.status).toBe(0);
+      expect(result.stdout === input).toBe(true);
+    });
+
+    it.each(['EMDASH_HOOK_PORT', 'EMDASH_HOOK_NONCE', 'EMDASH_PTY_ID'])(
+      'exits without waiting for stdin when %s is unset',
+      async (missing) => {
+        const command = await installedCommand('SessionStart');
+        const child = spawn('/bin/sh', ['-c', `curl() { echo posted; }; ${command}`], {
+          env: { ...HOOK_ENV, [missing]: '' },
+          stdio: ['pipe', 'pipe', 'inherit'],
+          timeout: 3000,
+        });
+        let stdout = '';
+        child.stdout.on('data', (chunk) => (stdout += chunk));
+
+        // stdin stays open: a hook that reads it is killed by the timeout instead of exiting.
+        const [code, signal] = await once(child, 'close');
+
+        expect({ code, signal, stdout }).toEqual({ code: 0, signal: null, stdout: '' });
+      }
+    );
+
+    it('succeeds when the post fails', async () => {
+      const command = await installedCommand('SessionStart');
+      for (const args of [[], [payload]]) {
+        const result = spawnSync(
+          '/bin/sh',
+          ['-c', `curl() { return 7; }; ${command}`, 'codex-hook', ...args],
+          { input: payload, env: HOOK_ENV }
+        );
+        expect(result.status).toBe(0);
+      }
+    });
+  });
 
   it('deletes Emdash hooks from both current and legacy Codex hook config', async () => {
     const emdashHook = {

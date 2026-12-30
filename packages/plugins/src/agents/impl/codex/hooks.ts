@@ -4,14 +4,18 @@ import type {
   HookRegistration,
 } from '@emdash/core/services/agent-plugins/api/plugins';
 import {
+  EMDASH_HOOK_POSIX_GUARD,
+  EMDASH_HOOK_VERSION_MARKER,
   buildNestedEntry,
   configRoots,
   defaultHookEventParser,
   envConfigRoot,
   filterUserHooks,
+  type HookCommandOptions,
   hookMapFromConfig,
   makeHookPostCommand,
   makeNotificationHookCommand,
+  makePosixHookCurl,
   readJsonConfig,
   readTomlConfig,
   writeJsonConfig,
@@ -134,10 +138,19 @@ async function migrateLegacyHooks(
   };
 }
 
-function makeCodexSessionStartCommand(): string {
-  const post = makeHookPostCommand('session-start', 'stdin', {});
-  if (process.platform === 'win32') return post;
-  return `INPUT="\${1:-$(cat)}"; printf '%s' "$INPUT" | { ${post}; }`;
+/**
+ * Codex passes the session JSON on stdin, or as the first argument. The guard comes first so that
+ * outside Emdash the hook exits without waiting for stdin.
+ */
+function makeCodexSessionStartCommand(opts: HookCommandOptions): string {
+  if ((opts.platform ?? process.platform) === 'win32') {
+    return makeHookPostCommand('session-start', 'stdin', opts);
+  }
+  const post = makePosixHookCurl('session-start', '-d @- ');
+  return (
+    `${EMDASH_HOOK_VERSION_MARKER}; ${EMDASH_HOOK_POSIX_GUARD}; ` +
+    `if [ -n "\${1:-}" ]; then printf '%s' "$1" | ${post}; else ${post}; fi || true`
+  );
 }
 
 /**
@@ -169,10 +182,10 @@ function parseCodexHookEvent(eventType: string, body: Record<string, unknown>): 
   return defaultHookEventParser(eventType, body);
 }
 
-export function buildCodexHookConfig() {
-  const stopCmd = makeNotificationHookCommand('idle_prompt');
-  const permCmd = makeNotificationHookCommand('permission_prompt');
-  const sessionCmd = makeCodexSessionStartCommand();
+export function buildCodexHookConfig(opts: HookCommandOptions = {}) {
+  const stopCmd = makeNotificationHookCommand('idle_prompt', opts);
+  const permCmd = makeNotificationHookCommand('permission_prompt', opts);
+  const sessionCmd = makeCodexSessionStartCommand(opts);
   const specs: [string, string][] = [
     ['Stop', stopCmd],
     ['PermissionRequest', permCmd],
