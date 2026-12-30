@@ -1,9 +1,11 @@
 import { Buffer } from 'node:buffer';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { loopbackCurlCommand } from './loopback-curl';
 
@@ -46,10 +48,11 @@ async function withUploadServer(
 async function runShell(
   shell: string,
   script: string,
-  input: Buffer
+  input: Buffer,
+  env: Record<string, string> = {}
 ): Promise<{ status: number | null; stdout: string; stderr: string }> {
   const child = spawn(shell, ['-c', script], {
-    env: { PATH: process.env.PATH ?? '', NONCE: nonce },
+    env: { PATH: process.env.PATH ?? '', NONCE: nonce, ...env },
     timeout: 10_000,
   });
   let stdout = '';
@@ -59,6 +62,28 @@ async function runShell(
   child.stdin.end(input);
   const [status] = (await once(child, 'close')) as [number | null];
   return { status, stdout, stderr };
+}
+
+/** Puts external `printf` and `print` programs that record their argv first on PATH. */
+async function withArgvSpies(
+  run: (path: string, recorded: () => string) => Promise<void>
+): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), 'loopback-curl-'));
+  const log = join(dir, 'argv.log');
+  try {
+    writeFileSync(log, '');
+    for (const program of ['printf', 'print']) {
+      const spy = join(dir, program);
+      writeFileSync(
+        spy,
+        `#!/bin/sh\necho "${program} $*" >> "${log}"\nexec /usr/bin/printf "$@"\n`
+      );
+      chmodSync(spy, 0o755);
+    }
+    await run(`${dir}:${process.env.PATH ?? ''}`, () => readFileSync(log, 'utf8'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 describe('loopbackCurlCommand', () => {
@@ -116,4 +141,65 @@ describe('loopbackCurlCommand', () => {
       }
     }
   );
+
+  // mksh has no printf builtin. Shells also inherit each other's version variables.
+  it.skipIf(process.platform === 'win32').each(shells)(
+    'never passes the nonce to an external program (%s)',
+    async (shell) => {
+      await withUploadServer(async (port, uploads) => {
+        await withArgvSpies(async (path, recorded) => {
+          const command = loopbackCurlCommand('NONCE', `-sS "http://127.0.0.1:${port}/"`, 'posix');
+          const wrapped = 'printf() { env printf "$@"; }; ';
+          for (const [script, env] of [
+            [command, {}],
+            [command, { KSH_VERSION: 'fake', ZSH_VERSION: 'fake' }],
+            [wrapped + command, {}],
+            [`set -e; ${command}`, {}],
+          ] as const) {
+            expect(await runShell(shell, script, Buffer.alloc(0), { PATH: path, ...env })).toEqual({
+              status: 0,
+              stdout: '',
+              stderr: '',
+            });
+          }
+          expect(uploads.map((upload) => upload.token)).toEqual([nonce, nonce, nonce, nonce]);
+          expect(recorded()).toBe('');
+        });
+      });
+    }
+  );
+
+  it.skipIf(process.platform === 'win32').each(shells)(
+    'writes the nonce into the curl config literally (%s)',
+    async (shell) => {
+      const script = `curl() { cat /dev/fd/3; }; ${loopbackCurlCommand('NONCE', '', 'posix')}`;
+      for (const literal of ['-n', '-e', '%s %d', 'a\\nb\\\\c', '$HOME `id` *']) {
+        expect(await runShell(shell, script, Buffer.alloc(0), { NONCE: literal })).toEqual({
+          status: 0,
+          stdout: `header = "X-Emdash-Token: ${literal}"\n`,
+          stderr: '',
+        });
+      }
+    }
+  );
+
+  // Covers the fallback on machines without mksh.
+  it.skipIf(process.platform === 'win32' || !existsSync('/bin/bash')).each([
+    {
+      builtins: 'only print',
+      // Read-only, so that the command cannot unset this stand-in for a builtin.
+      setup: 'enable -n printf; print() { [ "$1 $2" = "-r --" ] && echo "$3"; }; readonly -f print',
+      token: nonce,
+    },
+    { builtins: 'neither printf nor print', setup: 'enable -n printf', token: undefined },
+  ])('keeps the nonce off argv when the shell has $builtins', async ({ setup, token }) => {
+    await withUploadServer(async (port, uploads) => {
+      await withArgvSpies(async (path, recorded) => {
+        const command = loopbackCurlCommand('NONCE', `-sS "http://127.0.0.1:${port}/"`, 'posix');
+        await runShell('/bin/bash', `${setup}; ${command}`, Buffer.alloc(0), { PATH: path });
+        expect(uploads.map((upload) => upload.token)).toEqual([token]);
+        expect(recorded()).toBe('');
+      });
+    });
+  });
 });

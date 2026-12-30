@@ -25,7 +25,9 @@ describe('hook command helpers', () => {
     expect(makeStdinHookCommand('stop', { platform: 'linux' })).toBe(
       `${EMDASH_HOOK_VERSION_MARKER}; ` +
         'if [ -z "${EMDASH_HOOK_PORT:-}" ] || [ -z "${EMDASH_HOOK_NONCE:-}" ] || [ -z "${EMDASH_PTY_ID:-}" ]; then exit 0; fi; ' +
-        '{ printf "header = \\"X-Emdash-Token: %s\\"\\n" "$EMDASH_HOOK_NONCE" | ' +
+        '{ { PATH=/dev/null; unset -f printf print || :; ' +
+        'printf "header = \\"X-Emdash-Token: %s\\"\\n" "$EMDASH_HOOK_NONCE" || ' +
+        'print -r -- "header = \\"X-Emdash-Token: $EMDASH_HOOK_NONCE\\""; } 2>/dev/null | ' +
         '( [ -S /dev/fd/0 ] && eval "exec < <(cat)"; ' +
         'curl -q --noproxy "*" -K /dev/fd/3 -sf -o /dev/null --connect-timeout 2 --max-time 2 -X POST ' +
         '-H "Content-Type: application/json" ' +
