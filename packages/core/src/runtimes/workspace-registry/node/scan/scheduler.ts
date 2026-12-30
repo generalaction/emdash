@@ -333,16 +333,26 @@ export class WorkspaceScanScheduler {
       return;
     }
     const targets = worktreeRefs.size > 0 || refs ? this.listTargets() : [];
-    for (const adminName of worktreeRefs) {
-      const target = targets.find(
-        (candidate) => candidate.parentId === repositoryId && candidate.gitAdminName === adminName
-      );
-      if (target) {
-        this.request({ kind: 'workspace', id: target.id, mode: 'refs' });
-      } else {
-        // An admin entry we don't know about: membership knowledge is stale.
-        this.request({ kind: 'repository', id: repositoryId });
-        return;
+    if (worktreeRefs.size > 0) {
+      const targetByAdminName = new Map<string, ScanTarget>();
+      for (const candidate of targets) {
+        if (
+          candidate.parentId === repositoryId &&
+          candidate.gitAdminName !== null &&
+          !targetByAdminName.has(candidate.gitAdminName)
+        ) {
+          targetByAdminName.set(candidate.gitAdminName, candidate);
+        }
+      }
+      for (const adminName of worktreeRefs) {
+        const target = targetByAdminName.get(adminName);
+        if (target) {
+          this.request({ kind: 'workspace', id: target.id, mode: 'refs' });
+        } else {
+          // An admin entry we don't know about: membership knowledge is stale.
+          this.request({ kind: 'repository', id: repositoryId });
+          return;
+        }
       }
     }
     if (full) {
