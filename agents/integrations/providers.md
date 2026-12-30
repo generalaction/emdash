@@ -122,6 +122,13 @@ OpenAI, Anthropic, Google, DeepSeek, Qwen, and more through one API key (`sk-orc
 resolves `orcarouter/*` models through its models.dev catalog, so setting `ORCAROUTER_API_KEY` lets
 you select an OrcaRouter model from the OpenCode model picker.
 
+[Hopscotch](https://hopscotchlabs.ai) is an OpenAI-compatible LLM router. OpenCode reads its key
+from a provider block in `opencode.json` that uses `@ai-sdk/openai-compatible`, the base URL
+`https://api.hopscotchlabs.ai/v1` and `"apiKey": "{env:HOPSCOTCH_API_KEY}"`, so setting
+`HOPSCOTCH_API_KEY` passes the key through to that provider. Model ids name the serving provider,
+for example `google-aistudio/gemini-4-neon`. See the
+[Hopscotch OpenCode guide](https://docs.hopscotchlabs.ai/integrations/opencode).
+
 ## Provider Runtime Notes
 
 - Host dependencies are resolved by the host-scoped `HostDependencies` Wire component.
