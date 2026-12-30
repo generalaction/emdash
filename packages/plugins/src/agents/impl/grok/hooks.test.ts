@@ -107,24 +107,40 @@ describe('Grok hook config', () => {
     15_000
   );
 
-  it.skipIf(process.platform === 'win32')('escapes quotes and backslashes in its id', async () => {
-    const command = await sessionStartCommand();
-    await withHookServer(async (hookEnv, bodies) => {
-      const ids = ['session-1', 'café-日本語-🚀', 'a"b\\c\\"d$(e)`f`%s&\'g', ''];
-      for (const id of [...ids, undefined]) {
-        const env = { PATH: process.env.PATH ?? '', ...hookEnv, GROK_SESSION_ID: id };
-        const result = await new Promise((resolve) => {
-          execFile('/bin/sh', ['-c', command], { env }, (error, stdout, stderr) =>
-            resolve({ error, stdout, stderr })
-          );
-        });
-        expect(result).toEqual({ error: null, stdout: '', stderr: '' });
-      }
-      expect(bodies.map((body) => JSON.parse(body))).toEqual(
-        [...ids, ''].map((id) => ({ session_id: id }))
-      );
-    });
-  });
+  it.skipIf(process.platform === 'win32')(
+    'posts any session id as valid JSON',
+    async () => {
+      const command = await sessionStartCommand();
+      await withHookServer(async (hookEnv, bodies) => {
+        // Every control character an environment variable can hold: all but NUL.
+        const controls = Array.from({ length: 0x1f }, (_, i) => String.fromCharCode(i + 1));
+        const ids = [
+          'session-1',
+          'café-日本語-🚀',
+          'a"b\\c\\"d$(e)`f`%s&\'g',
+          '\\n\\u0041',
+          ...controls.map((control) => `a${control}b`),
+          controls.join(''),
+          '\n\nleading, embedded\n\nand trailing\n\n',
+          '\n',
+          '',
+        ];
+        for (const id of [...ids, undefined]) {
+          const env = { PATH: process.env.PATH ?? '', ...hookEnv, GROK_SESSION_ID: id };
+          const result = await new Promise((resolve) => {
+            execFile('/bin/sh', ['-c', command], { env }, (error, stdout, stderr) =>
+              resolve({ error, stdout, stderr })
+            );
+          });
+          expect(result).toEqual({ error: null, stdout: '', stderr: '' });
+        }
+        expect(bodies.map((body) => JSON.parse(body))).toEqual(
+          [...ids, ''].map((id) => ({ session_id: id }))
+        );
+      });
+    },
+    15_000
+  );
 
   it('posts its session id with a bounded request on Windows', async () => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
