@@ -16,7 +16,16 @@ const config: Configuration = {
   appId: APP_ID,
   productName: PRODUCT_NAME,
   executableName: PRODUCT_NAME,
-  extraMetadata: { desktopName: `${LINUX_DESKTOP_ID}.desktop` },
+  extraMetadata: {
+    // electron-builder names the updater cache after the package, both in app-update.yml and in
+    // the NSIS installer. Without its own name, Canary shares and overwrites Stable's cache.
+    name: APP_NAME_LOWER,
+    // Electron starts with this name and derives the safeStorage key entry (macOS Keychain, Linux
+    // Secret Service) from it before the app calls setName(). It must stay the package.json name
+    // Canary has always shipped with, or existing installs can no longer decrypt their secrets.
+    productName: '@emdash/emdash-desktop',
+    desktopName: `${LINUX_DESKTOP_ID}.desktop`,
+  },
   artifactName: `${ARTIFACT_PREFIX}-\${arch}.\${ext}`,
   publish: [
     {

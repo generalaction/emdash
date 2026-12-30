@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,6 +6,7 @@ import { getFileMatchers } from 'app-builder-lib/out/fileMatcher';
 import { LinuxTargetHelper } from 'app-builder-lib/out/targets/LinuxTargetHelper';
 import { AppInfo, LinuxPackager, Packager } from 'electron-builder';
 import { describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
 import canaryConfig from '../../../electron-builder.canary.config.ts';
 import stableConfig from '../../../electron-builder.config.ts';
 import packageJson from '../../../package.json';
@@ -57,6 +58,41 @@ describe.each([
     expect(desktopEntry).toContain(`\nName=${productName}\n`);
     expect(config.productName).toBe(productName);
     expect(metadata.version).toBe(versionOverride ?? packageJson.version);
+  });
+});
+
+describe('updater cache directory', () => {
+  async function packagedApp(baseConfig: typeof stableConfig) {
+    const config = createReleaseBuildConfig(baseConfig, packageJson.devDependencies.electron);
+    const packager = new Packager({ projectDir, config });
+    await packager.validateConfig();
+    // app-update.yml and the NSIS installer both take the directory from AppInfo.
+    return { appInfo: new AppInfo(packager, null), metadata: packager.metadata };
+  }
+
+  it('is separate for stable and canary', async () => {
+    const stable = await packagedApp(stableConfig);
+    const canary = await packagedApp(canaryConfig);
+    const devCanary = parse(await readFile(join(projectDir, 'dev-app-update.canary.yml'), 'utf8'));
+
+    // Installed copies already use the stable directory, so it must not move.
+    expect(stable.appInfo.updaterCacheDirName).toBe('@emdashemdash-desktop-updater');
+    expect(canary.appInfo.updaterCacheDirName).toBe('emdash-canary-updater');
+    expect(canary.appInfo.updaterCacheDirName).toBe(devCanary.updaterCacheDirName);
+  });
+
+  it.each([
+    ['stable', stableConfig, 'com.emdash.stable', 'Emdash'],
+    ['canary', canaryConfig, 'com.emdash.canary', 'Emdash Canary'],
+  ])('keeps the %s install and safeStorage identity', async (_, baseConfig, id, productName) => {
+    const { appInfo, metadata } = await packagedApp(baseConfig);
+
+    // The NSIS GUID and uninstall key derive from the id, the install folder from the file name.
+    expect(appInfo.id).toBe(id);
+    expect(appInfo.productName).toBe(productName);
+    expect(appInfo.productFilename).toBe(productName);
+    // Electron's initial app name, which safeStorage keys are stored under.
+    expect(metadata.productName ?? metadata.name).toBe('@emdash/emdash-desktop');
   });
 });
 
