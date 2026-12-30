@@ -46,9 +46,13 @@ export class DraftCommentsStore {
   }
 
   getCommentsForTarget(targetKey: string): DraftComment[] {
-    return this.comments
-      .filter((comment) => comment.targetKey === targetKey)
-      .sort((a, b) => a.lineNumber - b.lineNumber || a.createdAt.localeCompare(b.createdAt));
+    const matches: DraftComment[] = [];
+    for (const comment of this.commentsById.values()) {
+      if (comment.targetKey === targetKey) matches.push(comment);
+    }
+    return matches.sort(
+      (a, b) => a.lineNumber - b.lineNumber || a.createdAt.localeCompare(b.createdAt)
+    );
   }
 
   /** Adds a comment and returns its id, or null when the task is at its comment limit. */
