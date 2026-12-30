@@ -42,6 +42,14 @@ function isVisibleRegularTask(task: TaskStore): boolean {
   );
 }
 
+function collectVisibleUnpinnedTasks(tasks: Iterable<TaskStore>): TaskStore[] {
+  const result: TaskStore[] = [];
+  for (const task of tasks) {
+    if (isVisibleRegularTask(task) && !task.data.isPinned) result.push(task);
+  }
+  return result;
+}
+
 export type SidebarRow =
   | { kind: 'project'; projectId: string }
   | { kind: 'task'; projectId: string; taskId: string };
@@ -92,10 +100,14 @@ export class SidebarStore {
 
   get orderedProjects(): ProjectStore[] {
     const all = Array.from(this.projectManager.projects.values());
+    const orderIndex = new Map<string, number>();
+    for (let i = 0; i < this.projectOrder.length; i += 1) {
+      if (!orderIndex.has(this.projectOrder[i])) orderIndex.set(this.projectOrder[i], i);
+    }
 
-    return [...all].sort((a, b) => {
-      const ai = this.projectOrder.indexOf(a.id);
-      const bi = this.projectOrder.indexOf(b.id);
+    return all.sort((a, b) => {
+      const ai = orderIndex.get(a.id) ?? -1;
+      const bi = orderIndex.get(b.id) ?? -1;
       if (ai === -1 && bi === -1) return this.compareSidebarProjects(a, b);
       if (ai === -1) return -1;
       if (bi === -1) return 1;
@@ -110,15 +122,14 @@ export class SidebarStore {
       rows.push({ kind: 'project', projectId });
       const context = asAvailableProject(project);
       if (this.expandedProjectIds.has(projectId) && context) {
-        const tasks = Array.from(context.get(taskManagerStoreToken).tasks.values()).filter(
-          isVisibleRegularTask
+        const tasks = collectVisibleUnpinnedTasks(
+          context.get(taskManagerStoreToken).tasks.values()
         );
         const manualOrder = this.taskOrderByProject[projectId];
         const ordered = manualOrder?.length
           ? this.mergeTaskOrder(projectId, tasks)
           : this.sortTasksForSidebar(tasks);
         for (const task of ordered) {
-          if (task.data.isPinned) continue;
           rows.push({ kind: 'task', projectId, taskId: task.data.id });
         }
       }
@@ -128,9 +139,13 @@ export class SidebarStore {
 
   /** Visible unpinned tasks in the same order they are rendered in the project tree. */
   get visibleTaskEntries(): { projectId: string; taskId: string }[] {
-    return this.sidebarRows
-      .filter((row): row is Extract<SidebarRow, { kind: 'task' }> => row.kind === 'task')
-      .map(({ projectId, taskId }) => ({ projectId, taskId }));
+    const entries: { projectId: string; taskId: string }[] = [];
+    for (const row of this.sidebarRows) {
+      if (row.kind === 'task') {
+        entries.push({ projectId: row.projectId, taskId: row.taskId });
+      }
+    }
+    return entries;
   }
 
   /** Flat list of pinned tasks from available Project contexts, in project-tree sort order. */
@@ -159,9 +174,7 @@ export class SidebarStore {
     if (!project) return [];
     const context = asAvailableProject(project);
     if (!context) return [];
-    const tasks = Array.from(context.get(taskManagerStoreToken).tasks.values()).filter(
-      (task) => isVisibleRegularTask(task) && !task.data.isPinned
-    );
+    const tasks = collectVisibleUnpinnedTasks(context.get(taskManagerStoreToken).tasks.values());
     const manualOrder = this.taskOrderByProject[projectId];
     const ordered = manualOrder?.length
       ? this.mergeTaskOrder(projectId, tasks)
