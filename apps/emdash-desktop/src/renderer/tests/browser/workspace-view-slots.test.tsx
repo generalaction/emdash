@@ -19,9 +19,6 @@ vi.mock('@core/primitives/navigation/browser/navigation-hooks', () => ({
 vi.mock('@renderer/lib/keybindings/browser-shortcut-forwarding', () => ({
   BrowserShortcutForwarding: () => null,
 }));
-vi.mock('@renderer/lib/keybindings/keybinding-dispatcher-mount', () => ({
-  KeybindingDispatcherMount: () => null,
-}));
 vi.mock('@renderer/lib/layout/workspace-layout', () => ({
   WorkspaceLayout: ({ mainContent }: { mainContent: ReactNode }) => mainContent,
   WorkspaceContentLayout: ({

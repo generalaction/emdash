@@ -8,6 +8,7 @@ import { confirmCommand } from '@core/features/workbench/contributions/commands'
 import { detectPlatformContext, resolveEffectiveChord } from '@core/primitives/keybindings/api';
 import { useChordKeydown } from '@core/primitives/keybindings/browser';
 import { BoundShortcut } from '@core/primitives/keybindings/browser/shortcut';
+import { modalStore } from '@core/primitives/modals/react/modal-store';
 import { useTheme } from '@core/primitives/theme/browser';
 
 const SHORTCUT_PRESS_DURATION_MS = 120;
@@ -36,11 +37,15 @@ export function WelcomeScreen({ onGetStarted }: WelcomeScreenProps) {
   };
 
   const handleConfirmKeyDown = (event: KeyboardEvent) => {
+    // An open modal owns the keyboard, even when it has nothing to confirm.
+    if (modalStore.topEntry) return;
+
     event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation();
 
-    if (shortcutPressTimeoutRef.current !== null) return;
+    // Still holding the chord that confirmed a modal must not also start shipping.
+    if (event.repeat || shortcutPressTimeoutRef.current !== null) return;
 
     setIsShortcutPressed(true);
     shortcutPressTimeoutRef.current = window.setTimeout(() => {
