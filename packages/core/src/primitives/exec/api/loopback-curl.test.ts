@@ -188,8 +188,7 @@ describe('loopbackCurlCommand', () => {
     {
       builtins: 'only print',
       // Read-only, so that the command cannot unset this stand-in for a builtin.
-      setup:
-        'enable -n printf; print() { [ "$1 $2" = "-r --" ] && echo "$3"; }; readonly -f print',
+      setup: 'enable -n printf; print() { [ "$1 $2" = "-r --" ] && echo "$3"; }; readonly -f print',
       token: nonce,
     },
     { builtins: 'neither printf nor print', setup: 'enable -n printf', token: undefined },
