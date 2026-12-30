@@ -1,7 +1,7 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -282,6 +282,35 @@ describe.skipIf(process.platform === 'win32')('gitCredentialHelperCommand with g
     const curl = argvs.split('\n').find((argv) => argv.includes(`127.0.0.1:${servicePort}/`));
     expect(curl).toMatch(/^curl -q --noproxy \* -K \/dev\/fd\/3 /);
     expect(argvs).not.toContain(nonce);
+  });
+
+  // Git runs the helper with its own sh, which is ksh93 on some systems.
+  it.skipIf(!existsSync('/bin/ksh'))('authenticates fill and reject under ksh', async () => {
+    const key = 'credential.https://github.com.helper';
+    await withCredentialService(
+      (response) => response.end(credentialResponse),
+      async (port, requests) => {
+        const env = {
+          EMDASH_GIT_CREDENTIAL_PORT: String(port),
+          EMDASH_GIT_CREDENTIAL_NONCE: channel.nonce,
+          HELPER: `${gitCredentialHelperCommand('posix').slice(1)} "$@"`,
+          GIT_CONFIG_PARAMETERS: `'${key}'='!/bin/ksh -c "$HELPER" ksh'`,
+        };
+        const fill = await runGitCredential('fill', env, credentialRequest);
+        expect(fill).toMatchObject({ status: 0, stderr: '' });
+        expect(fill.stdout).toContain('password=synthetic-test-password');
+        const reject = await runGitCredential(
+          'reject',
+          env,
+          `${credentialRequest.trimEnd()}\n${credentialResponse}\n`
+        );
+        expect(reject).toEqual({ status: 0, stdout: '', stderr: '' });
+        expect(requests).toEqual([
+          `POST /git-credential/get ${channel.nonce}`,
+          `POST /git-credential/erase ${channel.nonce}`,
+        ]);
+      }
+    );
   });
 
   it('reports an unreachable credential service instead of failing silently', async () => {

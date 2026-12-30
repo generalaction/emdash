@@ -12,8 +12,13 @@ export type LoopbackCurlPlatform = 'posix' | 'windows';
  * - The `X-Emdash-Token` header never enters a process's argv, which other local users
  *   can read (`/proc/<pid>/cmdline`): the `printf` builtin writes it into curl's config
  *   on fd 3, and curl's stdin stays the caller's, e.g. the request body for `@-`. The
- *   inner group keeps curl's stdin redirected once; zsh would otherwise merge the pipe
- *   into it (MULTIOS).
+ *   inner subshell keeps curl's stdin redirected once; zsh would otherwise merge the
+ *   pipe into it (MULTIOS).
+ * - ksh93 connects pipelines with socketpairs, and Linux cannot open a socket through
+ *   `/dev/fd/3`. When the config arrives on a socket, `cat` moves it to a real pipe with
+ *   a process substitution, which `eval` hides from shells that cannot parse one. The
+ *   subshell confines that `exec`: ksh93 can leak it from a group into the caller's
+ *   stdin, along with the nonce.
  * - On `windows` the shell is Git for Windows' MSYS sh, but curl is a native Windows
  *   program: it inherits no fds beyond stdio and cannot open `/dev/fd/3`. curl imports
  *   the nonce from the environment itself instead (`--variable`, curl 8.3+, which Git
@@ -40,6 +45,7 @@ export function loopbackCurlCommand(
   }
   return (
     `{ printf "header = \\"X-Emdash-Token: %s\\"\\n" "$${nonceVar}" | ` +
-    `{ curl -q --noproxy "*" -K /dev/fd/3 ${args} 3<&0 0<&4 4<&-; }; } 4<&0`
+    `( [ -S /dev/fd/0 ] && eval "exec < <(cat)"; ` +
+    `curl -q --noproxy "*" -K /dev/fd/3 ${args} 3<&0 0<&4 4<&- ); } 4<&0`
   );
 }

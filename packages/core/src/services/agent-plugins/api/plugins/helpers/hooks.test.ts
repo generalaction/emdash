@@ -26,12 +26,13 @@ describe('hook command helpers', () => {
       `${EMDASH_HOOK_VERSION_MARKER}; ` +
         'if [ -z "${EMDASH_HOOK_PORT:-}" ] || [ -z "${EMDASH_HOOK_NONCE:-}" ] || [ -z "${EMDASH_PTY_ID:-}" ]; then exit 0; fi; ' +
         '{ printf "header = \\"X-Emdash-Token: %s\\"\\n" "$EMDASH_HOOK_NONCE" | ' +
-        '{ curl -q --noproxy "*" -K /dev/fd/3 -sf -o /dev/null --connect-timeout 2 --max-time 2 -X POST ' +
+        '( [ -S /dev/fd/0 ] && eval "exec < <(cat)"; ' +
+        'curl -q --noproxy "*" -K /dev/fd/3 -sf -o /dev/null --connect-timeout 2 --max-time 2 -X POST ' +
         '-H "Content-Type: application/json" ' +
         '-H "X-Emdash-Pty-Id: $EMDASH_PTY_ID" ' +
         '-H "X-Emdash-Event-Type: stop" ' +
         '-d @- ' +
-        '"http://127.0.0.1:$EMDASH_HOOK_PORT/hook" 3<&0 0<&4 4<&-; }; } 4<&0 || true'
+        '"http://127.0.0.1:$EMDASH_HOOK_PORT/hook" 3<&0 0<&4 4<&- ); } 4<&0 || true'
     );
   });
 
@@ -293,7 +294,7 @@ async function processArgvs(): Promise<string> {
   return stdout;
 }
 
-const hookShells = ['/bin/sh', '/bin/bash', '/bin/dash', '/bin/zsh'].filter((shell) =>
+const hookShells = ['/bin/sh', '/bin/bash', '/bin/dash', '/bin/zsh', '/bin/ksh'].filter((shell) =>
   existsSync(shell)
 );
 
