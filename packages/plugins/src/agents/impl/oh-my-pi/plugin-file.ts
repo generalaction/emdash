@@ -1,4 +1,8 @@
+import { buildLoopbackHookPost } from '../../helpers/loopback-hook-post';
+
 export const OH_MY_PI_EXTENSION_CONTENT = `\
+import net from 'node:net';
+
 async function notifyEmdash(eventType, body = {}) {
   const port = process.env.EMDASH_HOOK_PORT;
   const token = process.env.EMDASH_HOOK_NONCE ?? process.env.EMDASH_HOOK_TOKEN;
@@ -6,23 +10,10 @@ async function notifyEmdash(eventType, body = {}) {
 
   if (!port || !token || !ptyId) return;
 
-  try {
-    await fetch(\`http://127.0.0.1:\${port}/hook\`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Emdash-Token': token,
-        'X-Emdash-Pty-Id': ptyId,
-        'X-Emdash-Event-Type': eventType,
-      },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(2000),
-    });
-  } catch {
-    // Emdash may not be running when omp is launched directly; ignore hook failures.
-  }
+  await postToEmdash({ port, token, ptyId, type: eventType, body });
 }
 
+${buildLoopbackHookPost('Oh My Pi')}
 function errorMessage(error) {
   if (error instanceof Error) return error.message;
   if (typeof error === 'string') return error;

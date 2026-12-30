@@ -4,7 +4,7 @@
  * - every session id posted to Emdash is one the provider accepts for resume (its validator, or
  *   `ses…` where the provider has none);
  * - a POST to an endpoint that never answers is abandoned at its deadline, so the agent's event
- *   handler returns (`AbortSignal.timeout` runs on fake time here);
+ *   handler returns (on fake time here);
  * - handling an event never throws, even when the endpoint fails.
  *
  * Guards (each fails with the defect put back):
@@ -14,6 +14,7 @@
 import fc from 'fast-check';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { pluginRegistry } from '../registry';
+import { mockHookEndpoint } from '../testing/mock-hook-endpoint';
 import { KILOCODE_PLUGIN_CONTENT } from './kilocode/plugin-file';
 import { MIMOCODE_PLUGIN_CONTENT } from './mimocode/plugin-file';
 import { OPENCODE_PLUGIN_CONTENT } from './opencode/plugin-file';
@@ -66,12 +67,12 @@ const event = fc.record(
   },
   { requiredKeys: ['type'] }
 );
-const endpoint = fc.constantFrom('ok', 'rejects');
+const endpointMode = fc.constantFrom('ok', 'rejects');
 
 describe.each(PLUGINS)('$id hook plugin', ({ id, content, signal }) => {
   afterEach(() => {
     vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it('posts only resumable session ids and never throws', async () => {
@@ -81,29 +82,20 @@ describe.each(PLUGINS)('$id hook plugin', ({ id, content, signal }) => {
     vi.stubEnv('EMDASH_HOOK_PORT', '9876');
     vi.stubEnv('EMDASH_HOOK_NONCE', 'nonce');
     vi.stubEnv('EMDASH_PTY_ID', 'pty-1');
-    const fetchMock = vi.fn();
-    vi.stubGlobal('fetch', fetchMock);
+    const endpoint = mockHookEndpoint();
 
     await fc.assert(
       fc.asyncProperty(
         fc.array(event, { minLength: 1, maxLength: 8 }),
-        endpoint,
+        endpointMode,
         async (events, mode) => {
-          fetchMock.mockReset();
-          fetchMock.mockImplementation(() =>
-            mode === 'ok'
-              ? Promise.resolve(new Response())
-              : Promise.reject(new TypeError('fetch failed'))
-          );
+          endpoint.reset(mode);
           const plugin = await loadPlugin(content);
           const { event: send } = await plugin.EmdashNotifications();
           for (const item of events) await send({ event: item });
-          for (const [, init] of fetchMock.mock.calls) {
-            const request = init as RequestInit;
-            const headers = new Headers(request.headers);
-            if (headers.get('X-Emdash-Event-Type') === 'session') {
-              const { sessionId } = JSON.parse(String(request.body)) as { sessionId: string };
-              expect(validate(sessionId)).toBe(true);
+          for (const { type, body } of endpoint.requests) {
+            if (type === 'session') {
+              expect(validate((body as { sessionId: string }).sessionId)).toBe(true);
             }
           }
         }
@@ -118,29 +110,16 @@ describe.each(PLUGINS)('$id hook plugin', ({ id, content, signal }) => {
       vi.stubEnv('EMDASH_HOOK_PORT', '9876');
       vi.stubEnv('EMDASH_HOOK_NONCE', 'nonce');
       vi.stubEnv('EMDASH_PTY_ID', 'pty-1');
-      // An endpoint that never answers: the request ends only when its signal aborts.
-      const fetchMock = vi.fn(
-        (_url: string, init?: RequestInit) =>
-          new Promise<Response>((_resolve, reject) => {
-            init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
-          })
-      );
-      vi.stubGlobal('fetch', fetchMock);
+      const endpoint = mockHookEndpoint('hangs');
 
       await fc.assert(
         fc.asyncProperty(fc.array(event, { minLength: 1, maxLength: 4 }), async (events) => {
           vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-          // Node's `AbortSignal.timeout` does not run on fake timers; this one does.
-          const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
-            const controller = new AbortController();
-            setTimeout(() => controller.abort(new DOMException('timed out', 'TimeoutError')), ms);
-            return controller.signal;
-          });
           try {
             const plugin = await loadPlugin(content);
             const { event: send } = await plugin.EmdashNotifications();
             for (const item of events) {
-              fetchMock.mockClear();
+              endpoint.reset('hangs');
               let settled = false;
               const handled = Promise.resolve(send({ event: item })).finally(() => {
                 settled = true;
@@ -151,10 +130,9 @@ describe.each(PLUGINS)('$id hook plugin', ({ id, content, signal }) => {
               }
               expect(settled).toBe(true);
               await handled;
-              for (const [, init] of fetchMock.mock.calls) expect(init?.signal?.aborted).toBe(true);
+              for (const request of endpoint.requests) expect(request.isClosed()).toBe(true);
             }
           } finally {
-            timeout.mockRestore();
             vi.useRealTimers();
           }
         }),

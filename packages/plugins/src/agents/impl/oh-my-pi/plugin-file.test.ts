@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryFs } from '../../testing/memory-fs';
+import { mockHookEndpoint } from '../../testing/mock-hook-endpoint';
 import { provider } from './index';
 import { OH_MY_PI_EXTENSION_CONTENT } from './plugin-file';
 
 describe('oh-my-pi plugin hooks', () => {
   afterEach(() => {
     vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it('resolves the OMP agent directory from its documented environment hierarchy', () => {
@@ -54,8 +55,7 @@ describe('oh-my-pi plugin hooks', () => {
     vi.stubEnv('EMDASH_HOOK_PORT', '9876');
     vi.stubEnv('EMDASH_HOOK_NONCE', 'nonce');
     vi.stubEnv('EMDASH_PTY_ID', 'pty-omp');
-    const fetchMock = vi.fn().mockResolvedValue(new Response());
-    vi.stubGlobal('fetch', fetchMock);
+    const endpoint = mockHookEndpoint();
     const source = Buffer.from(OH_MY_PI_EXTENSION_CONTENT).toString('base64');
     const plugin = await import(`data:text/javascript;base64,${source}#${crypto.randomUUID()}`);
     const handlers = new Map<string, (...args: unknown[]) => Promise<void>>();
@@ -70,10 +70,6 @@ describe('oh-my-pi plugin hooks', () => {
     await handlers.get('agent_start')?.();
     await handlers.get('agent_end')?.();
 
-    expect(
-      fetchMock.mock.calls.map(([, init]) =>
-        new Headers((init as RequestInit).headers).get('X-Emdash-Event-Type')
-      )
-    ).toEqual(['stop', 'stop']);
+    expect(endpoint.hookTypes()).toEqual(['stop', 'stop']);
   });
 });

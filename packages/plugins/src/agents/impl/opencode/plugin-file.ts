@@ -1,7 +1,9 @@
-import { buildPostToEmdash } from '../../helpers/opencode-notifications-plugin';
+import { buildLoopbackHookPost } from '../../helpers/loopback-hook-post';
 
 export const OPENCODE_PLUGIN_CONTENT = `\
-/* global fetch, process */
+/* global process */
+
+import net from 'node:net';
 
 // Keep terminal outcomes until the next start: OpenCode can emit both idle
 // events after an error, interruption, or successful execution.
@@ -86,7 +88,7 @@ function recordChildSession(event) {
   }
 }
 
-${buildPostToEmdash('OpenCode')}
+${buildLoopbackHookPost('OpenCode')}
 function getOpenCodeSessionId(event) {
   if (!event.type?.startsWith('session.')) return undefined;
 

@@ -1,6 +1,9 @@
+import { buildLoopbackHookPost } from '../../helpers/loopback-hook-post';
+
 // This file is intentionally kept as plain TypeScript so it can be inlined at runtime
 // without a bundler asset pipeline.
 export const AMP_PLUGIN_CONTENT = `\
+import net from 'node:net';
 import type { PluginAPI } from '@ampcode/plugin';
 
 async function notifyEmdash(eventType: 'start' | 'stop' | 'session', body: Record<string, unknown> = {}) {
@@ -10,23 +13,10 @@ async function notifyEmdash(eventType: 'start' | 'stop' | 'session', body: Recor
 
   if (!port || !token || !ptyId) return;
 
-  try {
-    await fetch(\`http://127.0.0.1:\${port}/hook\`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Emdash-Token': token,
-        'X-Emdash-Pty-Id': ptyId,
-        'X-Emdash-Event-Type': eventType,
-      },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(2000),
-    });
-  } catch {
-    // Emdash may not be running when Amp is launched directly; ignore hook failures.
-  }
+  await postToEmdash({ port, token, ptyId, type: eventType, body });
 }
 
+${buildLoopbackHookPost('Amp')}
 export default function (amp: PluginAPI) {
   amp.on('session.start', async (event) => {
     await notifyEmdash('session', { session_id: event.thread.id });

@@ -1,4 +1,7 @@
+import { buildLoopbackHookPost } from '../../helpers/loopback-hook-post';
+
 export const PRIME_AGENT_EXTENSION_CONTENT = `\
+import net from 'node:net';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 
 async function notifyEmdash(
@@ -11,23 +14,10 @@ async function notifyEmdash(
 
   if (!port || !token || !ptyId) return;
 
-  try {
-    await fetch(\`http://127.0.0.1:\${port}/hook\`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Emdash-Token': token,
-        'X-Emdash-Pty-Id': ptyId,
-        'X-Emdash-Event-Type': eventType,
-      },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(2000),
-    });
-  } catch {
-    // Emdash may not be running when prime-agent is launched directly; ignore hook failures.
-  }
+  await postToEmdash({ port, token, ptyId, type: eventType, body });
 }
 
+${buildLoopbackHookPost('Prime Agent')}
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
   if (typeof error === 'string') return error;
