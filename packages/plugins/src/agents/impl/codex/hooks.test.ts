@@ -224,6 +224,21 @@ invalid = true
       expect(result.stdout).toBe(args[0] || input);
     });
 
+    it('posts stdin larger than an argument can be when printf is not a builtin', async () => {
+      const command = await installedCommand('SessionStart');
+      // As in mksh. Linux limits a single argument to 128 KiB.
+      const shims = 'printf() { env printf "$@"; }; curl() { cat; }; ';
+      const input = JSON.stringify({ session_id: 'session-1', pad: 'x'.repeat(256 * 1024) });
+      const result = spawnSync('/bin/sh', ['-c', shims + command], {
+        encoding: 'utf8',
+        input,
+        env: HOOK_ENV,
+      });
+
+      expect(result.status).toBe(0);
+      expect(result.stdout === input).toBe(true);
+    });
+
     it.each(['EMDASH_HOOK_PORT', 'EMDASH_HOOK_NONCE', 'EMDASH_PTY_ID'])(
       'exits without waiting for stdin when %s is unset',
       async (missing) => {
