@@ -9,6 +9,7 @@ import { cleanupStalePromptSpills } from '#runtimes/tui-agents/node/runtime/prom
 import { TuiAgentsRuntime } from '#runtimes/tui-agents/node/runtime/runtime';
 import { AgentPluginHost, type CLIAgentPluginProvider } from '#services/agent-plugins/api/plugins';
 import { createLocalPluginFs } from '#services/agent-plugins/api/plugins/helpers';
+import { readAgentEnvPassthrough } from '#services/agent-plugins/node/agent-env-passthrough';
 import { conversationReportsContract } from '#services/conversation-reports/api';
 import { createConversationLifecycleReporter } from '#services/conversation-reports/node';
 import { NodeExecutionContext } from '#services/exec/api';
@@ -27,6 +28,8 @@ import { userShellEnvContract } from '#services/shell-env/api';
 
 export const tuiAgentsComponentConfigSchema = z.object({
   intentsFilePath: z.string().min(1).optional(),
+  /** Host settings JSON file; read before each agent spawn for `agentEnvPassthrough`. */
+  hostSettingsPath: z.string().min(1).optional(),
   lifecycle: z
     .object({
       session: idlePolicyConfigSchema.optional(),
@@ -70,6 +73,7 @@ export function createTuiAgentsComponent(options: CreateTuiAgentsComponentOption
         fs: createLocalPluginFs(homeDir, { followLinks: true }),
         env,
         homeDir,
+        agentEnvPassthrough: () => readAgentEnvPassthrough(config.hostSettingsPath, runtimeLogger),
       });
       const runtime = new TuiAgentsRuntime({
         agentHost,

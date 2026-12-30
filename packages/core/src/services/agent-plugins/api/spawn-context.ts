@@ -23,6 +23,8 @@ export type CreateSpawnContextResolverOptions = {
   includeShellVar?: boolean;
   platform?: AgentEnvPlatform;
   hasProvider?: (providerId: string) => boolean;
+  /** Extra variable names the user allows on this host; read again for each spawn. */
+  passthroughNames?: () => Promise<readonly string[]>;
 };
 
 export function createSpawnContextResolver(
@@ -49,10 +51,15 @@ export function createSpawnContextResolver(
   return { resolve, invalidate };
 
   async function buildAgentEnv(): Promise<Record<string, string>> {
-    return buildAllowlistedAgentEnv(await options.env(), {
+    const [sourceEnv, passthroughNames] = await Promise.all([
+      options.env(),
+      options.passthroughNames?.(),
+    ]);
+    return buildAllowlistedAgentEnv(sourceEnv, {
       homeDir: options.homeDir,
       includeShellVar: options.includeShellVar,
       platform: options.platform,
+      passthroughNames,
     });
   }
 }

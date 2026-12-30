@@ -10,6 +10,7 @@ import { AcpRuntime } from '#runtimes/acp/node/runtime/runtime';
 import type { AcpRuntimeDeps } from '#runtimes/acp/node/runtime/types';
 import { AgentPluginHost, type CLIAgentPluginProvider } from '#services/agent-plugins/api/plugins';
 import { createLocalPluginFs } from '#services/agent-plugins/api/plugins/helpers';
+import { readAgentEnvPassthrough } from '#services/agent-plugins/node/agent-env-passthrough';
 import { conversationAttachmentsContract } from '#services/attachments/api';
 import { conversationReportsContract } from '#services/conversation-reports/api';
 import { createConversationLifecycleReporter } from '#services/conversation-reports/node';
@@ -27,6 +28,8 @@ import { userShellEnvContract } from '#services/shell-env/api';
 
 export const acpComponentConfigSchema = z.object({
   intentsFilePath: z.string().min(1).optional(),
+  /** Host settings JSON file; read before each agent spawn for `agentEnvPassthrough`. */
+  hostSettingsPath: z.string().min(1).optional(),
   lifecycle: z
     .object({
       session: idlePolicyConfigSchema.optional(),
@@ -72,6 +75,7 @@ export function createAcpComponent(options: CreateAcpComponentOptions) {
         fs: createLocalPluginFs(homeDir, { followLinks: true }),
         env,
         homeDir,
+        agentEnvPassthrough: () => readAgentEnvPassthrough(config.hostSettingsPath, runtimeLogger),
       });
       const acp = new AcpRuntime({
         agentHost,
