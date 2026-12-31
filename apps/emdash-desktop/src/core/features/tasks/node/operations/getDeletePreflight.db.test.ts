@@ -70,6 +70,7 @@ describe('getDeletePreflight', () => {
         headOid: null,
         upstream: null,
         prBreadcrumb: null,
+        branchOnlyCommits: 2,
       },
       observedAt: 1_700_000_000_000,
     });
@@ -88,6 +89,7 @@ describe('getDeletePreflight', () => {
         hasDeletableBranch: true,
         changedLines: { added: 12, deleted: 3 },
         unpushedCommits: 2,
+        branchOnlyCommits: 2,
         observedAt: 1_700_000_000_000,
         hostReachable: true,
       },
@@ -121,6 +123,42 @@ describe('getDeletePreflight', () => {
       hostReachable: false,
     });
   });
+
+  it.each([
+    { checkedOut: 'feature/example', expected: 3 },
+    { checkedOut: 'something-else', expected: null },
+  ])(
+    'reports the branch-only commits of a never-pushed branch with $checkedOut checked out',
+    async ({ checkedOut, expected }) => {
+      await seedTask({
+        observedGit: {
+          version: '2',
+          branch: checkedOut,
+          dirty: false,
+          diffStats: null,
+          ahead: null,
+          behind: null,
+          locked: false,
+          prunable: false,
+          headOid: null,
+          upstream: null,
+          prBreadcrumb: null,
+          branchOnlyCommits: 3,
+        },
+      });
+
+      const result = await getDeletePreflight(
+        fixture.db,
+        { requireAttached: () => ({ success: true, data: {} as never }) },
+        ['task-1']
+      );
+
+      expect(result.tasks[0]).toMatchObject({
+        unpushedCommits: null,
+        branchOnlyCommits: expected,
+      });
+    }
+  );
 
   // Deleting a task must never offer to delete a branch the task did not create: a checked-out
   // existing branch, or a "new" branch that is the source branch itself. e26cf9f7f4, delete

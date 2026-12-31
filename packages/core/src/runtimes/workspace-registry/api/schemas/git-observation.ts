@@ -32,5 +32,11 @@ export const workspaceGitObservationsSchema = z.object({
   upstream: workspaceGitUpstreamSchema.nullable().default(null),
   /** Raw value of `branch.<branch>.emdash-pr-url` config; never interpreted here. */
   prBreadcrumb: z.string().nullable().default(null),
+  /**
+   * Commits on HEAD that no other branch, remote-tracking ref or tag holds, so deleting the
+   * checked-out branch loses them. Unlike `ahead` it needs no upstream. Null when detached,
+   * the probe failed, or the host predates the field.
+   */
+  branchOnlyCommits: z.number().nullable().optional(),
 });
 export type WorkspaceGitObservations = z.infer<typeof workspaceGitObservationsSchema>;

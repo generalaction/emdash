@@ -49,7 +49,8 @@ async function getTaskPreflight(
 
   const hasWorktree = siblings.length === 0;
 
-  const hasDeletableBranch = hasWorktree && getDeletableWorkspaceBranch(ws) !== null;
+  const deletableBranch = hasWorktree ? getDeletableWorkspaceBranch(ws) : null;
+  const hasDeletableBranch = deletableBranch !== null;
 
   const observedGit = ws.observedGit ?? null;
   return {
@@ -59,6 +60,11 @@ async function getTaskPreflight(
     hasDeletableBranch,
     changedLines: observedGit?.diffStats ?? null,
     unpushedCommits: observedGit?.ahead ?? null,
+    // The count describes the checked-out branch, which need not be the one being deleted.
+    branchOnlyCommits:
+      deletableBranch !== null && observedGit?.branch === deletableBranch
+        ? (observedGit.branchOnlyCommits ?? null)
+        : null,
     observedAt: ws.observedAt ?? null,
     hostReachable: projects.requireAttached(task.projectId).success,
   };

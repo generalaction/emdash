@@ -116,6 +116,7 @@ export async function observeWorkspaceGit(
       readDivergence(exec),
     ]);
     const identity = await readBranchIdentity(exec, branch, options.remoteUrlCache);
+    const branchOnlyCommits = await readBranchOnlyCommits(exec, branch, divergence?.ahead);
     const untrackedAdded = await countUntrackedLines(workspacePath, status.untracked, options);
     const tracked = await readTrackedDiffStats(exec);
     const diffStats =
@@ -135,6 +136,7 @@ export async function observeWorkspaceGit(
       headOid,
       upstream: identity.upstream,
       prBreadcrumb: identity.prBreadcrumb,
+      branchOnlyCommits,
     };
   } catch {
     return null;
@@ -161,6 +163,7 @@ export async function observeWorkspaceGitRefs(
       readDivergence(exec),
     ]);
     const identity = await readBranchIdentity(exec, branch);
+    const branchOnlyCommits = await readBranchOnlyCommits(exec, branch, divergence?.ahead);
     return {
       branch,
       dirty: previous?.dirty ?? false,
@@ -172,6 +175,7 @@ export async function observeWorkspaceGitRefs(
       headOid,
       upstream: identity.upstream,
       prBreadcrumb: identity.prBreadcrumb,
+      branchOnlyCommits,
     };
   } catch {
     return previous;
@@ -185,6 +189,39 @@ async function readBranch(exec: BoundExec): Promise<string | null> {
     });
     const ref = result.stdout.trim();
     return ref.startsWith(LOCAL_BRANCH_PREFIX) ? ref.slice(LOCAL_BRANCH_PREFIX.length) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The commits on `branch` that deleting it would leave on no ref. An upstream that already
+ * holds every commit (`ahead` 0) answers without another spawn.
+ */
+async function readBranchOnlyCommits(
+  exec: BoundExec,
+  branch: string | null,
+  ahead: number | undefined
+): Promise<number | null> {
+  if (branch === null) return null;
+  if (ahead === 0) return 0;
+  try {
+    // `--exclude` applies to the `--branches` that follows it; branch names hold no glob syntax.
+    const result = await exec.exec(
+      [
+        'rev-list',
+        '--count',
+        'HEAD',
+        '--not',
+        `--exclude=${branch}`,
+        '--branches',
+        '--remotes',
+        '--tags',
+      ],
+      { timeoutMs: EXEC_TIMEOUT_MS }
+    );
+    const count = Number.parseInt(result.stdout.trim(), 10);
+    return Number.isNaN(count) ? null : count;
   } catch {
     return null;
   }
