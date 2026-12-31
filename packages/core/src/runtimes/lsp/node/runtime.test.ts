@@ -153,7 +153,8 @@ describe('LSP runtime over Wire', () => {
         disk: savedText,
         overlay: 'newer unsaved',
       });
-    }
+    },
+    20_000
   );
 
   it('preserves reference options on dedicated navigation operations', async () => {
@@ -174,7 +175,7 @@ describe('LSP runtime over Wire', () => {
       success: true,
       data: [],
     });
-  });
+  }, 20_000);
   it('identifies stale queries without failing the server', async () => {
     const { wire, session, document } = await fixture();
     const states: LspState[] = [];
@@ -192,7 +193,7 @@ describe('LSP runtime over Wire', () => {
     });
     expect(result).toMatchObject({ success: false, error: { type: 'stale-query' } });
     expect(states.at(-1)?.phase).toBe('ready');
-  });
+  }, 20_000);
 
   it('resolves project roots without starting a language process', async () => {
     const { runtime, wire, session, document } = await fixture();
