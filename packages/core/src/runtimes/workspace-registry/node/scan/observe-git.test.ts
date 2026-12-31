@@ -409,8 +409,6 @@ describe('listRepositoryWorktrees', () => {
   });
 });
 
-// A task branch is created with --no-track, so it has no upstream until a push succeeds and
-// `ahead` stays null. Deleting it must still be able to say how many commits go with it.
 describe('observeWorkspaceGit branch-only commits', () => {
   async function commit(message: string): Promise<void> {
     await git('commit', '--allow-empty', '-m', message);

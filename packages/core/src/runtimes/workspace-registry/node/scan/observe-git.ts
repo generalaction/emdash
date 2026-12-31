@@ -194,10 +194,6 @@ async function readBranch(exec: BoundExec): Promise<string | null> {
   }
 }
 
-/**
- * The commits on `branch` that deleting it would leave on no ref. An upstream that already
- * holds every commit (`ahead` 0) answers without another spawn.
- */
 async function readBranchOnlyCommits(
   exec: BoundExec,
   branch: string | null,
@@ -206,7 +202,6 @@ async function readBranchOnlyCommits(
   if (branch === null) return null;
   if (ahead === 0) return 0;
   try {
-    // `--exclude` applies to the `--branches` that follows it; branch names hold no glob syntax.
     const result = await exec.exec(
       [
         'rev-list',

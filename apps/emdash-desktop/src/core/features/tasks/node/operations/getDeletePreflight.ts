@@ -60,7 +60,6 @@ async function getTaskPreflight(
     hasDeletableBranch,
     changedLines: observedGit?.diffStats ?? null,
     unpushedCommits: observedGit?.ahead ?? null,
-    // The count describes the checked-out branch, which need not be the one being deleted.
     branchOnlyCommits:
       deletableBranch !== null && observedGit?.branch === deletableBranch
         ? (observedGit.branchOnlyCommits ?? null)

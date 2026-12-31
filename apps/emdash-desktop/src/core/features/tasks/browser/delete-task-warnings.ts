@@ -1,6 +1,5 @@
 import type { TaskDeletePreflightItem } from '@core/primitives/tasks/api';
 
-/** What deleting the branches loses for good, or null when nothing is known to be lost. */
 export function branchLossWarning(
   branchTasks: ReadonlyArray<Pick<TaskDeletePreflightItem, 'taskId' | 'branchOnlyCommits'>>,
   tasks: ReadonlyArray<{ taskId: string; taskName: string }>

@@ -24,7 +24,6 @@ const observedGitV2 = z.object({
     .nullable(),
   /** Raw `branch.<branch>.emdash-pr-url` config value; provider recognition is derived. */
   prBreadcrumb: z.string().nullable(),
-  /** Optional, not a new version: rows stored before the field stay readable. */
   branchOnlyCommits: z.number().nullable().optional(),
 });
 
