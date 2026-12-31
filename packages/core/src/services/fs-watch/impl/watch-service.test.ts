@@ -811,6 +811,8 @@ describe('createWatchService', () => {
   });
 
   it('cancels a queued native subscription when its final lease is released', async () => {
+    // With a real stat, the second start could be released before it reaches the queue.
+    const statNow = immediateStat();
     const firstRoot = await mkdtemp(path.join(tmpdir(), 'emdash-native-cancel-first-'));
     const secondRoot = await mkdtemp(path.join(tmpdir(), 'emdash-native-cancel-second-'));
     const firstSubscription = deferred<parcelWatcher.AsyncSubscription>();
@@ -822,9 +824,13 @@ describe('createWatchService', () => {
 
     try {
       const first = service.watch(firstRoot, () => {});
+      await vi.waitFor(() => expect(subscribe).toHaveBeenCalledOnce());
+      expect(subscribe.mock.calls[0]?.[0]).toBe(realpathOrResolve(firstRoot));
+
       const second = service.watch(secondRoot, () => {});
       const secondReady = second.ready();
-      await vi.waitFor(() => expect(subscribe).toHaveBeenCalledOnce());
+      await flushMicrotasks();
+      expect(subscribe).toHaveBeenCalledOnce();
 
       await second.release();
       const secondResult = await secondReady;
@@ -838,6 +844,7 @@ describe('createWatchService', () => {
       await first.release();
       expect(firstUnsubscribe).toHaveBeenCalledOnce();
     } finally {
+      statNow.mockRestore();
       await service.dispose();
     }
   });
