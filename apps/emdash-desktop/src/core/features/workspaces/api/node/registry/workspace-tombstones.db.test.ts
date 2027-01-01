@@ -25,18 +25,23 @@ describe('workspace deletion tombstones', () => {
     fixture.close();
   });
 
-  function seedWorktree(id: string, path: string): WorkspaceRow {
+  function seedWorktree(
+    id: string,
+    path: string,
+    options: { branch?: string; parentId?: string } = {}
+  ): WorkspaceRow {
     return createWorkspaceRegistry(fixture.db).recordCreationIntent({
       id,
       type: 'local',
       kind: 'worktree',
       location: 'local',
+      parentId: options.parentId,
       path,
       config: {
         version: '2',
         git: {
           kind: 'create-branch',
-          branchName: `branch-${id}`,
+          branchName: options.branch ?? `branch-${id}`,
           fromBranch: { type: 'local', branch: 'main' },
         },
         workspace: { kind: 'new-worktree' },
@@ -157,6 +162,57 @@ describe('workspace deletion tombstones', () => {
           branch: 'branch-ws-1',
         })
       ).toBeUndefined();
+    });
+
+    it('refuses a tombstone-pending branch only in its own repository', () => {
+      const workspace = seedWorktree('ws-1', '/repo-a/.worktrees/develop', {
+        branch: 'develop',
+        parentId: 'repo-a',
+      });
+      tombstoneWorkspaceRow(fixture.db, {
+        workspace,
+        options: { deleteBranch: true, deleteConversations: false },
+        createdAt: 1,
+      });
+      const placement = (target: { repositoryWorkspaceId?: string; path?: string }) =>
+        findWorkspaceTombstoneConflict(fixture.db, {
+          kind: 'placement',
+          location: 'local',
+          sshConnectionId: null,
+          branch: 'develop',
+          ...target,
+        });
+
+      expect(placement({ repositoryWorkspaceId: 'repo-b' })).toBeUndefined();
+      expect(placement({ repositoryWorkspaceId: 'repo-a' })).toMatchObject({
+        type: 'workspace-tombstone-pending',
+        workspaceId: 'ws-1',
+      });
+      // without a repository the branch is checked host-wide, as before.
+      expect(placement({})).toMatchObject({ workspaceId: 'ws-1' });
+      // a path is one place on the host, whatever the repository.
+      expect(
+        placement({ repositoryWorkspaceId: 'repo-b', path: '/repo-a/.worktrees/develop' })
+      ).toMatchObject({ workspaceId: 'ws-1' });
+    });
+
+    it('keeps refusing a tombstone-pending branch whose repository is unknown', () => {
+      const workspace = seedWorktree('ws-1', '/repo/.worktrees/develop', { branch: 'develop' });
+      tombstoneWorkspaceRow(fixture.db, {
+        workspace,
+        options: { deleteBranch: true, deleteConversations: false },
+        createdAt: 1,
+      });
+
+      expect(
+        findWorkspaceTombstoneConflict(fixture.db, {
+          kind: 'placement',
+          location: 'local',
+          sshConnectionId: null,
+          branch: 'develop',
+          repositoryWorkspaceId: 'repo-b',
+        })
+      ).toMatchObject({ workspaceId: 'ws-1' });
     });
 
     it('blocks Windows casing variants of a tombstoned placement path', () => {

@@ -19,13 +19,13 @@ export const workspaceCreationRefusalSchema = z.object({
 
 export const workspaceCreationAdmissionContract = defineContract({
   /**
-   * Refuses when the requested worktree path or branch carries a pending deletion
-   * tombstone — the same branch + path admission task creation performs. Checked
-   * before the run's `createWorktree` call; the refusal lands on the run record as
-   * its typed error.
+   * Refuses when the requested worktree path, or the branch in the same repository,
+   * carries a pending deletion tombstone — the same admission task creation performs.
+   * Checked before the run's `createWorktree` call; the refusal lands on the run record
+   * as its typed error.
    */
   checkWorktreeCreation: fallible({
-    input: z.object({ path: z.string(), branch: z.string() }),
+    input: z.object({ path: z.string(), branch: z.string(), repositoryPath: z.string() }),
     data: z.void(),
     error: workspaceCreationRefusalSchema,
   }),

@@ -135,6 +135,7 @@ export async function prepareCreateTask(
           location: isRemoteHost ? 'remote' : 'local',
           sshConnectionId: isRemoteHost ? project.host.id : null,
           branch: branchName,
+          repositoryWorkspaceId: project.project.repositoryWorkspaceId ?? undefined,
         }
   );
   if (tombstoneConflict) {

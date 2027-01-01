@@ -21,12 +21,13 @@ describe('automation run creation admission', () => {
     fixture.close();
   });
 
-  function seedWorktree(id: string, path: string, branch: string): WorkspaceRow {
+  function seedWorktree(id: string, path: string, branch: string, parentId?: string): WorkspaceRow {
     return createWorkspaceRegistry(fixture.db).recordCreationIntent({
       id,
       type: 'local',
       kind: 'worktree',
       location: 'local',
+      parentId,
       path,
       config: {
         version: '2',
@@ -46,6 +47,7 @@ describe('automation run creation admission', () => {
     const result = checkLocalWorktreeCreationAdmission(fixture.db, {
       path: '/repo/.worktrees/fresh',
       branch: 'feature/fresh',
+      repositoryPath: '/repo',
     });
 
     expect(result).toEqual({ success: true, data: undefined });
@@ -62,6 +64,7 @@ describe('automation run creation admission', () => {
     const result = checkLocalWorktreeCreationAdmission(fixture.db, {
       path: '/repo/.worktrees/held',
       branch: 'feature/other',
+      repositoryPath: '/repo',
     });
 
     expect(result).toEqual({
@@ -84,6 +87,7 @@ describe('automation run creation admission', () => {
     const result = checkLocalWorktreeCreationAdmission(fixture.db, {
       path: '/repo/.worktrees/fresh',
       branch: 'feature/held',
+      repositoryPath: '/repo',
     });
 
     expect(result).toEqual({
@@ -92,6 +96,37 @@ describe('automation run creation admission', () => {
         type: 'workspace-tombstone-pending',
         workspaceId: 'ws-held',
       }),
+    });
+  });
+
+  it('admits a branch pending deletion in another repository', () => {
+    const registry = createWorkspaceRegistry(fixture.db);
+    for (const id of ['repo-a', 'repo-b']) {
+      registry.recordCreationIntent({
+        id,
+        type: 'local',
+        kind: 'repository',
+        location: 'local',
+        path: `/${id}`,
+      });
+    }
+    const workspace = seedWorktree('ws-held', '/repo-a/.worktrees/develop', 'develop', 'repo-a');
+    tombstoneWorkspaceRow(fixture.db, {
+      workspace,
+      options: { deleteBranch: true, deleteConversations: false },
+      createdAt: 1,
+    });
+    const check = (repositoryPath: string) =>
+      checkLocalWorktreeCreationAdmission(fixture.db, {
+        path: `${repositoryPath}/.worktrees/develop-2`,
+        branch: 'develop',
+        repositoryPath,
+      });
+
+    expect(check('/repo-b')).toEqual({ success: true, data: undefined });
+    expect(check('/repo-a')).toEqual({
+      success: false,
+      error: expect.objectContaining({ workspaceId: 'ws-held' }),
     });
   });
 
@@ -107,6 +142,7 @@ describe('automation run creation admission', () => {
     const result = checkLocalWorktreeCreationAdmission(fixture.db, {
       path: '/repo/.worktrees/held',
       branch: 'feature/held',
+      repositoryPath: '/repo',
     });
 
     expect(result).toEqual({ success: true, data: undefined });

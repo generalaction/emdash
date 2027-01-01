@@ -86,7 +86,11 @@ export function createWorkspacePortFromDependency(
       try {
         const compiled = compileCreateWorktree(input.workspace, input.generatedName);
         const admitted = await admission.checkWorktreeCreation(
-          { path: compiled.worktreePath, branch: compiled.branchName },
+          {
+            path: compiled.worktreePath,
+            branch: compiled.branchName,
+            repositoryPath: compiled.repositoryPath,
+          },
           { signal: input.signal }
         );
         if (!admitted.success) {

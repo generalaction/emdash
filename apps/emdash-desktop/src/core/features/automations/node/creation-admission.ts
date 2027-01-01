@@ -4,6 +4,7 @@ import {
 } from '@emdash/core/runtimes/automations/api';
 import { err, ok, type Result } from '@emdash/shared';
 import { createController, type Controller } from '@emdash/wire/rpc';
+import { createWorkspaceRegistry } from '@core/features/workspaces/api/node/registry';
 import { findWorkspaceTombstoneConflict } from '@core/features/workspaces/api/node/registry/workspace-tombstones';
 import type { AppDb } from '@core/services/app-db/node/db';
 
@@ -17,14 +18,20 @@ import type { AppDb } from '@core/services/app-db/node/db';
  */
 export function checkLocalWorktreeCreationAdmission(
   db: AppDb,
-  input: { path: string; branch: string }
+  input: { path: string; branch: string; repositoryPath: string }
 ): Result<void, WorkspaceCreationRefusal> {
+  const repository = createWorkspaceRegistry(db).findLiveByPath(
+    'local',
+    null,
+    input.repositoryPath
+  );
   const conflict = findWorkspaceTombstoneConflict(db, {
     kind: 'placement',
     location: 'local',
     sshConnectionId: null,
     path: input.path,
     branch: input.branch,
+    repositoryWorkspaceId: repository?.id,
   });
   return conflict ? err(conflict) : ok(undefined);
 }
