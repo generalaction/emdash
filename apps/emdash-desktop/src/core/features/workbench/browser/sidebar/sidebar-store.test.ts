@@ -510,7 +510,6 @@ function groupsMementoHandle(
       return value;
     },
     ready: Promise.resolve(),
-    isPending: false,
     hasStoredValue: true,
     read: () => value,
     update: (next) => {
