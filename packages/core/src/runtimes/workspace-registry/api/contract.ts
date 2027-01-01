@@ -1,4 +1,4 @@
-import { defineContract, fallible, liveModel, liveState } from '@emdash/wire/rpc';
+import { defineContract, fallible, liveModel, liveState, procedure } from '@emdash/wire/rpc';
 import { z } from 'zod';
 import { workspaceAttachmentsContract } from '#services/attachments/api';
 import {
@@ -17,7 +17,9 @@ import {
 import {
   activateWorkspaceInputSchema,
   approveTeamConfigInputSchema,
+  branchOnlyCommitsSchema,
   cleanArtifactsInputSchema,
+  countBranchOnlyCommitsInputSchema,
   createWorkspaceInputSchema,
   createWorktreeInputSchema,
   deactivateWorkspaceInputSchema,
@@ -257,6 +259,11 @@ export const workspaceRegistryContract = defineContract({
     data: z.void(),
     error: updateWorktreeErrorSchema,
     callTimeoutMs: 0,
+  }),
+
+  countBranchOnlyCommits: procedure({
+    input: countBranchOnlyCommitsInputSchema,
+    output: branchOnlyCommitsSchema.nullable(),
   }),
 
   /**

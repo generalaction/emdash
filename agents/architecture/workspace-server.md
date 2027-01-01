@@ -155,7 +155,7 @@ The wire contract is versioned with a single [semver](https://semver.org) string
 [`packages/core/src/workspace-server/versions/index.ts`](../../packages/core/src/workspace-server/versions/index.ts):
 
 ```ts
-export const PROTOCOL_VERSION = '13.8.0';
+export const PROTOCOL_VERSION = '13.9.0';
 ```
 
 ### What each component means
@@ -343,6 +343,9 @@ Minors in protocol 13, and what each introduced:
   created the worktree with, for records that do not store it. A 13.8 server deletes only the branch
   the worktree was created with. Older servers delete whichever is checked out, so against them the
   desktop removes the worktree and keeps every branch.
+- **13.9** adds `workspaceRegistry.countBranchOnlyCommits`: the commits that deleting a set of
+  worktree branches would lose, which the delete confirmation asks for when it opens. Older servers
+  do not have it, and the desktop then shows no warning.
 
 A server below 13.3 ignores the optional environment fields and cannot serve the two 13.3
 procedures; against it the Settings → MCP list fails to load. The first release with protocol 13

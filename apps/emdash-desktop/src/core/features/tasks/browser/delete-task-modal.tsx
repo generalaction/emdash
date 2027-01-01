@@ -9,6 +9,7 @@ import { useModalController } from '@core/manifests/browser/modal-api';
 import { projectAvailabilityUi } from '@core/manifests/browser/project-availability-ui';
 import { ConfirmButton } from '@core/primitives/keybindings/browser/confirm-button';
 import { defineModal } from '@core/primitives/modals/react';
+import { branchLossWarning } from './delete-task-warnings';
 
 export type DeleteTaskModalArgs = {
   projectId: string;
@@ -45,11 +46,10 @@ export const DeleteTaskModal = observer(function DeleteTaskModal({
     staleTime: 0,
     gcTime: 0,
     retry: false,
-    queryFn: async () =>
-      (await (await getTasksWireClient()).getDeletePreflight({ projectId, taskIds })).tasks,
+    queryFn: async () => (await getTasksWireClient()).getDeletePreflight({ projectId, taskIds }),
   });
   const preflightFailed = !hostActionDisabledReason && preflightQuery.isError;
-  const preflight = preflightFailed ? undefined : preflightQuery.data;
+  const preflight = preflightFailed ? undefined : preflightQuery.data?.tasks;
 
   const isLoading = !hostActionDisabledReason && preflightQuery.isPending;
 
@@ -124,6 +124,8 @@ export const DeleteTaskModal = observer(function DeleteTaskModal({
     return `${unpushed.length} ${unpushed.length === 1 ? 'task has' : 'tasks have'} unpushed commits.`;
   })();
 
+  const lossWarning = branchLossWarning(preflightQuery.data?.branchLoss, tasks);
+
   return (
     <>
       <Dialog.Header showCloseButton={false}>
@@ -190,6 +192,12 @@ export const DeleteTaskModal = observer(function DeleteTaskModal({
                 />
                 {branchLabel}
               </label>
+            )}
+            {showBranchCheckbox && shouldDeleteBranch && lossWarning && (
+              <div className="flex items-start gap-1.5 rounded-md bg-background-warning px-3 py-2 text-xs text-foreground-warning">
+                <TriangleAlert className="mt-px size-3.5 shrink-0" />
+                <span>{lossWarning}</span>
+              </div>
             )}
           </div>
         )}

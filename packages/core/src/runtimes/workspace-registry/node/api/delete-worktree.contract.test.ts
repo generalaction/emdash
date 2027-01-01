@@ -117,6 +117,30 @@ describe('workspace registry deleteWorktree', () => {
     expect((await listRecords())['wt-active']).toBeUndefined();
   });
 
+  it('countBranchOnlyCommits counts what deleting the worktree branches together loses', async () => {
+    const repoPath = await makeRepo(root, 'repo');
+    await wire.client.createWorkspace({ workspaceId: 'ws-repo', path: repoPath });
+    const first = await createWorktree('ws-repo', 'first');
+    const second = await createWorktree('ws-repo', 'second');
+    git(first.path, 'commit', '--allow-empty', '-m', 'unpushed');
+    git(second.path, 'reset', '--hard', 'branch-first');
+
+    await expect(
+      wire.client.countBranchOnlyCommits({
+        workspaces: [{ workspaceId: 'wt-first', branch: 'branch-first' }],
+      })
+    ).resolves.toEqual({ commits: 0, workspaceIds: [] });
+    await expect(
+      wire.client.countBranchOnlyCommits({
+        workspaces: [
+          { workspaceId: 'wt-first', branch: 'main' },
+          { workspaceId: 'wt-second', branch: 'branch-second' },
+          { workspaceId: 'wt-absent', branch: 'branch-absent' },
+        ],
+      })
+    ).resolves.toEqual({ commits: 1, workspaceIds: ['wt-first', 'wt-second'] });
+  });
+
   it('deleteBranch decides whether the branch goes with its worktree', async () => {
     const repoPath = await makeRepo(root, 'repo');
     await wire.client.createWorkspace({ workspaceId: 'ws-repo', path: repoPath });

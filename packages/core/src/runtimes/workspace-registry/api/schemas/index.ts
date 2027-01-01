@@ -1,3 +1,4 @@
+export * from './branch-loss';
 export * from './creation';
 export * from './git-observation';
 export * from './lifecycle-steps';

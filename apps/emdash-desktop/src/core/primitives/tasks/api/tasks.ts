@@ -220,4 +220,5 @@ export type TaskDeletePreflightItem = {
 
 export type DeletePreflightResult = {
   tasks: TaskDeletePreflightItem[];
+  branchLoss?: { commits: number; taskIds: string[] } | null;
 };

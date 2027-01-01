@@ -84,6 +84,10 @@ describe('DeleteTaskModal', () => {
     Array.from(document.body.querySelectorAll('button')).find((b) =>
       b.textContent?.includes(label)
     );
+  const checkbox = (label: string) =>
+    Array.from(document.body.querySelectorAll('label'))
+      .find((l) => l.textContent?.includes(label))!
+      .querySelector<HTMLElement>('[role="checkbox"]')!;
   const waitForText = (value: string) =>
     act(async () => vi.waitFor(() => expect(text()).toContain(value)));
 
@@ -161,5 +165,26 @@ describe('DeleteTaskModal', () => {
       deleteBranch: false,
       deleteConversations: true,
     });
+  });
+
+  it('shows the commit-loss warning only while the branch will be deleted', async () => {
+    mocks.getDeletePreflight.mockResolvedValue({
+      tasks: [item({ hasDeletableBranch: true })],
+      branchLoss: { commits: 3, taskIds: ['task-1'] },
+    });
+    await render(true);
+    await waitForText('Delete branch');
+    const warning = 'Deleting the branch loses them.';
+    expect(text()).not.toContain(warning);
+
+    await act(async () => checkbox('Delete branch').click());
+    expect(text()).toContain(warning);
+
+    await act(async () => checkbox('Delete branch').click());
+    expect(text()).not.toContain(warning);
+
+    await act(async () => checkbox('Delete branch').click());
+    await act(async () => checkbox('Delete worktree').click());
+    expect(text()).not.toContain(warning);
   });
 });
