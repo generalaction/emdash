@@ -32,7 +32,13 @@ vi.mock('@core/features/tasks/api/browser/task-state/task-selectors', () => ({
   taskHostActionAvailability: () => ({ kind: 'enabled' }),
 }));
 vi.mock('@core/features/workbench/contributions/browser/app-stores', () => ({
-  getSidebarStore: () => ({ expandedProjectIds: new Set() }),
+  getSidebarStore: () => ({
+    expandedProjectIds: new Set(),
+    groupIdForProject: () => null,
+    groupTree: [],
+    groupDepth: () => 0,
+    moveProjectToGroup: () => {},
+  }),
 }));
 vi.mock('@core/manifests/browser/project-availability-ui', () => ({ projectAvailabilityUi: {} }));
 vi.mock('@core/primitives/keybindings/browser/shortcut', () => ({ BoundShortcut: () => null }));
