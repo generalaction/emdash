@@ -46,11 +46,10 @@ export const DeleteTaskModal = observer(function DeleteTaskModal({
     staleTime: 0,
     gcTime: 0,
     retry: false,
-    queryFn: async () =>
-      (await (await getTasksWireClient()).getDeletePreflight({ projectId, taskIds })).tasks,
+    queryFn: async () => (await getTasksWireClient()).getDeletePreflight({ projectId, taskIds }),
   });
   const preflightFailed = !hostActionDisabledReason && preflightQuery.isError;
-  const preflight = preflightFailed ? undefined : preflightQuery.data;
+  const preflight = preflightFailed ? undefined : preflightQuery.data?.tasks;
 
   const isLoading = !hostActionDisabledReason && preflightQuery.isPending;
 
@@ -125,7 +124,7 @@ export const DeleteTaskModal = observer(function DeleteTaskModal({
     return `${unpushed.length} ${unpushed.length === 1 ? 'task has' : 'tasks have'} unpushed commits.`;
   })();
 
-  const lossWarning = branchLossWarning(branchTasks, tasks);
+  const lossWarning = branchLossWarning(preflightQuery.data?.branchLoss, tasks);
 
   return (
     <>

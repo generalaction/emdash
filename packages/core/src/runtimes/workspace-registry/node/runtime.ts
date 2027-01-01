@@ -42,7 +42,9 @@ import type {
 import type {
   ActivateWorkspaceInput,
   ApproveTeamConfigInput,
+  BranchOnlyCommits,
   CleanArtifactsInput,
+  CountBranchOnlyCommitsInput,
   CreateWorkspaceInput,
   CreateWorktreeInput,
   DeactivateWorkspaceInput,
@@ -69,6 +71,7 @@ import type {
 import { WorkspaceActivationManager, type WorkspaceDeactivationResult } from './activation';
 import { BackgroundStepRunner } from './background-steps';
 import { readWorkspaceConfig, type WorkspaceConfigEntry } from './config-model';
+import { countBranchOnlyCommits } from './count-branch-only-commits';
 import { executeCreateWorktree } from './create-worktree';
 import {
   executeDeleteWorktree,
@@ -1032,6 +1035,37 @@ export class WorkspaceRegistryRuntime {
   /** Host-settings live-state invalidation entry point used by the worker component. */
   hostSettingsChanged(): void {
     this.projectConfigPokes.poke({});
+  }
+
+  async countBranchOnlyCommits(
+    input: CountBranchOnlyCommitsInput
+  ): Promise<BranchOnlyCommits | null> {
+    const repositories = new Map<string, Map<string, string>>();
+    for (const { workspaceId, branch } of input.workspaces) {
+      const record = this.store.get(workspaceId);
+      if (!record || record.kind !== 'worktree') continue;
+      const parent = record.parentId === null ? null : this.store.get(record.parentId);
+      const repositoryPath = await this.resolveRepositoryPath(record, parent);
+      if (repositoryPath === null) return null;
+      const branches = repositories.get(repositoryPath) ?? new Map<string, string>();
+      branches.set(record.creation?.branch ?? branch, record.id);
+      repositories.set(repositoryPath, branches);
+    }
+
+    const result: BranchOnlyCommits = { commits: 0, workspaceIds: [] };
+    try {
+      for (const [repositoryPath, branches] of repositories) {
+        const loss = await countBranchOnlyCommits(this.gitContext, repositoryPath, [
+          ...branches.keys(),
+        ]);
+        result.commits += loss.commits;
+        result.workspaceIds.push(...loss.branches.map((branch) => branches.get(branch)!));
+      }
+    } catch (error) {
+      this.logger.warn?.('Failed to count branch-only commits', { error });
+      return null;
+    }
+    return result;
   }
 
   /**

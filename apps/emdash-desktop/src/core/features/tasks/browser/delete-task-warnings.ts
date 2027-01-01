@@ -1,20 +1,19 @@
-import type { TaskDeletePreflightItem } from '@core/primitives/tasks/api';
+import type { DeletePreflightResult } from '@core/primitives/tasks/api';
 
 export function branchLossWarning(
-  branchTasks: ReadonlyArray<Pick<TaskDeletePreflightItem, 'taskId' | 'branchOnlyCommits'>>,
+  loss: DeletePreflightResult['branchLoss'],
   tasks: ReadonlyArray<{ taskId: string; taskName: string }>
 ): string | null {
-  const losing = branchTasks.filter((t) => (t.branchOnlyCommits ?? 0) > 0);
-  if (losing.length === 0) return null;
+  if (!loss || loss.commits === 0) return null;
   const nameOf = (taskId: string) =>
     `"${tasks.find((task) => task.taskId === taskId)?.taskName ?? taskId}"`;
+  const commits = `${loss.commits} ${loss.commits === 1 ? 'commit' : 'commits'}`;
   if (tasks.length === 1) {
-    const count = losing[0]!.branchOnlyCommits!;
     return (
-      `${nameOf(losing[0]!.taskId)} has ${count} ${count === 1 ? 'commit' : 'commits'} on no ` +
-      `other branch or remote. Deleting the branch loses ${count === 1 ? 'it' : 'them'}.`
+      `${nameOf(tasks[0]!.taskId)} has ${commits} on no other branch or remote. ` +
+      `Deleting the branch loses ${loss.commits === 1 ? 'it' : 'them'}.`
     );
   }
-  const names = losing.map((t) => nameOf(t.taskId)).join(', ');
-  return `Deleting the branches loses commits that are on no other branch or remote: ${names}`;
+  const names = loss.taskIds.map(nameOf).join(', ');
+  return `Deleting the branches loses ${commits} found on no other branch or remote: ${names}`;
 }

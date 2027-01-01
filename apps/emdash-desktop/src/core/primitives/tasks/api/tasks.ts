@@ -212,7 +212,6 @@ export type TaskDeletePreflightItem = {
   changedLines?: { added: number; deleted: number } | null;
   /** Commits ahead of upstream per the mirror observation. */
   unpushedCommits?: number | null;
-  branchOnlyCommits?: number | null;
   /** Epoch-ms stamp of the host observation the stakes were read from. */
   observedAt?: number | null;
   /** False disables artifact deletion in the dialog — nothing is queued offline. */
@@ -221,4 +220,5 @@ export type TaskDeletePreflightItem = {
 
 export type DeletePreflightResult = {
   tasks: TaskDeletePreflightItem[];
+  branchLoss?: { commits: number; taskIds: string[] } | null;
 };

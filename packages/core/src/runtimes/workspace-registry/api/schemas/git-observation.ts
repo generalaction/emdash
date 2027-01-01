@@ -32,6 +32,5 @@ export const workspaceGitObservationsSchema = z.object({
   upstream: workspaceGitUpstreamSchema.nullable().default(null),
   /** Raw value of `branch.<branch>.emdash-pr-url` config; never interpreted here. */
   prBreadcrumb: z.string().nullable().default(null),
-  branchOnlyCommits: z.number().nullable().optional(),
 });
 export type WorkspaceGitObservations = z.infer<typeof workspaceGitObservationsSchema>;

@@ -169,7 +169,8 @@ describe('DeleteTaskModal', () => {
 
   it('shows the commit-loss warning only while the branch will be deleted', async () => {
     mocks.getDeletePreflight.mockResolvedValue({
-      tasks: [item({ hasDeletableBranch: true, branchOnlyCommits: 3 })],
+      tasks: [item({ hasDeletableBranch: true })],
+      branchLoss: { commits: 3, taskIds: ['task-1'] },
     });
     await render(true);
     await waitForText('Delete branch');

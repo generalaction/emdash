@@ -1,14 +1,14 @@
 import { openFixture } from '@tooling/utils/db';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { workspaceRegistryTable as workspaces } from '@core/features/workspaces/api/node/registry';
 import type { WorkspaceConfig } from '@core/primitives/workspaces/api';
 import { tasks } from '@core/services/app-db/node/schema';
 import { getDeletePreflight } from './getDeletePreflight';
 
 /**
- * Informed confirmation reads the mirror alone: dirty state, changed lines,
+ * Informed confirmation reads the mirror: dirty state, changed lines,
  * unpushed commits, and the observation stamp come from the synced registry
- * columns — no git or host round-trip happens during preflight.
+ * columns — no git or host round-trip happens for them during preflight.
  */
 describe('getDeletePreflight', () => {
   let fixture: Awaited<ReturnType<typeof openFixture>>;
@@ -20,6 +20,8 @@ describe('getDeletePreflight', () => {
   afterEach(() => {
     fixture.close();
   });
+
+  const mainBranch = { type: 'local' as const, branch: 'main' };
 
   const worktreeConfig: WorkspaceConfig = {
     version: '2',
@@ -70,7 +72,6 @@ describe('getDeletePreflight', () => {
         headOid: null,
         upstream: null,
         prBreadcrumb: null,
-        branchOnlyCommits: 2,
       },
       observedAt: 1_700_000_000_000,
     });
@@ -89,7 +90,6 @@ describe('getDeletePreflight', () => {
         hasDeletableBranch: true,
         changedLines: { added: 12, deleted: 3 },
         unpushedCommits: 2,
-        branchOnlyCommits: 2,
         observedAt: 1_700_000_000_000,
         hostReachable: true,
       },
@@ -124,41 +124,58 @@ describe('getDeletePreflight', () => {
     });
   });
 
-  it.each([
-    { checkedOut: 'feature/example', expected: 3 },
-    { checkedOut: 'something-else', expected: null },
-  ])(
-    'reports the branch-only commits of a never-pushed branch with $checkedOut checked out',
-    async ({ checkedOut, expected }) => {
-      await seedTask({
-        observedGit: {
-          version: '2',
-          branch: checkedOut,
-          dirty: false,
-          diffStats: null,
-          ahead: null,
-          behind: null,
-          locked: false,
-          prunable: false,
-          headOid: null,
-          upstream: null,
-          prBreadcrumb: null,
-          branchOnlyCommits: 3,
-        },
-      });
+  const attachedHost = (countBranchOnlyCommits: Mock) => ({
+    requireAttached: () => ({
+      success: true as const,
+      data: { workspaceRegistry: { countBranchOnlyCommits } } as never,
+    }),
+  });
 
-      const result = await getDeletePreflight(
-        fixture.db,
-        { requireAttached: () => ({ success: true, data: {} as never }) },
-        ['task-1']
-      );
+  it('asks the host once about every branch that would be deleted', async () => {
+    await seedTask();
+    await fixture.db.insert(workspaces).values({
+      id: 'workspace-2',
+      type: 'local',
+      kind: 'worktree',
+      location: 'local',
+      path: '/repo/.worktrees/other',
+      config: {
+        ...worktreeConfig,
+        git: { kind: 'create-branch', branchName: 'feature/other', fromBranch: mainBranch },
+      },
+    });
+    await fixture.db.insert(tasks).values({
+      id: 'task-2',
+      projectId: 'project-1',
+      name: 'Other',
+      status: 'in_progress',
+      workspaceId: 'workspace-2',
+    });
+    const count = vi.fn().mockResolvedValue({ commits: 3, workspaceIds: ['workspace-2'] });
 
-      expect(result.tasks[0]).toMatchObject({
-        unpushedCommits: null,
-        branchOnlyCommits: expected,
-      });
-    }
-  );
+    const result = await getDeletePreflight(fixture.db, attachedHost(count), ['task-1', 'task-2']);
+
+    expect(count).toHaveBeenCalledTimes(1);
+    expect(count.mock.calls[0]![0]).toEqual({
+      workspaces: [
+        { workspaceId: 'workspace-1', branch: 'feature/example' },
+        { workspaceId: 'workspace-2', branch: 'feature/other' },
+      ],
+    });
+    expect(result.branchLoss).toEqual({ commits: 3, taskIds: ['task-2'] });
+  });
+
+  it.each<[string, Mock]>([
+    ['the host cannot tell', vi.fn().mockResolvedValue(null)],
+    ['the host does not support the call', vi.fn().mockRejectedValue(new Error('unsupported'))],
+  ])('reports the branch loss as unknown when %s', async (_name, count) => {
+    await seedTask();
+
+    const result = await getDeletePreflight(fixture.db, attachedHost(count), ['task-1']);
+
+    expect(result.branchLoss).toBeNull();
+    expect(result.tasks[0]).toMatchObject({ hasDeletableBranch: true });
+  });
 
   // Deleting a task must never offer to delete a branch the task did not create: a checked-out
   // existing branch, or a "new" branch that is the source branch itself. e26cf9f7f4, delete

@@ -1,3 +1,4 @@
+import { log } from '@emdash/shared/logger';
 import { and, eq, isNull, ne } from 'drizzle-orm';
 import type { ProjectAttachmentManager } from '@core/features/projects/api/node/project-attachment-manager';
 import { createWorkspaceRegistry } from '@core/features/workspaces/api/node/registry';
@@ -9,8 +10,15 @@ import type { DeletePreflightResult, TaskDeletePreflightItem } from '@core/primi
 import type { AppDb } from '@core/services/app-db/node/db';
 import { tasks } from '@core/services/app-db/node/schema';
 
+const BRANCH_LOSS_TIMEOUT_MS = 10_000;
+
+type TaskStakes = {
+  item: TaskDeletePreflightItem;
+  deletion?: { projectId: string; workspaceId: string; branch: string };
+};
+
 /**
- * Informed confirmation from the mirror alone (spec §7): dirty state, changed lines,
+ * Informed confirmation from the mirror (spec §7): dirty state, changed lines,
  * unpushed commits, and the observation stamp come straight from the synced registry
  * columns — no host round-trip. Effective Project attachment gates the
  * artifact-deletion option; offline deletion stays desktop-only.
@@ -19,13 +27,15 @@ async function getTaskPreflight(
   db: AppDb,
   projects: Pick<ProjectAttachmentManager, 'requireAttached'>,
   taskId: string
-): Promise<TaskDeletePreflightItem> {
-  const noWorktreeResult: TaskDeletePreflightItem = {
-    taskId,
-    hasWorktree: false,
-    hasUncommittedChanges: false,
-    hasDeletableBranch: false,
-    hostReachable: true,
+): Promise<TaskStakes> {
+  const noWorktreeResult: TaskStakes = {
+    item: {
+      taskId,
+      hasWorktree: false,
+      hasUncommittedChanges: false,
+      hasDeletableBranch: false,
+      hostReachable: true,
+    },
   };
 
   const [task] = await db
@@ -54,19 +64,55 @@ async function getTaskPreflight(
 
   const observedGit = ws.observedGit ?? null;
   return {
-    taskId,
-    hasWorktree,
-    hasUncommittedChanges: hasWorktree ? (observedGit?.dirty ?? null) : false,
-    hasDeletableBranch,
-    changedLines: observedGit?.diffStats ?? null,
-    unpushedCommits: observedGit?.ahead ?? null,
-    branchOnlyCommits:
-      deletableBranch !== null && observedGit?.branch === deletableBranch
-        ? (observedGit.branchOnlyCommits ?? null)
-        : null,
-    observedAt: ws.observedAt ?? null,
-    hostReachable: projects.requireAttached(task.projectId).success,
+    item: {
+      taskId,
+      hasWorktree,
+      hasUncommittedChanges: hasWorktree ? (observedGit?.dirty ?? null) : false,
+      hasDeletableBranch,
+      changedLines: observedGit?.diffStats ?? null,
+      unpushedCommits: observedGit?.ahead ?? null,
+      observedAt: ws.observedAt ?? null,
+      hostReachable: projects.requireAttached(task.projectId).success,
+    },
+    ...(deletableBranch !== null && {
+      deletion: { projectId: task.projectId, workspaceId: ws.id, branch: deletableBranch },
+    }),
   };
+}
+
+async function countBranchLoss(
+  projects: Pick<ProjectAttachmentManager, 'requireAttached'>,
+  stakes: TaskStakes[]
+): Promise<DeletePreflightResult['branchLoss']> {
+  const deletions = stakes.flatMap(({ item, deletion }) =>
+    deletion ? [{ taskId: item.taskId, ...deletion }] : []
+  );
+  const loss = { commits: 0, taskIds: [] as string[] };
+  const byProject = new Map<string, typeof deletions>();
+  for (const d of deletions) byProject.set(d.projectId, [...(byProject.get(d.projectId) ?? []), d]);
+  for (const [projectId, workspaces] of byProject) {
+    const attached = projects.requireAttached(projectId);
+    if (!attached.success) return null;
+    try {
+      const counted = await attached.data.workspaceRegistry.countBranchOnlyCommits(
+        {
+          workspaces: workspaces.map(({ workspaceId, branch }) => ({ workspaceId, branch })),
+        },
+        { timeoutMs: BRANCH_LOSS_TIMEOUT_MS }
+      );
+      if (!counted) return null;
+      loss.commits += counted.commits;
+      loss.taskIds.push(
+        ...workspaces.flatMap((w) =>
+          counted.workspaceIds.includes(w.workspaceId) ? [w.taskId] : []
+        )
+      );
+    } catch (error) {
+      log.warn('Failed to count branch-only commits', { error, projectId });
+      return null;
+    }
+  }
+  return loss;
 }
 
 export async function getDeletePreflight(
@@ -74,6 +120,9 @@ export async function getDeletePreflight(
   projects: Pick<ProjectAttachmentManager, 'requireAttached'>,
   taskIds: string[]
 ): Promise<DeletePreflightResult> {
-  const items = await Promise.all(taskIds.map((id) => getTaskPreflight(db, projects, id)));
-  return { tasks: items };
+  const stakes = await Promise.all(taskIds.map((id) => getTaskPreflight(db, projects, id)));
+  return {
+    tasks: stakes.map(({ item }) => item),
+    branchLoss: await countBranchLoss(projects, stakes),
+  };
 }

@@ -30,6 +30,7 @@ export function createWorkspaceRegistryController(runtime: WorkspaceRegistryRunt
     activateWorkspace: (input) => runtime.activateWorkspace(input),
     cleanArtifacts: (input) => runtime.cleanArtifacts(input),
     createWorkspace: (input) => runtime.createWorkspace(input),
+    countBranchOnlyCommits: (input) => runtime.countBranchOnlyCommits(input),
     createWorktree: (input) => runtime.createWorktree(input),
     deactivateWorkspace: (input) => runtime.deactivateWorkspace(input),
     deleteWorkspace: (input) => runtime.deleteWorkspace(input),
