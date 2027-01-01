@@ -73,6 +73,7 @@ export function findWorkspaceTombstoneConflict(
         sshConnectionId: string | null;
         path?: string;
         branch?: string;
+        repositoryWorkspaceId?: string;
       }
 ): WorkspaceTombstoneConflict | undefined {
   if (target.kind === 'workspace') {
@@ -105,8 +106,12 @@ export function findWorkspaceTombstoneConflict(
     ) {
       return conflict(row.id, `A deletion is still pending at ${target.path}.`);
     }
+    const otherRepository =
+      target.repositoryWorkspaceId !== undefined &&
+      row.parentId !== null &&
+      row.parentId !== target.repositoryWorkspaceId;
     const branch = getProvisionedWorkspaceBranch(row) ?? row.observedGit?.branch ?? null;
-    if (target.branch !== undefined && branch === target.branch) {
+    if (target.branch !== undefined && !otherRepository && branch === target.branch) {
       return conflict(row.id, `A deletion is still pending for branch "${target.branch}".`);
     }
   }

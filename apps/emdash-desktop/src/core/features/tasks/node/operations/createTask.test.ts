@@ -193,7 +193,7 @@ function setupSelectMock() {
 /** Points the project session mock at a remote (SSH) host. */
 function makeProjectRemote() {
   mocks.getProject.mockReturnValue({
-    project: { id: 'project-1', path: '/repo' },
+    project: { id: 'project-1', path: '/repo', repositoryWorkspaceId: 'repo-workspace' },
     repoPath: '/repo',
     host: hostRef('remote', 'conn-1'),
     workspaceRegistry,
@@ -291,6 +291,7 @@ describe('createTask', () => {
         location: 'remote',
         sshConnectionId: 'conn-1',
         branch: 'feature/x',
+        repositoryWorkspaceId: 'repo-workspace',
       });
       expect(workspaceRegistry.createWorktree).not.toHaveBeenCalled();
       expect(mocks.transaction).not.toHaveBeenCalled();

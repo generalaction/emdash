@@ -80,7 +80,7 @@ const emptyProjectConfig: ProjectConfigState = {
 
 /** Admission stub recording checks; refuses when a refusal is supplied. */
 function admissionStub(refusal?: WorkspaceCreationRefusal) {
-  const calls: Array<{ path: string; branch: string }> = [];
+  const calls: Array<{ path: string; branch: string; repositoryPath: string }> = [];
   const client: ContractClient<WorkspaceCreationAdmissionContract> = {
     checkWorktreeCreation: async (input) => {
       calls.push(input);
@@ -144,7 +144,9 @@ describe('createWorkspacePortFromDependency', () => {
         });
 
         expect(result.success).toBe(true);
-        expect(admission.calls).toEqual([{ path: expectedWorktreePath, branch: 'emdash-abc' }]);
+        expect(admission.calls).toEqual([
+          { path: expectedWorktreePath, branch: 'emdash-abc', repositoryPath: '/Users/jona/repo' },
+        ]);
       } finally {
         await wire.dispose();
       }
