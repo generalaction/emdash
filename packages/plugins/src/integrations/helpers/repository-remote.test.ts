@@ -121,6 +121,19 @@ describe('resolveInstanceRemote', () => {
       data: { host: 'h', slug: 'g/s/p' },
     });
   });
+
+  it('strips the instance path prefix whatever the remote scheme', () => {
+    expect(
+      resolveInstanceRemote('https://h:8080/gitlab/g/p.git', 'http://h:8080/gitlab', 'GitLab')
+    ).toEqual({ success: true, data: { host: 'h:8080', slug: 'g/p' } });
+    expect(resolveInstanceRemote('http://h/gitlab/g/p.git', 'https://h/gitlab', 'GitLab')).toEqual({
+      success: true,
+      data: { host: 'h', slug: 'g/p' },
+    });
+    expect(
+      resolveInstanceRemote('https://h:8443/gitlab/g/p.git', 'http://h/gitlab', 'GitLab')
+    ).toMatchObject({ success: false, error: { type: 'unsupported_host' } });
+  });
 });
 
 describe('resolveRemoteRepository', () => {
