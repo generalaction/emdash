@@ -510,6 +510,38 @@ describe('GitLab pull request client', () => {
     ).toEqual(ok({ url: `${key}/-/merge_requests/42`, number: 42 }));
   });
 
+  it('reads and creates merge requests on an http instance under a path prefix', async () => {
+    const { client, requests } = setup(
+      {
+        '/gitlab/api/v4/projects/acme%2Fapp': { data: { id: 99 } },
+        '/gitlab/api/v4/projects/99/merge_requests': { data: [] },
+        '/gitlab/api/v4/projects/acme%2Ffork': { data: { id: 100 } },
+        'POST /gitlab/api/v4/projects/100/merge_requests': { data: mr },
+      },
+      undefined,
+      undefined,
+      { instanceUrl: 'http://gitlab.test/gitlab', apiToken: 'token' }
+    );
+    const signal = new AbortController().signal;
+
+    const opened = await client.openRepository('http://gitlab.test/gitlab/acme/app.git', signal);
+    if (!opened.success) throw new Error(JSON.stringify(opened.error));
+    expect((await opened.data.fetchOpenPage(null, signal)).success).toBe(true);
+    expect(requests[0]?.href).toBe('http://gitlab.test/gitlab/api/v4/projects/acme%2Fapp');
+    const created = await client.createPullRequest(
+      {
+        repositoryUrl: 'http://gitlab.test/gitlab/acme/app.git',
+        headRepositoryUrl: 'http://gitlab.test/gitlab/acme/fork.git',
+        head: 'feature',
+        base: 'main',
+        title: 'Feature',
+        draft: false,
+      },
+      signal
+    );
+    expect(created.success).toBe(true);
+  });
+
   it('rejects pagination links outside the credential endpoint', async () => {
     const { client } = setup({
       ...project,

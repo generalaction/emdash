@@ -50,7 +50,7 @@ function stripInstancePathPrefix(remoteUrl: string, instanceUrl: string): string
     const remotePath = trimPath(remote.pathname);
 
     if (
-      remote.origin !== instance.origin ||
+      remote.host !== instance.host ||
       !instancePath ||
       (remotePath !== instancePath && !remotePath.startsWith(`${instancePath}/`))
     ) {
